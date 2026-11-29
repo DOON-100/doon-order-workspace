@@ -99,3 +99,6 @@ __pycache__/
 
 # Retired production maintenance report, retained privately on this machine.
 /协作修复说明-20260917.md
+
+# Local desktop release origin; no server configuration in the public repository.
+/desktop/kingdee-workbench/assets/desktop-update-origin.json
