@@ -34,8 +34,9 @@ namespace DoonPanelPreview {
   }
   public static Uri ReadOrigin(){using(var stream=typeof(DesktopUpdate).Assembly.GetManifestResourceStream("DoonWorkbench.DesktopUpdateOrigin.json")){if(stream==null)throw new InvalidOperationException("尚未配置更新服务器");using(var reader=new StreamReader(stream)){var config=PriceParser.Json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(reader.ReadToEnd());return Origin(config["origin"]);}}}
   public static void Validate(DesktopRelease release){
-   if(release==null||release.format!=Format)throw new InvalidDataException("不是当前销售订单版的更新包");VersionOf(release.version);
-   if(release.file!="DoonWorkbench-"+release.version+".exe"||!Regex.IsMatch(release.sha256??"",@"^[a-f0-9]{64}$")||release.bytes<4096||release.bytes>MaxBinary)throw new InvalidDataException("更新文件信息无效");
+   if(release==null||(release.format!=Format&&release.format!="doon-workbench-update-v1"))throw new InvalidDataException("不是当前工作台的更新包");VersionOf(release.version);
+   string expected=release.format==Format?"DoonWorkbench-"+release.version+".exe":"doon-workbench-"+release.version+"-windows-x64.exe";
+   if(release.file!=expected||!Regex.IsMatch(release.sha256??"",@"^[a-f0-9]{64}$")||release.bytes<4096||release.bytes>MaxBinary)throw new InvalidDataException("更新文件信息无效");
   }
   static HttpWebRequest Request(Uri uri){
    ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
@@ -101,6 +102,7 @@ namespace DoonPanelPreview {
    }
   }
   public static void Acknowledge(string receipt){
+   if(Path.GetFileName(receipt)=="plan.json"){LegacyUpdateReceipt.Acknowledge(receipt);return;}
    string executable=Process.GetCurrentProcess().MainModule.FileName,root=Path.GetDirectoryName(executable),full=Path.GetFullPath(receipt),staging=Path.GetDirectoryName(full);
    if(!Same(Path.GetDirectoryName(staging),Path.Combine(root,".updates"))||Path.GetFileName(full)!="started.json"||!Regex.IsMatch(Path.GetFileName(staging),@"^[a-f0-9]{32}$"))throw new InvalidDataException("更新启动回执路径无效");Plain(staging);
    string temporary=full+".tmp";using(var file=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))using(var writer=new StreamWriter(file,new UTF8Encoding(false)))writer.Write(PriceParser.Json.Serialize(new System.Collections.Generic.Dictionary<string,string>{{"pid",Process.GetCurrentProcess().Id.ToString()},{"sha256",Hash(executable)}}));File.Move(temporary,full);

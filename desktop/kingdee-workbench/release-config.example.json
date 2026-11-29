@@ -2,6 +2,8 @@
   "instance": "your-instance-id",
   "region": "your-region",
   "origin": "https://updates.example.invalid/kingdee-workbench-updates/",
+  "canonicalOrigin": "https://updates.example.invalid/desktop-updates/",
+  "promoteLegacy": true,
   "releaseDirectory": "/var/www/your-sales-workbench-updates",
   "nginxSite": "/etc/nginx/sites-available/your-site",
   "legacyManifest": "/var/www/your-legacy-workbench-updates/desktop-latest.json"

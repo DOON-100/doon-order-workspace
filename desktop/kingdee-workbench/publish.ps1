@@ -12,7 +12,8 @@ New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $OutputDirectory=(Resolve-Path -LiteralPath $OutputDirectory).Path
 $originReport=Join-Path $OutputDirectory 'origin.txt'
 $originProcess=Start-Process -FilePath $Binary -ArgumentList ('--show-update-origin --report "'+$originReport+'"') -Wait -PassThru -WindowStyle Hidden
-if($originProcess.ExitCode -ne 0 -or (Get-Content -LiteralPath $originReport -Raw).Trim() -ne $configuration.origin){throw 'Binary update origin differs from the selected server channel'}
+$expectedOrigin=if($configuration.canonicalOrigin){$configuration.canonicalOrigin}else{$configuration.origin}
+if($originProcess.ExitCode -ne 0 -or (Get-Content -LiteralPath $originReport -Raw).Trim() -ne $expectedOrigin){throw 'Binary update origin differs from the selected server channel'}
 $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($Binary)
 if($info.ProductName -ne 'Doon Kingdee Workbench'){throw 'Not the sales-order workbench binary'}
 $version="$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
@@ -24,7 +25,7 @@ $file="DoonWorkbench-$version.exe"
 $manifest=[ordered]@{format='doon-kingdee-workbench-update-v1';version=$version;file=$file;bytes=(Get-Item -LiteralPath $Binary).Length;sha256=(Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash.ToLowerInvariant();commit=$commit}
 $manifestPath=Join-Path $OutputDirectory 'latest.json'
 [IO.File]::WriteAllText($manifestPath,($manifest|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-$remoteConfig=[ordered]@{origin=$configuration.origin;releaseDirectory=$configuration.releaseDirectory;nginxSite=$configuration.nginxSite;legacyManifest=$configuration.legacyManifest}
+$remoteConfig=[ordered]@{origin=$configuration.origin;releaseDirectory=$configuration.releaseDirectory;nginxSite=$configuration.nginxSite;legacyManifest=$configuration.legacyManifest;canonicalOrigin=$configuration.canonicalOrigin;promoteLegacy=[bool]$configuration.promoteLegacy}
 $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($remoteConfig|ConvertTo-Json -Compress)))
 $stage='/tmp/doon-workbench-release-'+[guid]::NewGuid().ToString('N')
 function Invoke-Remote([string]$Command){
