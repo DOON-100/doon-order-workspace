@@ -8,7 +8,7 @@ using Microsoft.Win32;
 namespace DoonPanelPreview {
  public sealed partial class Workbench {
   static string MoneyDescription(OrderSettings s){return s.Currency=="人民币"?"美元原价 × "+s.Rate+" × "+s.Factor+" → 人民币（单价4位）":"美元原价直接输出 · "+s.Currency+"（单价4位）";}
-  void AccountSelector(Action refresh){if(currentDraft==null)return;var bar=new WrapPanel();bar.Children.Add(Label("当前："+AccountFlow.Name(currentDraft.Account)+" · 订单与商品资料共用"));foreach(string a in new[]{"doon","moni"}){string account=a;var b=Btn("切换"+AccountFlow.Name(account),()=>{AccountFlow.Switch(currentDraft,account);refresh();});b.IsEnabled=account!=currentDraft.Account;bar.Children.Add(b);}content.Children.Add(bar);}
+  void AccountSelector(Action refresh){if(currentDraft==null)return;var bar=new WrapPanel{Margin=new Thickness(0,2,0,2)};bar.Children.Add(CompactText("账套"));var choice=new ComboBox{ItemsSource=new[]{"度昂账套","魔你账套"},SelectedIndex=currentDraft.Account=="moni"?1:0,Width=130,MinHeight=29,Margin=new Thickness(0,2,0,2)};choice.SelectionChanged+=(s,e)=>{string account=choice.SelectedIndex==1?"moni":"doon";if(account!=currentDraft.Account){AccountFlow.Switch(currentDraft,account);refresh();}};bar.Children.Add(choice);content.Children.Add(bar);}
   void OpenAccount(string account,bool product){AccountFlow.Switch(currentDraft,account);if(product)ProductInformation();else Orders();}
   void DownloadHub(){if(currentDraft==null){Orders();return;}Heading("下载金蝶表",currentDraft.File+" · "+currentDraft.Lines.Count+" 条");
    var saleHashes=new Dictionary<string,string>();var productHashes=new Dictionary<string,string>();var buttons=new List<Tuple<Button,bool>>();var settings=new StackPanel();
