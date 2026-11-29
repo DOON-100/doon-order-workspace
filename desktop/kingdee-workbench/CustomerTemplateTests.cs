@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -44,7 +44,7 @@ namespace DoonPanelPreview {
    Check(draft.Lines[0].Plating=="18K gold","front plating reaches coding inputs");
    Check(CustomerTemplateFields.CodingPlatingValue("18K gold\n18K金")=="18K金"&&CustomerTemplateFields.CodingPlatingValue("Glossy White Gold\n光白金")=="光白金","use source Chinese plating value without translation");
    var ctx=ExportTests.Context();ctx.Rules=rules.ToList();var preview=OrderFlow.Preview(draft,ctx);
-   Check(preview.Lines[0].Code=="TI-C999-DN9001/53-16-146-TEST001-18Kgold-C01","generate six-part code before price is supplied");
+   Check(preview.Lines[0].Code=="TI-C999-DN9001/53-16-146-TEST001-C01","customer template omits absent P10 rather than using plating");
    Check(OrderExporter.SalesRows(draft,preview.Lines)[0][7].ToString()==preview.Lines[0].Code,"generated code reaches column H");
    Check(a.SourceFields.Values.Any(v=>v.Contains("Customer extra note")&&v.Contains("keep original")),"unknown fields retain raw value");
    var shuffled=PriceParser.Parse(Fixture(order.Reverse().ToArray(),8,false),"reordered.xlsx");Check(Business(a)==Business(shuffled.Rows.Single()),"all columns can be reordered including base material quantity and unit");

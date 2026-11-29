@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Globalization;
@@ -43,14 +43,14 @@ namespace DoonPanelPreview {
  public static class OrderFlow {
   static string K(string s){return PriceParser.Key(s);}static bool Same(string a,string b){return K(a)==K(b);}
   public static string BoardCode(string description){
-   var parts=Regex.Matches((description??"").ToUpperInvariant(),@"[A-Z0-9]+(?:-[A-Z0-9]+)*").Cast<Match>().Select(m=>m.Value).Where(v=>v.Count(char.IsDigit)>=3).Distinct().ToList();return parts.Count==1?parts[0]:"";
+   return OrderItemCode.Board(description);
   }
   public static string SourceDrawing(PriceRow source,IEnumerable<CodingRule> rules){string raw=PriceParser.DrawingKey(source.RawDrawing??"");string key=K(raw);string category=rules.Select(r=>K(r.Category)).OrderByDescending(c=>c.Length).FirstOrDefault(c=>key.EndsWith("-"+c,StringComparison.Ordinal));return category==null?raw:raw.Substring(0,Math.Max(0,raw.Length-category.Length-1)).TrimEnd(' ','/');}
   public static OrderDraft Create(ParsedFile source,IEnumerable<string> selectedSheets,IEnumerable<CodingRule> rules){
    var chosen=new HashSet<string>(selectedSheets);var d=new OrderDraft{File=source.Name,SourceHash=source.Hash};var categories=rules.Select(x=>x.Category).OrderByDescending(x=>x.Length).ToList();
    foreach(var p in source.Rows.Where(x=>chosen.Contains(x.Sheet))){string category=categories.FirstOrDefault(c=>Same(c,p.Category))??K(p.Category);
     if(category=="")category=categories.FirstOrDefault(c=>K((p.RawDrawing??"").Split('\n')[0]).EndsWith("-"+c,StringComparison.Ordinal))??"";
-    d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,ModelName=p.ModelName,Size=p.Size,Color=p.Color,Category=category,BaseMaterial=p.BaseMaterial??p.Category,Frame=p.BaseMaterial??p.Category,Lens=p.Lens??"",Board=p.BoardIsCode?CodingEngine.Clean(p.Board):BoardCode(p.Board),Plating=CustomerTemplateFields.CodingPlatingValue(p.PlatingColor),Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??"",CustomerFields=new Dictionary<string,string>(p.CustomerFields??new Dictionary<string,string>()),RequestedDelivery=p.RequestedDelivery,LotNo=p.LotNo,SerialNumber=p.SerialNumber,Barcode=p.Barcode,SalesSampleOpticalQty=p.SalesSampleOpticalQty,SalesSampleSunQty=p.SalesSampleSunQty,MassOpticalQty=p.MassOpticalQty,MassSunQty=p.MassSunQty,Remark=p.Notes});
+    d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,ModelName=p.ModelName,Size=p.Size,Color=p.Color,Category=category,BaseMaterial=p.BaseMaterial??p.Category,Frame=p.BaseMaterial??p.Category,Lens=p.Lens??"",Board=OrderItemCode.CustomerTemplate(p)?(p.CustomerFields.ContainsKey("P10")?BoardCode(p.CustomerFields["P10"]):""):p.BoardIsCode?CodingEngine.Clean(p.Board):BoardCode(p.Board),Plating=CustomerTemplateFields.CodingPlatingValue(p.PlatingColor),Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??"",CustomerFields=new Dictionary<string,string>(p.CustomerFields??new Dictionary<string,string>()),RequestedDelivery=p.RequestedDelivery,LotNo=p.LotNo,SerialNumber=p.SerialNumber,Barcode=p.Barcode,SalesSampleOpticalQty=p.SalesSampleOpticalQty,SalesSampleSunQty=p.SalesSampleSunQty,MassOpticalQty=p.MassOpticalQty,MassSunQty=p.MassSunQty,Remark=p.Notes});
    }
    if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");return d;
   }
@@ -71,6 +71,7 @@ namespace DoonPanelPreview {
   }
   public static List<MaterialRow> CandidateMaterials(OrderLine row,OrderContext ctx,bool requireMiddle){
    if(string.IsNullOrWhiteSpace(row.Customer)||string.IsNullOrWhiteSpace(row.Drawing)||string.IsNullOrWhiteSpace(row.Model)||string.IsNullOrWhiteSpace(row.Color))return new List<MaterialRow>();
+   if(OrderItemCode.CustomerTemplate(row.Source)){if(OrderItemCode.Ambiguous(row)||OrderItemCode.UnconfirmedFormula(row))return new List<MaterialRow>();var codes=ctx.Rules.Where(r=>row.Category==""||Same(r.Category,row.Category)).Select(r=>K(OrderItemCode.Expected(row,r))).ToList();return (ctx.MaterialCodes??ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(K(m.Code),m))).Where(p=>codes.Contains(p.Key)).Select(p=>p.Value).ToList();}
    var anchors=ctx.Rules.Where(r=>row.Category==""||Same(r.Category,row.Category)).Select(r=>new{Prefix=K(r.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),Suffix=K("-"+row.Color),Middle=K(r.MiddleField=="板料编码"?row.Board:row.Plating)}).ToList();
    var indexed=ctx.MaterialCodes??ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(K(m.Code),m));
    return indexed.Where(pair=>anchors.Any(a=>pair.Key.StartsWith(a.Prefix,StringComparison.Ordinal)&&pair.Key.EndsWith(a.Suffix,StringComparison.Ordinal)&&pair.Key.Length>a.Prefix.Length+a.Suffix.Length&&(!requireMiddle||a.Middle==""||pair.Key.Substring(a.Prefix.Length,pair.Key.Length-a.Prefix.Length-a.Suffix.Length)==a.Middle))).Select(pair=>pair.Value).ToList();
@@ -108,12 +109,13 @@ namespace DoonPanelPreview {
     if(material!=null){resolved.Code=material.Code;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";string materialCategory=CategoryOf(material.Code,ctx.Rules);if(materialCategory!="")resolved.Category=materialCategory;if(resolved.ProductClass=="")resolved.ProductClass=material.Values["物料分类"];}
     var rules=ctx.Rules.Where(r=>Same(r.Category,resolved.Category)).ToList();var rule=rules.Count==1?rules[0]:null;
     if(rule==null)resolved.Errors.Add(resolved.Category==""?"缺少成品类别":"成品类别 "+resolved.Category+" 缺少唯一编码规则，请导入或核对成品编码规则");
-    else {resolved.Middle=rule.MiddleField=="板料编码"?row.Board:row.Plating;
-     if(resolved.Middle==""&&material!=null){string prefix=K(rule.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
+    else {resolved.Middle=OrderItemCode.Middle(row,rule);
+     if(OrderItemCode.Ambiguous(row))resolved.Errors.Add("P10含多个板料编号，无法确定使用哪一个");if(OrderItemCode.UnconfirmedFormula(row))resolved.Errors.Add("P10含公式，请先填写核对依据");
+     if(resolved.Middle==""&&material!=null&&!OrderItemCode.CustomerTemplate(row.Source)){string prefix=K(rule.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
      if(resolved.Frame==""&&ctx.Names.Any(n=>Same(n.Code,resolved.Category)))resolved.Frame=resolved.Category;
-     var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=row.Model,Middle=resolved.Middle,Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens},ctx.Rules,ctx.Names,ctx.Lenses);
+     var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=row.Model,Middle=resolved.Middle,Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens,OptionalFrontAcetate=OrderItemCode.CustomerTemplate(row.Source)},ctx.Rules,ctx.Names,ctx.Lenses);
      resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.MaterialIssues.AddRange(generated.NameIssues);resolved.Name=generated.Name;resolved.NameBasis=generated.NameBasis+"；订单 "+row.Source.Sheet+" 第"+row.Source.Row+"行镜架及镜片字段";
-     if(material==null&&pool.Count==0&&row.ChosenCode==""&&generated.Valid){resolved.Code=generated.Code;resolved.IsNew=true;resolved.MaterialEvidence="根据编码规则生成；金蝶清单无同码物料";
+     if(material==null&&pool.Count==0&&row.ChosenCode==""&&generated.Valid&&!OrderItemCode.Ambiguous(row)&&!OrderItemCode.UnconfirmedFormula(row)){resolved.Code=generated.Code;resolved.IsNew=true;resolved.MaterialEvidence="根据编码规则生成；金蝶清单无同码物料";
       var exact=ctx.Materials.Where(m=>Same(m.Code,resolved.Code)).ToList();if(exact.Count>0){resolved.Candidates=exact;material=UniqueMaterial(exact,resolved);if(material!=null){resolved.IsNew=false;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";}}
      }
     }

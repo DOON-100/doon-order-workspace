@@ -19,6 +19,7 @@ namespace DoonPanelPreview {
  }
  public sealed class CodingInput {
   public string Category="",Customer="",Drawing="",Model="",Middle="",Color="",FrameMaterial="",Lens="";
+  public bool OptionalFrontAcetate;
  }
  public sealed class CodingResult {
   public string Code="",Name="",NameBasis="",RuleHash="",Category="",Source="";
@@ -32,12 +33,12 @@ namespace DoonPanelPreview {
    var result=new CodingResult();var candidates=rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(input.Category)).ToList();
    if(candidates.Count!=1){result.Errors.Add(candidates.Count==0?"此类别没有明确的成品编码规则":"同一类别存在多条规则，须先核对版本");return result;}
    var rule=candidates[0];string[] segments={rule.Category,input.Customer,input.Drawing,input.Model,input.Middle,input.Color};
-   string[] labels={"成品类别","客户代码","图纸号","客款号",rule.MiddleField,"色号"};
-   for(int i=0;i<segments.Length;i++){segments[i]=Clean(segments[i]);if(segments[i]=="")result.Errors.Add("缺少"+labels[i]);if(segments[i].Any(char.IsControl))result.Errors.Add(labels[i]+"含控制字符");if(segments[i].StartsWith("-")||segments[i].EndsWith("-"))result.Errors.Add(labels[i]+"首尾有分隔符，请核对，程序不擅自删除");}
+   string[] labels={"成品类别","客户代码","图纸号","客款号",input.OptionalFrontAcetate?"P10板料编号":rule.MiddleField,"色号"};
+   for(int i=0;i<segments.Length;i++){segments[i]=Clean(segments[i]);if(segments[i]==""&&!(input.OptionalFrontAcetate&&i==4))result.Errors.Add("缺少"+labels[i]);if(segments[i].Any(char.IsControl))result.Errors.Add(labels[i]+"含控制字符");if(segments[i].StartsWith("-")||segments[i].EndsWith("-"))result.Errors.Add(labels[i]+"首尾有分隔符，请核对，程序不擅自删除");}
    if(segments.Any(v=>v.Contains("〈")||v.Contains("〉")))result.Errors.Add("占位提示须替换为真实字段值");
    if(rule.MiddleField!="板料编码"&&rule.MiddleField!="电镀颜色")result.Errors.Add("第五段规则未明确");
    if(result.Errors.Count>0)return result;
-   result.Code=string.Join("-",segments);result.Category=rule.Category;result.RuleHash=rule.Hash;result.Source=rule.File+" / "+rule.Sheet+" 第 "+rule.Row+" 行";
+   result.Code=string.Join("-",input.OptionalFrontAcetate?segments.Where((s,i)=>i!=4||s!=""):segments);result.Category=rule.Category;result.RuleHash=rule.Hash;result.Source=rule.File+" / "+rule.Sheet+" 第 "+rule.Row+" 行"+(input.OptionalFrontAcetate?"；客户模板：P10识别到编号才带入":"");
    var composed=NameComposer.Automatic(string.IsNullOrWhiteSpace(input.FrameMaterial)?input.Category:input.FrameMaterial,input.Lens,rules,names,lensRules);result.Name=composed.Value;result.NameBasis=composed.Basis;result.NameIssues=composed.Issues;return result;
   }
   // A code is validated against explicit segment inputs; inner '-' and '+' are never guessed apart.
