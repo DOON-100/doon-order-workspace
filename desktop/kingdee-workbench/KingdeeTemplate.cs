@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -54,6 +54,7 @@ namespace DoonPanelPreview {
    if(PriceParser.Hash(template)!=info.Hash)throw new InvalidDataException("模板内容已变化，须重新核对。");int width=info.Kind=="sales"?15:10;if((values.Count==0&&info.Kind!="material")||values.Count>9998||values.Any(r=>r.Length!=width))throw new InvalidDataException("导出行数或字段数量不符。");
    using(var source=new MemoryStream(template))using(var zip=new ZipArchive(source,ZipArchiveMode.Read))using(var output=new MemoryStream()){
     var xml=Xml(zip,info.SheetPath);var data=xml.Root.Element(N+"sheetData");if(data==null)throw new InvalidDataException("模板缺少行数据。");
+    if(info.Kind=="material"&&values.Count>0)foreach(int column in new[]{1,2}){var cols=xml.Root.Element(N+"cols");var codeColumn=cols==null?null:cols.Elements(N+"col").FirstOrDefault(c=>(int?)c.Attribute("min")==column&&(int?)c.Attribute("max")==column);if(codeColumn!=null){double current;double.TryParse((string)codeColumn.Attribute("width"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out current);int required=values.Max(r=>(r[column-1]==null?"":r[column-1].ToString()).Sum(ch=>ch>255?2:1))+2;if(required>current){codeColumn.SetAttributeValue("width",Math.Min(255,required));codeColumn.SetAttributeValue("customWidth",1);}}}
     var oldRows=data.Elements(N+"row").Where(r=>(int?)r.Attribute("r")>=4).ToList();var first=oldRows.FirstOrDefault(r=>(int?)r.Attribute("r")==4);var styles=new Dictionary<int,string>();if(first!=null)foreach(var c in first.Elements(N+"c"))styles[XlsxSource.Col((string)c.Attribute("r"))]=(string)c.Attribute("s")??"0";
     foreach(var row in oldRows)row.Remove();var merges=xml.Root.Element(N+"mergeCells");if(merges!=null){foreach(var merge in merges.Elements().ToList())if(Regex.Matches((string)merge.Attribute("ref"),@"\d+").Cast<Match>().Any(m=>int.Parse(m.Value)>=4))merge.Remove();if(!merges.HasElements)merges.Remove();else merges.SetAttributeValue("count",merges.Elements().Count());}
     var styleXml=Xml(zip,"xl/styles.xml");var numFmts=styleXml.Root.Element(N+"numFmts");if(numFmts==null){numFmts=new XElement(N+"numFmts");styleXml.Root.AddFirst(numFmts);}int nextFmt=Math.Max(164,numFmts.Elements().Select(e=>(int?)e.Attribute("numFmtId")??0).DefaultIfEmpty(0).Max()+1);

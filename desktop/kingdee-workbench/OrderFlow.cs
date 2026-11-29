@@ -24,7 +24,7 @@ namespace DoonPanelPreview {
   public string Account="doon";public Dictionary<string,AccountState> AccountStates=new Dictionary<string,AccountState>();
  }
  public sealed class ResolvedLine {
-  public OrderLine Input;public string Code="",Name="",OriginalName="",Category="",Frame="",Middle="",Unit="",Currency="",SourcePrice="",PriceEvidence="",MaterialEvidence="",BillNo="",ProductClass="";
+  public OrderLine Input;public string Code="",Name="",NameBasis="",OriginalName="",Category="",Frame="",Middle="",Unit="",Currency="",SourcePrice="",PriceEvidence="",MaterialEvidence="",BillNo="",ProductClass="";
   public bool IsNew;public decimal Qty,Price,Amount;public List<string> Errors=new List<string>();public List<MaterialRow> Candidates=new List<MaterialRow>();public List<PriceRow> PriceCandidates=new List<PriceRow>();
   public List<string> MaterialIssues=new List<string>();
   public List<string> SalesErrors {get{return Errors.Except(MaterialIssues).ToList();}}
@@ -112,7 +112,7 @@ namespace DoonPanelPreview {
      if(resolved.Middle==""&&material!=null){string prefix=K(rule.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
      if(resolved.Frame==""&&ctx.Names.Any(n=>Same(n.Code,resolved.Category)))resolved.Frame=resolved.Category;
      var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=row.Model,Middle=resolved.Middle,Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens},ctx.Rules,ctx.Names,ctx.Lenses);
-     resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.MaterialIssues.AddRange(generated.NameIssues);resolved.Name=generated.Name;
+     resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.MaterialIssues.AddRange(generated.NameIssues);resolved.Name=generated.Name;resolved.NameBasis=generated.NameBasis+"；订单 "+row.Source.Sheet+" 第"+row.Source.Row+"行镜架及镜片字段";
      if(material==null&&pool.Count==0&&row.ChosenCode==""&&generated.Valid){resolved.Code=generated.Code;resolved.IsNew=true;resolved.MaterialEvidence="根据编码规则生成；金蝶清单无同码物料";
       var exact=ctx.Materials.Where(m=>Same(m.Code,resolved.Code)).ToList();if(exact.Count>0){resolved.Candidates=exact;material=UniqueMaterial(exact,resolved);if(material!=null){resolved.IsNew=false;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";}}
      }

@@ -21,7 +21,7 @@ namespace DoonPanelPreview {
   public string Category="",Customer="",Drawing="",Model="",Middle="",Color="",FrameMaterial="",Lens="";
  }
  public sealed class CodingResult {
-  public string Code="",Name="",RuleHash="",Category="",Source="";
+  public string Code="",Name="",NameBasis="",RuleHash="",Category="",Source="";
   public List<string> Errors=new List<string>();
   public List<string> NameIssues=new List<string>();
   public bool Valid {get{return Errors.Count==0&&Code!="";}}
@@ -38,7 +38,7 @@ namespace DoonPanelPreview {
    if(rule.MiddleField!="板料编码"&&rule.MiddleField!="电镀颜色")result.Errors.Add("第五段规则未明确");
    if(result.Errors.Count>0)return result;
    result.Code=string.Join("-",segments);result.Category=rule.Category;result.RuleHash=rule.Hash;result.Source=rule.File+" / "+rule.Sheet+" 第 "+rule.Row+" 行";
-   var composed=NameComposer.Compose(input.FrameMaterial,input.Lens,names,lensRules);result.Name=composed.Value;result.NameIssues=composed.Issues;return result;
+   var composed=NameComposer.Automatic(string.IsNullOrWhiteSpace(input.FrameMaterial)?input.Category:input.FrameMaterial,input.Lens,rules,names,lensRules);result.Name=composed.Value;result.NameBasis=composed.Basis;result.NameIssues=composed.Issues;return result;
   }
   // A code is validated against explicit segment inputs; inner '-' and '+' are never guessed apart.
   public static bool Matches(string existing,CodingResult result){return result.Valid&&PriceParser.Key(existing)==PriceParser.Key(result.Code);}

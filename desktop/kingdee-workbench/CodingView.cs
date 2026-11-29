@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -42,6 +42,6 @@ namespace DoonPanelPreview {
    }));commands.Children.Add(copy);commands.Children.Add(copyName);commands.Children.Add(Btn("查看同码物料",()=>{if(generated==null||!generated.Valid)throw new InvalidDataException("请先生成编码。");Detail("同码物料来源",materialMatches.Count==0?"当前物料库没有同码记录。":string.Join("\n\n",materialMatches.Select(m=>string.Join("\n",m.Values.Select(v=>v.Key+"："+v.Value))+"\n来源："+m.File+" / "+m.Sheet+" 第 "+m.Row+" 行")),null);}));content.Children.Add(commands);content.Children.Add(resultText);content.Children.Add(status);
    content.Children.Add(Label("已有编码校验（按上方已填写的各段核对，不猜测内部连字符含义）"));content.Children.Add(existing);content.Children.Add(Btn("校验已有编码",()=>{if(generated==null||!generated.Valid)throw new InvalidDataException("请先按明确字段生成编码。");Detail("编码校验",CodingEngine.Matches(existing.Text,generated)?"与当前分段生成结果一致（忽略空格和字母大小写）。":"与当前分段生成结果不同，请核对各段；现有码不会被改写。",null);}));
   }
-  void CodingLibrary(){var rules=store.CodingRules();Heading("成品编码规则库",rules.Count+" 类规则 · 原文、示例、备注与来源位置可追溯 · 最新导入版本用于生成，历史版本不覆盖");content.Children.Add(Btn("返回编码生成",()=>CodingView()));Table(rules.Select(r=>new Dictionary<string,string>{{"类别",r.Category},{"类别原名",r.Name},{"第五段",r.MiddleField},{"编码规则",r.Rule},{"标准模板",r.Template},{"修正参考",r.Reference},{"原示例",r.Example},{"提示",r.Notes},{"来源",r.File},{"工作表",r.Sheet},{"行号",r.Row.ToString()}}).ToList(),row=>{var rule=rules.Single(r=>r.Category==row["类别"]);Detail("规则详情 · "+rule.Category,string.Join("\n\n",row.Select(x=>x.Key+"："+x.Value))+"\n\n附加要求\n"+rule.Requirements+"\n\n商品名称使用独立名称对应表；原类别名称保留。",()=>{var d=new SaveFileDialog{Title="保存编码规则原件副本",FileName=Path.GetFileNameWithoutExtension(rule.File)+"-副本.xlsx",Filter="Excel (*.xlsx)|*.xlsx"};if(d.ShowDialog()==true)store.CopyOriginal(new PriceRow{Hash=rule.Hash},d.FileName);});});}
+  void CodingLibrary(){var rules=store.CodingRules();Heading("成品编码规则库",rules.Count+" 类规则 · 原文、示例、备注与来源位置可追溯 · 最新导入版本用于生成，历史版本不覆盖");content.Children.Add(Btn("返回编码生成",()=>CodingView()));Table(rules.Select(r=>new Dictionary<string,string>{{"类别",r.Category},{"类别原名",r.Name},{"第五段",r.MiddleField},{"编码规则",r.Rule},{"标准模板",r.Template},{"修正参考",r.Reference},{"原示例",r.Example},{"提示",r.Notes},{"来源",r.File},{"工作表",r.Sheet},{"行号",r.Row.ToString()}}).ToList(),row=>{var rule=rules.Single(r=>r.Category==row["类别"]);Detail("规则详情 · "+rule.Category,string.Join("\n\n",row.Select(x=>x.Key+"："+x.Value))+"\n\n附加要求\n"+rule.Requirements+"\n\n商品名称使用用户原有名称对应表与镜片规则自动组合。",()=>{var d=new SaveFileDialog{Title="保存编码规则原件副本",FileName=Path.GetFileNameWithoutExtension(rule.File)+"-副本.xlsx",Filter="Excel (*.xlsx)|*.xlsx"};if(d.ShowDialog()==true)store.CopyOriginal(new PriceRow{Hash=rule.Hash},d.FileName);});});}
  }
 }

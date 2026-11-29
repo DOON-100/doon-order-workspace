@@ -1,0 +1,13 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Collections.Generic;
+namespace DoonPanelPreview {
+ public sealed partial class PriceStore {
+  byte[] NamingResource(string resource){using(var stream=typeof(PriceStore).Assembly.GetManifestResourceStream(resource)){if(stream==null)throw new InvalidDataException("缺少内置商品名称规则");using(var memory=new MemoryStream()){stream.CopyTo(memory);return memory.ToArray();}}}
+  string ArchiveNaming(byte[] bytes){string hash=PriceParser.Hash(bytes);string directory=Path.Combine(DirectoryPath,"rules-source");Directory.CreateDirectory(directory);string path=Path.Combine(directory,hash+".json");if(!File.Exists(path))using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes,0,bytes.Length);stream.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("名称规则原件校验失败");return hash;}
+  void SeedBuiltinNames(){var bytes=NamingResource("DoonWorkbench.BuiltinProductNames.json");var rows=PriceParser.Json.Deserialize<List<ProductName>>(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));if(rows==null||rows.Count==0||rows.Any(r=>string.IsNullOrWhiteSpace(r.Code)||string.IsNullOrWhiteSpace(r.Name)||string.IsNullOrWhiteSpace(r.Source))||rows.GroupBy(r=>PriceParser.Key(r.Code)).Any(g=>g.Count()>1))throw new InvalidDataException("内置镜架名称规则不完整");string hash=ArchiveNaming(bytes);Run("BEGIN IMMEDIATE");try{foreach(var row in rows){string code=PriceParser.Key(row.Code);if(Run("SELECT id FROM product_names WHERE code=? LIMIT 1",code).Count==0)Run("INSERT INTO product_names(code,name,source,source_hash,imported_at) VALUES(?,?,?,?,?)",code,row.Name,row.Source,hash,DateTime.UtcNow.ToString("o"));}Run("COMMIT");}catch{Run("ROLLBACK");throw;}}
+  void SeedBuiltinLenses(){var bytes=NamingResource("DoonWorkbench.BuiltinLensNames.json");var rows=PriceParser.Json.Deserialize<List<LensNameRule>>(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));if(rows==null||rows.Count==0||rows.Any(r=>string.IsNullOrWhiteSpace(r.Keyword)||string.IsNullOrWhiteSpace(r.Name)||string.IsNullOrWhiteSpace(r.Source))||rows.GroupBy(r=>PriceParser.Key(r.Keyword)).Any(g=>g.Count()>1))throw new InvalidDataException("内置镜片名称规则不完整");string hash=ArchiveNaming(bytes);Run("BEGIN IMMEDIATE");try{foreach(var row in rows){string keyword=PriceParser.Key(row.Keyword);if(Run("SELECT id FROM lens_name_rules WHERE keyword=? LIMIT 1",keyword).Count==0)Run("INSERT INTO lens_name_rules(keyword,name,source,source_hash,imported_at) VALUES(?,?,?,?,?)",keyword,row.Name,row.Source,hash,DateTime.UtcNow.ToString("o"));}Run("COMMIT");}catch{Run("ROLLBACK");throw;}}
+ }
+}

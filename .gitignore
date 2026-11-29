@@ -13,6 +13,10 @@
 # testing
 /coverage
 
+# Private portable-workbench naming configuration.
+/desktop/kingdee-workbench/assets/builtin-product-names.json
+/desktop/kingdee-workbench/assets/builtin-lens-names.json
+
 # next.js
 /.next/
 /.vinext/

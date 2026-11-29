@@ -7,7 +7,8 @@ namespace DoonPanelPreview {
  public sealed class ProductInput {
   public string Code="",Name="",ProductClass="",Unit="",Tax="",Warehouse="",Subpart="是",SelfMade="是",Sale="是",Purchase="是",NameBasis="";
   public string Account="doon";
-  public static void CopyCommon(ProductInput from,ProductInput to){to.Name=from.Name;to.NameBasis=from.NameBasis;to.ProductClass=from.ProductClass;to.Unit=from.Unit;to.Warehouse=from.Warehouse;to.Subpart=from.Subpart;to.SelfMade=from.SelfMade;to.Sale=from.Sale;to.Purchase=from.Purchase;}
+  public bool AutoName;
+  public static void CopyCommon(ProductInput from,ProductInput to){to.Name=from.Name;to.NameBasis=from.NameBasis;to.AutoName=from.AutoName;to.ProductClass=from.ProductClass;to.Unit=from.Unit;to.Warehouse=from.Warehouse;to.Subpart=from.Subpart;to.SelfMade=from.SelfMade;to.Sale=from.Sale;to.Purchase=from.Purchase;}
  }
  public sealed class ProductInfoRow {
   public ProductInput Input;public string FrameReference="",Lens="",SourceLines="";public List<string> Issues=new List<string>();
@@ -29,7 +30,8 @@ namespace DoonPanelPreview {
     if(ctx.Materials.Any(m=>PriceParser.Key(m.Code)==group.Key)){result.ExistingCodes.Add(first.Code);continue;}
     var saved=draft.ProductInputs.FirstOrDefault(p=>p.Account==draft.Account&&PriceParser.Key(p.Code)==group.Key)??draft.ProductInputs.FirstOrDefault(p=>PriceParser.Key(p.Code)==group.Key);string productClass=first.ProductClass;
     if(productClass==""&&ctx.MaterialTemplate!=null&&ctx.MaterialTemplate.Allowed("parent.number",first.Category))productClass=first.Category;
-    var input=saved==null?new ProductInput{Code=first.Code,Name=first.Name,ProductClass=productClass,Unit=first.Unit,Tax=draft.Settings.Tax,Warehouse=draft.Settings.Warehouse,NameBasis=first.Name==""?"":"当前名称对应及镜片关键词规则"}:Copy(saved);
+    var input=saved==null?new ProductInput{Code=first.Code,Name=first.Name,AutoName=true,ProductClass=productClass,Unit=first.Unit,Tax=draft.Settings.Tax,Warehouse=draft.Settings.Warehouse,NameBasis=first.Name==""?"":first.NameBasis}:Copy(saved);
+    if(string.IsNullOrWhiteSpace(input.Name)||input.AutoName){input.Name=first.Name;input.NameBasis=first.Name==""?"":first.NameBasis;input.AutoName=true;}
     // Identity always comes from the current order code, not an editable product form.
     if(saved!=null&&saved.Account!=draft.Account)input.Tax=draft.Settings.Tax;
     input.Code=first.Code;input.Account=draft.Account;var row=new ProductInfoRow{Input=input,FrameReference=string.Join(" / ",ctx.Rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(first.Category)).Select(r=>r.Name).Distinct()),Lens=string.Join("\n",group.Select(l=>l.Input.Lens).Distinct()),SourceLines=string.Join("、",group.Select(l=>l.Input.Source.Sheet+":"+l.Input.Source.Row))};result.Rows.Add(row);

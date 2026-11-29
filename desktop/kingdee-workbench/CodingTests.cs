@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -34,7 +34,7 @@ namespace DoonPanelPreview {
    string root=Path.Combine(Path.GetTempPath(),"doon-coding-test-"+Guid.NewGuid().ToString("N"));try{using(var db=new PriceStore(root)){
     var price=PriceParser.Parse(SelfTests.Workbook(),"synthetic-prices.xlsx");db.Import(price);string before=PriceParser.Json.Serialize(db.All());
     Check(db.ImportCoding(file)==3&&db.ImportCoding(file)==0,"rule idempotency");Check(db.CodingRules().Count==3,"rule storage");var revised=CodingParser.Parse(Fixture(true),"synthetic-rules.xlsx");Check(db.ImportCoding(revised)==3&&db.CodingRules().All(r=>r.Hash==revised.Hash),"latest version");Check(db.ImportCoding(file)==0&&db.CodingRules()[0].Hash==revised.Hash,"old reimport does not revert active version");Check(File.Exists(Path.Combine(root,"originals",file.Hash+".xlsx")),"old original retained");
-    string json=Path.Combine(root,"lenses.json");File.WriteAllText(json,PriceParser.Json.Serialize(lenses));Check(db.ImportLensRules(json)==1&&db.ImportLensRules(json)==0,"lens rule idempotency");Check(db.LensRules()[0].Keyword=="测试片","lens persistence");Check(PriceParser.Json.Serialize(db.All())==before,"existing prices preserved");Check(db.Integrity()=="ok","integrity");
+    string json=Path.Combine(root,"lenses.json");File.WriteAllText(json,PriceParser.Json.Serialize(lenses));Check(db.ImportLensRules(json)==1&&db.ImportLensRules(json)==0,"lens rule idempotency");Check(db.LensRules().Any(r=>r.Keyword=="测试片"),"lens persistence");Check(PriceParser.Json.Serialize(db.All())==before,"existing prices preserved");Check(db.Integrity()=="ok","integrity");
    }}finally{string full=Path.GetFullPath(root);if(full.StartsWith(Path.GetFullPath(Path.GetTempPath()),StringComparison.OrdinalIgnoreCase)&&Path.GetFileName(full).StartsWith("doon-coding-test-"))Directory.Delete(full,true);}
    return count;
   }
