@@ -7,7 +7,19 @@ using System.Collections.Generic;
 
 namespace DoonPanelPreview {
  public static class OrderExporter {
-  public static List<object[]> SalesRows(OrderDraft d,IEnumerable<ResolvedLine> lines){return lines.Select(l=>new object[]{l.BillNo,d.Settings.BillDate,PriceParser.Key(l.Input.Customer),d.Settings.Salesperson,"人民币",1m,d.Settings.BusinessType,l.Code,l.Unit,l.Qty,l.Price,PriceParser.Number(d.Settings.Tax).Value,l.Input.Gift,d.Settings.DeliveryDate,l.Input.Po}).ToList();}
+  public static byte[] BuildSales(OrderDraft draft,OrderContext context,byte[] template){
+   var preview=OrderFlow.Preview(draft,context);if(!preview.SalesReady)throw new InvalidOperationException("销售订单字段未通过校验："+string.Join("；",preview.Errors.Concat(preview.Lines.SelectMany(l=>l.SalesErrors)).Distinct()));
+   if(draft.ReviewHash!=preview.Fingerprint||string.IsNullOrWhiteSpace(draft.ReviewedBy)||string.IsNullOrWhiteSpace(draft.ReviewedAt))throw new InvalidOperationException("请先核对本次销售订单字段；来源或参数已变化时须重新核对。");
+   var groups=preview.Lines.GroupBy(l=>l.BillNo).ToList();if(groups.Count==1)return KingdeeTemplate.Fill(template,context.SalesTemplate,SalesRows(draft,groups[0]));
+   using(var output=new MemoryStream()){using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true)){int i=0;foreach(var group in groups){byte[] bytes=KingdeeTemplate.Fill(template,context.SalesTemplate,SalesRows(draft,group));using(var stream=zip.CreateEntry("销售订单-"+(++i).ToString("000")+".xlsx").Open())stream.Write(bytes,0,bytes.Length);}}return output.ToArray();}
+  }
+  public static string SaveSales(PriceStore store,OrderDraft draft,string path){
+   string original=Path.Combine(store.DirectoryPath,"originals",draft.SourceHash+".xlsx");if(!System.Text.RegularExpressions.Regex.IsMatch(draft.SourceHash??"", "^[a-f0-9]{64}$")||PriceParser.Hash(File.ReadAllBytes(original))!=draft.SourceHash)throw new IOException("订单原件归档校验失败。");
+   var ctx=store.OrderContext(draft.Account);if(ctx.SalesTemplate==null)throw new InvalidOperationException("缺少金蝶销售订单模板。");bool single=OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.BillNo).Distinct().Count()==1;string extension=single?".xlsx":".zip";if(!string.Equals(Path.GetExtension(path),extension,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("本次导出应使用 "+extension+" 扩展名。");
+   var bytes=BuildSales(draft,ctx,store.TemplateBytes(ctx.SalesTemplate));string hash=PriceParser.Hash(bytes);using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes,0,bytes.Length);stream.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("导出回读不一致。");
+   try{store.RecordExport(draft,path,hash);}catch(Exception ex){throw new IOException("销售订单文件已生成，但导出记录保存失败，请先检查文件。"+ex.Message);}return hash;
+  }
+  public static List<object[]> SalesRows(OrderDraft d,IEnumerable<ResolvedLine> lines){return lines.Select(l=>new object[]{l.BillNo,d.Settings.BillDate,PriceParser.Key(l.Input.Customer),d.Settings.Salesperson,d.Settings.Currency,1m,d.Settings.BusinessType,l.Code,l.Unit,l.Qty,l.Price,PriceParser.Number(d.Settings.Tax).Value,l.Input.Gift,d.Settings.DeliveryDate,l.Input.Po}).ToList();}
   public static List<object[]> MaterialRows(OrderDraft d,IEnumerable<ResolvedLine> lines){return lines.Where(l=>l.IsNew).GroupBy(l=>PriceParser.Key(l.Code)).Select(g=>g.First()).Select(l=>new object[]{l.Code,l.Name,l.ProductClass,l.Unit,PriceParser.Number(d.Settings.Tax).Value,d.Settings.Warehouse,"是","是","是","是"}).ToList();}
   public static byte[] Build(OrderDraft draft,OrderContext context,byte[] salesTemplate,byte[] materialTemplate){
    var preview=OrderFlow.Preview(draft,context);if(!preview.Ready)throw new InvalidOperationException("存在未解决项目，不能导出。");if(draft.ReviewHash!=preview.Fingerprint||string.IsNullOrWhiteSpace(draft.ReviewedBy)||string.IsNullOrWhiteSpace(draft.ReviewedAt))throw new InvalidOperationException("本次内容或资料库已变化，请重新预览并确认。");
@@ -23,7 +35,7 @@ namespace DoonPanelPreview {
   }
   public static string Save(PriceStore store,OrderDraft draft,string path){
    if(!System.Text.RegularExpressions.Regex.IsMatch(draft.SourceHash??"","^[a-f0-9]{64}$")||PriceParser.Hash(File.ReadAllBytes(Path.Combine(store.DirectoryPath,"originals",draft.SourceHash+".xlsx")))!=draft.SourceHash)throw new IOException("订单原件归档校验失败。");
-   var context=store.OrderContext();if(context.SalesTemplate==null)throw new InvalidOperationException("缺少销售订单模板。");byte[] bytes=Build(draft,context,store.TemplateBytes(context.SalesTemplate),context.MaterialTemplate==null?null:store.TemplateBytes(context.MaterialTemplate));string hash=PriceParser.Hash(bytes);
+   var context=store.OrderContext(draft.Account);if(context.SalesTemplate==null)throw new InvalidOperationException("缺少销售订单模板。");byte[] bytes=Build(draft,context,store.TemplateBytes(context.SalesTemplate),context.MaterialTemplate==null?null:store.TemplateBytes(context.MaterialTemplate));string hash=PriceParser.Hash(bytes);
    using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("导出文件回读校验失败。");
    try{store.RecordExport(draft,path,hash);}catch(Exception ex){throw new IOException("文件已生成且校验通过，但本地导出记录保存失败。请先检查目标文件，避免重复操作。"+ex.Message);}return hash;
   }

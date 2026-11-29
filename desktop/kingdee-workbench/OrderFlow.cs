@@ -8,42 +8,66 @@ using System.Collections.Generic;
 
 namespace DoonPanelPreview {
  public sealed class OrderSettings {
-  public string BillDate=DateTime.Today.ToString("yyyy-MM-dd"),DeliveryDate=DateTime.Today.AddDays(105).ToString("yyyy-MM-dd"),Salesperson="",BusinessType="赊销",Rate="7",Factor="0.89",Tax="13",PcsUnit="副",Warehouse="成品仓";
+  public string BillDate=DateTime.Today.ToString("yyyy-MM-dd"),DeliveryDate=DateTime.Today.AddDays(105).ToString("yyyy-MM-dd"),Salesperson="",BusinessType="赊销",Rate="7",Factor="0.89",Tax="13",PcsUnit="副",Warehouse="成品仓",Currency="人民币";
  }
  public sealed class OrderLine {
-  public string Id="",BillNo="",Po="",Customer="",Drawing="",Model="",Color="",Category="",Frame="",Lens="",Board="",Plating="",Quantity="",Unit="",ChosenCode="",ManualPrice="",ManualCurrency="",Note="",Gift="否",ProductClass="";
+  public string Id="",BillNo="",Po="",Customer="",Drawing="",Model="",ModelName="",Size="",Color="",Category="",BaseMaterial="",Frame="",Lens="",Board="",Plating="",Quantity="",Unit="",ChosenCode="",ManualPrice="",ManualCurrency="",Note="",Gift="否",ProductClass="";
+  public Dictionary<string,string> CustomerFields=new Dictionary<string,string>();
+  public string RequestedDelivery="",LotNo="",SerialNumber="",Barcode="",Remark="";
+  public string SalesSampleOpticalQty="",SalesSampleSunQty="",MassOpticalQty="",MassSunQty="";
   public bool UseManualPrice;public PriceRow Source;
  }
  public sealed class OrderDraft {
   public string Id=Guid.NewGuid().ToString("N"),File="",SourceHash="",ReviewHash="",ReviewedBy="",ReviewedAt="";
   public int Version;public OrderSettings Settings=new OrderSettings();public List<OrderLine> Lines=new List<OrderLine>();
+  public List<ProductInput> ProductInputs=new List<ProductInput>();public string ProductReviewHash="",ProductReviewedBy="",ProductReviewedAt="";
+  public string Account="doon";public Dictionary<string,AccountState> AccountStates=new Dictionary<string,AccountState>();
  }
  public sealed class ResolvedLine {
   public OrderLine Input;public string Code="",Name="",OriginalName="",Category="",Frame="",Middle="",Unit="",Currency="",SourcePrice="",PriceEvidence="",MaterialEvidence="",BillNo="",ProductClass="";
   public bool IsNew;public decimal Qty,Price,Amount;public List<string> Errors=new List<string>();public List<MaterialRow> Candidates=new List<MaterialRow>();public List<PriceRow> PriceCandidates=new List<PriceRow>();
+  public List<string> MaterialIssues=new List<string>();
+  public List<string> SalesErrors {get{return Errors.Except(MaterialIssues).ToList();}}
  }
  public sealed class OrderContext {
   public List<PriceRow> Prices;public List<MaterialRow> Materials;public List<CodingRule> Rules;public List<ProductName> Names;public List<LensNameRule> Lenses;
   public string Fingerprint="";public TemplateInfo SalesTemplate,MaterialTemplate;
+  public string Account="doon";
   public List<KeyValuePair<string,MaterialRow>> MaterialCodes;
  }
  public sealed class OrderPreview {
   public List<ResolvedLine> Lines=new List<ResolvedLine>();public List<string> Errors=new List<string>();public string Fingerprint="",ContextHash="";
   public bool Ready {get{return Lines.Count>0&&Errors.Count==0&&Lines.All(x=>x.Errors.Count==0);}}
+  public bool SalesReady {get{return Lines.Count>0&&Errors.Count==0&&Lines.All(x=>x.SalesErrors.Count==0);}}
  }
  public static class OrderFlow {
   static string K(string s){return PriceParser.Key(s);}static bool Same(string a,string b){return K(a)==K(b);}
   public static string BoardCode(string description){
    var parts=Regex.Matches((description??"").ToUpperInvariant(),@"[A-Z0-9]+(?:-[A-Z0-9]+)*").Cast<Match>().Select(m=>m.Value).Where(v=>v.Count(char.IsDigit)>=3).Distinct().ToList();return parts.Count==1?parts[0]:"";
   }
-  public static string SourceDrawing(PriceRow source,IEnumerable<CodingRule> rules){string raw=K((source.RawDrawing??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()??"");string category=rules.Select(r=>K(r.Category)).OrderByDescending(c=>c.Length).FirstOrDefault(c=>raw.EndsWith("-"+c,StringComparison.Ordinal));return category==null?source.Drawing:raw.Substring(0,raw.Length-category.Length-1);}
+  public static string SourceDrawing(PriceRow source,IEnumerable<CodingRule> rules){string raw=PriceParser.DrawingKey(source.RawDrawing??"");string key=K(raw);string category=rules.Select(r=>K(r.Category)).OrderByDescending(c=>c.Length).FirstOrDefault(c=>key.EndsWith("-"+c,StringComparison.Ordinal));return category==null?raw:raw.Substring(0,Math.Max(0,raw.Length-category.Length-1)).TrimEnd(' ','/');}
   public static OrderDraft Create(ParsedFile source,IEnumerable<string> selectedSheets,IEnumerable<CodingRule> rules){
    var chosen=new HashSet<string>(selectedSheets);var d=new OrderDraft{File=source.Name,SourceHash=source.Hash};var categories=rules.Select(x=>x.Category).OrderByDescending(x=>x.Length).ToList();
-   foreach(var p in source.Rows.Where(x=>chosen.Contains(x.Sheet))){string category=categories.FirstOrDefault(c=>Same(c,p.Category))??"";
+   foreach(var p in source.Rows.Where(x=>chosen.Contains(x.Sheet))){string category=categories.FirstOrDefault(c=>Same(c,p.Category))??K(p.Category);
     if(category=="")category=categories.FirstOrDefault(c=>K((p.RawDrawing??"").Split('\n')[0]).EndsWith("-"+c,StringComparison.Ordinal))??"";
-    d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,Color=p.Color,Category=category,Frame=category,Lens=p.Lens??"",Board=p.BoardIsCode?CodingEngine.Clean(p.Board):BoardCode(p.Board),Plating=p.PlatingColor??"",Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??""});
+    d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,ModelName=p.ModelName,Size=p.Size,Color=p.Color,Category=category,BaseMaterial=p.BaseMaterial??p.Category,Frame=p.BaseMaterial??p.Category,Lens=p.Lens??"",Board=p.BoardIsCode?CodingEngine.Clean(p.Board):BoardCode(p.Board),Plating=CustomerTemplateFields.CodingPlatingValue(p.PlatingColor),Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??"",CustomerFields=new Dictionary<string,string>(p.CustomerFields??new Dictionary<string,string>()),RequestedDelivery=p.RequestedDelivery,LotNo=p.LotNo,SerialNumber=p.SerialNumber,Barcode=p.Barcode,SalesSampleOpticalQty=p.SalesSampleOpticalQty,SalesSampleSunQty=p.SalesSampleSunQty,MassOpticalQty=p.MassOpticalQty,MassSunQty=p.MassSunQty,Remark=p.Notes});
    }
    if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");return d;
+  }
+  public static int FillMissingSourceFields(OrderDraft draft,ParsedFile source,IEnumerable<CodingRule> rules){
+   if(draft.SourceHash!=source.Hash)throw new InvalidDataException("原件哈希与草稿不一致，不能补齐字段。");
+   var fresh=Create(source,draft.Lines.Select(l=>l.Source.Sheet).Distinct(),rules);int changed=0;
+   foreach(var line in draft.Lines){var input=fresh.Lines.SingleOrDefault(l=>l.Id==line.Id);if(input==null)throw new InvalidDataException("原件行与草稿不一致。");
+    if(string.IsNullOrWhiteSpace(line.Category)&&!string.IsNullOrWhiteSpace(input.Category)){line.Category=input.Category;changed++;}
+    if(string.IsNullOrWhiteSpace(line.Frame)&&!string.IsNullOrWhiteSpace(input.Frame)){line.Frame=input.Frame;changed++;}
+    if(string.IsNullOrWhiteSpace(line.BaseMaterial)&&!string.IsNullOrWhiteSpace(input.BaseMaterial)){line.BaseMaterial=input.BaseMaterial;changed++;}
+    if(string.IsNullOrWhiteSpace(line.Plating)&&!string.IsNullOrWhiteSpace(input.Plating)){line.Plating=input.Plating;changed++;}
+    if(string.IsNullOrWhiteSpace(line.Lens)&&!string.IsNullOrWhiteSpace(input.Lens)){line.Lens=input.Lens;changed++;}
+    if(line.RequestedDelivery!=input.RequestedDelivery&&(string.IsNullOrWhiteSpace(line.RequestedDelivery)||line.RequestedDelivery==line.Source.RequestedDelivery)){line.RequestedDelivery=input.RequestedDelivery;changed++;}
+    if(line.Source.Fields==null){line.Source=input.Source;line.CustomerFields=new Dictionary<string,string>(input.CustomerFields);changed++;}
+    if(string.IsNullOrWhiteSpace(line.Source.RawPrice)&&!string.IsNullOrWhiteSpace(input.Source.RawPrice)){line.Source=input.Source;changed++;}
+   }
+   if(changed>0){draft.ReviewHash="";draft.ReviewedAt="";draft.ReviewedBy="";}return changed;
   }
   public static List<MaterialRow> CandidateMaterials(OrderLine row,OrderContext ctx,bool requireMiddle){
    if(string.IsNullOrWhiteSpace(row.Customer)||string.IsNullOrWhiteSpace(row.Drawing)||string.IsNullOrWhiteSpace(row.Model)||string.IsNullOrWhiteSpace(row.Color))return new List<MaterialRow>();
@@ -55,6 +79,9 @@ namespace DoonPanelPreview {
   static bool TrustOriginal(PriceRow p){return PriceParser.Number(p.UnitPrice)>0&&(p.Currency=="USD"||p.Currency=="CNY")&&!new[]{"公式","附加费","零价","非数值","负"}.Any(t=>(p.Status??"").Contains(t));}
   public static OrderPreview Preview(OrderDraft draft,OrderContext ctx){
    var preview=new OrderPreview{ContextHash=ctx.Fingerprint};DateTime billDate,delivery;
+   if(ctx.Account!=draft.Account)preview.Errors.Add("订单账套与模板账套不一致，请重新选择");
+   if(ctx.SalesTemplate!=null&&ctx.SalesTemplate.Account!=draft.Account)preview.Errors.Add("销售订单模板属于其他账套");
+   bool usdTarget=draft.Settings.Currency=="美金"||draft.Settings.Currency=="美元";if(!usdTarget&&draft.Settings.Currency!="人民币")preview.Errors.Add("当前仅支持人民币或美元输出");
    if(!DateTime.TryParseExact(draft.Settings.BillDate,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out billDate))preview.Errors.Add("单据日期必须为 yyyy-MM-dd");
    if(!DateTime.TryParseExact(draft.Settings.DeliveryDate,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out delivery))preview.Errors.Add("交货日期必须为 yyyy-MM-dd");
    else if(billDate!=DateTime.MinValue&&delivery<billDate)preview.Errors.Add("交货日期早于单据日期");
@@ -63,7 +90,7 @@ namespace DoonPanelPreview {
    if(draft.Settings.BusinessType!="现销"&&draft.Settings.BusinessType!="赊销")preview.Errors.Add("本流程仅支持现销或赊销");
    if(string.IsNullOrWhiteSpace(draft.Settings.Salesperson))preview.Errors.Add("请填写业务员");
    if(ctx.SalesTemplate==null)preview.Errors.Add("缺少销售订单导入模板");
-   else {if(!ctx.SalesTemplate.Allowed("empid.name",draft.Settings.Salesperson))preview.Errors.Add("业务员不在当前模板字典内，请选择或更新模板");if(!ctx.SalesTemplate.Allowed("currencyid.name","人民币"))preview.Errors.Add("模板不支持人民币");}
+   else {if(!ctx.SalesTemplate.Allowed("empid.name",draft.Settings.Salesperson))preview.Errors.Add("业务员不在当前模板字典内，请选择或更新模板");if(!ctx.SalesTemplate.Allowed("currencyid.name",draft.Settings.Currency))preview.Errors.Add("所选币别不在当前账套模板字典内");}
    if(draft.Lines.Count>9998)preview.Errors.Add("本批次超过模板 9998 行限制，请拆分订单");
    if(draft.Lines.GroupBy(l=>l.Id).Any(g=>g.Count()>1))preview.Errors.Add("同一来源行被重复选择");
    foreach(var duplicate in draft.Lines.GroupBy(l=>K(l.BillNo)).Where(g=>g.Select(l=>l.Source.Sheet).Distinct().Count()>1))preview.Errors.Add("同一单据号来自多个工作表，请选择明确版本："+duplicate.Key);
@@ -78,14 +105,14 @@ namespace DoonPanelPreview {
      var chosen=pool.Where(m=>Same(m.Code,row.ChosenCode)).ToList();
      if(chosen.Count==0)resolved.Errors.Add("指定物料不符合本行客户、图纸、款号、色号和中间段");else material=UniqueMaterial(chosen,resolved);
     }else if(pool.Count>0)material=UniqueMaterial(pool,resolved);
-    if(material!=null){resolved.Code=material.Code;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";resolved.Category=CategoryOf(material.Code,ctx.Rules);if(resolved.ProductClass=="")resolved.ProductClass=material.Values["物料分类"];}
+    if(material!=null){resolved.Code=material.Code;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";string materialCategory=CategoryOf(material.Code,ctx.Rules);if(materialCategory!="")resolved.Category=materialCategory;if(resolved.ProductClass=="")resolved.ProductClass=material.Values["物料分类"];}
     var rules=ctx.Rules.Where(r=>Same(r.Category,resolved.Category)).ToList();var rule=rules.Count==1?rules[0]:null;
-    if(rule==null)resolved.Errors.Add("成品类别缺失或没有明确规则");
+    if(rule==null)resolved.Errors.Add(resolved.Category==""?"缺少成品类别":"成品类别 "+resolved.Category+" 缺少唯一编码规则，请导入或核对成品编码规则");
     else {resolved.Middle=rule.MiddleField=="板料编码"?row.Board:row.Plating;
      if(resolved.Middle==""&&material!=null){string prefix=K(rule.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
      if(resolved.Frame==""&&ctx.Names.Any(n=>Same(n.Code,resolved.Category)))resolved.Frame=resolved.Category;
      var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=row.Model,Middle=resolved.Middle,Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens},ctx.Rules,ctx.Names,ctx.Lenses);
-     resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.Name=generated.Name;
+     resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.MaterialIssues.AddRange(generated.NameIssues);resolved.Name=generated.Name;
      if(material==null&&pool.Count==0&&row.ChosenCode==""&&generated.Valid){resolved.Code=generated.Code;resolved.IsNew=true;resolved.MaterialEvidence="根据编码规则生成；金蝶清单无同码物料";
       var exact=ctx.Materials.Where(m=>Same(m.Code,resolved.Code)).ToList();if(exact.Count>0){resolved.Candidates=exact;material=UniqueMaterial(exact,resolved);if(material!=null){resolved.IsNew=false;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";}}
      }
@@ -106,14 +133,17 @@ namespace DoonPanelPreview {
     var price=PriceParser.Number(resolved.SourcePrice);if(!price.HasValue||price<0)resolved.Errors.Add("缺少有效原币单价");else if(price==0&&(row.Gift!="是"||!row.UseManualPrice||row.Note==""))resolved.Errors.Add("零价需明确赠品并填写人工核对依据");
     if(row.Gift!="是"&&row.Gift!="否")resolved.Errors.Add("赠品标记须为是或否");if(row.Gift=="是"&&price>0)resolved.Errors.Add("赠品与非零单价冲突，请核对");
     if(resolved.Currency!="USD"&&resolved.Currency!="CNY")resolved.Errors.Add("仅支持明确的 USD 或 CNY 原币种");
-    if(price.HasValue&&rate.HasValue&&factor.HasValue){try{resolved.Price=decimal.Round(checked(price.Value*(resolved.Currency=="USD"?rate.Value*factor.Value:1m)),4,MidpointRounding.AwayFromZero);resolved.Amount=decimal.Round(checked(resolved.Price*resolved.Qty),2,MidpointRounding.AwayFromZero);}catch(OverflowException){resolved.Errors.Add("数量或单价超出计算范围");}}
+    if(usdTarget&&resolved.Currency!="USD")resolved.Errors.Add("美元账套输出需要明确的美元原价，不能自动把人民币价格改成美元");
+    if(price.HasValue&&rate.HasValue&&factor.HasValue){try{resolved.Price=decimal.Round(checked(price.Value*(usdTarget?1m:resolved.Currency=="USD"?rate.Value*factor.Value:1m)),4,MidpointRounding.AwayFromZero);resolved.Amount=decimal.Round(checked(resolved.Price*resolved.Qty),2,MidpointRounding.AwayFromZero);}catch(OverflowException){resolved.Errors.Add("数量或单价超出计算范围");}}
+    int materialIssueStart=resolved.Errors.Count;
     if(resolved.IsNew){if(ctx.MaterialTemplate==null)resolved.Errors.Add("待新建物料缺少商品模板");else {if(!ctx.MaterialTemplate.Allowed("baseunitid.name",resolved.Unit))resolved.Errors.Add("单位不在商品模板字典内");if(!ctx.MaterialTemplate.Allowed("stockid.name",draft.Settings.Warehouse))resolved.Errors.Add("仓库不在商品模板字典内");if(resolved.ProductClass==""&&ctx.MaterialTemplate.Allowed("parent.number",resolved.Category))resolved.ProductClass=resolved.Category;if(!ctx.MaterialTemplate.Allowed("parent.number",resolved.ProductClass))resolved.Errors.Add("请选择商品类别编码");}}
+    resolved.MaterialIssues.AddRange(resolved.Errors.Skip(materialIssueStart));
    }
    foreach(var line in preview.Lines){bool split=preview.Lines.Where(l=>Same(l.Input.BillNo,line.Input.BillNo)).Select(l=>l.Category).Distinct().Count()>1;line.BillNo=CodingEngine.Clean(line.Input.BillNo)+(split?"-"+line.Category:"");}
    foreach(var group in preview.Lines.GroupBy(l=>K(l.BillNo)))if(group.Select(l=>K(l.Input.Customer)+"|"+K(l.Input.Po)+"|"+l.Category).Distinct().Count()!=1)preview.Errors.Add("导出单据号对应不同客户、PO 或类别："+group.Key);
    foreach(var group in preview.Lines.GroupBy(l=>K(l.Code)).Where(g=>g.Key!=""))if(group.Select(l=>l.Name+"|"+l.Unit+"|"+l.IsNew+"|"+l.ProductClass).Distinct().Count()!=1)preview.Errors.Add("同码的名称、单位或新建属性冲突："+group.Key);
    foreach(var line in preview.Lines){if(line.Qty>1000000000m||decimal.Round(line.Qty,6)!=line.Qty||line.Price>1000000000m)line.Errors.Add("数量或单价超出本版 Excel 精度范围（数量最多 6 位小数，数量/单价不超过 10 亿）");}
-   preview.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(PriceParser.Json.Serialize(new{draft=draft.Id,source=draft.SourceHash,settings=draft.Settings,inputs=draft.Lines,context=ctx.Fingerprint,results=preview.Lines.Select(l=>new{l.Code,l.Name,l.Unit,l.Price,l.Qty,l.BillNo,l.IsNew,l.ProductClass,l.PriceEvidence,l.MaterialEvidence,errors=l.Errors}),errors=preview.Errors})));
+   preview.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(PriceParser.Json.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,settings=draft.Settings,inputs=draft.Lines,context=ctx.Fingerprint,results=preview.Lines.Select(l=>new{l.Code,l.Name,l.Unit,l.Price,l.Qty,l.BillNo,l.IsNew,l.ProductClass,l.PriceEvidence,l.MaterialEvidence,errors=l.Errors}),errors=preview.Errors})));
    return preview;
   }
   static MaterialRow UniqueMaterial(List<MaterialRow> rows,ResolvedLine line){var signatures=rows.Select(m=>K(m.Code)+"|"+m.Values["物料名称"]+"|"+m.Values["基本单位"]+"|"+m.Values["物料分类"]).Distinct().ToList();if(signatures.Count!=1){line.Errors.Add("物料匹配不唯一，请在详情选择明确编码；同码资料冲突须更新清单");return null;}return rows[0];}

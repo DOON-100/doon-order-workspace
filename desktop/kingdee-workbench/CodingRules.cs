@@ -96,6 +96,11 @@ namespace DoonPanelPreview {
   void CodingSchema(){
    Run("CREATE TABLE IF NOT EXISTS coding_rule_sources(hash TEXT PRIMARY KEY,filename TEXT NOT NULL,imported_at TEXT NOT NULL)");
    Run("CREATE TABLE IF NOT EXISTS coding_rules(source_hash TEXT NOT NULL REFERENCES coding_rule_sources(hash),category TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(source_hash,category))");
+   if(Run("SELECT category FROM coding_rules LIMIT 1").Count==0){
+    using(var stream=typeof(PriceStore).Assembly.GetManifestResourceStream("DoonWorkbench.BuiltinCodingRules.xlsx")){
+     if(stream!=null)using(var bytes=new MemoryStream()){stream.CopyTo(bytes);ImportCoding(CodingParser.Parse(bytes.ToArray(),"度昂商品编码规则2025.7.8更新(3).xlsx"));}
+    }
+   }
   }
   public List<CodingRule> CodingRules(){return Run("SELECT payload FROM coding_rules WHERE source_hash=(SELECT hash FROM coding_rule_sources ORDER BY rowid DESC LIMIT 1) ORDER BY rowid").Select(x=>PriceParser.Json.Deserialize<CodingRule>(x[0])).ToList();}
   public List<MaterialRow> FindMaterialCode(string code){return Run("SELECT payload FROM material_records WHERE code=? ORDER BY row_number",PriceParser.Key(code)).Select(x=>PriceParser.Json.Deserialize<MaterialRow>(x[0])).ToList();}

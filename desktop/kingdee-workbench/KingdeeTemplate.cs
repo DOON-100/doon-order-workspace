@@ -11,6 +11,7 @@ using System.Collections.Generic;
 namespace DoonPanelPreview {
  public sealed class TemplateInfo {
   public string Kind="",Hash="",File="",SheetPath="",Sheet="sheet1（名称勿改）";
+  public string Account="doon";
   public Dictionary<string,List<string>> Choices=new Dictionary<string,List<string>>();
   public Dictionary<string,string> RangeRepairs=new Dictionary<string,string>();
   public bool Allowed(string key,string value){List<string> list;return !string.IsNullOrWhiteSpace(value)&&Choices.TryGetValue(key,out list)&&list.Contains(value);}
@@ -22,9 +23,10 @@ namespace DoonPanelPreview {
   internal static readonly XNamespace N="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   internal static XDocument Xml(ZipArchive zip,string path){var entry=zip.GetEntry(path);if(entry==null)throw new InvalidDataException("模板缺少 "+path);using(var stream=entry.Open())using(var reader=XmlReader.Create(stream,new XmlReaderSettings{DtdProcessing=DtdProcessing.Prohibit,XmlResolver=null,MaxCharactersInDocument=64000000}))return XDocument.Load(reader,LoadOptions.PreserveWhitespace);}
   public static TemplateInfo Inspect(byte[] bytes,string kind,string filename){
-   var sheets=XlsxSource.Read(bytes);var sheet=sheets.SingleOrDefault(s=>s.Name=="sheet1（名称勿改）");if(sheet==null)throw new InvalidDataException("模板工作表名称不符。");var keys=kind=="sales"?SalesKeys:kind=="material"?MaterialKeys:null;if(keys==null)throw new InvalidDataException("未知模板类型。");
+   var sheets=XlsxSource.Read(bytes);var keys=kind=="sales"?SalesKeys:kind=="material"?MaterialKeys:null;if(keys==null)throw new InvalidDataException("未知模板类型。");
+   var sheet=sheets.FirstOrDefault(s=>{for(int i=0;i<keys.Length;i++){string text=s.Get(3,i+1).Value;string actual=text.Contains("#")?text.Substring(text.LastIndexOf('#')+1).Trim():"";if(actual!=keys[i])return false;}return true;});if(sheet==null)throw new InvalidDataException("未找到符合金蝶字段的工作表。请确认第 3 行为金蝶字段编号。");
    for(int c=1;c<=keys.Length;c++){string text=sheet.Get(3,c).Value;string key=text.Contains("#")?text.Substring(text.LastIndexOf('#')+1).Trim():"";if(key!=keys[c-1])throw new InvalidDataException("模板第 "+c+" 列不符，应为 "+keys[c-1]);}
-   var info=new TemplateInfo{Kind=kind,File=filename,Hash=PriceParser.Hash(bytes)};
+   var info=new TemplateInfo{Kind=kind,File=filename,Hash=PriceParser.Hash(bytes),Sheet=sheet.Name};
    using(var input=new MemoryStream(bytes))using(var zip=new ZipArchive(input,ZipArchiveMode.Read)){
     if(zip.Entries.Any(e=>e.FullName.StartsWith("xl/externalLinks/")||e.FullName.EndsWith("vbaProject.bin")))throw new InvalidDataException("模板含宏或外链，不用于本地导出。");
     var wb=Xml(zip,"xl/workbook.xml");var meta=wb.Descendants(N+"sheet").Single(x=>(string)x.Attribute("name")==info.Sheet);string rid=(string)meta.Attribute(XName.Get("id","http://schemas.openxmlformats.org/officeDocument/2006/relationships"));
@@ -49,16 +51,17 @@ namespace DoonPanelPreview {
   }
   static byte[] XmlBytes(XDocument xml){using(var stream=new MemoryStream()){using(var writer=XmlWriter.Create(stream,new XmlWriterSettings{Encoding=new UTF8Encoding(false),Indent=false,CloseOutput=false}))xml.Save(writer);return stream.ToArray();}}
   public static byte[] Fill(byte[] template,TemplateInfo info,List<object[]> values){
-   if(PriceParser.Hash(template)!=info.Hash)throw new InvalidDataException("模板内容已变化，须重新核对。");int width=info.Kind=="sales"?15:10;if(values.Count==0||values.Count>9998||values.Any(r=>r.Length!=width))throw new InvalidDataException("导出行数或字段数量不符。");
+   if(PriceParser.Hash(template)!=info.Hash)throw new InvalidDataException("模板内容已变化，须重新核对。");int width=info.Kind=="sales"?15:10;if((values.Count==0&&info.Kind!="material")||values.Count>9998||values.Any(r=>r.Length!=width))throw new InvalidDataException("导出行数或字段数量不符。");
    using(var source=new MemoryStream(template))using(var zip=new ZipArchive(source,ZipArchiveMode.Read))using(var output=new MemoryStream()){
     var xml=Xml(zip,info.SheetPath);var data=xml.Root.Element(N+"sheetData");if(data==null)throw new InvalidDataException("模板缺少行数据。");
     var oldRows=data.Elements(N+"row").Where(r=>(int?)r.Attribute("r")>=4).ToList();var first=oldRows.FirstOrDefault(r=>(int?)r.Attribute("r")==4);var styles=new Dictionary<int,string>();if(first!=null)foreach(var c in first.Elements(N+"c"))styles[XlsxSource.Col((string)c.Attribute("r"))]=(string)c.Attribute("s")??"0";
     foreach(var row in oldRows)row.Remove();var merges=xml.Root.Element(N+"mergeCells");if(merges!=null){foreach(var merge in merges.Elements().ToList())if(Regex.Matches((string)merge.Attribute("ref"),@"\d+").Cast<Match>().Any(m=>int.Parse(m.Value)>=4))merge.Remove();if(!merges.HasElements)merges.Remove();else merges.SetAttributeValue("count",merges.Elements().Count());}
     var styleXml=Xml(zip,"xl/styles.xml");var numFmts=styleXml.Root.Element(N+"numFmts");if(numFmts==null){numFmts=new XElement(N+"numFmts");styleXml.Root.AddFirst(numFmts);}int nextFmt=Math.Max(164,numFmts.Elements().Select(e=>(int?)e.Attribute("numFmtId")??0).DefaultIfEmpty(0).Max()+1);
-    numFmts.Add(new XElement(N+"numFmt",new XAttribute("numFmtId",nextFmt),new XAttribute("formatCode","#,##0.########")));numFmts.SetAttributeValue("count",numFmts.Elements().Count());var xfs=styleXml.Root.Element(N+"cellXfs");int numericStyle=xfs.Elements().Count();string qtyStyle;int baseStyle=styles.TryGetValue(10,out qtyStyle)?int.Parse(qtyStyle):0;var xf=new XElement(xfs.Elements().ElementAt(baseStyle));xf.SetAttributeValue("numFmtId",nextFmt);xf.SetAttributeValue("applyNumberFormat",1);xfs.Add(xf);xfs.SetAttributeValue("count",xfs.Elements().Count());
+    numFmts.Add(new XElement(N+"numFmt",new XAttribute("numFmtId",nextFmt),new XAttribute("formatCode","#,##0")));numFmts.SetAttributeValue("count",numFmts.Elements().Count());var xfs=styleXml.Root.Element(N+"cellXfs");int numericStyle=xfs.Elements().Count();string qtyStyle;int baseStyle=styles.TryGetValue(10,out qtyStyle)?int.Parse(qtyStyle):0;var xf=new XElement(xfs.Elements().ElementAt(baseStyle));xf.SetAttributeValue("numFmtId",nextFmt);xf.SetAttributeValue("applyNumberFormat",1);xfs.Add(xf);xfs.SetAttributeValue("count",xfs.Elements().Count());
+    int fractionalQuantityStyle=xfs.Elements().Count();var fractionalXf=new XElement(xfs.Elements().ElementAt(baseStyle));fractionalXf.SetAttributeValue("numFmtId",0);fractionalXf.SetAttributeValue("applyNumberFormat",1);xfs.Add(fractionalXf);xfs.SetAttributeValue("count",xfs.Elements().Count());
     for(int i=0;i<values.Count;i++){var row=new XElement(N+"row",new XAttribute("r",i+4));if(first!=null)foreach(var a in first.Attributes().Where(a=>a.Name.LocalName!="r"&&a.Name.LocalName!="spans"))row.SetAttributeValue(a.Name,a.Value);
      for(int c=1;c<=width;c++){object value=values[i][c-1];string style;var cell=new XElement(N+"c",new XAttribute("r",XlsxSource.Address(i+4,c)),new XAttribute("s",styles.TryGetValue(c,out style)?style:"0"));
-      if(value is decimal||value is int){if(info.Kind=="sales"&&c==10)cell.SetAttributeValue("s",numericStyle);cell.SetAttributeValue("t","n");cell.Add(new XElement(N+"v",Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)));}
+      if(value is decimal||value is int){if(info.Kind=="sales"&&c==10){decimal qty=Convert.ToDecimal(value,System.Globalization.CultureInfo.InvariantCulture);cell.SetAttributeValue("s",decimal.Truncate(qty)==qty?numericStyle:fractionalQuantityStyle);}cell.SetAttributeValue("t","n");cell.Add(new XElement(N+"v",Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)));}
       else {cell.SetAttributeValue("t","inlineStr");cell.Add(new XElement(N+"is",new XElement(N+"t",new XAttribute(XNamespace.Xml+"space","preserve"),value==null?"":value.ToString())));}
       row.Add(cell);
      }data.Add(row);
