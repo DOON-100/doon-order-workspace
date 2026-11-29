@@ -17,6 +17,7 @@ namespace DoonPanelPreview {
     case "MASSPRODUCTIONOPTICALFRAMEQTY":return "MassOpticalQty";case "MASSPRODUCTIONSUNFRAMEQTY":return "MassSunQty";
     case "REQUESTEDDELIVERY":return "RequestedDelivery";case "LOT#":return "LotNo";case "SERIALNUMBERMARKING":return "SerialNumber";case "BARCODE/LOT":return "Barcode";case "REMARK":case "备注":return "Remark";
     case "MODELNAME":return "ModelName";case "SIZE":return "Size";case "MOULDFEE":return "MouldFee";case "SAMPLEFEE":return "SampleFee";
+    case "SALESPERSON":return "Salesperson";case "BRCODE":return "BrCode";
     default:return "未映射（原值保留）";
    }
   }

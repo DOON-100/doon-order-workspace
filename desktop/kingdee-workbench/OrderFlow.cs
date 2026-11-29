@@ -52,7 +52,7 @@ namespace DoonPanelPreview {
     if(category=="")category=categories.FirstOrDefault(c=>K((p.RawDrawing??"").Split('\n')[0]).EndsWith("-"+c,StringComparison.Ordinal))??"";
     d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,ModelName=p.ModelName,Size=p.Size,Color=p.Color,Category=category,BaseMaterial=p.BaseMaterial??p.Category,Frame=p.BaseMaterial??p.Category,Lens=p.Lens??"",Board=OrderItemCode.CustomerTemplate(p)?(p.CustomerFields.ContainsKey("P10")?BoardCode(p.CustomerFields["P10"]):""):p.BoardIsCode?CodingEngine.Clean(p.Board):BoardCode(p.Board),Plating=CustomerTemplateFields.CodingPlatingValue(p.PlatingColor),Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??"",CustomerFields=new Dictionary<string,string>(p.CustomerFields??new Dictionary<string,string>()),RequestedDelivery=p.RequestedDelivery,LotNo=p.LotNo,SerialNumber=p.SerialNumber,Barcode=p.Barcode,SalesSampleOpticalQty=p.SalesSampleOpticalQty,SalesSampleSunQty=p.SalesSampleSunQty,MassOpticalQty=p.MassOpticalQty,MassSunQty=p.MassSunQty,Remark=p.Notes});
    }
-   if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");return d;
+   if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");OrderSalesperson.Fill(d);return d;
   }
   public static int FillMissingSourceFields(OrderDraft draft,ParsedFile source,IEnumerable<CodingRule> rules){
    if(draft.SourceHash!=source.Hash)throw new InvalidDataException("原件哈希与草稿不一致，不能补齐字段。");
@@ -64,9 +64,13 @@ namespace DoonPanelPreview {
     if(string.IsNullOrWhiteSpace(line.Plating)&&!string.IsNullOrWhiteSpace(input.Plating)){line.Plating=input.Plating;changed++;}
     if(string.IsNullOrWhiteSpace(line.Lens)&&!string.IsNullOrWhiteSpace(input.Lens)){line.Lens=input.Lens;changed++;}
     if(line.RequestedDelivery!=input.RequestedDelivery&&(string.IsNullOrWhiteSpace(line.RequestedDelivery)||line.RequestedDelivery==line.Source.RequestedDelivery)){line.RequestedDelivery=input.RequestedDelivery;changed++;}
+    if(line.Source.Salesperson==null){line.Source.Salesperson=input.Source.Salesperson;line.Source.SalespersonIssue=input.Source.SalespersonIssue;changed++;}
+    if(line.Source.BrCode==null){line.Source.BrCode=input.Source.BrCode;changed++;}
+    if(line.Source.Fields!=null&&input.Source.Fields!=null)foreach(var field in input.Source.Fields.Where(f=>f.Value.Meaning=="Salesperson"||f.Value.Meaning=="BrCode")){OrderSourceField existing;if(line.Source.Fields.TryGetValue(field.Key,out existing)&&existing.Meaning=="未映射（原值保留）"){existing.Meaning=field.Value.Meaning;changed++;}}
     if(line.Source.Fields==null){line.Source=input.Source;line.CustomerFields=new Dictionary<string,string>(input.CustomerFields);changed++;}
     if(string.IsNullOrWhiteSpace(line.Source.RawPrice)&&!string.IsNullOrWhiteSpace(input.Source.RawPrice)){line.Source=input.Source;changed++;}
    }
+   if(OrderSalesperson.Fill(draft))changed++;
    if(changed>0){draft.ReviewHash="";draft.ReviewedAt="";draft.ReviewedBy="";}return changed;
   }
   public static List<MaterialRow> CandidateMaterials(OrderLine row,OrderContext ctx,bool requireMiddle){
@@ -89,7 +93,7 @@ namespace DoonPanelPreview {
    decimal? rate=PriceParser.Number(draft.Settings.Rate),factor=PriceParser.Number(draft.Settings.Factor),tax=PriceParser.Number(draft.Settings.Tax);
    if(!rate.HasValue||rate<=0||rate>1000)preview.Errors.Add("汇率必须大于 0 且不超过 1000");if(!factor.HasValue||factor<=0||factor>10)preview.Errors.Add("折算系数必须大于 0 且不超过 10");if(!tax.HasValue||tax<0||tax>100)preview.Errors.Add("税率应在 0–100 之间");
    if(draft.Settings.BusinessType!="现销"&&draft.Settings.BusinessType!="赊销")preview.Errors.Add("本流程仅支持现销或赊销");
-   if(string.IsNullOrWhiteSpace(draft.Settings.Salesperson))preview.Errors.Add("请填写业务员");
+   if(string.IsNullOrWhiteSpace(draft.Settings.Salesperson)){string issue=OrderSalesperson.Issue(draft);preview.Errors.Add(issue==""?"请填写业务员":issue);}
    if(ctx.SalesTemplate==null)preview.Errors.Add("缺少销售订单导入模板");
    else {if(!ctx.SalesTemplate.Allowed("empid.name",draft.Settings.Salesperson))preview.Errors.Add("业务员不在当前模板字典内，请选择或更新模板");if(!ctx.SalesTemplate.Allowed("currencyid.name",draft.Settings.Currency))preview.Errors.Add("所选币别不在当前账套模板字典内");}
    if(draft.Lines.Count>9998)preview.Errors.Add("本批次超过模板 9998 行限制，请拆分订单");
