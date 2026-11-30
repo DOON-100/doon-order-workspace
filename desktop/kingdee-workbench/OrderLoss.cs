@@ -51,8 +51,17 @@ namespace DoonPanelPreview {
  public static class OrderLoss {
   // Sales-order quantities follow the user's per-color, per-row rule, even when
   // the source standard labels a component manufacturing table as aggregate.
-  public const string Policy="order-loss-v3-optional-per-order-line-ceiling";
+  public const string Policy="order-loss-v4-optional-sample-top-up";
+  const decimal SampleTarget=5m;
   public static bool Enabled(OrderDraft draft){return draft.Account=="doon"&&draft.AddLoss;}
+  public static bool IsSample(OrderLine line){return line.Source!=null&&line.Source.Kind=="样办";}
+  public static bool SampleTopUpEnabled(OrderDraft draft){return draft.Account=="doon"&&draft.SampleToFive;}
+  static bool TopsUpSample(OrderDraft draft,OrderLine line,decimal? quantity){
+   return SampleTopUpEnabled(draft)&&IsSample(line)&&(quantity==1m||quantity==2m);
+  }
+  public static bool NeedsStandard(OrderDraft draft){
+   return Enabled(draft)&&draft.Lines.Any(line=>!TopsUpSample(draft,line,PriceParser.Number(line.Quantity)));
+  }
   public static readonly string[] Kinds={"金属白架","金属配件","胶圈","胶脾","成品角花"};
   public static string Kind(OrderLine line){if(!string.IsNullOrWhiteSpace(line.LossKind))return line.LossKind;string material=OrderMaterial.Frame(string.IsNullOrWhiteSpace(line.Frame)?line.Category:line.Frame);if(new[]{"TI","SS","CP","银架"}.Contains(material))return "金属白架";if(new[]{"AC","NJ","MU+SS"}.Contains(material))return "胶圈";return "";}
   static string Special(OrderLine line,LossStandard standard){if(!string.IsNullOrWhiteSpace(line.LossSpecial))return line.LossSpecial=="普通订单"?"":line.LossSpecial;string text=(line.Remark??"")+"\n"+string.Join("\n",(line.CustomerFields??new Dictionary<string,string>()).Values);var found=standard.Specials.Keys.Where(text.Contains).ToList();if(found.Count>1)throw new InvalidDataException("匹配多个特殊损耗要求，请选择特殊工艺");return found.Count==1?found[0]:"";}
@@ -76,21 +85,38 @@ namespace DoonPanelPreview {
   }
   public static void Apply(OrderDraft draft,OrderContext context,OrderPreview preview){
    bool addLoss=Enabled(draft);
+   var standard=context.LossStandard;
    foreach(var line in preview.Lines){
     line.OriginalQty=line.Qty;
     line.LossEvidence=addLoss?"":draft.Account=="moni"?"魔你账套：使用原单数量":"未勾选添加损耗：使用原单数量";
+    try{
+     if(TopsUpSample(draft,line.Input,line.OriginalQty)){
+      decimal extra=SampleTarget-line.OriginalQty;
+      ApplyQuantity(line,extra,"样办单补至5副："+PriceParser.Num(line.OriginalQty)+" + "+PriceParser.Num(extra)+" = 5");
+      continue;
+     }
+     if(!addLoss)continue;
+     if(standard==null){
+      if(context.RequireLoss)Issue(line,"缺少损耗标准");
+      continue;
+     }
+     string kind=Kind(line.Input),special=Special(line.Input,standard);
+     var table=standard.Tables.SingleOrDefault(t=>t.Kind==kind);
+     if(table==null)throw new InvalidDataException("镜架材质尚未匹配损耗类型，请在明细选择损耗类型");
+     string evidence;
+     decimal loss=Allowance(standard,table,special,line.Input.LossBasis??"",line.Input.LossPercentBasis??"",line.OriginalQty,out evidence);
+     decimal wholeLoss=decimal.Ceiling(loss);
+     ApplyQuantity(line,wholeLoss,evidence+"；本行数量="+PriceParser.Num(line.OriginalQty)+" + 向上取整("+PriceParser.Num(loss)+")="+PriceParser.Num(line.OriginalQty+wholeLoss)+"；规则 "+standard.Hash);
+    }catch(InvalidDataException ex){Issue(line,ex.Message);}catch(OverflowException){Issue(line,"损耗数量或金额超出计算范围");}
    }
-   if(!addLoss)return;
-   if(context.LossStandard==null){if(context.RequireLoss)foreach(var l in preview.Lines)Issue(l,"缺少损耗标准");return;}
-   var standard=context.LossStandard;
-   foreach(var l in preview.Lines)try{
-    string kind=Kind(l.Input),special=Special(l.Input,standard);var table=standard.Tables.SingleOrDefault(t=>t.Kind==kind);
-    if(table==null)throw new InvalidDataException("镜架材质尚未匹配损耗类型，请在明细选择损耗类型");
-    string evidence;decimal loss=Allowance(standard,table,special,l.Input.LossBasis??"",l.Input.LossPercentBasis??"",l.OriginalQty,out evidence);
-    l.LossQty=decimal.Ceiling(loss);l.Qty=checked(l.OriginalQty+l.LossQty);
-    l.LossEvidence=evidence+"；本行数量="+PriceParser.Num(l.OriginalQty)+" + 向上取整("+PriceParser.Num(loss)+")="+PriceParser.Num(l.Qty)+"；规则 "+standard.Hash;
-    l.Amount=decimal.Round(checked(l.Price*l.Qty),2,MidpointRounding.AwayFromZero);
-   }catch(InvalidDataException ex){Issue(l,ex.Message);}catch(OverflowException){Issue(l,"损耗数量或金额超出计算范围");}
+  }
+  static void ApplyQuantity(ResolvedLine line,decimal extra,string evidence){
+   decimal quantity=checked(line.OriginalQty+extra);
+   decimal amount=decimal.Round(checked(line.Price*quantity),2,MidpointRounding.AwayFromZero);
+   line.Qty=quantity;
+   line.LossQty=extra;
+   line.Amount=amount;
+   line.LossEvidence=evidence;
   }
   static void Issue(ResolvedLine line,string issue){string text="损耗待处理："+issue;line.LossIssues.Add(text);line.Errors.Add(text);}
  }

@@ -45,7 +45,42 @@ namespace DoonPanelPreview {
    Check(!draft.AddLoss&&OrderFlow.Preview(draft,ctx).Lines[0].Qty==10,"unchecked state survives draft roundtrip and account switches");
    ctx.LossStandard=Standard();draft.Lines[0].LossKind="胶圈";draft.AddLoss=true;
    Check(OrderFlow.Preview(draft,ctx).Lines[0].Qty==12&&draft.Lines[0].Quantity=="10","checking again recalculates once from the original");
+   SampleTopUp();
    return count;
+  }
+  static void SampleTopUp(){
+   var ctx=ExportTests.Context();
+   ctx.LossStandard=Standard();ctx.RequireLoss=true;
+   var draft=ExportTests.Draft(ctx);
+   var first=draft.Lines[0];
+   first.Source.Kind="样办";first.Quantity=first.Source.Quantity="1";first.LossKind="胶圈";
+   var second=PriceParser.Json.Deserialize<OrderLine>(PriceParser.Json.Serialize(first));
+   second.Id="second-color";second.Color=second.Source.Color="C02";second.Quantity=second.Source.Quantity="2";
+   draft.Lines.Add(second);
+   var normal=OrderFlow.Preview(draft,ctx);
+   Check(!draft.SampleToFive&&normal.Lines.Select(l=>l.Qty).SequenceEqual(new[]{3m,4m}),"sample option defaults off and ordinary loss still applies");
+   draft.SampleToFive=true;
+   Check(!OrderLoss.NeedsStandard(draft),"fully eligible sample draft can skip the normal loss table");
+   ctx.LossStandard=null;
+   var toppedUp=OrderFlow.Preview(draft,ctx);
+   var products=ProductFlow.Preview(draft,ctx);
+   Check(toppedUp.SalesReady&&toppedUp.Lines.All(l=>l.Qty==5&&l.Amount==decimal.Round(l.Price*5,2,MidpointRounding.AwayFromZero))&&toppedUp.Lines.Select(l=>l.LossQty).SequenceEqual(new[]{4m,3m}),"one and two both become five with no ordinary loss or rule dependency");
+   Check(products.Ready&&products.Rows.All(r=>r.Quantity==5)&&toppedUp.Fingerprint!=normal.Fingerprint,"merchandise preview shares topped-up quantities and sales review changes");
+   draft.ReviewHash=toppedUp.Fingerprint;draft.ReviewedBy="synthetic";draft.ReviewedAt=DateTime.UtcNow.ToString("o");
+   var sales=XlsxSource.Read(OrderExporter.BuildSales(draft,ctx,ExportTests.Template("sales")))[0];
+   Check(sales.Get(4,10).Value=="5"&&sales.Get(5,10).Value=="5","Kingdee sales workbook contains five for each eligible color");
+   draft=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(draft));
+   AccountFlow.Switch(draft,"moni");
+   var moni=ExportTests.Context();moni.Account=moni.SalesTemplate.Account=moni.MaterialTemplate.Account="moni";
+   Check(OrderFlow.Preview(draft,moni).Lines.Select(l=>l.Qty).SequenceEqual(new[]{1m,2m}),"Moni keeps original quantities even with both Doon options checked");
+   AccountFlow.Switch(draft,"doon");
+   draft.AddLoss=false;
+   Check(draft.SampleToFive&&OrderFlow.Preview(draft,ctx).Lines.All(l=>l.Qty==5),"sample checkbox works alone and persists through account switches");
+   draft.Lines[0].Source.Kind="正式";
+   draft.Lines[1].Quantity=draft.Lines[1].Source.Quantity="3";
+   Check(OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{1m,3m}),"formal rows and sample sizes above two are not topped up");
+   draft.AddLoss=true;ctx.LossStandard=Standard();
+   Check(OrderLoss.NeedsStandard(draft)&&OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{3m,5m}),"ineligible rows still follow the ordinary loss checkbox");
   }
  }
 }

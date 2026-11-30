@@ -24,7 +24,11 @@ namespace DoonPanelPreview {
    OrderMetric(cards,"客户",customers.Count==1?customers[0]:customers.Count+" 个客户",100);OrderMetric(cards,"订单",bills.Count==1?bills[0]:bills.Count+" 张订单",195);OrderMetric(cards,"导出数量",quantities?(units.Count==1?preview.Lines.Sum(l=>l.Qty).ToString("#,##0.######")+" "+units[0]:"分单位查看"):"待补齐",110);OrderMetric(cards,"金额",amounts?preview.Lines.Sum(l=>l.Amount).ToString("#,##0.00")+" "+s.Currency:"待补齐",190);OrderMetric(cards,"交期",DeliverySummary(preview),150);
    OrderMetric(cards,"原单 / 损耗",preview.Lines.Sum(l=>l.OriginalQty).ToString("#,##0.######")+" / +"+preview.Lines.Sum(l=>l.LossQty).ToString("#,##0"),150);
    var meta=new WrapPanel();meta.Children.Add(CompactText("业务员："+(s.Salesperson==""?"未选":s.Salesperson)+"    单据日期："+s.BillDate));meta.Children.Add(Btn("修改参数",()=>EditOrderSettings(ctx)));
-   if(currentDraft.Account=="doon")meta.Children.Add(AddLossCheckBox());
+   if(currentDraft.Account=="doon"){
+    meta.Children.Add(QuantityCheckBox("添加损耗",d=>d.AddLoss,(d,value)=>d.AddLoss=value));
+    if(currentDraft.Lines.Any(OrderLoss.IsSample))
+     meta.Children.Add(QuantityCheckBox("样办单补至 5 副",d=>d.SampleToFive,(d,value)=>d.SampleToFive=value));
+   }
    content.Children.Add(meta);
    var issues=OrderIssues(preview);int badLines=preview.Lines.Count(l=>l.SalesErrors.Count>0);if(issues.Count>0||badLines>0){string text=string.Join("；",issues.Take(2));if(issues.Count>2)text+="；另有"+(issues.Count-2)+"项";if(badLines>0)text+=(text==""?"":"；")+badLines+"行明细待处理";OrderNotice("待处理："+text,true,()=>{if(string.IsNullOrWhiteSpace(s.Salesperson))EditOrderSettings(ctx);else Detail("待处理问题",string.Join("\n",issues.Concat(preview.Lines.Where(l=>l.SalesErrors.Count>0).Select(l=>l.Input.Color+"："+string.Join("；",l.SalesErrors)))),null);},string.IsNullOrWhiteSpace(s.Salesperson)?"选择业务员":"查看问题");}
 
@@ -32,22 +36,22 @@ namespace DoonPanelPreview {
    Table(preview.Lines.Select(OrderGridMap).ToList(),row=>OrderLineDetail(preview.Lines.Single(l=>l.Input.Id==row["__id"]),ctx),OrderColumns(preview),new Dictionary<string,double>{{"色号",55},{"商品编码",320},{"组合商品名称",190},{"原单数量",75},{"损耗数量",70},{"导出交期",110},{"数量",65},{"单位",50},{"导出单价",85},{"导出金额",105},{"核对状态",75}},true);
    var extra=new StackPanel();extra.Children.Add(CompactText("文件："+currentDraft.File+"    草稿 v"+currentDraft.Version));extra.Children.Add(CompactText(MoneyDescription(s)+"    税率 "+s.Tax+"%    PCS → "+s.PcsUnit));extra.Children.Add(CompactText("交期：原单与单据日期 + 105天取较早日期"));extra.Children.Add(CompactText("业务类型："+s.BusinessType+"    默认仓库："+s.Warehouse));var tools=new WrapPanel();tools.Children.Add(Btn("模板设置",TemplateSettings));tools.Children.Add(Btn("从原件补齐字段",()=>{string path=Path.Combine(store.DirectoryPath,"originals",currentDraft.SourceHash+".xlsx");var parsed=PriceParser.Parse(File.ReadAllBytes(path),currentDraft.File);if(OrderFlow.FillMissingSourceFields(currentDraft,parsed,store.CodingRules())>0)store.SaveDraft(currentDraft);Orders();}));tools.Children.Add(Btn("损耗标准",()=>{var standard=store.OrderLossStandard();var save=new SaveFileDialog{Title="保存内置损耗标准",Filter="Excel (*.xlsx)|*.xlsx",FileName=standard.File};if(save.ShowDialog()==true)AccountDownloads.Write(save.FileName,File.ReadAllBytes(Path.Combine(store.DirectoryPath,"rules-source",standard.Hash+".xlsx")));}));extra.Children.Add(tools);content.Children.Add(new Expander{Header="参数与来源",Content=extra,Margin=new Thickness(0,10,0,0)});
   }
-  CheckBox AddLossCheckBox(){
-   var check=new CheckBox{Content="添加损耗",IsChecked=currentDraft.AddLoss,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(5,0,0,0),Margin=new Thickness(8,4,8,4)};
+  CheckBox QuantityCheckBox(string label,Func<OrderDraft,bool> read,Action<OrderDraft,bool> set){
+   var check=new CheckBox{Content=label,IsChecked=read(currentDraft),VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(5,0,0,0),Margin=new Thickness(8,4,8,4)};
    check.Click+=(sender,args)=>{
     try{
      var updated=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(currentDraft));
-     updated.AddLoss=check.IsChecked==true;
+     set(updated,check.IsChecked==true);
      updated.ReviewHash=updated.ReviewedAt=updated.ReviewedBy="";
      updated.ProductReviewHash=updated.ProductReviewedAt=updated.ProductReviewedBy="";
      // Check the selected rule set before persisting an enabled state.
-     if(updated.AddLoss)store.OrderLossStandard();
+     if(OrderLoss.NeedsStandard(updated))store.OrderLossStandard();
      store.SaveDraft(updated);
      currentDraft=updated;
      Orders();
     }catch(Exception ex){
-     check.IsChecked=currentDraft.AddLoss;
-     MessageBox.Show(this,ex.Message,"无法更新损耗设置",MessageBoxButton.OK,MessageBoxImage.Warning);
+     check.IsChecked=read(currentDraft);
+     MessageBox.Show(this,ex.Message,"无法更新数量设置",MessageBoxButton.OK,MessageBoxImage.Warning);
     }
    };
    return check;
