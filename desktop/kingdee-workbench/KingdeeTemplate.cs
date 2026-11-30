@@ -18,6 +18,7 @@ namespace DoonPanelPreview {
   public List<string> Options(string key){List<string> list;return Choices.TryGetValue(key,out list)?list:new List<string>();}
  }
  public static class KingdeeTemplate {
+  internal const int MaxImportRows=9998;
   public static readonly string[] SalesKeys={"billno","billdate","customerid.number","empid.name","currencyid.name","exchangerate","transtype","materialid.number","unit.name","qty","price","cess","is_free","deliverydate","custbillno"};
   public static readonly string[] MaterialKeys={"number","name","parent.number","baseunitid.name","taxrate","stockid.name","issubpart","isselfrestraint","issale","ispurchase"};
   internal static readonly XNamespace N="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -51,7 +52,7 @@ namespace DoonPanelPreview {
   }
   static byte[] XmlBytes(XDocument xml){using(var stream=new MemoryStream()){using(var writer=XmlWriter.Create(stream,new XmlWriterSettings{Encoding=new UTF8Encoding(false),Indent=false,CloseOutput=false}))xml.Save(writer);return stream.ToArray();}}
   public static byte[] Fill(byte[] template,TemplateInfo info,List<object[]> values){
-   if(PriceParser.Hash(template)!=info.Hash)throw new InvalidDataException("模板内容已变化，须重新核对。");int width=info.Kind=="sales"?15:10;if((values.Count==0&&info.Kind!="material")||values.Count>9998||values.Any(r=>r.Length!=width))throw new InvalidDataException("导出行数或字段数量不符。");
+   if(PriceParser.Hash(template)!=info.Hash)throw new InvalidDataException("模板内容已变化，须重新核对。");int width=info.Kind=="sales"?15:10;if((values.Count==0&&info.Kind!="material")||values.Count>MaxImportRows||values.Any(r=>r.Length!=width))throw new InvalidDataException("导出行数或字段数量不符。");
    using(var source=new MemoryStream(template))using(var zip=new ZipArchive(source,ZipArchiveMode.Read))using(var output=new MemoryStream()){
     var xml=Xml(zip,info.SheetPath);var data=xml.Root.Element(N+"sheetData");if(data==null)throw new InvalidDataException("模板缺少行数据。");
     if(info.Kind=="material"&&values.Count>0)foreach(int column in new[]{1,2}){var cols=xml.Root.Element(N+"cols");var codeColumn=cols==null?null:cols.Elements(N+"col").FirstOrDefault(c=>(int?)c.Attribute("min")==column&&(int?)c.Attribute("max")==column);if(codeColumn!=null){double current;double.TryParse((string)codeColumn.Attribute("width"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out current);int required=values.Max(r=>(r[column-1]==null?"":r[column-1].ToString()).Sum(ch=>ch>255?2:1))+2;if(required>current){codeColumn.SetAttributeValue("width",Math.Min(255,required));codeColumn.SetAttributeValue("customWidth",1);}}}

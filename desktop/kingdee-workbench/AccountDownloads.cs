@@ -93,7 +93,7 @@ namespace DoonPanelPreview {
    if(entries.Count==0)throw new InvalidDataException("没有可下载的订单。");
    return ZipFiles(entries);
   }
-  static byte[] ZipFiles(IDictionary<string,byte[]> files){
+  internal static byte[] ZipFiles(IDictionary<string,byte[]> files){
    using(var output=new MemoryStream()){using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true))foreach(var pair in files)using(var stream=zip.CreateEntry(pair.Key,CompressionLevel.Optimal).Open())stream.Write(pair.Value,0,pair.Value.Length);var bytes=output.ToArray();
     using(var input=new MemoryStream(bytes))using(var zip=new ZipArchive(input,ZipArchiveMode.Read)){if(zip.Entries.Count!=files.Count)throw new IOException("压缩包文件数量校验失败");foreach(var entry in zip.Entries)using(var stream=entry.Open())using(var read=new MemoryStream()){stream.CopyTo(read);if(PriceParser.Hash(read.ToArray())!=PriceParser.Hash(files[entry.FullName]))throw new IOException("压缩包内容校验失败");}}return bytes;
    }
