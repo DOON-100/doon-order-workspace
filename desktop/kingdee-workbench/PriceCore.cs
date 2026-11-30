@@ -267,7 +267,16 @@ namespace DoonPanelPreview {
      if(po=="")po=pi;
      explicitCustomer=HeaderValue(sheet,header,CustomerLabel);
     }
-    var customers=new HashSet<string>();foreach(string text in new[]{pi,po})foreach(Match m in Regex.Matches(Key(text),@"(?<![A-Z0-9])\d{4}-(C[A-Z0-9]+)(?=-)"))customers.Add(m.Groups[1].Value);if(Regex.IsMatch(Key(explicitCustomer),@"^C[A-Z0-9]+$"))customers.Add(Key(explicitCustomer));string customer=customers.Count==1?customers.First():"";
+    var customers=new HashSet<string>();
+    foreach(string text in new[]{pi,po})foreach(Match m in Regex.Matches(Key(text),@"(?<![A-Z0-9])\d{4}-(C[A-Z0-9]+)(?=-)"))customers.Add(m.Groups[1].Value);
+    string customerFromHeader=Key(explicitCustomer);
+    if(Regex.IsMatch(customerFromHeader,@"^C[A-Z0-9]+$")){
+     // A production number can add one letter to the customer code written in its header.
+     if(production!=null&&Regex.IsMatch(customerFromHeader,@"^C[0-9]+$"))
+      customers.RemoveWhere(code=>code.Length==customerFromHeader.Length+1&&code.StartsWith(customerFromHeader,StringComparison.Ordinal)&&code[code.Length-1]>='A'&&code[code.Length-1]<='Z');
+     customers.Add(customerFromHeader);
+    }
+    string customer=customers.Count==1?customers.First():"";
     string orderType=HeaderValue(sheet,header,@"^订[单單](类别|類別|类型|類型)$|^訂[单單](类别|類別|类型|類型)$|^ORDERTYPE$");
     string scope=Key(sheet.Name+" "+pi+" "+po+" "+orderType);string kind=Regex.IsMatch(scope,@"SAMPLE|样办|樣辦|样板|樣板|样品|(?:^|-)YB(?:-|\d)")?"样办":"正式";
     var detailColumns=new[]{sampleOptical,sampleSun,massOptical,massSun};

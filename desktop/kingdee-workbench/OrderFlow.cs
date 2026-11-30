@@ -97,7 +97,7 @@ namespace DoonPanelPreview {
     if(string.IsNullOrWhiteSpace(line.Source.RawPrice)&&!string.IsNullOrWhiteSpace(input.Source.RawPrice)){line.Source=input.Source;changed++;}
    }
    if(OrderSalesperson.Fill(draft))changed++;
-   if(changed>0){draft.ReviewHash="";draft.ReviewedAt="";draft.ReviewedBy="";}return changed;
+   if(changed>0){draft.ReviewHash=draft.ReviewedAt=draft.ReviewedBy="";draft.ProductReviewHash=draft.ProductReviewedAt=draft.ProductReviewedBy="";}return changed;
   }
   public static List<MaterialRow> CandidateMaterials(OrderLine row,OrderContext ctx,bool requireMiddle){
    string model=OrderItemCode.Model(row.Model);
@@ -131,10 +131,11 @@ namespace DoonPanelPreview {
    foreach(var duplicate in draft.Lines.GroupBy(l=>K(l.BillNo)).Where(g=>g.Select(l=>l.Source.Sheet).Distinct().Count()>1))preview.Errors.Add("同一单据号来自多个工作表，请选择明确版本："+duplicate.Key);
    foreach(var row in draft.Lines){var resolved=new ResolvedLine{Input=row,Category=OrderMaterial.Category(row),Frame=OrderMaterial.Frame(row.Frame),ProductClass=row.ProductClass};preview.Lines.Add(resolved);
     string dueFormat;deliveryFormats.TryGetValue(row.Id,out dueFormat);var due=OrderDelivery.Resolve(draft.Settings,row,deliveryReference,dueFormat);resolved.DeliveryDate=due.Date;resolved.DeliveryLimit=due.Limit;resolved.DeliveryBasis=due.Basis;if(due.Error!="")resolved.Errors.Add(due.Error);
-    foreach(var kv in new[]{new[]{"单据号",row.BillNo},new[]{"客户订单号",row.Po},new[]{"客户编码",row.Customer},new[]{"图纸号",row.Drawing},new[]{"色号",row.Color}})if(string.IsNullOrWhiteSpace(kv[1]))resolved.Errors.Add("缺少"+kv[0]);
+    foreach(var kv in new[]{new[]{"单据号",row.BillNo},new[]{"客户订单号",row.Po},new[]{"图纸号",row.Drawing},new[]{"色号",row.Color}})if(string.IsNullOrWhiteSpace(kv[1]))resolved.Errors.Add("缺少"+kv[0]);
+    if(string.IsNullOrWhiteSpace(row.Customer))resolved.Errors.Add((row.Source.Status??"").Contains("客户编号冲突")?"客户编号与订单号中的客户代码不一致":"缺少客户编码");
     string model=OrderItemCode.Model(row.Model);
     if(string.IsNullOrWhiteSpace(model)&&!OrderItemCode.OptionalModel(row.Source))resolved.Errors.Add("缺少客款号");
-    if(ctx.SalesTemplate!=null&&!ctx.SalesTemplate.Allowed("customerid.number",row.Customer))resolved.Errors.Add("客户编码不在模板字典内，请核对或更新模板");
+    if(ctx.SalesTemplate!=null&&!string.IsNullOrWhiteSpace(row.Customer)&&!ctx.SalesTemplate.Allowed("customerid.number",row.Customer))resolved.Errors.Add("客户编码不在模板字典内，请核对或更新模板");
     if((row.Source.Status??"").Contains("识别字段含公式")&&string.IsNullOrWhiteSpace(row.Note))resolved.Errors.Add("来源识别字段含公式缓存，需填写核对依据");
     var qty=PriceParser.Number(row.Quantity);if(!qty.HasValue||qty<=0)resolved.Errors.Add("数量须为正数");else resolved.Qty=qty.Value;
     var pool=CandidateMaterials(row,ctx,true);resolved.Candidates=pool;

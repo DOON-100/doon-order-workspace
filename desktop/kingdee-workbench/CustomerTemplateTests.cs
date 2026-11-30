@@ -46,7 +46,7 @@ namespace DoonPanelPreview {
     }return output.ToArray();
    }
   }
-  static byte[] SampleFixture(int header,bool reordered,bool stacked=false,bool conflict=false,bool layered=false){
+  static byte[] SampleFixture(int header,bool reordered,bool stacked=false,bool conflict=false,bool layered=false,bool orderSuffix=false){
    var labels=new[]{"Drawing No.","Colour Code","Base Material","Model Code","Total Order Qty","Sales Sample Sun Frame Qty","Mass Production Optical Frame Qty","Unit","","Requested Delivery","Sun Lenses Color"};
    var localized=new[]{"图纸号","色号","基材","","订单总数量","销售办太阳架数量","大货光学架数量","单位",stacked?"":"单价","要求交货期",""};
    var columns=Enumerable.Range(0,labels.Length).ToArray();if(reordered)Array.Reverse(columns);
@@ -60,7 +60,7 @@ namespace DoonPanelPreview {
     new XElement(N+"row",new XAttribute("r",header+1),columns.Select((i,c)=>Cell(header+1,c+1,localized[i]))));
    int priceColumn=Array.IndexOf(columns,8)+1,feeColumn=columns.Length+1;
    if(stacked){
-    data.AddFirst(new XElement(N+"row",new XAttribute("r",3),Cell(3,1,"客户编号"),Cell(3,2,conflict?"C998":"C999"),Cell(3,3,"生产单号"),Cell(3,9,"2026-C999-YB-001")));
+    data.AddFirst(new XElement(N+"row",new XAttribute("r",3),Cell(3,1,"客户编号"),Cell(3,2,conflict?"C998":"C999"),Cell(3,3,"生产单号"),Cell(3,9,orderSuffix?"2026-C999A-YB-001":"2026-C999-YB-001")));
     data.AddFirst(new XElement(N+"row",new XAttribute("r",2),Cell(2,3,"Customer PO No."),Cell(2,4,"2024-C998-002")));
     data.ReplaceNodes(data.Elements().OrderBy(e=>(int)e.Attribute("r")).ToList());
     var lower=new XElement(N+"row",new XAttribute("r",header+2),Cell(header+2,priceColumn,"价格"),Cell(header+2,feeColumn,"模具费"));
@@ -158,6 +158,18 @@ namespace DoonPanelPreview {
     Check(OrderFlow.FillMissingSourceFields(oldDraft,sample,ctx.Rules)==0,"repeated refresh does not write another change");
    }
    Check(PriceParser.Parse(SampleFixture(8,false,true,true),"synthetic-conflict.xlsx").Rows.All(r=>r.Customer==""&&r.Status.Contains("客户编号冲突")),"a conflict inside the active production block still requires review");
+   var suffixed=PriceParser.Parse(SampleFixture(8,false,true,false,true,true),"synthetic-suffixed-order.xlsx");
+   Check(suffixed.Rows.Count==3&&suffixed.Rows.All(r=>r.Customer=="C999"&&r.Pi=="2026-C999A-YB-001"&&r.Po==r.Pi&&r.UnitPrice=="100"),"keep the full production number and use the explicitly labelled customer");
+   var staleDraft=OrderFlow.Create(suffixed,suffixed.Rows.Select(r=>r.Sheet).Distinct(),ctx.Rules);
+   foreach(var line in staleDraft.Lines){
+    line.Source=PriceParser.Json.Deserialize<PriceRow>(PriceParser.Json.Serialize(line.Source));
+    line.Customer=line.Source.Customer="";
+    line.Source.Status="客户编号冲突";
+   }
+   staleDraft.Lines[1].Customer="C998";
+   staleDraft.ReviewHash=staleDraft.ProductReviewHash="previous";
+   Check(OrderFlow.FillMissingSourceFields(staleDraft,suffixed,ctx.Rules)>0&&staleDraft.Lines[0].Customer=="C999"&&staleDraft.Lines[1].Customer=="C998"&&staleDraft.Lines.All(l=>l.Source.Customer=="C999"&&l.Source.UnitPrice=="100")&&staleDraft.ReviewHash==""&&staleDraft.ProductReviewHash=="","refill a saved customer conflict with unchanged prices and preserve explicit edits");
+   Check(OrderFlow.FillMissingSourceFields(staleDraft,suffixed,ctx.Rules)==0,"customer refill is idempotent");
    var multilayer=PriceParser.Parse(SampleFixture(52,true,true,false,true),"synthetic-multilayer.xlsx");
    Check(multilayer.Rows.Count==3&&multilayer.Rows.All(r=>r.HeaderRow==52&&r.Color=="C01"&&r.Unit=="PCS"&&r.UnitPrice=="100"),"reordered columns, blank primary fields and third-row color or price headers");
    Check(multilayer.Rows.Select(r=>r.Quantity).SequenceEqual(new[]{"3","7","3"})&&multilayer.Rows.All(r=>r.RequestedDelivery=="12月30日"&&r.Salesperson=="合成业务员"),"quantity, delivery and salesperson can be supplied by later header rows");
