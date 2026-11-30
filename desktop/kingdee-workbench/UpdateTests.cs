@@ -13,6 +13,12 @@ namespace DoonPanelPreview {
    Check(Reject(()=>DesktopUpdate.Origin("http://example.invalid/"))&&Reject(()=>DesktopUpdate.Origin("https://user@example.invalid/"))&&Reject(()=>DesktopUpdate.Origin("https://example.invalid/?x=1")),"only strict HTTPS release origins");
    Check(DesktopUpdate.Origin("https://example.invalid/releases/").AbsolutePath=="/releases/","origin retains a separate product channel");
    var version=Assembly.GetExecutingAssembly().GetName().Version;Check(new Version(version.Major,version.Minor,version.Build)==DesktopUpdate.VersionOf(AppVersion.Text),"UI and binary versions agree");
+   var morning=new DateTimeOffset(2026,11,30,8,0,0,TimeSpan.FromHours(8));
+   var noon=morning.AddHours(4);
+   Check(DesktopUpdate.NextScheduledCheck(morning.AddSeconds(-1))==morning,"first daily check is at 08:00 in Beijing");
+   Check(DesktopUpdate.NextScheduledCheck(morning)==noon&&DesktopUpdate.NextScheduledCheck(noon.AddSeconds(-1))==noon,"next check after 08:00 is at 12:00");
+   Check(DesktopUpdate.NextScheduledCheck(noon)==morning.AddDays(1),"after noon wait for the next day");
+   Check(DesktopUpdate.NextScheduledCheck(morning.ToOffset(TimeSpan.FromHours(-8)).AddMinutes(-2))==morning,"schedule is independent of the computer timezone");
    var copy=PriceParser.Json.Deserialize<DesktopRelease>(PriceParser.Json.Serialize(release));copy.format="another-product-update-v1";Check(Reject(()=>DesktopUpdate.Validate(copy)),"unrelated update channels are excluded");copy.format=release.format;copy.file="../DoonWorkbench.exe";Check(Reject(()=>DesktopUpdate.Validate(copy)),"download cannot escape release directory");copy.file=release.file;copy.bytes=long.MaxValue;Check(Reject(()=>DesktopUpdate.Validate(copy)),"unbounded downloads rejected");
    string root=Path.Combine(Path.GetTempPath(),"doon-update-test-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(root);
    try{string staging=Path.Combine(root,".updates",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(staging);string payload=Path.Combine(staging,"new.exe"),target=Path.Combine(root,"DoonWorkbench.exe"),helper=Path.Combine(staging,"updater.exe"),path=Path.Combine(staging,"plan.json");File.Copy(binary,payload);File.Copy(binary,target);File.Copy(binary,helper);var plan=new DesktopUpdatePlan{Target=target,Payload=payload,OldHash=DesktopUpdate.Hash(target),Data=Path.Combine(root,"data"),Parent=Process.GetCurrentProcess().Id,Release=release};

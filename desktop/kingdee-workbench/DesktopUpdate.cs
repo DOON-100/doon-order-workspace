@@ -7,6 +7,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Security.Cryptography;
+using System.Web.Script.Serialization;
 using System.Windows;
 
 namespace DoonPanelPreview {
@@ -25,6 +26,15 @@ namespace DoonPanelPreview {
   public const string Format="doon-kingdee-workbench-update-v1";
   const int MaxManifest=65536;
   const long MaxBinary=32*1024*1024;
+  static readonly TimeSpan BeijingOffset=TimeSpan.FromHours(8);
+  public static DateTimeOffset NextScheduledCheck(DateTimeOffset now){
+   var today=new DateTimeOffset(now.ToOffset(BeijingOffset).Date,BeijingOffset);
+   var morning=today.AddHours(8);
+   var noon=today.AddHours(12);
+   if(now<morning)return morning;
+   if(now<noon)return noon;
+   return morning.AddDays(1);
+  }
   public static Version VersionOf(string text){
    if(!Regex.IsMatch(text??"",@"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"))throw new InvalidDataException("更新版本号无效");
    Version version;if(!Version.TryParse(text,out version))throw new InvalidDataException("更新版本号无效");return version;
@@ -32,7 +42,7 @@ namespace DoonPanelPreview {
   public static Uri Origin(string value){
    Uri uri;if(!Uri.TryCreate(value,UriKind.Absolute,out uri)||uri.Scheme!="https"||uri.UserInfo!=""||uri.Query!=""||uri.Fragment!=""||!uri.AbsolutePath.EndsWith("/"))throw new InvalidDataException("更新入口须为 HTTPS 目录");return uri;
   }
-  public static Uri ReadOrigin(){using(var stream=typeof(DesktopUpdate).Assembly.GetManifestResourceStream("DoonWorkbench.DesktopUpdateOrigin.json")){if(stream==null)throw new InvalidOperationException("尚未配置更新服务器");using(var reader=new StreamReader(stream)){var config=PriceParser.Json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(reader.ReadToEnd());return Origin(config["origin"]);}}}
+  public static Uri ReadOrigin(){using(var stream=typeof(DesktopUpdate).Assembly.GetManifestResourceStream("DoonWorkbench.DesktopUpdateOrigin.json")){if(stream==null)throw new InvalidOperationException("尚未配置更新服务器");using(var reader=new StreamReader(stream)){var config=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,string>>(reader.ReadToEnd());return Origin(config["origin"]);}}}
   public static void Validate(DesktopRelease release){
    if(release==null||(release.format!=Format&&release.format!="doon-workbench-update-v1"))throw new InvalidDataException("不是当前工作台的更新包");VersionOf(release.version);
    string expected=release.format==Format?"DoonWorkbench-"+release.version+".exe":"doon-workbench-"+release.version+"-windows-x64.exe";
@@ -45,7 +55,7 @@ namespace DoonPanelPreview {
   public static DesktopRelease Check(){
    var uri=new Uri(ReadOrigin(),"latest.json");using(var response=(HttpWebResponse)Request(uri).GetResponse()){
     if(response.StatusCode!=HttpStatusCode.OK||response.ContentLength>MaxManifest)throw new InvalidDataException("更新清单不可用");
-    using(var input=response.GetResponseStream())using(var output=new MemoryStream()){CopyBounded(input,output,MaxManifest);var release=PriceParser.Json.Deserialize<DesktopRelease>(Encoding.UTF8.GetString(output.ToArray()).TrimStart('\uFEFF'));Validate(release);return release;}
+    using(var input=response.GetResponseStream())using(var output=new MemoryStream()){CopyBounded(input,output,MaxManifest);var release=new JavaScriptSerializer().Deserialize<DesktopRelease>(Encoding.UTF8.GetString(output.ToArray()).TrimStart('\uFEFF'));Validate(release);return release;}
    }
   }
   static void CopyBounded(Stream input,Stream output,long limit){var buffer=new byte[65536];long total=0;int size;var watch=Stopwatch.StartNew();while((size=input.Read(buffer,0,buffer.Length))>0){total+=size;if(total>limit||watch.Elapsed.TotalMinutes>15)throw new InvalidDataException("更新下载超过允许范围");output.Write(buffer,0,size);}}
