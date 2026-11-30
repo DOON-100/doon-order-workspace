@@ -18,6 +18,7 @@ namespace DoonPanelPreview {
   public byte[] Bytes; public string Hash,Name; public List<CodingRule> Rules=new List<CodingRule>();
  }
  public sealed class CodingInput {
+  public string Plating="";
   public string Category="",Customer="",Drawing="",Model="",Middle="",Color="",FrameMaterial="",Lens="";
   public bool OptionalFrontAcetate;
  }
@@ -29,16 +30,21 @@ namespace DoonPanelPreview {
  }
  public static class CodingEngine {
   public static string Clean(string value){return Regex.Replace((value??"").Normalize(NormalizationForm.FormKC),@"[\s\u200B\uFEFF]+","");}
+  public static CodingRule Resolve(string category,IEnumerable<CodingRule> rules,bool customerTemplate){
+   if(customerTemplate){if(string.IsNullOrWhiteSpace(category))return null;return new CodingRule{Category=Clean(category),MiddleField="板料编码",Hash=PriceParser.Hash(Encoding.UTF8.GetBytes(OrderMaterial.CodePolicy)),File="订单基材编码规则",Sheet="Base Material",Row=0};}
+   var matches=rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(category)).ToList();return matches.Count==1?matches[0]:null;
+  }
   public static CodingResult Generate(CodingInput input,IEnumerable<CodingRule> rules,IEnumerable<ProductName> names,IEnumerable<LensNameRule> lensRules){
-   var result=new CodingResult();var candidates=rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(input.Category)).ToList();
-   if(candidates.Count!=1){result.Errors.Add(candidates.Count==0?"此类别没有明确的成品编码规则":"同一类别存在多条规则，须先核对版本");return result;}
-   var rule=candidates[0];string[] segments={rule.Category,input.Customer,input.Drawing,input.Model,input.Middle,input.Color};
+   var result=new CodingResult();var rule=Resolve(input.Category,rules,input.OptionalFrontAcetate);
+   if(rule==null){result.Errors.Add(input.OptionalFrontAcetate?"缺少订单基材":rules.Count(r=>PriceParser.Key(r.Category)==PriceParser.Key(input.Category))==0?"此类别没有明确的成品编码规则":"同一类别存在多条规则，须先核对版本");return result;}
+   string[] segments={rule.Category,input.Customer,input.Drawing,input.Model,input.Middle,input.Color};
    string[] labels={"成品类别","客户代码","图纸号","客款号",input.OptionalFrontAcetate?"P10板料编号":rule.MiddleField,"色号"};
    for(int i=0;i<segments.Length;i++){segments[i]=Clean(segments[i]);if(segments[i]==""&&!(input.OptionalFrontAcetate&&i==4))result.Errors.Add("缺少"+labels[i]);if(segments[i].Any(char.IsControl))result.Errors.Add(labels[i]+"含控制字符");if(segments[i].StartsWith("-")||segments[i].EndsWith("-"))result.Errors.Add(labels[i]+"首尾有分隔符，请核对，程序不擅自删除");}
    if(segments.Any(v=>v.Contains("〈")||v.Contains("〉")))result.Errors.Add("占位提示须替换为真实字段值");
    if(rule.MiddleField!="板料编码"&&rule.MiddleField!="电镀颜色")result.Errors.Add("第五段规则未明确");
+   string p1=input.OptionalFrontAcetate?Clean(input.Plating):"";if(p1.StartsWith("-")||p1.EndsWith("-")||p1.Any(char.IsControl)||p1.Contains("〈")||p1.Contains("〉"))result.Errors.Add("P1电镀色含无效分隔符或占位提示");
    if(result.Errors.Count>0)return result;
-   result.Code=string.Join("-",input.OptionalFrontAcetate?segments.Where((s,i)=>i!=4||s!=""):segments);result.Category=rule.Category;result.RuleHash=rule.Hash;result.Source=rule.File+" / "+rule.Sheet+" 第 "+rule.Row+" 行"+(input.OptionalFrontAcetate?"；客户模板：P10识别到编号才带入":"");
+   result.Code=string.Join("-",input.OptionalFrontAcetate?segments.Take(4).Concat(p1==""?new string[0]:new[]{p1}).Concat(segments[4]==""?new string[0]:new[]{segments[4]}).Concat(segments.Skip(5)):segments);result.Category=rule.Category;result.RuleHash=rule.Hash;result.Source=rule.File+" / "+rule.Sheet+" 第 "+rule.Row+" 行"+(input.OptionalFrontAcetate?"；基材完整作前缀，P10编号和P1电镀色有值才带入":"");
    var composed=NameComposer.Automatic(string.IsNullOrWhiteSpace(input.FrameMaterial)?input.Category:input.FrameMaterial,input.Lens,rules,names,lensRules);result.Name=composed.Value;result.NameBasis=composed.Basis;result.NameIssues=composed.Issues;return result;
   }
   // A code is validated against explicit segment inputs; inner '-' and '+' are never guessed apart.

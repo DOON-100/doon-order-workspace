@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
@@ -35,7 +35,7 @@ namespace DoonPanelPreview {
    selector.SelectionChanged+=(s,e)=>{boxes[3].Clear();selected();};selected();
    var commands=new WrapPanel();commands.Children.Add(Btn("生成并查询物料库",()=>{
     var rule=selector.SelectedItem as CodingRule;if(rule==null)throw new InvalidDataException("请先选择成品类别。");var current=store.CodingRules();if(!current.Any(r=>r.Category==rule.Category&&r.Hash==rule.Hash))throw new InvalidDataException("规则版本已变化，请重新打开编码页面。");
-    generated=CodingEngine.Generate(new CodingInput{Category=rule.Category,Customer=boxes[0].Text,Drawing=boxes[1].Text,Model=boxes[2].Text,Middle=boxes[3].Text,Color=boxes[4].Text,FrameMaterial=frame.Text,Lens=lens.Text,OptionalFrontAcetate=OrderItemCode.CustomerTemplate(source)},current,store.Names(),store.LensRules());
+    generated=CodingEngine.Generate(new CodingInput{Category=rule.Category,Customer=boxes[0].Text,Drawing=boxes[1].Text,Model=boxes[2].Text,Middle=boxes[3].Text,Plating=OrderItemCode.Plating(source),Color=boxes[4].Text,FrameMaterial=frame.Text,Lens=lens.Text,OptionalFrontAcetate=OrderItemCode.CustomerTemplate(source)},current,store.Names(),store.LensRules());
     if(!generated.Valid){resultText.Text=string.Join("\n",generated.Errors);status.Text="缺少依据，未生成编码。";copy.IsEnabled=false;return;}
     materialMatches=store.FindMaterialCode(generated.Code);resultText.Text=generated.Code+"\n"+generated.Name;
     status.Text="商品名称："+(generated.Name==""?string.Join("；",generated.NameIssues):generated.Name)+"\n"+(materialMatches.Count==0?"金蝶清单无同码记录：候选新编码，尚未建物料。":"金蝶物料库命中 "+materialMatches.Count+" 条来源；请查看详情，原名称不会被覆盖。")+"\n规则依据："+generated.Source+"\n此处仅生成与校验编码，不写入金蝶。";copy.IsEnabled=true;copyName.IsEnabled=generated.Name!="";

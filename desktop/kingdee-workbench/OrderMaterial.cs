@@ -1,0 +1,13 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+namespace DoonPanelPreview {
+ public static class OrderMaterial {
+  public const string CodePolicy="customer-base-material-prefix-p1-p10-v1";
+  // Name/loss recognition is separate from the full code prefix.
+  static readonly string[] Frames={"AC","TI","SS","CP","NJ","MU+SS"};
+  public static string Frame(string raw){string key=PriceParser.Key(raw);if(!key.EndsWith("/SUN",StringComparison.Ordinal))return key;string root=key.Substring(0,key.Length-4);return Frames.Contains(root)?root:key;}
+  public static string SourceCategory(PriceRow source){return OrderItemCode.CustomerTemplate(source)?CodingEngine.Clean(string.IsNullOrWhiteSpace(source.BaseMaterial)?source.Category:source.BaseMaterial):PriceParser.Key(source.Category);}
+  public static string Category(OrderLine line){return OrderItemCode.CustomerTemplate(line.Source)?CodingEngine.Clean(line.Category):PriceParser.Key(line.Category);}
+ }
+}
