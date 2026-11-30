@@ -35,10 +35,36 @@ namespace DoonPanelPreview {
    var fingerprints=ctx.Prices.Cast<object>().Concat(ctx.Materials).Concat(ctx.Rules).Concat(ctx.Names).Concat(ctx.Lenses).Select(o=>PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(o))));
    ctx.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes("order-export-v5\n"+OrderDelivery.Policy+"\n"+OrderMaterial.CodePolicy+"\n"+OrderLoss.Policy+"\n"+(ctx.LossStandard==null?"":ctx.LossStandard.Hash)+"\n"+account+"\n"+string.Join("\n",fingerprints)+"\n"+(ctx.SalesTemplate==null?"":ctx.SalesTemplate.Hash)+"\n"+(ctx.MaterialTemplate==null?"":ctx.MaterialTemplate.Hash)));ctx.MaterialCodes=ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(PriceParser.Key(m.Code),m)).ToList();return ctx;
   }
-  public void SaveDraft(OrderDraft draft){Run("BEGIN IMMEDIATE");try{int current=int.Parse(Run("SELECT COALESCE(MAX(version),0) FROM order_draft_versions WHERE id=?",draft.Id)[0][0]);if(current!=draft.Version)throw new InvalidOperationException("此草稿已被另一个窗口更新，请重新打开后核对。");int next=current+1;var copy=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(draft));copy.Version=next;Run("INSERT INTO order_draft_versions VALUES(?,?,?,?,?)",draft.Id,next.ToString(),PriceParser.Json.Serialize(copy),DateTime.UtcNow.ToString("o"),Actor);Run("COMMIT");draft.Version=next;}catch{Run("ROLLBACK");throw;}}
+  void InsertDraftVersion(OrderDraft draft){
+   int current=int.Parse(Run("SELECT COALESCE(MAX(version),0) FROM order_draft_versions WHERE id=?",draft.Id)[0][0]);
+   if(current!=draft.Version)throw new InvalidOperationException("此草稿已被另一个窗口更新，请重新打开后核对。");
+   var copy=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(draft));
+   copy.Version=current+1;
+   Run("INSERT INTO order_draft_versions VALUES(?,?,?,?,?)",draft.Id,copy.Version.ToString(),PriceParser.Json.Serialize(copy),DateTime.UtcNow.ToString("o"),Actor);
+  }
+  public void SaveDraft(OrderDraft draft){Run("BEGIN IMMEDIATE");try{InsertDraftVersion(draft);Run("COMMIT");draft.Version++;}catch{Run("ROLLBACK");throw;}}
   public List<OrderDraft> Drafts(){return Run("SELECT v.payload FROM order_draft_versions v WHERE v.version=(SELECT MAX(x.version) FROM order_draft_versions x WHERE x.id=v.id) ORDER BY v.created_at DESC").Select(r=>PriceParser.Json.Deserialize<OrderDraft>(r[0])).ToList();}
   public void RecordExport(OrderDraft draft,string path,string hash){Run("INSERT INTO order_exports(id,draft_id,review_hash,file_hash,filename,created_at,actor,account) VALUES(?,?,?,?,?,?,?,?)",Guid.NewGuid().ToString("N"),draft.Id,draft.ReviewHash,hash,Path.GetFullPath(path),DateTime.UtcNow.ToString("o"),Actor,draft.Account);}
   public List<Dictionary<string,string>> ExportHistory(){return Run("SELECT draft_id,review_hash,file_hash,filename,created_at,actor,account FROM order_exports ORDER BY created_at DESC").Select(r=>new Dictionary<string,string>{{"文件",r[3]},{"账套",AccountFlow.Name(r[6])},{"时间",r[4]},{"操作者",r[5]},{"文件哈希",r[2]},{"核对指纹",r[1]},{"草稿",r[0]}}).ToList();}
   public void RecordProductExport(OrderDraft draft,string path,string hash){Run("INSERT INTO order_exports(id,draft_id,review_hash,file_hash,filename,created_at,actor,account) VALUES(?,?,?,?,?,?,?,?)",Guid.NewGuid().ToString("N"),draft.Id,draft.ProductReviewHash,hash,Path.GetFullPath(path),DateTime.UtcNow.ToString("o"),Actor,draft.Account);}
+  public void SaveBatchExport(IList<PreparedOrderDownload> orders,string kind,string path,byte[] bytes){
+   bool fileWritten=false;
+   Run("BEGIN IMMEDIATE");
+   try{
+    foreach(var order in orders)InsertDraftVersion(order.Draft);
+    string hash=AccountDownloads.WriteBatchFile(path,bytes);
+    fileWritten=true;
+    foreach(var draft in orders.SelectMany(o=>o.Accounts)){
+     if(kind!="material")RecordExport(draft,path,hash);
+     if(kind!="sales")RecordProductExport(draft,path,hash);
+    }
+    Run("COMMIT");
+   }catch(Exception ex){
+    Run("ROLLBACK");
+    if(fileWritten)throw new IOException("文件已生成，但导出记录保存失败，请先检查目标文件。"+ex.Message,ex);
+    throw;
+   }
+   foreach(var order in orders)order.Draft.Version++;
+  }
  }
 }

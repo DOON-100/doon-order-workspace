@@ -49,7 +49,7 @@ namespace DoonPanelPreview {
    }
    result.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,inputs=result.Rows.Select(r=>r.Input),sources=order.Lines.Select(l=>new{l.Code,l.Unit,l.Input.Frame,l.Input.Lens,l.Input.Id,l.OriginalQty,l.LossQty,l.Qty,l.LossEvidence}),context=ctx.Fingerprint,issues=result.Issues,rows=result.Rows.Select(r=>r.Issues)})));return result;
   }
-  public static List<object[]> Rows(ProductPreview preview){return preview.Rows.Select(r=>r.Input).Select(p=>new object[]{p.Code,p.Name,p.ProductClass,p.Unit,PriceParser.Number(p.Tax).Value,p.Warehouse,p.Subpart,p.SelfMade,p.Sale,p.Purchase}).ToList();}
+  public static List<object[]> Rows(ProductPreview preview,bool allowIncomplete=false){return preview.Rows.Select(r=>r.Input).Select(p=>new object[]{p.Code,p.Name,p.ProductClass,p.Unit,allowIncomplete?PriceParser.Number(p.Tax):PriceParser.Number(p.Tax).Value,p.Warehouse,p.Subpart,p.SelfMade,p.Sale,p.Purchase}).ToList();}
   public static byte[] Build(OrderDraft draft,OrderContext ctx,byte[] template){var preview=Preview(draft,ctx);if(!preview.Ready)throw new InvalidOperationException("商品资料尚未补齐："+string.Join("；",preview.Issues.Concat(preview.Rows.SelectMany(r=>r.Issues)).Distinct()));
    if(draft.ProductReviewHash!=preview.Fingerprint||string.IsNullOrWhiteSpace(draft.ProductReviewedAt)||string.IsNullOrWhiteSpace(draft.ProductReviewedBy))throw new InvalidOperationException("请先核对本次商品信息；订单、模板或资料变化后须重新核对");
    return KingdeeTemplate.Fill(template,ctx.MaterialTemplate,Rows(preview));
