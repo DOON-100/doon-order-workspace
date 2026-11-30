@@ -14,21 +14,43 @@ namespace DoonPanelPreview {
    var actions=new WrapPanel();content.Children.Add(actions);
    actions.Children.Add(Btn("导入订单",UploadOrder));actions.Children.Add(Btn("订单模板",()=>{var save=new SaveFileDialog{Title="保存销售订单模板",Filter="Excel (*.xlsx)|*.xlsx",FileName="销售订单模板.xlsx"};if(save.ShowDialog()==true)CustomerOrderTemplate.Save(save.FileName);}));actions.Children.Add(Btn("草稿",DraftLibrary));actions.Children.Add(Btn("导出记录",ExportLibrary));
    if(currentDraft==null)return;
-   var ctx=store.OrderContext(currentDraft.Account);var preview=OrderFlow.Preview(currentDraft,ctx);
+   var ctx=store.OrderContext(currentDraft);var preview=OrderFlow.Preview(currentDraft,ctx);
    var export=Btn("下载销售订单",()=>{
     bool single=preview.Lines.Select(l=>l.BillNo).Distinct().Count()==1;string ext=single?".xlsx":".zip";
     var d=new SaveFileDialog{Title="保存金蝶销售订单（使用新文件名）",Filter=single?"金蝶销售订单 (*.xlsx)|*.xlsx":"分单销售订单 (*.zip)|*.zip",FileName=AccountFlow.Name(currentDraft.Account)+"-销售订单-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+ext};if(d.ShowDialog()!=true)return;
-    var fresh=OrderFlow.Preview(currentDraft,store.OrderContext(currentDraft.Account));if(!fresh.SalesReady||fresh.Fingerprint!=preview.Fingerprint)throw new InvalidOperationException("资料已变化，请刷新订单。");AccountDownloads.VerifySource(store,currentDraft);currentDraft.ReviewHash=fresh.Fingerprint;currentDraft.ReviewedBy=PriceStore.Actor;currentDraft.ReviewedAt=DateTime.UtcNow.ToString("o");store.SaveDraft(currentDraft);OrderExporter.SaveSales(store,currentDraft,d.FileName);Detail("已下载",d.FileName,null,ProductInformation,"商品信息表");
+    var fresh=OrderFlow.Preview(currentDraft,store.OrderContext(currentDraft));if(!fresh.SalesReady||fresh.Fingerprint!=preview.Fingerprint)throw new InvalidOperationException("资料已变化，请刷新订单。");AccountDownloads.VerifySource(store,currentDraft);currentDraft.ReviewHash=fresh.Fingerprint;currentDraft.ReviewedBy=PriceStore.Actor;currentDraft.ReviewedAt=DateTime.UtcNow.ToString("o");store.SaveDraft(currentDraft);OrderExporter.SaveSales(store,currentDraft,d.FileName);Detail("已下载",d.FileName,null,ProductInformation,"商品信息表");
    });export.IsEnabled=preview.SalesReady;export.Background=green;export.Foreground=System.Windows.Media.Brushes.White;actions.Children.Add(export);actions.Children.Add(Btn("商品信息表",ProductInformation));actions.Children.Add(Btn("四表下载",DownloadHub));AccountSelector(Orders);
    var s=currentDraft.Settings;var cards=new WrapPanel();content.Children.Add(cards);var customers=preview.Lines.Select(l=>l.Input.Customer).Distinct().ToList();var bills=preview.Lines.Select(l=>l.BillNo).Distinct().ToList();var units=preview.Lines.Select(l=>l.Unit).Distinct().ToList();bool quantities=preview.Lines.Count>0&&preview.Lines.All(l=>PriceParser.Number(l.Input.Quantity)>0&&l.LossIssues.Count==0);bool amounts=quantities&&preview.Lines.All(l=>PriceParser.Number(l.SourcePrice).HasValue&&!l.SalesErrors.Any(e=>new[]{"价格","单价","币种","计算范围"}.Any(e.Contains)))&&!preview.Errors.Any(e=>new[]{"汇率","折算","币别","币种"}.Any(e.Contains));
    OrderMetric(cards,"客户",customers.Count==1?customers[0]:customers.Count+" 个客户",100);OrderMetric(cards,"订单",bills.Count==1?bills[0]:bills.Count+" 张订单",195);OrderMetric(cards,"导出数量",quantities?(units.Count==1?preview.Lines.Sum(l=>l.Qty).ToString("#,##0.######")+" "+units[0]:"分单位查看"):"待补齐",110);OrderMetric(cards,"金额",amounts?preview.Lines.Sum(l=>l.Amount).ToString("#,##0.00")+" "+s.Currency:"待补齐",190);OrderMetric(cards,"交期",DeliverySummary(preview),150);
    OrderMetric(cards,"原单 / 损耗",preview.Lines.Sum(l=>l.OriginalQty).ToString("#,##0.######")+" / +"+preview.Lines.Sum(l=>l.LossQty).ToString("#,##0"),150);
-   var meta=new WrapPanel();meta.Children.Add(CompactText("业务员："+(s.Salesperson==""?"未选":s.Salesperson)+"    单据日期："+s.BillDate));meta.Children.Add(Btn("修改参数",()=>EditOrderSettings(ctx)));content.Children.Add(meta);
+   var meta=new WrapPanel();meta.Children.Add(CompactText("业务员："+(s.Salesperson==""?"未选":s.Salesperson)+"    单据日期："+s.BillDate));meta.Children.Add(Btn("修改参数",()=>EditOrderSettings(ctx)));
+   if(currentDraft.Account=="doon")meta.Children.Add(AddLossCheckBox());
+   content.Children.Add(meta);
    var issues=OrderIssues(preview);int badLines=preview.Lines.Count(l=>l.SalesErrors.Count>0);if(issues.Count>0||badLines>0){string text=string.Join("；",issues.Take(2));if(issues.Count>2)text+="；另有"+(issues.Count-2)+"项";if(badLines>0)text+=(text==""?"":"；")+badLines+"行明细待处理";OrderNotice("待处理："+text,true,()=>{if(string.IsNullOrWhiteSpace(s.Salesperson))EditOrderSettings(ctx);else Detail("待处理问题",string.Join("\n",issues.Concat(preview.Lines.Where(l=>l.SalesErrors.Count>0).Select(l=>l.Input.Color+"："+string.Join("；",l.SalesErrors)))),null);},string.IsNullOrWhiteSpace(s.Salesperson)?"选择业务员":"查看问题");}
 
    int pendingProducts=preview.Lines.Count(l=>l.MaterialIssues.Count>0);if(pendingProducts>0)OrderNotice("商品资料待补："+pendingProducts+" 行",false,ProductInformation,"商品信息表");
    Table(preview.Lines.Select(OrderGridMap).ToList(),row=>OrderLineDetail(preview.Lines.Single(l=>l.Input.Id==row["__id"]),ctx),OrderColumns(preview),new Dictionary<string,double>{{"色号",55},{"商品编码",320},{"组合商品名称",190},{"原单数量",75},{"损耗数量",70},{"导出交期",110},{"数量",65},{"单位",50},{"导出单价",85},{"导出金额",105},{"核对状态",75}},true);
    var extra=new StackPanel();extra.Children.Add(CompactText("文件："+currentDraft.File+"    草稿 v"+currentDraft.Version));extra.Children.Add(CompactText(MoneyDescription(s)+"    税率 "+s.Tax+"%    PCS → "+s.PcsUnit));extra.Children.Add(CompactText("交期：原单与单据日期 + 105天取较早日期"));extra.Children.Add(CompactText("业务类型："+s.BusinessType+"    默认仓库："+s.Warehouse));var tools=new WrapPanel();tools.Children.Add(Btn("模板设置",TemplateSettings));tools.Children.Add(Btn("从原件补齐字段",()=>{string path=Path.Combine(store.DirectoryPath,"originals",currentDraft.SourceHash+".xlsx");var parsed=PriceParser.Parse(File.ReadAllBytes(path),currentDraft.File);if(OrderFlow.FillMissingSourceFields(currentDraft,parsed,store.CodingRules())>0)store.SaveDraft(currentDraft);Orders();}));tools.Children.Add(Btn("损耗标准",()=>{var standard=store.OrderLossStandard();var save=new SaveFileDialog{Title="保存内置损耗标准",Filter="Excel (*.xlsx)|*.xlsx",FileName=standard.File};if(save.ShowDialog()==true)AccountDownloads.Write(save.FileName,File.ReadAllBytes(Path.Combine(store.DirectoryPath,"rules-source",standard.Hash+".xlsx")));}));extra.Children.Add(tools);content.Children.Add(new Expander{Header="参数与来源",Content=extra,Margin=new Thickness(0,10,0,0)});
+  }
+  CheckBox AddLossCheckBox(){
+   var check=new CheckBox{Content="添加损耗",IsChecked=currentDraft.AddLoss,VerticalAlignment=VerticalAlignment.Center,Padding=new Thickness(5,0,0,0),Margin=new Thickness(8,4,8,4)};
+   check.Click+=(sender,args)=>{
+    try{
+     var updated=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(currentDraft));
+     updated.AddLoss=check.IsChecked==true;
+     updated.ReviewHash=updated.ReviewedAt=updated.ReviewedBy="";
+     updated.ProductReviewHash=updated.ProductReviewedAt=updated.ProductReviewedBy="";
+     // Check the selected rule set before persisting an enabled state.
+     if(updated.AddLoss)store.OrderLossStandard();
+     store.SaveDraft(updated);
+     currentDraft=updated;
+     Orders();
+    }catch(Exception ex){
+     check.IsChecked=currentDraft.AddLoss;
+     MessageBox.Show(this,ex.Message,"无法更新损耗设置",MessageBoxButton.OK,MessageBoxImage.Warning);
+    }
+   };
+   return check;
   }
   static Dictionary<string,string> OrderMap(ResolvedLine l){return new Dictionary<string,string>{{"导出单号",l.BillNo},{"客户",l.Input.Customer},{"原单业务员",l.Input.Source.Salesperson??""},{"度昂二维码",l.Input.Source.BrCode??""},{"客户PO",l.Input.Po},{"图纸",l.Input.Drawing},{"款号",l.Input.Model},{"色号",l.Input.Color},{"成品类别",l.Category},{"镜架材质",l.Frame},{"原单基材",l.Input.Source.BaseMaterial??l.Input.Source.Category??""},{"镜片描述",l.Input.Lens},{"中间段",l.Middle},{"商品编码",l.Code},{"组合商品名称",l.Name},{"金蝶原名称",l.OriginalName},{"物料状态",l.IsNew?"待新建":"现有/待核查"},{"商品类别编码",l.ProductClass},{"原单要求交期",l.Input.Source.RequestedDelivery??""},{"本行要求交期",l.Input.RequestedDelivery??""},{"导出交期",l.DeliveryDate},{"105天截止日",l.DeliveryLimit},{"交期依据",l.DeliveryBasis},{"原单数量",PriceParser.Num(l.OriginalQty)},{"损耗数量",PriceParser.Num(l.LossQty)},{"损耗依据",l.LossEvidence},{"数量",PriceParser.Num(l.Qty)},{"单位",l.Unit},{"原币种",l.Currency},{"原币单价",l.SourcePrice},{"导出单价",l.Price.ToString("0.0000",System.Globalization.CultureInfo.InvariantCulture)},{"导出金额",l.Amount.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture)},{"赠品",l.Input.Gift},{"核对状态",l.Errors.Count==0?"可确认":string.Join("；",l.Errors)},{"价格依据",l.PriceEvidence},{"物料依据",l.MaterialEvidence},{"人工依据",l.Input.Note},{"来源表",l.Input.Source.Sheet},{"来源行",l.Input.Source.Row.ToString()},{"__id",l.Input.Id}};}
   void UploadOrder(){string file=Pick("选择订单原件");if(file==null)return;var parsed=PriceParser.Parse(file);if(parsed.Rows.Count==0)throw new InvalidDataException("未识别到订单明细，请核对图纸号和色号表头。");var chosen=new List<string>();

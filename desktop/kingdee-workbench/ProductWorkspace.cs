@@ -7,7 +7,7 @@ using System.Windows.Controls;
 using Microsoft.Win32;
 namespace DoonPanelPreview {
  public sealed partial class Workbench {
-  void ProductInformation(){if(currentDraft==null){Orders();return;}var ctx=store.OrderContext(currentDraft.Account);var preview=ProductFlow.Preview(currentDraft,ctx);
+  void ProductInformation(){if(currentDraft==null){Orders();return;}var ctx=store.OrderContext(currentDraft);var preview=ProductFlow.Preview(currentDraft,ctx);
    Heading("商品信息表",AccountFlow.Name(currentDraft.Account)+" · 自动生成 "+preview.Rows.Count+" 个商品");
    var actions=new WrapPanel();content.Children.Add(actions);actions.Children.Add(Btn("上一步：销售订单",Orders));actions.Children.Add(Btn("下一步：四文件下载",DownloadHub));actions.Children.Add(Btn("商品模板设置",TemplateSettings));AccountSelector(ProductInformation);
    if(preview.ExistingCodes.Count>0)content.Children.Add(Label("以下编码在本地导入清单已存在，不重复新建，也不改写原名称：\n"+string.Join("\n",preview.ExistingCodes)));

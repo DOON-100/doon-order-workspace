@@ -15,7 +15,7 @@ namespace DoonPanelPreview {
   }
   public static string SaveSales(PriceStore store,OrderDraft draft,string path){
    string original=Path.Combine(store.DirectoryPath,"originals",draft.SourceHash+".xlsx");if(!System.Text.RegularExpressions.Regex.IsMatch(draft.SourceHash??"", "^[a-f0-9]{64}$")||PriceParser.Hash(File.ReadAllBytes(original))!=draft.SourceHash)throw new IOException("订单原件归档校验失败。");
-   var ctx=store.OrderContext(draft.Account);if(ctx.SalesTemplate==null)throw new InvalidOperationException("缺少金蝶销售订单模板。");bool single=OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.BillNo).Distinct().Count()==1;string extension=single?".xlsx":".zip";if(!string.Equals(Path.GetExtension(path),extension,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("本次导出应使用 "+extension+" 扩展名。");
+   var ctx=store.OrderContext(draft);if(ctx.SalesTemplate==null)throw new InvalidOperationException("缺少金蝶销售订单模板。");bool single=OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.BillNo).Distinct().Count()==1;string extension=single?".xlsx":".zip";if(!string.Equals(Path.GetExtension(path),extension,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("本次导出应使用 "+extension+" 扩展名。");
    var bytes=BuildSales(draft,ctx,store.TemplateBytes(ctx.SalesTemplate));string hash=PriceParser.Hash(bytes);using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes,0,bytes.Length);stream.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("导出回读不一致。");
    try{store.RecordExport(draft,path,hash);}catch(Exception ex){throw new IOException("销售订单文件已生成，但导出记录保存失败，请先检查文件。"+ex.Message);}return hash;
   }
@@ -35,7 +35,7 @@ namespace DoonPanelPreview {
   }
   public static string Save(PriceStore store,OrderDraft draft,string path){
    if(!System.Text.RegularExpressions.Regex.IsMatch(draft.SourceHash??"","^[a-f0-9]{64}$")||PriceParser.Hash(File.ReadAllBytes(Path.Combine(store.DirectoryPath,"originals",draft.SourceHash+".xlsx")))!=draft.SourceHash)throw new IOException("订单原件归档校验失败。");
-   var context=store.OrderContext(draft.Account);if(context.SalesTemplate==null)throw new InvalidOperationException("缺少销售订单模板。");byte[] bytes=Build(draft,context,store.TemplateBytes(context.SalesTemplate),context.MaterialTemplate==null?null:store.TemplateBytes(context.MaterialTemplate));string hash=PriceParser.Hash(bytes);
+   var context=store.OrderContext(draft);if(context.SalesTemplate==null)throw new InvalidOperationException("缺少销售订单模板。");byte[] bytes=Build(draft,context,store.TemplateBytes(context.SalesTemplate),context.MaterialTemplate==null?null:store.TemplateBytes(context.MaterialTemplate));string hash=PriceParser.Hash(bytes);
    using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("导出文件回读校验失败。");
    try{store.RecordExport(draft,path,hash);}catch(Exception ex){throw new IOException("文件已生成且校验通过，但本地导出记录保存失败。请先检查目标文件，避免重复操作。"+ex.Message);}return hash;
   }

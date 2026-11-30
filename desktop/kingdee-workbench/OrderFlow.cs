@@ -21,6 +21,7 @@ namespace DoonPanelPreview {
  }
  public sealed class OrderDraft {
   public string Id=Guid.NewGuid().ToString("N"),File="",SourceHash="",ReviewHash="",ReviewedBy="",ReviewedAt="";
+  public bool AddLoss=true;
   public int Version;public OrderSettings Settings=new OrderSettings();public List<OrderLine> Lines=new List<OrderLine>();
   public List<ProductInput> ProductInputs=new List<ProductInput>();public string ProductReviewHash="",ProductReviewedBy="",ProductReviewedAt="";
   public string Account="doon";public Dictionary<string,AccountState> AccountStates=new Dictionary<string,AccountState>();
@@ -173,7 +174,7 @@ namespace DoonPanelPreview {
    foreach(var group in preview.Lines.GroupBy(l=>K(l.BillNo)))if(group.Select(l=>K(l.Input.Customer)+"|"+K(l.Input.Po)+"|"+l.Category).Distinct().Count()!=1)preview.Errors.Add("导出单据号对应不同客户、PO 或类别："+group.Key);
    foreach(var group in preview.Lines.GroupBy(l=>K(l.Code)).Where(g=>g.Key!=""))if(group.Select(l=>l.Name+"|"+l.Unit+"|"+l.IsNew+"|"+l.ProductClass).Distinct().Count()!=1)preview.Errors.Add("同码的名称、单位或新建属性冲突："+group.Key);
    foreach(var line in preview.Lines){if(line.Qty>1000000000m||decimal.Round(line.Qty,6)!=line.Qty||line.Price>1000000000m)line.Errors.Add("数量或单价超出本版 Excel 精度范围（数量最多 6 位小数，数量/单价不超过 10 亿）");}
-   preview.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,settings=draft.Settings,inputs=draft.Lines,context=ctx.Fingerprint,results=preview.Lines.Select(l=>new{l.Code,l.Name,l.Unit,l.Price,l.Qty,l.DeliveryDate,l.DeliveryBasis,l.BillNo,l.IsNew,l.ProductClass,l.PriceEvidence,l.MaterialEvidence,errors=l.Errors}),errors=preview.Errors})));
+   preview.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,settings=draft.Settings,addLoss=OrderLoss.Enabled(draft),inputs=draft.Lines,context=ctx.Fingerprint,results=preview.Lines.Select(l=>new{l.Code,l.Name,l.Unit,l.Price,l.Qty,l.DeliveryDate,l.DeliveryBasis,l.BillNo,l.IsNew,l.ProductClass,l.PriceEvidence,l.MaterialEvidence,errors=l.Errors}),errors=preview.Errors})));
    return preview;
   }
   static MaterialRow UniqueMaterial(List<MaterialRow> rows,ResolvedLine line){var signatures=rows.Select(m=>K(m.Code)+"|"+m.Values["物料名称"]+"|"+m.Values["基本单位"]+"|"+m.Values["物料分类"]).Distinct().ToList();if(signatures.Count!=1){line.Errors.Add("物料匹配不唯一，请在详情选择明确编码；同码资料冲突须更新清单");return null;}return rows[0];}

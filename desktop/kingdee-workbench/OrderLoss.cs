@@ -51,7 +51,8 @@ namespace DoonPanelPreview {
  public static class OrderLoss {
   // Sales-order quantities follow the user's per-color, per-row rule, even when
   // the source standard labels a component manufacturing table as aggregate.
-  public const string Policy="order-loss-v2-band-per-order-line-ceiling";
+  public const string Policy="order-loss-v3-optional-per-order-line-ceiling";
+  public static bool Enabled(OrderDraft draft){return draft.Account=="doon"&&draft.AddLoss;}
   public static readonly string[] Kinds={"金属白架","金属配件","胶圈","胶脾","成品角花"};
   public static string Kind(OrderLine line){if(!string.IsNullOrWhiteSpace(line.LossKind))return line.LossKind;string material=OrderMaterial.Frame(string.IsNullOrWhiteSpace(line.Frame)?line.Category:line.Frame);if(new[]{"TI","SS","CP","银架"}.Contains(material))return "金属白架";if(new[]{"AC","NJ","MU+SS"}.Contains(material))return "胶圈";return "";}
   static string Special(OrderLine line,LossStandard standard){if(!string.IsNullOrWhiteSpace(line.LossSpecial))return line.LossSpecial=="普通订单"?"":line.LossSpecial;string text=(line.Remark??"")+"\n"+string.Join("\n",(line.CustomerFields??new Dictionary<string,string>()).Values);var found=standard.Specials.Keys.Where(text.Contains).ToList();if(found.Count>1)throw new InvalidDataException("匹配多个特殊损耗要求，请选择特殊工艺");return found.Count==1?found[0]:"";}
@@ -74,8 +75,12 @@ namespace DoonPanelPreview {
    return loss;
   }
   public static void Apply(OrderDraft draft,OrderContext context,OrderPreview preview){
-   foreach(var l in preview.Lines){l.OriginalQty=l.Qty;l.LossEvidence=draft.Account=="moni"?"魔你账套：客户原始数量":"";}
-   if(draft.Account!="doon")return;
+   bool addLoss=Enabled(draft);
+   foreach(var line in preview.Lines){
+    line.OriginalQty=line.Qty;
+    line.LossEvidence=addLoss?"":draft.Account=="moni"?"魔你账套：使用原单数量":"未勾选添加损耗：使用原单数量";
+   }
+   if(!addLoss)return;
    if(context.LossStandard==null){if(context.RequireLoss)foreach(var l in preview.Lines)Issue(l,"缺少损耗标准");return;}
    var standard=context.LossStandard;
    foreach(var l in preview.Lines)try{

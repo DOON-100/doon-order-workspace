@@ -55,7 +55,7 @@ namespace DoonPanelPreview {
    return KingdeeTemplate.Fill(template,ctx.MaterialTemplate,Rows(preview));
   }
   public static string Save(PriceStore store,OrderDraft draft,string path){if(!string.Equals(Path.GetExtension(path),".xlsx",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("请保存为.xlsx");if(!System.Text.RegularExpressions.Regex.IsMatch(draft.SourceHash??"", "^[a-f0-9]{64}$")||PriceParser.Hash(File.ReadAllBytes(Path.Combine(store.DirectoryPath,"originals",draft.SourceHash+".xlsx")))!=draft.SourceHash)throw new IOException("订单原件校验失败");
-   var ctx=store.OrderContext(draft.Account);if(ctx.MaterialTemplate==null)throw new InvalidOperationException("缺少商品新建模板");byte[] bytes=Build(draft,ctx,store.TemplateBytes(ctx.MaterialTemplate));string hash=PriceParser.Hash(bytes);using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes,0,bytes.Length);stream.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("商品表回读校验失败");
+   var ctx=store.OrderContext(draft);if(ctx.MaterialTemplate==null)throw new InvalidOperationException("缺少商品新建模板");byte[] bytes=Build(draft,ctx,store.TemplateBytes(ctx.MaterialTemplate));string hash=PriceParser.Hash(bytes);using(var stream=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){stream.Write(bytes,0,bytes.Length);stream.Flush(true);}if(PriceParser.Hash(File.ReadAllBytes(path))!=hash)throw new IOException("商品表回读校验失败");
    try{store.RecordProductExport(draft,path,hash);}catch(Exception ex){throw new IOException("商品表已生成，但记录保存失败，请先检查文件。"+ex.Message);}return hash;
   }
  }

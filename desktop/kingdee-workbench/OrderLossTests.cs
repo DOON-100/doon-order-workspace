@@ -27,7 +27,25 @@ namespace DoonPanelPreview {
    var parsed=LossStandardReader.Parse(Fixture(),"synthetic.xlsx");Check(parsed.Tables.Count==5&&parsed.Tables.All(t=>t.Bands.Count==2)&&parsed.Tables[0].Bands[0].Cell=="B6"&&parsed.Tables[3].Bands[0].Cell=="B12","shifted headers and variable tier count parsed");Check(parsed.Cells["C6"].Value=="0.625"&&parsed.Tables[0].Bands[0].Value==2&&parsed.Specials["胶定制架"]=="2付","department cells retained without summing as totals");Reject(()=>LossStandardReader.Band("≤10",new SourceCell{Value="=untrusted",Formula="1+1"}),"formula rate rejected");
    var ctx=ExportTests.Context();ctx.LossStandard=Standard();ctx.RequireLoss=true;var draft=ExportTests.Draft(ctx);draft.Lines[0].LossKind="胶圈";string before=PriceParser.Json.Serialize(draft);var order=OrderFlow.Preview(draft,ctx);Check(order.Ready&&order.Lines[0].Qty==12,"sales preview uses Doon allowance");Check(PriceParser.Json.Serialize(draft)==before&&OrderFlow.Preview(draft,ctx).Lines[0].Qty==12,"view does not mutate draft or compound losses");var products=ProductFlow.Preview(draft,ctx);Check(products.Ready&&products.Rows[0].Quantity==12&&products.Rows[0].OriginalQty==10,"product preview shares Doon basis");Check(ProductFlow.Rows(products)[0].Length==10,"product import schema retains ten fields with no invented quantity column");
    draft.ReviewHash=order.Fingerprint;draft.ReviewedBy="synthetic";draft.ReviewedAt=DateTime.UtcNow.ToString("o");var sales=OrderExporter.BuildSales(draft,ctx,ExportTests.Template("sales"));Check(XlsxSource.Read(sales)[0].Get(4,10).Value=="12","actual sales export uses integer gross quantity");var m=AccountFlow.For(draft,"moni");var mc=ExportTests.Context();mc.Account="moni";mc.SalesTemplate.Account=mc.MaterialTemplate.Account="moni";mc.RequireLoss=true;mc.LossStandard=Standard();m.Settings.Currency="美元";Check(OrderFlow.Preview(m,mc).Lines[0].Qty==10&&ProductFlow.Preview(m,mc).Rows[0].Quantity==10,"both Moni previews keep original");Check(OrderFlow.Preview(draft,ctx).Lines[0].Qty==12,"switching accounts does not compound losses");
-   draft.Lines[0].LossKind="unknown";Check(!ProductFlow.Preview(draft,ctx).Ready&&!OrderFlow.Preview(draft,ctx).SalesReady,"both Doon exports block missing loss mapping");Check(ProductFlow.Preview(AccountFlow.For(draft,"moni"),mc).Ready,"unknown Doon loss does not block Moni product export");return count;
+   draft.Lines[0].LossKind="unknown";Check(!ProductFlow.Preview(draft,ctx).Ready&&!OrderFlow.Preview(draft,ctx).SalesReady,"both Doon exports block missing loss mapping");Check(ProductFlow.Preview(AccountFlow.For(draft,"moni"),mc).Ready,"unknown Doon loss does not block Moni product export");
+   Check(PriceParser.Json.Deserialize<OrderDraft>("{\"Id\":\"legacy-draft\"}").AddLoss,"legacy drafts default to the former enabled Doon setting");
+   draft.AddLoss=false;
+   ctx.LossStandard=null;
+   var originalQty=OrderFlow.Preview(draft,ctx);
+   var originalProducts=ProductFlow.Preview(draft,ctx);
+   var originalLine=originalQty.Lines[0];
+   Check(originalQty.SalesReady&&originalLine.Qty==10&&originalLine.OriginalQty==10&&originalLine.LossQty==0&&originalLine.Amount==originalLine.Price*10,"unchecked Doon exports use original quantity and amount without a loss rule");
+   Check(originalProducts.Ready&&originalProducts.Rows[0].Quantity==10&&originalProducts.Rows[0].LossQty==0,"unchecked Doon merchandise preview uses the same order quantities");
+   Check(originalQty.Fingerprint!=order.Fingerprint&&originalProducts.Fingerprint!=products.Fingerprint,"switching the quantity basis invalidates both prior reviews");
+   draft.ReviewHash=originalQty.Fingerprint;
+   sales=OrderExporter.BuildSales(draft,ctx,ExportTests.Template("sales"));
+   Check(XlsxSource.Read(sales)[0].Get(4,10).Value=="10","unchecked exports write the original quantity into Kingdee");
+   draft=PriceParser.Json.Deserialize<OrderDraft>(PriceParser.Json.Serialize(draft));
+   AccountFlow.Switch(draft,"moni");AccountFlow.Switch(draft,"doon");
+   Check(!draft.AddLoss&&OrderFlow.Preview(draft,ctx).Lines[0].Qty==10,"unchecked state survives draft roundtrip and account switches");
+   ctx.LossStandard=Standard();draft.Lines[0].LossKind="胶圈";draft.AddLoss=true;
+   Check(OrderFlow.Preview(draft,ctx).Lines[0].Qty==12&&draft.Lines[0].Quantity=="10","checking again recalculates once from the original");
+   return count;
   }
  }
 }
