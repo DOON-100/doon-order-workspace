@@ -15,5 +15,15 @@ namespace DoonPanelPreview {
   }
   static List<string> Names(OrderDraft draft){return draft.Lines.Select(l=>(l.Source.Salesperson??"").Trim()).Where(v=>v!="").Distinct().ToList();}
   public static bool Fill(OrderDraft draft){if(!string.IsNullOrWhiteSpace(draft.Settings.Salesperson)||Issue(draft)!="")return false;var names=Names(draft);if(names.Count!=1)return false;draft.Settings.Salesperson=names[0];return true;}
+  internal static OrderDraft WithSelection(OrderDraft draft,string name){
+   var updated=AccountFlow.For(draft,draft.Account);
+   updated.Settings.Salesperson=name;
+   updated.ReviewHash=updated.ReviewedBy=updated.ReviewedAt="";
+   if(updated.AccountStates!=null)foreach(var state in updated.AccountStates.Values){
+    state.Settings.Salesperson=name;
+    state.ReviewHash=state.ReviewedBy=state.ReviewedAt="";
+   }
+   return updated;
+  }
  }
 }

@@ -31,7 +31,24 @@ namespace DoonPanelPreview {
     meta.Children.Add(QuantityCheckBox("样办单补至 5 副",d=>d.SampleToFive,(d,value)=>d.SampleToFive=value));
    }
    content.Children.Add(meta);
-   var issues=OrderIssues(preview);if(customerNeedsRefill)issues.Insert(0,"客户编号冲突");int badLines=preview.Lines.Count(l=>l.SalesErrors.Count>0);if(issues.Count>0||badLines>0){string text=string.Join("；",issues.Take(2));if(issues.Count>2)text+="；另有"+(issues.Count-2)+"项";if(badLines>0)text+=(text==""?"":"；")+badLines+"行明细待处理";OrderNotice("待处理："+text,true,()=>{if(string.IsNullOrWhiteSpace(s.Salesperson))EditOrderSettings(ctx);else Detail("待处理问题",string.Join("\n",issues.Concat(preview.Lines.Where(l=>l.SalesErrors.Count>0).Select(l=>l.Input.Color+"："+string.Join("；",l.SalesErrors)))),null);},string.IsNullOrWhiteSpace(s.Salesperson)?"选择业务员":"查看问题");}
+   var issues=OrderIssues(preview);
+   if(customerNeedsRefill)issues.Insert(0,"客户编号冲突");
+   int badLines=preview.Lines.Count(l=>l.SalesErrors.Count>0);
+   if(issues.Count>0||badLines>0){
+    string text=string.Join("；",issues.Take(2));
+    if(issues.Count>2)text+="；另有"+(issues.Count-2)+"项";
+    if(badLines>0)text+=(text==""?"":"；")+badLines+"行明细待处理";
+    var draft=currentDraft;
+    bool needsSalesperson=string.IsNullOrWhiteSpace(s.Salesperson)||(ctx.SalesTemplate!=null&&!ctx.SalesTemplate.Allowed("empid.name",s.Salesperson));
+    if(needsSalesperson){
+     var names=ctx.SalesTemplate==null?new List<string>():ctx.SalesTemplate.Options("empid.name");
+     Action<string> select=name=>SaveOrderSalesperson(draft,name,false,Orders);
+     OrderNotice("待处理："+text,true,()=>SelectSalesperson(draft,names,select),"其他业务员",SalespersonShortcuts(names,select));
+    }else{
+     OrderNotice("待处理："+text,true,()=>Detail("待处理问题",string.Join("\n",issues.Concat(preview.Lines.Where(l=>l.SalesErrors.Count>0)
+      .Select(l=>l.Input.Color+"："+string.Join("；",l.SalesErrors)))),null));
+    }
+   }
 
    int pendingProducts=preview.Lines.Count(l=>l.MaterialIssues.Count>0);if(pendingProducts>0)OrderNotice("商品资料待补："+pendingProducts+" 行",false,ProductInformation,"商品信息表");
    Table(preview.Lines.Select(OrderGridMap).ToList(),row=>OrderLineDetail(preview.Lines.Single(l=>l.Input.Id==row["__id"]),ctx),OrderColumns(preview),new Dictionary<string,double>{{"色号",55},{"商品编码",320},{"组合商品名称",190},{"原单数量",75},{"损耗数量",70},{"导出交期",110},{"数量",65},{"单位",50},{"导出单价",85},{"导出金额",105},{"核对状态",75}},true);

@@ -40,6 +40,8 @@ namespace DoonPanelPreview {
      Check(!pending.Ready("sales")&&pending.Rows("sales").Count==1,"pending orders can still be previewed");
      var doon=store.CurrentTemplate("sales","doon");
      var moni=store.CurrentTemplate("sales","moni");
+     var builtinNames=OrderBatch.SalespersonOptions(doon,moni);
+     Check(builtinNames.Contains("Jennifer")&&builtinNames.Contains("Alice"),"both quick choices are valid in the bundled account templates");
      doon.Choices["empid.name"]=new System.Collections.Generic.List<string>{"Shared","Doon only"};
      moni.Choices["empid.name"]=new System.Collections.Generic.List<string>{"Moni only","Shared"};
      Check(OrderBatch.SalespersonOptions(doon,moni).SequenceEqual(new[]{"Shared"}),"picker lists only exact shared names");
