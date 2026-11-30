@@ -1,5 +1,6 @@
-"""Publish immutable desktop binaries; never open application data or restart the app."""
+"""Publish desktop binaries and a clean seed package, never open live app data."""
 import hashlib
+import importlib.util
 import fcntl
 import json
 import os
@@ -53,7 +54,13 @@ def setup(config, stage):
     (stage / "nginx.before").write_bytes(site.read_bytes())
     legacy_hash = digest(legacy)
     (stage / "legacy.before").write_bytes(legacy.read_bytes())
-    (stage / "context.json").write_text(json.dumps({"config": config, "legacyHash": legacy_hash}), encoding="utf-8")
+    portable = legacy.parent / "DoonWorkbench-portable.zip"
+    previous_portable = None
+    if config.get("promoteLegacy"):
+        if not portable.is_symlink() or not re.fullmatch(r"[A-Za-z0-9_.-]+\.zip", os.readlink(portable)):
+            raise ValueError("Existing portable download pointer is not a safe release link")
+        previous_portable = os.readlink(portable)
+    (stage / "context.json").write_text(json.dumps({"config": config, "legacyHash": legacy_hash, "previousPortable": previous_portable}), encoding="utf-8")
     print(json.dumps({"stage": str(stage), "legacyHash": legacy_hash, "ready": True}))
 
 
@@ -89,6 +96,7 @@ def configure(site, config, legacy=None):
         if text.count(anchor) != 1:
             raise ValueError("Original update channel boundary is not unique")
         locations = {prefix + "/" + legacy["file"]: directory + "/" + legacy["file"], prefix + "/DoonWorkbench.exe": directory + "/DoonWorkbench.exe", prefix + "/DoonWorkbench-portable.zip": directory + "/DoonWorkbench-portable.zip"}
+        locations[prefix + "/" + legacy["portable"]["file"]] = directory + "/" + legacy["portable"]["file"]
         for url, target in locations.items():
             line = "    location = " + url + " { alias " + target + "; default_type application/octet-stream; add_header Cache-Control \"no-store\" always; }"
             existing = r"(?m)^\s*location = " + re.escape(url) + r" \{[^\n]*\}$"
@@ -107,7 +115,23 @@ def configure(site, config, legacy=None):
     return True
 
 
-def prepare_legacy(config, manifest, package):
+def check_portable(stage, manifest):
+    info = manifest["portable"]
+    if info.get("format") != "doon-ready-portable-v1" or info.get("version") != manifest["version"] or info.get("exe_sha256") != manifest["sha256"]:
+        raise ValueError("Invalid initialized portable descriptor")
+    if not re.fullmatch(r"[a-f0-9]{64}", info["sha256"]) or info["file"] != "doon-workbench-" + manifest["version"] + "-ready-" + info["sha256"] + ".zip":
+        raise ValueError("Invalid initialized portable filename")
+    archive = stage / "portable.zip"
+    if archive.stat().st_size != info["bytes"] or digest(archive) != info["sha256"]:
+        raise ValueError("Uploaded portable package does not match its descriptor")
+    spec = importlib.util.spec_from_file_location("portable_data", stage / "portable-data.py")
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    validator.verify(archive, manifest["sha256"])
+    return archive
+
+
+def prepare_legacy(config, manifest, package, portable):
     if not config.get("promoteLegacy"):
         return None
     canonical = urlsplit(config["canonicalOrigin"])
@@ -132,15 +156,16 @@ def prepare_legacy(config, manifest, package):
         with package.open("rb") as source, target.open("xb") as output:
             shutil.copyfileobj(source, output)
         target.chmod(0o644)
-    archive = path.parent / ("doon-workbench-" + manifest["version"] + "-portable.zip")
-    if not archive.exists():
-        with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as bundle:
-            bundle.write(target, "DoonWorkbench.exe")
-            bundle.writestr("使用说明.txt", "把程序放在原 data 文件夹旁使用；以后点击右下角一键更新。安装包不含 data，不覆盖本地资料。")
+    archive = path.parent / manifest["portable"]["file"]
+    if archive.exists():
+        if digest(archive) != manifest["portable"]["sha256"]:
+            raise ValueError("Immutable initialized portable package differs")
+    else:
+        with portable.open("rb") as source, archive.open("xb") as output:
+            shutil.copyfileobj(source, output)
+            output.flush()
+            os.fsync(output.fileno())
         archive.chmod(0o644)
-    with zipfile.ZipFile(archive) as bundle:
-        if sorted(bundle.namelist()) != sorted(["DoonWorkbench.exe", "使用说明.txt"]) or hashlib.sha256(bundle.read("DoonWorkbench.exe")).hexdigest() != manifest["sha256"]:
-            raise ValueError("Portable archive does not match the release")
     return legacy
 
 
@@ -169,6 +194,7 @@ def publish_locked(stage):
     package = stage / "new.exe"
     if package.stat().st_size != manifest["bytes"] or digest(package) != manifest["sha256"]:
         raise ValueError("Uploaded program does not match manifest")
+    portable = check_portable(stage, manifest)
     directory = Path(config["releaseDirectory"])
     directory.mkdir(mode=0o755, parents=True, exist_ok=True)
     if directory.is_symlink():
@@ -194,9 +220,12 @@ def publish_locked(stage):
     installed_config_hash = None
     pointer_changed = False
     legacy_changed = False
+    legacy_pointer_changed = False
     if config.get("promoteLegacy") and digest(Path(config["legacyManifest"])) != context["legacyHash"]:
         raise ValueError("Original update pointer changed after preflight; retry without replacing it")
-    legacy = prepare_legacy(config, manifest, package)
+    if config.get("promoteLegacy") and os.readlink(Path(config["legacyManifest"]).parent / "DoonWorkbench-portable.zip") != context["previousPortable"]:
+        raise ValueError("Portable download pointer changed after preflight")
+    legacy = prepare_legacy(config, manifest, package, portable)
     try:
         if site.read_bytes() != (stage / "nginx.before").read_bytes():
             raise ValueError("Nginx configuration changed after preflight; retry without replacing it")
@@ -211,8 +240,9 @@ def publish_locked(stage):
             if digest(Path(config["legacyManifest"])) != context["legacyHash"]:
                 raise ValueError("Original update pointer changed during publication; retained it")
             legacy_directory = Path(config["legacyManifest"]).parent
+            legacy_pointer_changed = True
             pointer(legacy_directory, "DoonWorkbench.exe", legacy["file"])
-            pointer(legacy_directory, "DoonWorkbench-portable.zip", "doon-workbench-" + manifest["version"] + "-portable.zip")
+            pointer(legacy_directory, "DoonWorkbench-portable.zip", manifest["portable"]["file"])
             atomic(Path(config["legacyManifest"]), json.dumps(legacy, ensure_ascii=False, indent=2).encode("utf-8"))
             legacy_changed = True
         if changed:
@@ -227,6 +257,8 @@ def publish_locked(stage):
                 if legacy is not None:
                     if json.loads(get(config["canonicalOrigin"] + "latest.json")) != legacy or hashlib.sha256(get(config["canonicalOrigin"] + legacy["file"])).hexdigest() != manifest["sha256"]:
                         raise ValueError("Original update channel did not switch to the new version")
+                    if hashlib.sha256(get(config["canonicalOrigin"] + "DoonWorkbench-portable.zip")).hexdigest() != manifest["portable"]["sha256"]:
+                        raise ValueError("Initialized portable download did not switch to the verified package")
                 break
             except Exception:
                 if attempt == 9:
@@ -236,12 +268,14 @@ def publish_locked(stage):
             raise ValueError("Legacy complete-workbench release pointer changed")
         print(json.dumps({"published": True, "version": version, "sha256": manifest["sha256"], "download": config.get("canonicalOrigin", config["origin"]) + "DoonWorkbench.exe", "originalEntryUpdated": legacy is not None, "applicationRestarted": False}))
     except Exception:
-        if legacy_changed:
+        if legacy_changed or legacy_pointer_changed:
             original_legacy = (stage / "legacy.before").read_bytes()
-            if json.loads(Path(config["legacyManifest"]).read_bytes()) != legacy:
+            current_legacy = Path(config["legacyManifest"]).read_bytes()
+            if current_legacy != original_legacy and json.loads(current_legacy) != legacy:
                 raise RuntimeError("Another publisher changed the original update pointer; retained it")
             atomic(Path(config["legacyManifest"]), original_legacy)
             pointer(Path(config["legacyManifest"]).parent, "DoonWorkbench.exe", json.loads(original_legacy)["file"])
+            pointer(Path(config["legacyManifest"]).parent, "DoonWorkbench-portable.zip", context["previousPortable"])
         if pointer_changed and previous is not None:
             atomic(latest, previous)
             old = json.loads(previous)

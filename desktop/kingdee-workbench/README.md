@@ -88,7 +88,11 @@ v0.6 自动验收：214项桌面合成断言通过，原生页面构建检查通
 
 将 `assets/desktop-update-origin.example.json` 复制为本机私有的 `assets/desktop-update-origin.json`，填写带尾斜杠的公司 HTTPS 更新目录后构建。真实服务器配置和客户端数据不提交公开仓库。0.6.5 及之前的销售订单版首次换用含更新按钮的新程序，此后直接点击“一键更新”。
 
-用 `release-config.example.json` 建立仓库外的私有发布配置。`canonicalOrigin` 为原工作台更新入口，`promoteLegacy: true` 让原入口与过渡入口都切换到同一新版。通过检查并提交干净源码后执行 `./publish.ps1 -Config <private-config.json>`；工具核对程序内置入口，先发布不可变版本文件和不含 data 的便携包，最后原子切换清单，保留 Nginx 原配置并验证后 reload，不重启中台。HTTPS 回读两个入口的新版本、原协议文件名和程序摘要。旧版本不再作为当前下载；发布不读取或修改中台业务库、账号和附件。
+用 `release-config.example.json` 建立仓库外的私有发布配置。`canonicalOrigin` 为原工作台更新入口，`promoteLegacy: true` 让原入口与过渡入口都切换到同一新版。通过检查并提交干净源码后执行 `./publish.ps1 -Config <private-config.json>`；工具核对程序内置入口，生成包含初始化 data 的便携包并发布不可变文件，最后原子切换清单，保留 Nginx 原配置并验证后 reload，不重启中台。HTTPS 回读两个入口、新程序及完整包摘要。旧版本不再作为当前下载；发布不读取或修改中台业务库、账号和附件。
+
+完整便携包由 `./pack-portable.ps1 -OutputDirectory <private-output> -Python <python>` 创建：复制程序到独立新目录，用程序自身初始化 data，装入四份金蝶模板、编码、名称、镜片和损耗规则，再核验全部原件引用与数据库。包内不含工作订单、报价、物料记录或导出历史，不带构建机器路径或身份；源资料及生成数据库只在私有构建输出中保留。解压后双击程序即可使用，无须再配数据库。已有使用者的“一键更新”仍只替换 EXE，不用初始化库覆盖原 data。
+
+完整包使用内容摘要命名，服务端同时核验程序、种子数据库、引用文件及空业务表；切换失败恢复原 EXE、ZIP 和清单指针。运行 `python test-portable.py -v` 检查初始化完整性、拒绝工作库／额外附件／路径与摘要篡改、回退下载入口等合成用例。
 
 更新集成检查：`./test-update.ps1 -LegacyBinary <previous-sales-exe> -Python <python> -TestRoot <new-isolated-directory>`。测试使用合成订单、独立程序和数据目录，包含成功替换、损坏拒绝、启动失败回退、禁止覆盖较新版本以及业务记录/原件完整性。`--check-update --report <path>` 可只读检查远程版本。
 

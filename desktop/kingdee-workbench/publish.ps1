@@ -21,8 +21,11 @@ $commit=(& git -C $PSScriptRoot rev-parse HEAD).Trim()
 if($LASTEXITCODE -ne 0){throw 'Cannot resolve release source commit'}
 $dirty=& git -C $PSScriptRoot status --porcelain --untracked-files=no
 if($dirty){throw 'Commit the tested source before publishing'}
+$python=if($configuration.python){$configuration.python}else{'python'}
+& (Join-Path $PSScriptRoot 'pack-portable.ps1') -Binary $Binary -OutputDirectory $OutputDirectory -Python $python
+$portable=Get-Content -LiteralPath (Join-Path $OutputDirectory 'portable.json') -Raw | ConvertFrom-Json
 $file="DoonWorkbench-$version.exe"
-$manifest=[ordered]@{format='doon-kingdee-workbench-update-v1';version=$version;file=$file;bytes=(Get-Item -LiteralPath $Binary).Length;sha256=(Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash.ToLowerInvariant();commit=$commit}
+$manifest=[ordered]@{format='doon-kingdee-workbench-update-v1';version=$version;file=$file;bytes=(Get-Item -LiteralPath $Binary).Length;sha256=(Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash.ToLowerInvariant();commit=$commit;portable=$portable}
 $manifestPath=Join-Path $OutputDirectory 'latest.json'
 [IO.File]::WriteAllText($manifestPath,($manifest|ConvertTo-Json),[Text.UTF8Encoding]::new($false))
 $remoteConfig=[ordered]@{origin=$configuration.origin;releaseDirectory=$configuration.releaseDirectory;nginxSite=$configuration.nginxSite;legacyManifest=$configuration.legacyManifest;canonicalOrigin=$configuration.canonicalOrigin;promoteLegacy=[bool]$configuration.promoteLegacy}
@@ -39,7 +42,7 @@ $remoteSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'publish-remote.
 $encoded=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($remoteSource))
 $bootstrap="python3 -c 'import base64,sys; sys.argv=[`"publish-remote.py`",`"setup`",`"$payload`",`"$stage`" ]; exec(compile(base64.b64decode(`"$encoded`"),`"publish-remote.py`",`"exec`"))'"
 Write-Output (Invoke-Remote $bootstrap)
-foreach($pair in @(@($Binary,"$stage/new.exe"),@($manifestPath,"$stage/latest.json"),@((Join-Path $PSScriptRoot 'publish-remote.py'),"$stage/publish.py"))){
+foreach($pair in @(@($Binary,"$stage/new.exe"),@($manifestPath,"$stage/latest.json"),@((Join-Path $PSScriptRoot 'publish-remote.py'),"$stage/publish.py"),@((Join-Path $OutputDirectory $portable.file),"$stage/portable.zip"),@((Join-Path $PSScriptRoot 'portable-data.py'),"$stage/portable-data.py"))){
  & $cli upload $pair[0] $pair[1] --instance-id $configuration.instance --region $configuration.region
  if($LASTEXITCODE -ne 0){throw 'Release upload failed'}
 }
