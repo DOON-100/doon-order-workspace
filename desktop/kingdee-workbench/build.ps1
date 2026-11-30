@@ -18,6 +18,9 @@ if (!(Test-Path -LiteralPath $customerOrderTemplate)) { throw 'Missing bundled c
 $updateOrigin = Join-Path $PSScriptRoot 'assets\desktop-update-origin.json'
 if (!(Test-Path -LiteralPath $updateOrigin)) { throw 'Missing private desktop update origin' }
 $builtinNames = Join-Path $PSScriptRoot 'assets\builtin-product-names.json'
+$builtinLoss = Join-Path $PSScriptRoot 'assets\builtin-loss-standard.xlsx'
+if (!(Test-Path -LiteralPath $builtinLoss)) { throw 'Missing bundled loss standard' }
+$refs += '/resource:' + $builtinLoss + ',DoonWorkbench.BuiltinLossStandard.xlsx'
 $builtinLenses = Join-Path $PSScriptRoot 'assets\builtin-lens-names.json'
 if (!(Test-Path -LiteralPath $builtinNames) -or !(Test-Path -LiteralPath $builtinLenses)) { throw 'Missing original naming configuration' }
 & (Join-Path $framework 'csc.exe') /nologo /target:winexe /platform:x64 /optimize+ ('/out:' + (Join-Path $output 'DoonWorkbench.exe')) ('/resource:' + $builtinRules + ',DoonWorkbench.BuiltinCodingRules.xlsx') ('/resource:' + $builtinSales + ',DoonWorkbench.BuiltinSalesTemplate.xlsx') ('/resource:' + $builtinMaterial + ',DoonWorkbench.BuiltinMaterialTemplate.xlsx') ('/resource:' + $moniSales + ',DoonWorkbench.BuiltinMoniSalesTemplate.xlsx') ('/resource:' + $moniMaterial + ',DoonWorkbench.BuiltinMoniMaterialTemplate.xlsx') ('/resource:' + $builtinNames + ',DoonWorkbench.BuiltinProductNames.json') ('/resource:' + $builtinLenses + ',DoonWorkbench.BuiltinLensNames.json') ('/resource:' + $customerOrderTemplate + ',DoonWorkbench.CustomerOrderTemplate.xlsx') ('/resource:' + $updateOrigin + ',DoonWorkbench.DesktopUpdateOrigin.json') $refs $sources

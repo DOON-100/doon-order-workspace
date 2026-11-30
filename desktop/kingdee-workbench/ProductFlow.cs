@@ -11,6 +11,7 @@ namespace DoonPanelPreview {
   public static void CopyCommon(ProductInput from,ProductInput to){to.Name=from.Name;to.NameBasis=from.NameBasis;to.AutoName=from.AutoName;to.ProductClass=from.ProductClass;to.Unit=from.Unit;to.Warehouse=from.Warehouse;to.Subpart=from.Subpart;to.SelfMade=from.SelfMade;to.Sale=from.Sale;to.Purchase=from.Purchase;}
  }
  public sealed class ProductInfoRow {
+  public decimal OriginalQty,LossQty,Quantity;public string LossEvidence="";
   public ProductInput Input;public string FrameReference="",Lens="",SourceLines="";public List<string> Issues=new List<string>();
  }
  public sealed class ProductPreview {
@@ -24,6 +25,7 @@ namespace DoonPanelPreview {
    if(ctx.MaterialTemplate==null)result.Issues.Add("请先安装金蝶商品新建模板");
    else if(ctx.MaterialTemplate.Account!=draft.Account)result.Issues.Add("商品模板属于其他账套");
    if(order.Lines.Any(l=>string.IsNullOrWhiteSpace(l.Code)))result.Issues.Add("部分订单行尚未生成商品编码，请先返回订单补齐编码字段");
+   result.Issues.AddRange(order.Lines.SelectMany(l=>l.LossIssues).Distinct());
    if(draft.ProductInputs==null)draft.ProductInputs=new List<ProductInput>();
    if(draft.ProductInputs.Where(p=>p.Account==draft.Account).GroupBy(p=>PriceParser.Key(p.Code)).Any(g=>g.Count()>1))result.Issues.Add("已保存商品资料包含重复编码，请核对");
    foreach(var group in order.Lines.Where(l=>l.Code!="").GroupBy(l=>PriceParser.Key(l.Code))){var first=group.First();
@@ -35,6 +37,7 @@ namespace DoonPanelPreview {
     // Identity always comes from the current order code, not an editable product form.
     if(saved!=null&&saved.Account!=draft.Account)input.Tax=draft.Settings.Tax;
     input.Code=first.Code;input.Account=draft.Account;var row=new ProductInfoRow{Input=input,FrameReference=string.Join(" / ",ctx.Rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(first.Category)).Select(r=>r.Name).Distinct()),Lens=string.Join("\n",group.Select(l=>l.Input.Lens).Distinct()),SourceLines=string.Join("、",group.Select(l=>l.Input.Source.Sheet+":"+l.Input.Source.Row))};result.Rows.Add(row);
+    row.OriginalQty=group.Sum(l=>l.OriginalQty);row.LossQty=group.Sum(l=>l.LossQty);row.Quantity=group.Sum(l=>l.Qty);row.LossEvidence=string.Join("\n",group.Select(l=>l.LossEvidence).Distinct());
     if(group.Select(l=>PriceParser.Key(l.Unit)).Distinct().Count()!=1)row.Issues.Add("同编码来源单位冲突");
     if(group.Select(l=>PriceParser.Key(l.Input.Lens)).Distinct().Count()!=1)row.Issues.Add("同编码来源镜片要求不同，请先核对订单编码");
     if(string.IsNullOrWhiteSpace(input.Name))row.Issues.Add("请填写商品名称（与报关名称一致）");
@@ -44,7 +47,7 @@ namespace DoonPanelPreview {
     if(ctx.MaterialTemplate!=null){if(!ctx.MaterialTemplate.Allowed("parent.number",input.ProductClass))row.Issues.Add("商品类别不在模板字典中");if(!ctx.MaterialTemplate.Allowed("baseunitid.name",input.Unit))row.Issues.Add("单位不在商品模板字典中");if(!ctx.MaterialTemplate.Allowed("stockid.name",input.Warehouse))row.Issues.Add("默认仓库不在商品模板字典中");}
     if(new[]{input.Subpart,input.SelfMade,input.Sale,input.Purchase}.Any(v=>v!="是"&&v!="否"))row.Issues.Add("四项商品属性须为是或否");
    }
-   result.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(PriceParser.Json.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,inputs=result.Rows.Select(r=>r.Input),sources=order.Lines.Select(l=>new{l.Code,l.Unit,l.Input.Frame,l.Input.Lens,l.Input.Id}),context=ctx.Fingerprint,issues=result.Issues,rows=result.Rows.Select(r=>r.Issues)})));return result;
+   result.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(new{draft=draft.Id,account=draft.Account,source=draft.SourceHash,inputs=result.Rows.Select(r=>r.Input),sources=order.Lines.Select(l=>new{l.Code,l.Unit,l.Input.Frame,l.Input.Lens,l.Input.Id,l.OriginalQty,l.LossQty,l.Qty,l.LossEvidence}),context=ctx.Fingerprint,issues=result.Issues,rows=result.Rows.Select(r=>r.Issues)})));return result;
   }
   public static List<object[]> Rows(ProductPreview preview){return preview.Rows.Select(r=>r.Input).Select(p=>new object[]{p.Code,p.Name,p.ProductClass,p.Unit,PriceParser.Number(p.Tax).Value,p.Warehouse,p.Subpart,p.SelfMade,p.Sale,p.Purchase}).ToList();}
   public static byte[] Build(OrderDraft draft,OrderContext ctx,byte[] template){var preview=Preview(draft,ctx);if(!preview.Ready)throw new InvalidOperationException("商品资料尚未补齐："+string.Join("；",preview.Issues.Concat(preview.Rows.SelectMany(r=>r.Issues)).Distinct()));
