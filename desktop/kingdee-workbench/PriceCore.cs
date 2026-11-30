@@ -178,7 +178,7 @@ namespace DoonPanelPreview {
      if(d=="")issues.Add("缺图纸号");
      if(mkey==""&&!nonTextModel&&baseMaterialColumn==0&&pColumns.Count==0)issues.Add("缺客款号");
      if(dc.Formula!=""||(!nonTextModel&&mc.Formula!="")||cc.Formula!=""||qc.Formula!=""||(unit>0&&sheet.Get(r,unit).Formula!="")||(sku>0&&sheet.Get(r,sku).Formula!="")||(lens>0&&sheet.Get(r,lens).Formula!=""))issues.Add("识别字段含公式待核对");
-     if(new[]{category,board,platingColor,materialCode}.Any(c=>c>0&&sheet.Get(r,c).Formula!="")||(platingColor==0&&pColumns.Any(p=>p.Value=="P1"&&sheet.Get(r,p.Key).Formula!=""))||pColumns.Any(p=>p.Value=="P10"&&sheet.Get(r,p.Key).Formula!=""))issues.Add("识别字段含公式待核对"); decimal? effective=bp.HasValue?bp+(ex??0)+(mq??0):null;
+     if(new[]{category,board,platingColor,materialCode}.Any(c=>c>0&&sheet.Get(r,c).Formula!="")||(platingColor==0&&pColumns.Any(p=>p.Value=="P1"&&sheet.Get(r,p.Key).Formula!="")))issues.Add("识别字段含公式待核对"); decimal? effective=bp.HasValue?bp+(ex??0)+(mq??0):null;
      string u=unit>0?Key(sheet.Get(r,unit).Value):"";if(u=="")issues.Add("缺单位");
      if(mq>0)issues.Add("含起订量附加费，按单核对");
      if(ex>0||mq>0){string form=Key(tc.Formula).Replace("$","");var referenced=Regex.Matches(form,@"[A-Z]+[1-9][0-9]*").Cast<Match>().Select(x=>x.Value).ToList();if((ex>0&&!referenced.Contains(ec.Address))||(mq>0&&!referenced.Contains(ac.Address)))issues.Add("附加费与原金额公式不一致");}
