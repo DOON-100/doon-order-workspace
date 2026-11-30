@@ -25,10 +25,15 @@ namespace DoonPanelPreview {
   public static string BasicHeader(string title){var lines=(title??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);string first=lines.FirstOrDefault()??"";
    string key=PriceParser.Key(first).Replace(":","");switch(Key(first)){
     case "图纸号":case "图纸编号":case "DRAWINGNO":case "DRAWINGNUMBER":return "DRAWING";
-    case "MODELCODE":case "客款号":case "款号":return "MODEL";
-    case "色号":case "COLORCODE":return "COLOURCODE";
-    case "BASEMATERIAL":case "基础材质":return "BASEMATERIAL";
-    case "订单总数量":case "TOTALORDERQTY":return "TOTALORDERQTY";
+    case "MODELCODE":case "MODELNO":case "MODELNUMBER":case "客款号":case "款号":return "MODEL";
+    case "色号":case "COLORCODE":case "COLORNO":case "COLORNUMBER":return "COLOURCODE";
+    case "BASEMATERIAL":case "基础材质":case "基材":return "BASEMATERIAL";
+    case "订单总数量":case "订单总量":case "TOTALORDERQTY":case "TOTALORDERQUANTITY":return "TOTALORDERQTY";
+    case "UNITPRICE":case "单价":return "UNITPRICE";
+    case "销售办光学架数量":case "销售样品光学框数量":case "SALESSAMPLEOPTICALFRAMEQTY":case "SALESSAMPLEOPTICALFRAMEQUANTITY":return "SALESSAMPLEOPTICALFRAMEQTY";
+    case "销售办太阳架数量":case "销售样品太阳框数量":case "SALESSAMPLESUNFRAMEQTY":case "SALESSAMPLESUNFRAMEQUANTITY":return "SALESSAMPLESUNFRAMEQTY";
+    case "大货光学架数量":case "量产光学框数量":case "MASSPRODUCTIONOPTICALFRAMEQTY":case "MASSPRODUCTIONOPTICALFRAMEQUANTITY":return "MASSPRODUCTIONOPTICALFRAMEQTY";
+    case "大货太阳架数量":case "量产太阳框数量":case "MASSPRODUCTIONSUNFRAMEQTY":case "MASSPRODUCTIONSUNFRAMEQUANTITY":return "MASSPRODUCTIONSUNFRAMEQTY";
     case "REQUESTEDDELIVERY":case "REQUESTEDDELIVERYDATE":case "DELIVERYDATE":case "交货期":case "交期":case "交货日期":case "要求交期":case "要求交货期":case "要求交货日期":case "要求交货日":return "REQUESTEDDELIVERY";
     case "SALES":case "SALESPERSON":case "SALESREP":case "SALESREPRESENTATIVE":case "业务员":case "销售员":return "SALESPERSON";
     case "BRCODE":case "度昂二维码":return "BRCODE";

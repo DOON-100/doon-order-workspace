@@ -33,6 +33,31 @@ namespace DoonPanelPreview {
     }return output.ToArray();
    }
   }
+  static byte[] SampleFixture(int header,bool reordered){
+   var labels=new[]{"Drawing No.","Colour Code","Base Material","Model Code","Total Order Qty","Sales Sample Sun Frame Qty","Mass Production Optical Frame Qty","Unit","","Requested Delivery","Sun Lenses Color"};
+   var localized=new[]{"图纸号","色号","基材","","订单总数量","销售办太阳架数量","大货光学架数量","单位","单价","要求交货期",""};
+   var columns=Enumerable.Range(0,labels.Length).ToArray();if(reordered)Array.Reverse(columns);
+   Func<int,int,string> address=(row,index)=>XlsxSource.Address(row,Array.IndexOf(columns,index)+1);
+   var data=new XElement(N+"sheetData",
+    new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"Drawing No."),Cell(1,3,"生产单号"),Cell(1,4,"2026-C999-YB-001")),
+    new XElement(N+"row",new XAttribute("r",header),columns.Select((i,c)=>Cell(header,c+1,labels[i]))),
+    new XElement(N+"row",new XAttribute("r",header+1),columns.Select((i,c)=>Cell(header+1,c+1,localized[i]))));
+   for(int i=0;i<3;i++){
+    int r=header+3+i;
+    var row=new XElement(N+"row",new XAttribute("r",r));
+    var values=new[]{"DN990"+i,"C01","X",i==0?"":"TXT001",i==1?"7":"","1",i==1?"8":"2","PCS","","12月30日","渐变灰"};
+    foreach(int index in columns.Where(c=>c!=8&&(i!=0||c!=3)))row.Add(Cell(r,Array.IndexOf(columns,index)+1,values[index]));
+    if(i==0)row.Add(new XElement(N+"c",new XAttribute("r",address(r,3)),new XAttribute("t","str"),new XElement(N+"f","_xlfn.DISPIMG(\"ID_SYNTH\",1)"),new XElement(N+"v","=DISPIMG(\"ID_SYNTH\",1)")));
+    row.Add(new XElement(N+"c",new XAttribute("r",address(r,8)),new XAttribute("s",1),new XElement(N+"v","100")));
+    data.Add(row);
+   }
+   using(var input=new MemoryStream(SelfTests.Workbook()))using(var zip=new ZipArchive(input,ZipArchiveMode.Read))using(var output=new MemoryStream()){
+    using(var target=new ZipArchive(output,ZipArchiveMode.Create,true))foreach(var entry in zip.Entries)using(var stream=target.CreateEntry(entry.FullName).Open()){
+     if(entry.FullName=="xl/worksheets/sheet1.xml")using(var writer=new StreamWriter(stream,new UTF8Encoding(false)))writer.Write(new XElement(N+"worksheet",data));else using(var original=entry.Open())original.CopyTo(stream);
+    }
+    return output.ToArray();
+   }
+  }
   public static int Run(){count=0;var order=Enumerable.Range(0,11).ToArray();var first=PriceParser.Parse(Fixture(order,8,false),"synthetic.xlsx");Check(first.Rows.Count==1,"no P guide row needed");var a=first.Rows[0];
    Check(a.CustomerFields["P1"]=="18K gold"&&a.CustomerFields["P55"]=="gemstone"&&a.CustomerFields["P38"]=="clear","P semantics from header titles");
    Check(a.Fields.Count==11&&a.Fields["G"].Cell.Value=="18K gold"&&a.Fields["G"].Meaning=="P1","complete field inventory retains titles meaning and raw cell");
@@ -59,6 +84,26 @@ namespace DoonPanelPreview {
    Check(PriceParser.Parse(PriceFixture(false,true,false),"bad-cache.xlsx").Rows[1].Status.Contains("单价含公式"),"mismatched cache is not trusted");
    Check(PriceParser.Parse(PriceFixture(false,false,true),"unsupported.xlsx").Rows[1].Status.Contains("单价含公式"),"unsupported formula remains pending");
    rejected=false;try{PriceParser.Parse(PriceFixture(true,false,false),"price-conflict.xlsx");}catch(InvalidDataException){rejected=true;}Check(rejected,"different populated price columns are rejected");
+   foreach(var rearranged in new[]{false,true}){
+    int header=rearranged?19:8;
+    var sample=PriceParser.Parse(SampleFixture(header,rearranged),"synthetic-image-sample.xlsx");
+    Check(sample.Rows.Count==3&&sample.Rows.All(p=>p.HeaderRow==header&&p.Po=="2026-C999-YB-001"&&p.RequestedDelivery=="12月30日"),"find detail header after standalone drawing label and keep sample production reference");
+    var picture=sample.Rows[0];
+    Check(picture.Model==""&&picture.RawModel.Contains("DISPIMG")&&picture.Fields.Values.Any(f=>f.Meaning=="Model"&&f.Cell.Formula.Contains("DISPIMG")),"picture model omitted from business fields, retained in source");
+    Check(picture.UnitPrice=="100"&&picture.Currency=="USD"&&picture.Status=="可匹配","picture does not obstruct priced sample row with supplemental price header");
+    Check(sample.Rows.Select(p=>p.Quantity).SequenceEqual(new[]{"3","7","3"}),"explicit total takes precedence, blank totals use only nonduplicated detail quantities");
+    Check(sample.Rows[1].Model=="TXT001","real textual model retained");
+    var sc=ExportTests.Context();sc.Prices.Clear();sc.Lenses.Add(new LensNameRule{Keyword="太阳",Name="合成太阳片",Source="合成规则"});
+    var sd=OrderFlow.Create(sample,new[]{picture.Sheet},sc.Rules);
+    var resolved=OrderFlow.Preview(sd,sc).Lines[0];
+    Check(resolved.Code=="X-C999-DN9900-C01"&&resolved.SourcePrice=="100"&&resolved.Name.EndsWith("（合成太阳片）"),"normalized row resolves code, price and semantic sun lens");
+    var line=sd.Lines[0];
+    line.Source=PriceParser.Json.Deserialize<PriceRow>(PriceParser.Json.Serialize(line.Source));
+    line.Source.Model=line.Model=picture.RawModel;line.Source.Po=line.Po="";line.Source.Quantity="";
+    line.Quantity="9";line.Source.Status="识别字段含公式待核对";
+    Check(OrderFlow.FillMissingSourceFields(sd,sample,sc.Rules)>0&&line.Model==""&&line.Po==picture.Po&&line.Source.Quantity=="3"&&line.Quantity=="9"&&line.Source.Status=="可匹配","refill fixes imported fields while preserving manual quantity");
+    Check(OrderFlow.FillMissingSourceFields(sd,sample,sc.Rules)==0,"sample refill is idempotent");
+   }
    return count;
   }
  }

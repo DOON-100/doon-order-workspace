@@ -3,7 +3,7 @@ using System.Linq;
 using System.Collections.Generic;
 namespace DoonPanelPreview {
  public static class OrderMaterial {
-  public const string CodePolicy="customer-base-material-prefix-p1-p10-v1";
+  public const string CodePolicy="customer-base-material-optional-model-p1-p10-v2";
   // Name/loss recognition is separate from the full code prefix.
   static readonly string[] Frames={"AC","TI","SS","CP","NJ","MU+SS"};
   public static string Frame(string raw){string key=PriceParser.Key(raw);if(!key.EndsWith("/SUN",StringComparison.Ordinal))return key;string root=key.Substring(0,key.Length-4);return Frames.Contains(root)?root:key;}

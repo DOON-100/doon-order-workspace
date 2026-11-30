@@ -69,6 +69,15 @@ namespace DoonPanelPreview {
     if(string.IsNullOrWhiteSpace(line.Plating)&&!string.IsNullOrWhiteSpace(input.Plating)){line.Plating=input.Plating;changed++;}
     if(string.IsNullOrWhiteSpace(line.Lens)&&!string.IsNullOrWhiteSpace(input.Lens)){line.Lens=input.Lens;changed++;}
     if(line.RequestedDelivery!=input.RequestedDelivery&&(string.IsNullOrWhiteSpace(line.RequestedDelivery)||line.RequestedDelivery==line.Source.RequestedDelivery)){line.RequestedDelivery=input.RequestedDelivery;changed++;}
+    if(string.IsNullOrWhiteSpace(line.Po)&&!string.IsNullOrWhiteSpace(input.Po)){line.Po=input.Po;changed++;}
+    if(line.Quantity!=input.Quantity&&(string.IsNullOrWhiteSpace(line.Quantity)||line.Quantity==line.Source.Quantity)&&PriceParser.Number(input.Quantity)>0){line.Quantity=input.Quantity;changed++;}
+    if(line.Model!=input.Model&&line.Model==line.Source.Model&&OrderItemCode.OptionalModel(input.Source)){line.Model=input.Model;changed++;}
+    bool improvedSource=(!string.IsNullOrWhiteSpace(input.Source.RawPrice)&&line.Source.RawPrice!=input.Source.RawPrice&&string.IsNullOrWhiteSpace(line.Source.RawPrice))||
+      (PriceParser.Number(input.Quantity)>0&&line.Source.Quantity!=input.Source.Quantity)||
+      (line.Source.Model!=input.Source.Model&&OrderItemCode.OptionalModel(input.Source))||
+      (line.Source.RequestedDelivery!=input.Source.RequestedDelivery&&!string.IsNullOrWhiteSpace(input.Source.RequestedDelivery))||
+      (string.IsNullOrWhiteSpace(line.Source.Po)&&!string.IsNullOrWhiteSpace(input.Source.Po));
+    if(improvedSource){line.Source=input.Source;changed++;}
     if(line.Source.Salesperson==null){line.Source.Salesperson=input.Source.Salesperson;line.Source.SalespersonIssue=input.Source.SalespersonIssue;changed++;}
     if(line.Source.BrCode==null){line.Source.BrCode=input.Source.BrCode;changed++;}
     if(line.Source.Fields!=null&&input.Source.Fields!=null)foreach(var field in input.Source.Fields.Where(f=>f.Value.Meaning=="Salesperson"||f.Value.Meaning=="BrCode")){OrderSourceField existing;if(line.Source.Fields.TryGetValue(field.Key,out existing)&&existing.Meaning=="未映射（原值保留）"){existing.Meaning=field.Value.Meaning;changed++;}}
@@ -79,11 +88,17 @@ namespace DoonPanelPreview {
    if(changed>0){draft.ReviewHash="";draft.ReviewedAt="";draft.ReviewedBy="";}return changed;
   }
   public static List<MaterialRow> CandidateMaterials(OrderLine row,OrderContext ctx,bool requireMiddle){
-   if(string.IsNullOrWhiteSpace(row.Customer)||string.IsNullOrWhiteSpace(row.Drawing)||string.IsNullOrWhiteSpace(row.Model)||string.IsNullOrWhiteSpace(row.Color))return new List<MaterialRow>();
+   string model=OrderItemCode.Model(row.Model);
+   if(string.IsNullOrWhiteSpace(row.Customer)||string.IsNullOrWhiteSpace(row.Drawing)||string.IsNullOrWhiteSpace(row.Color)||
+    (string.IsNullOrWhiteSpace(model)&&!OrderItemCode.OptionalModel(row.Source)))return new List<MaterialRow>();
    if(OrderItemCode.CustomerTemplate(row.Source)){if(OrderItemCode.Ambiguous(row)||OrderItemCode.UnconfirmedFormula(row))return new List<MaterialRow>();var profileRule=CodingEngine.Resolve(OrderMaterial.Category(row),ctx.Rules,true);var codes=profileRule==null?new List<string>():new List<string>{K(OrderItemCode.Expected(row,profileRule))};return (ctx.MaterialCodes??ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(K(m.Code),m))).Where(p=>codes.Contains(p.Key)).Select(p=>p.Value).ToList();}
-   var anchors=ctx.Rules.Where(r=>row.Category==""||Same(r.Category,OrderMaterial.Category(row))).Select(r=>new{Prefix=K(r.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),Suffix=K("-"+row.Color),Middle=K(r.MiddleField=="板料编码"?row.Board:row.Plating)}).ToList();
+   var anchors=ctx.Rules.Where(r=>row.Category==""||Same(r.Category,OrderMaterial.Category(row))).Select(r=>new{Prefix=K(LegacyCodePrefix(r,row)),Suffix=K("-"+row.Color),Middle=K(r.MiddleField=="板料编码"?row.Board:row.Plating)}).ToList();
    var indexed=ctx.MaterialCodes??ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(K(m.Code),m));
+   if(string.IsNullOrWhiteSpace(model))return indexed.Where(pair=>anchors.Any(a=>a.Middle!=""&&pair.Key==a.Prefix+a.Middle+a.Suffix)).Select(pair=>pair.Value).ToList();
    return indexed.Where(pair=>anchors.Any(a=>pair.Key.StartsWith(a.Prefix,StringComparison.Ordinal)&&pair.Key.EndsWith(a.Suffix,StringComparison.Ordinal)&&pair.Key.Length>a.Prefix.Length+a.Suffix.Length&&(!requireMiddle||a.Middle==""||pair.Key.Substring(a.Prefix.Length,pair.Key.Length-a.Prefix.Length-a.Suffix.Length)==a.Middle))).Select(pair=>pair.Value).ToList();
+  }
+  static string LegacyCodePrefix(CodingRule rule,OrderLine row){
+   return string.Join("-",new[]{rule.Category,row.Customer,row.Drawing,OrderItemCode.Model(row.Model)}.Where(v=>!string.IsNullOrWhiteSpace(v)))+"-";
   }
   static string CategoryOf(string code,IEnumerable<CodingRule> rules){return rules.Select(r=>r.Category).OrderByDescending(s=>s.Length).FirstOrDefault(c=>K(code).StartsWith(K(c)+"-",StringComparison.Ordinal))??"";}
   static bool TrustOriginal(PriceRow p){return PriceParser.Number(p.UnitPrice)>0&&(p.Currency=="USD"||p.Currency=="CNY")&&!new[]{"公式","附加费","零价","非数值","负"}.Any(t=>(p.Status??"").Contains(t));}
@@ -104,7 +119,9 @@ namespace DoonPanelPreview {
    foreach(var duplicate in draft.Lines.GroupBy(l=>K(l.BillNo)).Where(g=>g.Select(l=>l.Source.Sheet).Distinct().Count()>1))preview.Errors.Add("同一单据号来自多个工作表，请选择明确版本："+duplicate.Key);
    foreach(var row in draft.Lines){var resolved=new ResolvedLine{Input=row,Category=OrderMaterial.Category(row),Frame=OrderMaterial.Frame(row.Frame),ProductClass=row.ProductClass};preview.Lines.Add(resolved);
     string dueFormat;deliveryFormats.TryGetValue(row.Id,out dueFormat);var due=OrderDelivery.Resolve(draft.Settings,row,deliveryReference,dueFormat);resolved.DeliveryDate=due.Date;resolved.DeliveryLimit=due.Limit;resolved.DeliveryBasis=due.Basis;if(due.Error!="")resolved.Errors.Add(due.Error);
-    foreach(var kv in new[]{new[]{"单据号",row.BillNo},new[]{"客户订单号",row.Po},new[]{"客户编码",row.Customer},new[]{"图纸号",row.Drawing},new[]{"客款号",row.Model},new[]{"色号",row.Color}})if(string.IsNullOrWhiteSpace(kv[1]))resolved.Errors.Add("缺少"+kv[0]);
+    foreach(var kv in new[]{new[]{"单据号",row.BillNo},new[]{"客户订单号",row.Po},new[]{"客户编码",row.Customer},new[]{"图纸号",row.Drawing},new[]{"色号",row.Color}})if(string.IsNullOrWhiteSpace(kv[1]))resolved.Errors.Add("缺少"+kv[0]);
+    string model=OrderItemCode.Model(row.Model);
+    if(string.IsNullOrWhiteSpace(model)&&!OrderItemCode.OptionalModel(row.Source))resolved.Errors.Add("缺少客款号");
     if(ctx.SalesTemplate!=null&&!ctx.SalesTemplate.Allowed("customerid.number",row.Customer))resolved.Errors.Add("客户编码不在模板字典内，请核对或更新模板");
     if((row.Source.Status??"").Contains("识别字段含公式")&&string.IsNullOrWhiteSpace(row.Note))resolved.Errors.Add("来源识别字段含公式缓存，需填写核对依据");
     var qty=PriceParser.Number(row.Quantity);if(!qty.HasValue||qty<=0)resolved.Errors.Add("数量须为正数");else resolved.Qty=qty.Value;
@@ -118,10 +135,10 @@ namespace DoonPanelPreview {
     var rule=CodingEngine.Resolve(resolved.Category,ctx.Rules,OrderItemCode.CustomerTemplate(row.Source));
     if(rule==null)resolved.Errors.Add(resolved.Category==""?"缺少成品类别":"成品类别 "+resolved.Category+" 缺少唯一编码规则，请导入或核对成品编码规则");
     else {resolved.Middle=OrderItemCode.Middle(row,rule);
-     if(OrderItemCode.Ambiguous(row))resolved.Errors.Add("P10含多个板料编号，无法确定使用哪一个");if(OrderItemCode.UnconfirmedFormula(row))resolved.Errors.Add("P1或P10含公式，请先填写核对依据");
-     if(resolved.Middle==""&&material!=null&&!OrderItemCode.CustomerTemplate(row.Source)){string prefix=K(rule.Category+"-"+row.Customer+"-"+row.Drawing+"-"+row.Model+"-"),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
+     if(OrderItemCode.Ambiguous(row))resolved.Errors.Add("P10含多个板料编号："+string.Join("、",OrderItemCode.BoardCandidates(OrderItemCode.FrontText(row)))+"，请在明细选择使用的编号");if(OrderItemCode.UnconfirmedFormula(row))resolved.Errors.Add("P1或P10含公式，请先填写核对依据");
+     if(resolved.Middle==""&&material!=null&&!OrderItemCode.CustomerTemplate(row.Source)){string prefix=K(LegacyCodePrefix(rule,row)),suffix=K("-"+row.Color);resolved.Middle=K(material.Code).Substring(prefix.Length,K(material.Code).Length-prefix.Length-suffix.Length);}
      if(resolved.Frame==""&&ctx.Names.Any(n=>Same(n.Code,OrderMaterial.Frame(resolved.Category))))resolved.Frame=OrderMaterial.Frame(resolved.Category);
-     var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=row.Model,Middle=resolved.Middle,Plating=OrderItemCode.Plating(row),Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens,OptionalFrontAcetate=OrderItemCode.CustomerTemplate(row.Source)},ctx.Rules,ctx.Names,ctx.Lenses);
+     var generated=CodingEngine.Generate(new CodingInput{Category=resolved.Category,Customer=row.Customer,Drawing=row.Drawing,Model=model,Middle=resolved.Middle,Plating=OrderItemCode.Plating(row),Color=row.Color,FrameMaterial=resolved.Frame,Lens=row.Lens,LensHeaderHint=SourceFieldAudit.SunLensHint(row),OptionalFrontAcetate=OrderItemCode.CustomerTemplate(row.Source),OptionalModel=OrderItemCode.OptionalModel(row.Source)},ctx.Rules,ctx.Names,ctx.Lenses);
      resolved.Errors.AddRange(generated.Errors);resolved.Errors.AddRange(generated.NameIssues);resolved.MaterialIssues.AddRange(generated.NameIssues);resolved.Name=generated.Name;resolved.NameBasis=generated.NameBasis+"；订单 "+row.Source.Sheet+" 第"+row.Source.Row+"行镜架及镜片字段";
      if(material==null&&pool.Count==0&&row.ChosenCode==""&&generated.Valid&&!OrderItemCode.Ambiguous(row)&&!OrderItemCode.UnconfirmedFormula(row)){resolved.Code=generated.Code;resolved.IsNew=true;resolved.MaterialEvidence="根据编码规则生成；金蝶清单无同码物料";
       var exact=ctx.Materials.Where(m=>Same(m.Code,resolved.Code)).ToList();if(exact.Count>0){resolved.Candidates=exact;material=UniqueMaterial(exact,resolved);if(material!=null){resolved.IsNew=false;resolved.OriginalName=material.Values["物料名称"];resolved.MaterialEvidence=material.File+" / "+material.Sheet+" 第 "+material.Row+" 行";}}
@@ -132,8 +149,8 @@ namespace DoonPanelPreview {
     if(rawUnit!="PCS"&&!Same(rawUnit,resolved.Unit))resolved.Errors.Add("来源单位与金蝶单位不同，本版不自动换算数量");
     if(rawUnit=="PCS"&&!Same(resolved.Unit,draft.Settings.PcsUnit))resolved.Errors.Add("本行单位不符合已核定 PCS 单位映射");
     if(ctx.SalesTemplate!=null&&!ctx.SalesTemplate.Allowed("unit.name",resolved.Unit))resolved.Errors.Add("单位不在销售模板字典内");
-    bool identity=Same(row.Customer,row.Source.Customer)&&Same(row.Drawing,SourceDrawing(row.Source,ctx.Rules))&&Same(row.Model,row.Source.Model)&&Same(row.Color,row.Source.Color);
-    var lookup=PriceParser.Json.Deserialize<PriceRow>(PriceParser.Json.Serialize(row.Source));lookup.Customer=K(row.Customer);lookup.Drawing=K(row.Drawing);lookup.Model=K(row.Model);lookup.Color=K(row.Color);lookup.Quantity=row.Quantity;lookup.Pi=row.BillNo;lookup.Po=row.Po;
+    bool identity=Same(row.Customer,row.Source.Customer)&&Same(row.Drawing,SourceDrawing(row.Source,ctx.Rules))&&Same(model,OrderItemCode.Model(row.Source.Model))&&Same(row.Color,row.Source.Color);
+    var lookup=PriceParser.Json.Deserialize<PriceRow>(PriceParser.Json.Serialize(row.Source));lookup.Customer=K(row.Customer);lookup.Drawing=K(row.Drawing);lookup.Model=K(model);lookup.Color=K(row.Color);lookup.Quantity=row.Quantity;lookup.Pi=row.BillNo;lookup.Po=row.Po;
     if(identity)lookup.Drawing=row.Source.Drawing;else {lookup.BasePrice="";lookup.UnitPrice="";lookup.RawPrice="";lookup.Currency="";}
     var match=PriceMatcher.Match(lookup,ctx.Prices);resolved.PriceCandidates=match.Candidates;
     if(row.UseManualPrice){resolved.SourcePrice=row.ManualPrice;resolved.Currency=row.ManualCurrency;resolved.PriceEvidence="人工核对："+row.Note;if(string.IsNullOrWhiteSpace(row.Note))resolved.Errors.Add("人工单价须填写核对依据");}
