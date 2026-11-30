@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
@@ -10,6 +11,22 @@ namespace DoonPanelPreview {
   public List<string> RowIds;
  }
  public static class OrderBatch {
+  public static List<string> SalespersonOptions(TemplateInfo doon,TemplateInfo moni){
+   if(doon==null||moni==null)return new List<string>();
+   return doon.Options("empid.name").Where(n=>!string.IsNullOrWhiteSpace(n)).Intersect(moni.Options("empid.name")).ToList();
+  }
+  public static OrderDraft WithSalesperson(OrderDraft draft,string name,TemplateInfo doon,TemplateInfo moni){
+   if(!SalespersonOptions(doon,moni).Contains(name))
+    throw new InvalidDataException("业务员已不在两套销售模板的共同名单里，请重新选择。");
+   var updated=AccountFlow.For(draft,draft.Account);
+   updated.Settings.Salesperson=name;
+   updated.ReviewHash=updated.ReviewedBy=updated.ReviewedAt="";
+   foreach(var state in (updated.AccountStates??new Dictionary<string,AccountState>()).Values){
+    state.Settings.Salesperson=name;
+    state.ReviewHash=state.ReviewedBy=state.ReviewedAt="";
+   }
+   return updated;
+  }
   static string[] Numbers(IEnumerable<string> numbers){return numbers.Where(v=>!string.IsNullOrWhiteSpace(v)).Select(v=>v.Trim()).GroupBy(PriceParser.Key).Select(g=>g.First()).ToArray();}
   public static IEnumerable<OrderImportCandidate> Candidates(ParsedFile file){
    foreach(var sheet in file.Rows.GroupBy(r=>r.Sheet)){

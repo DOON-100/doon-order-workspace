@@ -28,6 +28,22 @@ namespace DoonPanelPreview {
      Check(again.Id==drafts[0].Id&&again.Version==1&&store.Drafts().Count==2,"repeat import keeps the same version");
      var pending=AccountDownloads.Snapshot(store,drafts[0],"doon");
      Check(!pending.Ready("sales")&&pending.Rows("sales").Count==1,"pending orders can still be previewed");
+     var doon=store.CurrentTemplate("sales","doon");
+     var moni=store.CurrentTemplate("sales","moni");
+     doon.Choices["empid.name"]=new System.Collections.Generic.List<string>{"Shared","Doon only"};
+     moni.Choices["empid.name"]=new System.Collections.Generic.List<string>{"Moni only","Shared"};
+     Check(OrderBatch.SalespersonOptions(doon,moni).SequenceEqual(new[]{"Shared"}),"picker lists only exact shared names");
+     var candidate=AccountFlow.For(drafts[0],"moni");
+     candidate.ReviewHash="moni-sales";
+     candidate.ProductReviewHash="moni-products";
+     candidate.AccountStates["doon"].ReviewHash="doon-sales";
+     var changed=OrderBatch.WithSalesperson(candidate,"Shared",doon,moni);
+     Check(candidate.Settings.Salesperson!="Shared"&&store.Drafts().All(d=>d.Version==1),"preparing a selection leaves saved orders unchanged");
+     Check(changed.Settings.Salesperson=="Shared"&&changed.AccountStates["doon"].Settings.Salesperson=="Shared","one selection applies to both account snapshots");
+     Check(changed.ReviewHash==""&&changed.AccountStates["doon"].ReviewHash==""&&changed.ProductReviewHash=="moni-products"&&changed.Settings.Currency==candidate.Settings.Currency,"only salesperson and sales review change");
+     bool notShared=false;
+     try{OrderBatch.WithSalesperson(candidate,"Doon only",doon,moni);}catch(InvalidDataException){notShared=true;}
+     Check(notShared,"salesperson valid in only one account is rejected");
      foreach(var draft in drafts)draft.Settings.Tax="";
      pending=AccountDownloads.Snapshot(store,drafts[0],"doon");
      Check(pending.Rows("sales")[0][11]==null,"unknown tax remains blank in preview");

@@ -171,21 +171,50 @@ namespace DoonPanelPreview {
    OrderMetric(cards,"导出数量",quantity,114);
    OrderMetric(cards,"金额",snapshot.Ready("sales")?preview.Lines.Sum(l=>l.Amount).ToString("#,##0.00")+" "+snapshot.Draft.Settings.Currency:"待补齐",200);
    var issues=order.Snapshots.SelectMany(s=>s.Issues("sales").Concat(s.Issues("material"))).Distinct().ToList();
+   bool needsSalesperson=order.Snapshots.Any(s=>s.Context.SalesTemplate!=null&&!s.Context.SalesTemplate.Allowed("empid.name",s.Draft.Settings.Salesperson));
+   if(needsSalesperson)issues.RemoveAll(issue=>issue.Contains("业务员"));
    if(order.Duplicate)issues.Insert(0,"单号重复");
    else if(order.Folder=="")issues.Insert(0,"请核对订单号");
-   if(issues.Count>0){
+   if(needsSalesperson||issues.Count>0){
     var strip=new WrapPanel{Background=new SolidColorBrush(Color.FromRgb(255,239,237)),Margin=new Thickness(0,4,0,3)};
-    var message=CompactText(string.Join("；",issues.Take(2)));
+    var visible=needsSalesperson?new[]{"业务员待核对"}.Concat(issues).Take(2):issues.Take(2);
+    var message=CompactText(string.Join("；",visible));
     message.Foreground=Brushes.Firebrick;
     message.Margin=new Thickness(8,4,8,4);
     strip.Children.Add(message);
-    strip.Children.Add(Btn("查看问题",()=>Detail("待处理问题",string.Join("\n",issues),null,()=>OpenBatchOrder(order),"编辑本单")));
+    if(needsSalesperson)strip.Children.Add(Btn("选择业务员",()=>SelectBatchSalesperson(order)));
+    if(issues.Count>0)strip.Children.Add(Btn("查看问题",()=>Detail("待处理问题",string.Join("\n",issues),null,()=>OpenBatchOrder(order),"编辑本单")));
     right.Children.Add(strip);
    }
    Table(preview.Lines.Select(OrderGridMap).ToList(),row=>{
     var line=preview.Lines.Single(l=>l.Input.Id==row["__id"]);
     Detail("订单行 · "+line.Input.Drawing,string.Join("\n",OrderMap(line).Where(p=>p.Key!="__id").Select(p=>p.Key+"　"+p.Value)),null,()=>OpenBatchOrder(order),"编辑本单");
    },OrderColumns(preview),new Dictionary<string,double>{{"色号",43},{"商品编码",200},{"组合商品名称",127},{"原单数量",66},{"损耗数量",66},{"导出交期",100},{"数量",50},{"单位",44},{"导出单价",76},{"导出金额",78},{"核对状态",69}},true,right);
+  }
+  void SelectBatchSalesperson(BatchOrderView order){
+   var names=OrderBatch.SalespersonOptions(store.CurrentTemplate("sales","doon"),store.CurrentTemplate("sales","moni"));
+   if(names.Count==0)throw new InvalidOperationException("请在模板设置中核对两套销售订单模板的业务员名单。");
+   var window=new Window{Title="选择业务员",Owner=this,Width=374,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
+    WindowStartupLocation=WindowStartupLocation.CenterOwner,FontFamily=FontFamily,FontSize=FontSize,Background=Background};
+   var panel=new StackPanel{Margin=new Thickness(18,12,18,8)};
+   panel.Children.Add(Label(OrderBatch.Number(order.Draft)));
+   var select=new ComboBox{ItemsSource=names,MinHeight=30,MaxDropDownHeight=290,IsTextSearchEnabled=true};
+   AutomationProperties.SetName(select,"业务员");
+   panel.Children.Add(select);
+   var actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,8,0,0)};
+   var save=Btn("确定",()=>window.DialogResult=true);
+   save.IsDefault=true;save.IsEnabled=false;
+   select.SelectionChanged+=(s,e)=>save.IsEnabled=select.SelectedIndex>=0;
+   var cancel=Btn("取消",()=>window.Close());cancel.IsCancel=true;
+   actions.Children.Add(save);actions.Children.Add(cancel);panel.Children.Add(actions);
+   window.Content=panel;
+   window.Loaded+=(s,e)=>select.Focus();
+   if(window.ShowDialog()!=true)return;
+   var updated=OrderBatch.WithSalesperson(order.Draft,(string)select.SelectedItem,store.CurrentTemplate("sales","doon"),store.CurrentTemplate("sales","moni"));
+   store.SaveDraft(updated);
+   if(currentDraft!=null&&currentDraft.Id==updated.Id&&currentDraft.Version==order.Draft.Version)
+    currentDraft=AccountFlow.For(updated,currentDraft.Account);
+   BatchOrders();
   }
   void OpenBatchOrder(BatchOrderView order){
    currentDraft=store.Drafts().Single(d=>d.Id==order.Draft.Id);
