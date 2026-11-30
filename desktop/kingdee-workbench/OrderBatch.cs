@@ -11,6 +11,13 @@ namespace DoonPanelPreview {
   public List<string> RowIds;
  }
  public static class OrderBatch {
+  public static decimal? TotalAmount(OrderPreview preview,string currency){
+   if(currency!="人民币"&&currency!="美金"&&currency!="美元")return null;
+   if(preview.Errors.Any(e=>new[]{"汇率","折算","币别","币种"}.Any(e.Contains)))return null;
+   if(preview.Lines.Count==0||preview.Lines.Any(l=>l.OriginalQty<=0||l.LossIssues.Count>0||
+    !PriceParser.Number(l.SourcePrice).HasValue||l.SalesErrors.Any(e=>new[]{"价格","单价","币种","计算范围","零价","赠品"}.Any(e.Contains))))return null;
+   return preview.Lines.Sum(l=>l.Amount);
+  }
   public static List<string> SalespersonOptions(TemplateInfo doon,TemplateInfo moni){
    if(doon==null||moni==null)return new List<string>();
    return doon.Options("empid.name").Where(n=>!string.IsNullOrWhiteSpace(n)).Intersect(moni.Options("empid.name")).ToList();

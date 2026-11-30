@@ -12,6 +12,16 @@ namespace DoonPanelPreview {
   }
   public static int Run(){
    count=0;
+   var salesContext=ExportTests.Context();
+   var salesDraft=ExportTests.Draft(salesContext);
+   salesDraft.Settings.Salesperson="";
+   var sales=OrderFlow.Preview(salesDraft,salesContext);
+   Check(!sales.SalesReady&&OrderBatch.TotalAmount(sales,salesDraft.Settings.Currency)==778.75m,"missing salesperson blocks export but not a calculated total");
+   salesDraft.Settings.Rate="";
+   Check(OrderBatch.TotalAmount(OrderFlow.Preview(salesDraft,salesContext),salesDraft.Settings.Currency)==null,"missing conversion rate hides the total");
+   salesDraft.Settings.Rate="7";
+   salesDraft.Lines[0].Source.UnitPrice="";
+   Check(OrderBatch.TotalAmount(OrderFlow.Preview(salesDraft,salesContext),salesDraft.Settings.Currency)==null,"missing source price hides the total");
    var source=PriceParser.Parse(SelfTests.Workbook(),"synthetic-batch.xlsx");
    source.Rows[0].Pi="SYNTH-001";
    source.Rows[1].Pi="SYNTH-002";

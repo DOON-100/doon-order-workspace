@@ -169,7 +169,9 @@ namespace DoonPanelPreview {
    bool hasQuantities=preview.Lines.Count>0&&preview.Lines.All(l=>l.OriginalQty>0&&l.LossIssues.Count==0);
    string quantity=hasQuantities?(units.Count==1?preview.Lines.Sum(l=>l.Qty).ToString("0.######")+" "+units[0]:"分单位查看"):"待补齐";
    OrderMetric(cards,"导出数量",quantity,114);
-   OrderMetric(cards,"金额",snapshot.Ready("sales")?preview.Lines.Sum(l=>l.Amount).ToString("#,##0.00")+" "+snapshot.Draft.Settings.Currency:"待补齐",200);
+   string currency=snapshot.Draft.Settings.Currency;
+   decimal? total=OrderBatch.TotalAmount(preview,currency);
+   OrderMetric(cards,"金额",total.HasValue?total.Value.ToString("#,##0.00")+" "+currency:"待补齐",200);
    var issues=order.Snapshots.SelectMany(s=>s.Issues("sales").Concat(s.Issues("material"))).Distinct().ToList();
    bool needsSalesperson=order.Snapshots.Any(s=>s.Context.SalesTemplate!=null&&!s.Context.SalesTemplate.Allowed("empid.name",s.Draft.Settings.Salesperson));
    if(needsSalesperson)issues.RemoveAll(issue=>issue.Contains("业务员"));
