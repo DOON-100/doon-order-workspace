@@ -60,9 +60,22 @@ namespace DoonPanelPreview {
     var styleXml=Xml(zip,"xl/styles.xml");var numFmts=styleXml.Root.Element(N+"numFmts");if(numFmts==null){numFmts=new XElement(N+"numFmts");styleXml.Root.AddFirst(numFmts);}int nextFmt=Math.Max(164,numFmts.Elements().Select(e=>(int?)e.Attribute("numFmtId")??0).DefaultIfEmpty(0).Max()+1);
     numFmts.Add(new XElement(N+"numFmt",new XAttribute("numFmtId",nextFmt),new XAttribute("formatCode","#,##0")));numFmts.SetAttributeValue("count",numFmts.Elements().Count());var xfs=styleXml.Root.Element(N+"cellXfs");int numericStyle=xfs.Elements().Count();string qtyStyle;int baseStyle=styles.TryGetValue(10,out qtyStyle)?int.Parse(qtyStyle):0;var xf=new XElement(xfs.Elements().ElementAt(baseStyle));xf.SetAttributeValue("numFmtId",nextFmt);xf.SetAttributeValue("applyNumberFormat",1);xfs.Add(xf);xfs.SetAttributeValue("count",xfs.Elements().Count());
     int fractionalQuantityStyle=xfs.Elements().Count();var fractionalXf=new XElement(xfs.Elements().ElementAt(baseStyle));fractionalXf.SetAttributeValue("numFmtId",0);fractionalXf.SetAttributeValue("applyNumberFormat",1);xfs.Add(fractionalXf);xfs.SetAttributeValue("count",xfs.Elements().Count());
+    int salesPriceStyle=0;
+    if(info.Kind=="sales"){
+     int priceFormat=nextFmt+1;
+     numFmts.Add(new XElement(N+"numFmt",new XAttribute("numFmtId",priceFormat),new XAttribute("formatCode","0.0000")));
+     numFmts.SetAttributeValue("count",numFmts.Elements().Count());
+     string priceStyle;
+     var priceXf=new XElement(xfs.Elements().ElementAt(styles.TryGetValue(11,out priceStyle)?int.Parse(priceStyle):0));
+     priceXf.SetAttributeValue("numFmtId",priceFormat);
+     priceXf.SetAttributeValue("applyNumberFormat",1);
+     salesPriceStyle=xfs.Elements().Count();
+     xfs.Add(priceXf);
+     xfs.SetAttributeValue("count",xfs.Elements().Count());
+    }
     for(int i=0;i<values.Count;i++){var row=new XElement(N+"row",new XAttribute("r",i+4));if(first!=null)foreach(var a in first.Attributes().Where(a=>a.Name.LocalName!="r"&&a.Name.LocalName!="spans"))row.SetAttributeValue(a.Name,a.Value);
      for(int c=1;c<=width;c++){object value=values[i][c-1];string style;var cell=new XElement(N+"c",new XAttribute("r",XlsxSource.Address(i+4,c)),new XAttribute("s",styles.TryGetValue(c,out style)?style:"0"));
-      if(value is decimal||value is int){if(info.Kind=="sales"&&c==10){decimal qty=Convert.ToDecimal(value,System.Globalization.CultureInfo.InvariantCulture);cell.SetAttributeValue("s",decimal.Truncate(qty)==qty?numericStyle:fractionalQuantityStyle);}cell.SetAttributeValue("t","n");cell.Add(new XElement(N+"v",Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)));}
+      if(value is decimal||value is int){if(info.Kind=="sales"&&c==10){decimal qty=Convert.ToDecimal(value,System.Globalization.CultureInfo.InvariantCulture);cell.SetAttributeValue("s",decimal.Truncate(qty)==qty?numericStyle:fractionalQuantityStyle);}else if(info.Kind=="sales"&&c==11)cell.SetAttributeValue("s",salesPriceStyle);cell.SetAttributeValue("t","n");cell.Add(new XElement(N+"v",Convert.ToString(value,System.Globalization.CultureInfo.InvariantCulture)));}
       else {cell.SetAttributeValue("t","inlineStr");cell.Add(new XElement(N+"is",new XElement(N+"t",new XAttribute(XNamespace.Xml+"space","preserve"),value==null?"":value.ToString())));}
       row.Add(cell);
      }data.Add(row);
