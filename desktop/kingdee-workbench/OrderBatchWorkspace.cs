@@ -114,6 +114,7 @@ namespace DoonPanelPreview {
    var download=Btn("批量下载 ("+ready.Count+" 单)",()=>DownloadBatch(ready));
    download.IsEnabled=ready.Count>0;toolbar.Children.Add(download);
    toolbar.Children.Add(Btn("准备度昂两表",()=>PreviewDoonImport(orders.Select(o=>o.Draft).ToList())));
+   toolbar.Children.Add(DoonImportButton(()=>orders.Select(o=>o.Draft).ToList()));
    toolbar.Children.Add(CompactText(orders.Count+" 单 · "+(orders.Count-ready.Count)+" 单待补齐"));
    var grid=new Grid{Margin=new Thickness(0,7,0,0),MinWidth=0};
    grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(146)});

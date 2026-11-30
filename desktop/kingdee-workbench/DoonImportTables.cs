@@ -90,11 +90,14 @@ namespace DoonPanelPreview {
   static bool SameTemplate(TemplateInfo first,TemplateInfo current,string kind){
    return first!=null&&current!=null&&first.Kind==kind&&current.Kind==kind&&first.Account=="doon"&&current.Account=="doon"&&first.Hash==current.Hash;
   }
-  public byte[] Pack(Func<TemplateInfo,byte[]> readTemplate){
-   return AccountDownloads.ZipFiles(new Dictionary<string,byte[]>{
+  internal Dictionary<string,byte[]> BuildWorkbooks(Func<TemplateInfo,byte[]> readTemplate){
+   return new Dictionary<string,byte[]>{
     {AccountDownloads.FileName("doon","sales"),KingdeeTemplate.Fill(readTemplate(SalesTemplate),SalesTemplate,SalesRows)},
     {AccountDownloads.FileName("doon","material"),KingdeeTemplate.Fill(readTemplate(ProductTemplate),ProductTemplate,ProductRows)}
-   });
+   };
+  }
+  public byte[] Pack(Func<TemplateInfo,byte[]> readTemplate){
+   return AccountDownloads.ZipFiles(BuildWorkbooks(readTemplate));
   }
  }
 }
