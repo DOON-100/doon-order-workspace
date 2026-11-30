@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -16,6 +16,8 @@ namespace DoonPanelPreview {
   public string Address="", Value="", Formula="", Format="", Type="";
  }
  public sealed class SourceSheet {
+  public Dictionary<string,string> NumberFormats=new Dictionary<string,string>();
+  public string NumberFormat(int row,int col){string value;return NumberFormats.TryGetValue(Get(row,col).Address,out value)?value:"";}
   public string Name=""; public bool Hidden,Date1904;
   public Dictionary<string,SourceCell> Cells=new Dictionary<string,SourceCell>();
   public Dictionary<string,string> Merges=new Dictionary<string,string>();
@@ -36,7 +38,7 @@ namespace DoonPanelPreview {
    using(var mem=new MemoryStream(bytes))using(var zip=new ZipArchive(mem,ZipArchiveMode.Read)){
     if(zip.Entries.Count>10000||zip.Entries.Sum(x=>x.Length)>128*1024*1024)throw new InvalidDataException("工作簿解压内容超过限制。");
     var shared=zip.GetEntry("xl/sharedStrings.xml")==null?new List<string>():Xml(zip,"xl/sharedStrings.xml").Root.Elements(S+"si").Select(x=>string.Concat(x.Descendants(S+"t").Select(t=>t.Value))).ToList();
-    var styles=new List<string>();if(zip.GetEntry("xl/styles.xml")!=null){var st=Xml(zip,"xl/styles.xml");var formats=st.Descendants(S+"numFmt").ToDictionary(x=>Attr(x,"numFmtId"),x=>Attr(x,"formatCode"));var xf=st.Root.Element(S+"cellXfs");if(xf!=null)foreach(var x in xf.Elements()){string fmt;styles.Add(formats.TryGetValue(Attr(x,"numFmtId"),out fmt)?fmt:"");}}
+    var styleIds=new List<string>();var styles=new List<string>();if(zip.GetEntry("xl/styles.xml")!=null){var st=Xml(zip,"xl/styles.xml");var formats=st.Descendants(S+"numFmt").ToDictionary(x=>Attr(x,"numFmtId"),x=>Attr(x,"formatCode"));var xf=st.Root.Element(S+"cellXfs");if(xf!=null)foreach(var x in xf.Elements()){string fmt;styleIds.Add(Attr(x,"numFmtId"));styles.Add(formats.TryGetValue(Attr(x,"numFmtId"),out fmt)?fmt:"");}}
     var rels=Xml(zip,"xl/_rels/workbook.xml.rels").Root.Elements().Where(x=>Attr(x,"TargetMode")!="External").ToDictionary(x=>Attr(x,"Id"),x=>Attr(x,"Target"));
     var workbook=Xml(zip,"xl/workbook.xml");var properties=workbook.Root.Element(S+"workbookPr");bool date1904=properties!=null&&(Attr(properties,"date1904")=="1"||Attr(properties,"date1904")=="true");
     var result=new List<SourceSheet>();foreach(var meta in workbook.Descendants(S+"sheet")){
@@ -47,7 +49,7 @@ namespace DoonPanelPreview {
       string a=Attr(cell,"r");if(!Regex.IsMatch(a,@"^[A-Z]{1,3}[1-9][0-9]*$"))continue;int row=Row(a);if(row>50000||Col(a)>1000)throw new InvalidDataException("工作表行列超过支持范围。");
       string type=Attr(cell,"t"),v=(string)cell.Element(S+"v")??"",formula=cell.Element(S+"f")==null?"":((string)cell.Element(S+"f")==""?"[共享公式，原件保留]":(string)cell.Element(S+"f"));int index;
       if(type=="s"){if(v=="")v="";else if(!int.TryParse(v,out index)||index<0||index>=shared.Count)throw new InvalidDataException("共享文本索引无效。");else v=shared[index];}else if(type=="inlineStr")v=string.Concat(cell.Descendants(S+"t").Select(t=>t.Value));
-      string fmt=int.TryParse(Attr(cell,"s"),out index)&&index>=0&&index<styles.Count?styles[index]:"";sheet.Cells[a]=new SourceCell{Address=a,Value=v,Formula=formula,Format=fmt,Type=type};sheet.LastRow=Math.Max(row,sheet.LastRow);
+      string fmt=int.TryParse(Attr(cell,"s"),out index)&&index>=0&&index<styles.Count?styles[index]:"";sheet.NumberFormats[a]=index>=0&&index<styleIds.Count?styleIds[index]:"0";sheet.Cells[a]=new SourceCell{Address=a,Value=v,Formula=formula,Format=fmt,Type=type};sheet.LastRow=Math.Max(row,sheet.LastRow);
      }
      foreach(var merge in xml.Descendants(S+"mergeCell")){var ends=Attr(merge,"ref").Split(':');if(ends.Length!=2)continue;int r1=Row(ends[0]),r2=Row(ends[1]),c1=Col(ends[0]),c2=Col(ends[1]);if(r2>50000||c2>1000||(long)(r2-r1+1)*(c2-c1+1)>100000)throw new InvalidDataException("合并范围超过限制。");for(int r=r1;r<=r2;r++)for(int c=c1;c<=c2;c++)sheet.Merges[Address(r,c)]=ends[0];}
      result.Add(sheet);
@@ -142,7 +144,7 @@ namespace DoonPanelPreview {
      var customerFields=pColumns.ToDictionary(p=>p.Value,p=>sheet.Get(r,p.Key).Value);
      var sourceFields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(r,p.Key),p=>p.Value+"："+sheet.Get(r,p.Key).Value);
      var fieldSources=pColumns.ToDictionary(p=>p.Value,p=>sourceHeaders[p.Key]+" / "+sheet.Get(r,p.Key).Address);
-     var fields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(1,p.Key).TrimEnd('1'),p=>new OrderSourceField{Column=XlsxSource.Address(1,p.Key).TrimEnd('1'),EnglishHeader=sheet.Get(header,p.Key).Value,ChineseHeader=secondary.Values.Contains("DRAWING")?sheet.Get(header+1,p.Key).Value:"",Guide=sheet.Get(header+3,p.Key).Value,Meaning=SourceFieldAudit.Meaning(p.Value),Cell=sheet.Get(r,p.Key)});
+     var fields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(1,p.Key).TrimEnd('1'),p=>new OrderSourceField{Column=XlsxSource.Address(1,p.Key).TrimEnd('1'),EnglishHeader=sheet.Get(header,p.Key).Value,ChineseHeader=secondary.Values.Contains("DRAWING")?sheet.Get(header+1,p.Key).Value:"",Guide=sheet.Get(header+3,p.Key).Value,Meaning=SourceFieldAudit.Meaning(p.Value),NumberFormatId=sheet.NumberFormat(r,p.Key),Cell=sheet.Get(r,p.Key)});
      string sampleOpticalValue=sampleOptical>0?sheet.Get(r,sampleOptical).Value:"",sampleSunValue=sampleSun>0?sheet.Get(r,sampleSun).Value:"",massOpticalValue=massOptical>0?sheet.Get(r,massOptical).Value:"",massSunValue=massSun>0?sheet.Get(r,massSun).Value:"";
      string baseMaterial=baseMaterialColumn>0?sheet.Get(r,baseMaterialColumn).Value:category>0?sheet.Get(r,category).Value:"";
      string salesIssue;string salesperson=OrderSalesperson.Read(sheet,r,salesColumns,out salesIssue);

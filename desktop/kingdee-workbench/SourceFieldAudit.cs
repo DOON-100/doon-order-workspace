@@ -3,6 +3,7 @@ using System.Linq;
 using System.Collections.Generic;
 namespace DoonPanelPreview {
  public sealed class OrderSourceField {
+  public string NumberFormatId="";
   public string Column="",EnglishHeader="",ChineseHeader="",Guide="",Meaning="";
   public SourceCell Cell;
  }

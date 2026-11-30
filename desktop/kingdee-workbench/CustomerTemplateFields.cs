@@ -29,6 +29,7 @@ namespace DoonPanelPreview {
     case "色号":case "COLORCODE":return "COLOURCODE";
     case "BASEMATERIAL":case "基础材质":return "BASEMATERIAL";
     case "订单总数量":case "TOTALORDERQTY":return "TOTALORDERQTY";
+    case "REQUESTEDDELIVERY":case "REQUESTEDDELIVERYDATE":case "DELIVERYDATE":case "交货期":case "交期":case "交货日期":case "要求交期":case "要求交货期":case "要求交货日期":case "要求交货日":return "REQUESTEDDELIVERY";
     case "SALES":case "SALESPERSON":case "SALESREP":case "SALESREPRESENTATIVE":case "业务员":case "销售员":return "SALESPERSON";
     case "BRCODE":case "度昂二维码":return "BRCODE";
     default:return key;
