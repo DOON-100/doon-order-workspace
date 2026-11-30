@@ -23,21 +23,23 @@ namespace DoonPanelPreview {
   string batchAccount="doon";
 
   void BatchOrders(){
-   Heading("批量订单",null);
-   var toolbar=new WrapPanel();
-   content.Children.Add(toolbar);
-   toolbar.Children.Add(Btn("批量导入",UploadBatchOrders));
-   if(batchOrderIds.Count==0){content.Children.Add(Label("选择一个或多个订单 Excel。"));return;}
+   batchMode=true;
+   content.Children.Clear();
+   var page=new DockPanel{Margin=scrollPage.Padding};
+   var header=new StackPanel();
+   DockPanel.SetDock(header,Dock.Top);
+   page.Children.Add(header);
+   header.Children.Add(PageTitle("销售订单"));
+   var toolbar=OrderToolbar();
+   header.Children.Add(toolbar);
+   workspace.Content=page;
+   if(batchOrderIds.Count==0){page.Children.Add(Label("选择一个或多个订单 Excel。"));return;}
    var views=BatchViews();
    var selected=views.FirstOrDefault(v=>v.Draft.Id==batchSelectedId);
    if(selected==null)return;
-   RenderBatchOrder(BatchOrderPanel(toolbar,views),selected);
+   RenderBatchOrder(BatchOrderPanel(page,toolbar,views),selected);
   }
 
-  void UploadBatchOrders(){
-   var picker=new OpenFileDialog{Title="选择订单 Excel",Filter="Excel 工作簿 (*.xlsx)|*.xlsx",Multiselect=true};
-   if(picker.ShowDialog(this)==true)ImportOrderFiles(picker.FileNames);
-  }
   void ImportOrderFiles(IEnumerable<string> files){
    var candidates=new List<OrderImportCandidate>();
    var errors=new List<string>();
@@ -107,7 +109,7 @@ namespace DoonPanelPreview {
   List<AccountDownloadSnapshot> CaptureBatchOrder(OrderDraft draft,Dictionary<string,OrderContext> contexts=null){
    return new[]{"doon","moni"}.Select(account=>AccountDownloads.Snapshot(store,draft,account,contexts)).ToList();
   }
-  StackPanel BatchOrderPanel(Panel toolbar,IList<BatchOrderView> orders){
+  DockPanel BatchOrderPanel(Panel page,Panel toolbar,IList<BatchOrderView> orders){
    var ready=orders.Where(o=>o.Ready).ToList();
    var download=Btn("批量下载 ("+ready.Count+" 单)",()=>DownloadBatch(ready));
    download.IsEnabled=ready.Count>0;toolbar.Children.Add(download);
@@ -136,20 +138,26 @@ namespace DoonPanelPreview {
     Margin=new Thickness(0,0,9,0),VerticalAlignment=VerticalAlignment.Top,
     Child=new ScrollViewer{Content=list,MaxHeight=490,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
    grid.Children.Add(left);
-   var right=new StackPanel{MinWidth=0};
-   Grid.SetColumn(right,1);grid.Children.Add(right);content.Children.Add(grid);
+   var right=new DockPanel{MinWidth=0};
+   Grid.SetColumn(right,1);grid.Children.Add(right);page.Children.Add(grid);
    return right;
   }
-  void RenderBatchOrder(Panel right,BatchOrderView order){
+  void RenderBatchOrder(DockPanel right,BatchOrderView order){
    var snapshot=order.Snapshots.Single(s=>s.Draft.Account==batchAccount);
    var preview=snapshot.Sales;
+   var header=new StackPanel();
+   var headerScroll=new ScrollViewer{Content=header,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+   DockPanel.SetDock(headerScroll,Dock.Top);
+   right.Children.Add(headerScroll);
+   const double minimumTableHeight=124;
+   right.SizeChanged+=(sender,args)=>headerScroll.MaxHeight=Math.Max(0,args.NewSize.Height-minimumTableHeight);
    string number=OrderBatch.Number(order.Draft);
    var title=Label(number==""?"单号待补齐":number,23);
    title.Foreground=green;
    title.FontWeight=FontWeights.SemiBold;
-   right.Children.Add(title);
+   header.Children.Add(title);
    var actions=new WrapPanel();
-   right.Children.Add(actions);
+   header.Children.Add(actions);
    var account=new ComboBox{ItemsSource=new[]{"度昂账套","魔你账套"},SelectedIndex=batchAccount=="moni"?1:0,Width=102,MinHeight=29,Margin=new Thickness(0,5,8,5)};
    account.SelectionChanged+=(s,e)=>{batchAccount=account.SelectedIndex==1?"moni":"doon";BatchOrders();};
    actions.Children.Add(account);
@@ -160,7 +168,7 @@ namespace DoonPanelPreview {
    actions.Children.Add(save);
 
    var cards=new WrapPanel();
-   right.Children.Add(cards);
+   header.Children.Add(cards);
    string customer=string.Join("、",preview.Lines.Select(l=>l.Input.Customer).Where(c=>!string.IsNullOrWhiteSpace(c)).Distinct());
    OrderMetric(cards,"客户",customer==""?"待核对":customer,98);
    OrderMetric(cards,"交期",DeliverySummary(preview),152);
@@ -192,12 +200,12 @@ namespace DoonPanelPreview {
      strip.Children.Add(Btn("其他业务员",()=>SelectSalesperson(order.Draft,names,select)));
     }
     if(issues.Count>0)strip.Children.Add(Btn("查看问题",()=>Detail("待处理问题",string.Join("\n",issues),null,()=>OpenBatchOrder(order),"编辑本单")));
-    right.Children.Add(strip);
+    header.Children.Add(strip);
    }
    Table(preview.Lines.Select(OrderGridMap).ToList(),row=>{
     var line=preview.Lines.Single(l=>l.Input.Id==row["__id"]);
     Detail("订单行 · "+line.Input.Drawing,string.Join("\n",OrderMap(line).Where(p=>p.Key!="__id").Select(p=>p.Key+"　"+p.Value)),null,()=>OpenBatchOrder(order),"编辑本单");
-   },OrderColumns(preview),new Dictionary<string,double>{{"色号",43},{"商品编码",200},{"组合商品名称",127},{"原单数量",66},{"损耗数量",66},{"导出交期",100},{"数量",50},{"单位",44},{"导出单价",76},{"导出金额",78},{"核对状态",69}},true,right);
+   },OrderColumns(preview),new Dictionary<string,double>{{"色号",43},{"商品编码",200},{"组合商品名称",127},{"原单数量",66},{"损耗数量",66},{"导出交期",100},{"数量",50},{"单位",44},{"导出单价",76},{"导出金额",78},{"核对状态",69}},true,right,header);
   }
   void OpenBatchOrder(BatchOrderView order){
    currentDraft=store.Drafts().Single(d=>d.Id==order.Draft.Id);

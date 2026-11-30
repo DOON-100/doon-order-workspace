@@ -9,11 +9,14 @@ using Microsoft.Win32;
 namespace DoonPanelPreview {
  public sealed partial class Workbench {
   OrderDraft currentDraft;
+  bool batchMode;
+  void OpenOrderWorkspace(){if(batchMode)BatchOrders();else Orders();}
   void Orders(){
+   batchMode=false;
    Heading("销售订单",null);
-   var actions=new WrapPanel();content.Children.Add(actions);
-   actions.Children.Add(Btn("导入订单",UploadOrder));actions.Children.Add(Btn("订单模板",()=>{var save=new SaveFileDialog{Title="保存销售订单模板",Filter="Excel (*.xlsx)|*.xlsx",FileName="销售订单模板.xlsx"};if(save.ShowDialog()==true)CustomerOrderTemplate.Save(save.FileName);}));actions.Children.Add(Btn("草稿",DraftLibrary));actions.Children.Add(Btn("导出记录",ExportLibrary));
-   if(currentDraft==null)return;
+   var actions=OrderToolbar();content.Children.Add(actions);
+   if(batchOrderIds.Count>0)actions.Children.Add(Btn("返回本批",BatchOrders));
+   if(currentDraft==null){content.Children.Add(CompactText("可将订单 Excel 直接拖到窗口"));return;}
    var ctx=store.OrderContext(currentDraft);var preview=OrderFlow.Preview(currentDraft,ctx);
    bool customerNeedsRefill=currentDraft.Lines.Any(l=>string.IsNullOrWhiteSpace(l.Customer)&&(l.Source.Status??"").Contains("客户编号冲突"));
    if(customerNeedsRefill)actions.Children.Add(Btn("从原件补齐",RefillOrderFromSource));
@@ -82,14 +85,64 @@ namespace DoonPanelPreview {
    return check;
   }
   static Dictionary<string,string> OrderMap(ResolvedLine l){return new Dictionary<string,string>{{"导出单号",l.BillNo},{"客户",l.Input.Customer},{"原单业务员",l.Input.Source.Salesperson??""},{"度昂二维码",l.Input.Source.BrCode??""},{"客户PO",l.Input.Po},{"图纸",l.Input.Drawing},{"款号",l.Input.Model},{"色号",l.Input.Color},{"成品类别",l.Category},{"镜架材质",l.Frame},{"原单基材",l.Input.Source.BaseMaterial??l.Input.Source.Category??""},{"镜片描述",l.Input.Lens},{"中间段",l.Middle},{"商品编码",l.Code},{"组合商品名称",l.Name},{"金蝶原名称",l.OriginalName},{"物料状态",l.IsNew?"待新建":"现有/待核查"},{"商品类别编码",l.ProductClass},{"原单要求交期",l.Input.Source.RequestedDelivery??""},{"本行要求交期",l.Input.RequestedDelivery??""},{"导出交期",l.DeliveryDate},{"105天截止日",l.DeliveryLimit},{"交期依据",l.DeliveryBasis},{"原单数量",PriceParser.Num(l.OriginalQty)},{"损耗数量",PriceParser.Num(l.LossQty)},{"损耗依据",l.LossEvidence},{"数量",PriceParser.Num(l.Qty)},{"单位",l.Unit},{"原币种",l.Currency},{"原币单价",l.SourcePrice},{"导出单价",l.Price.ToString("0.0000",System.Globalization.CultureInfo.InvariantCulture)},{"导出金额",l.Amount.ToString("0.00",System.Globalization.CultureInfo.InvariantCulture)},{"赠品",l.Input.Gift},{"核对状态",l.Errors.Count==0?"可确认":string.Join("；",l.Errors)},{"价格依据",l.PriceEvidence},{"物料依据",l.MaterialEvidence},{"人工依据",l.Input.Note},{"来源表",l.Input.Source.Sheet},{"来源行",l.Input.Source.Row.ToString()},{"__id",l.Input.Id}};}
-  void UploadOrder(){string file=Pick("选择订单原件");if(file==null)return;var parsed=PriceParser.Parse(file);if(parsed.Rows.Count==0)throw new InvalidDataException("未识别到订单明细，请核对图纸号和色号表头。");var chosen=new List<string>();
-   var win=new Window{Title="选择本次订单工作表",Owner=this,Width=670,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};var dock=new DockPanel{Margin=new Thickness(20)};var panel=new StackPanel();var checks=new List<CheckBox>();panel.Children.Add(Label("同一订单不同版本请只选一张。未勾选的工作表不会进入草稿。"));var groups=parsed.Rows.GroupBy(p=>p.Sheet).ToList();foreach(var g in groups){var cb=new CheckBox{Content=g.Key+" · "+g.Count()+" 行 · "+string.Join("、",g.Select(p=>p.Pi).Distinct()),Tag=g.Key,IsChecked=groups.Count==1,Margin=new Thickness(0,8,0,8)};checks.Add(cb);panel.Children.Add(cb);}panel.Children.Add(Label(string.Join("\n",parsed.Skipped)));
-   var buttons=new WrapPanel();DockPanel.SetDock(buttons,Dock.Bottom);dock.Children.Add(buttons);buttons.Children.Add(Btn("建立草稿",()=>{chosen=checks.Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToList();if(chosen.Count==0)throw new InvalidOperationException("请至少选择一张明细表。");win.DialogResult=true;}));var cancel=Btn("取消",()=>win.Close());cancel.IsCancel=true;buttons.Children.Add(cancel);dock.Children.Add(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});win.Content=dock;if(win.ShowDialog()!=true)return;
-   var draft=OrderFlow.Create(parsed,chosen,store.CodingRules());store.ArchiveOrder(parsed);store.SaveDraft(draft);currentDraft=draft;Orders();
+  WrapPanel OrderToolbar(){
+   var toolbar=new WrapPanel();
+   var import=Btn("导入订单",UploadOrder);
+   import.ToolTip="可选择或拖入一个或多个订单 Excel";
+   toolbar.Children.Add(import);
+   toolbar.Children.Add(Btn("订单模板",()=>{
+    var save=new SaveFileDialog{Title="保存销售订单模板",Filter="Excel (*.xlsx)|*.xlsx",FileName="销售订单模板.xlsx"};
+    if(save.ShowDialog()==true)CustomerOrderTemplate.Save(save.FileName);
+   }));
+   toolbar.Children.Add(Btn("草稿",DraftLibrary));
+   toolbar.Children.Add(Btn("导出记录",ExportLibrary));
+   return toolbar;
+  }
+  void UploadOrder(){
+   var picker=new OpenFileDialog{Title="选择订单 Excel",Filter="Excel 工作簿 (*.xlsx)|*.xlsx",Multiselect=true};
+   if(picker.ShowDialog(this)==true)ImportSelectedOrders(picker.FileNames);
+  }
+  static string[] DroppedOrderWorkbooks(IDataObject data){
+   var files=data.GetData(DataFormats.FileDrop,false) as string[];
+   return (files??new string[0]).Where(file=>file!=null&&file.EndsWith(".xlsx",StringComparison.OrdinalIgnoreCase))
+    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+  }
+  void OrderFileDragOver(object sender,DragEventArgs args){
+   if(!args.Data.GetDataPresent(DataFormats.FileDrop,false))return;
+   args.Effects=DroppedOrderWorkbooks(args.Data).Length>0&&(args.AllowedEffects&DragDropEffects.Copy)!=0?DragDropEffects.Copy:DragDropEffects.None;
+   args.Handled=true;
+  }
+  void OrderFileDrop(object sender,DragEventArgs args){
+   if(!args.Data.GetDataPresent(DataFormats.FileDrop,false))return;
+   var files=DroppedOrderWorkbooks(args.Data);
+   args.Handled=true;
+   args.Effects=files.Length>0&&(args.AllowedEffects&DragDropEffects.Copy)!=0?DragDropEffects.Copy:DragDropEffects.None;
+   if(args.Effects==DragDropEffects.None)return;
+   try{ImportSelectedOrders(files);}
+   catch(Exception ex){MessageBox.Show(this,ex.Message,"导入订单",MessageBoxButton.OK,MessageBoxImage.Warning);}
+  }
+  void ImportSelectedOrders(string[] files){
+   if(files.Length==1)ImportSingleOrder(files[0]);
+   else if(files.Length>1)ImportOrderFiles(files);
+  }
+  void ImportSingleOrder(string file){
+   var parsed=PriceParser.Parse(file);
+   var groups=parsed.Rows.GroupBy(p=>p.Sheet).ToList();
+   if(groups.Count==0)throw new InvalidDataException("未识别到订单明细，请核对图纸号和色号表头。");
+   var chosen=groups.Count==1?new List<string>{groups[0].Key}:ChooseSingleOrderSheets(parsed,groups);
+   if(chosen==null)return;
+   var draft=OrderFlow.Create(parsed,chosen,store.CodingRules());
+   store.ArchiveOrder(parsed);store.SaveDraft(draft);currentDraft=draft;Orders();
+  }
+  List<string> ChooseSingleOrderSheets(ParsedFile parsed,List<IGrouping<string,PriceRow>> groups){
+   var chosen=new List<string>();
+   var win=new Window{Title="选择本次订单工作表",Owner=this,Width=670,Height=560,WindowStartupLocation=WindowStartupLocation.CenterOwner};var dock=new DockPanel{Margin=new Thickness(20)};var panel=new StackPanel();var checks=new List<CheckBox>();panel.Children.Add(Label("同一订单不同版本请只选一张。未勾选的工作表不会进入草稿。"));foreach(var g in groups){var cb=new CheckBox{Content=g.Key+" · "+g.Count()+" 行 · "+string.Join("、",g.Select(p=>p.Pi).Distinct()),Tag=g.Key,Margin=new Thickness(0,8,0,8)};checks.Add(cb);panel.Children.Add(cb);}panel.Children.Add(Label(string.Join("\n",parsed.Skipped)));
+   var buttons=new WrapPanel();DockPanel.SetDock(buttons,Dock.Bottom);dock.Children.Add(buttons);buttons.Children.Add(Btn("建立草稿",()=>{chosen=checks.Where(c=>c.IsChecked==true).Select(c=>(string)c.Tag).ToList();if(chosen.Count==0)throw new InvalidOperationException("请至少选择一张明细表。");win.DialogResult=true;}));var cancel=Btn("取消",()=>win.Close());cancel.IsCancel=true;buttons.Children.Add(cancel);dock.Children.Add(new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});win.Content=dock;
+   return win.ShowDialog()==true?chosen:null;
   }
   void InvalidateAndSave(){currentDraft.ReviewHash="";currentDraft.ReviewedAt="";currentDraft.ReviewedBy="";store.SaveDraft(currentDraft);Orders();}
-  void DraftLibrary(){Heading("已保存订单草稿","打开查看不会保存或更改草稿；每次编辑保留独立版本。");var drafts=store.Drafts();content.Children.Add(Btn("返回订单",Orders));Table(drafts.Select(d=>new Dictionary<string,string>{{"文件",d.File},{"版本",d.Version.ToString()},{"行数",d.Lines.Count.ToString()},{"已确认时间",d.ReviewedAt},{"原件哈希",d.SourceHash},{"__id",d.Id}}).ToList(),r=>{currentDraft=drafts.Single(d=>d.Id==r["__id"]);Orders();});}
-  void ExportLibrary(){Heading("金蝶导出记录","记录文件哈希与核对指纹；导出成功不代表金蝶导入成功。");content.Children.Add(Btn("返回订单",Orders));Table(store.ExportHistory(),r=>Detail("导出详情",string.Join("\n\n",r.Select(p=>p.Key+"："+p.Value)),null));}
+  void DraftLibrary(){Heading("已保存订单草稿","打开查看不会保存或更改草稿；每次编辑保留独立版本。");var drafts=store.Drafts();content.Children.Add(Btn("返回订单",OpenOrderWorkspace));Table(drafts.Select(d=>new Dictionary<string,string>{{"文件",d.File},{"版本",d.Version.ToString()},{"行数",d.Lines.Count.ToString()},{"已确认时间",d.ReviewedAt},{"原件哈希",d.SourceHash},{"__id",d.Id}}).ToList(),r=>{currentDraft=drafts.Single(d=>d.Id==r["__id"]);Orders();});}
+  void ExportLibrary(){Heading("金蝶导出记录","记录文件哈希与核对指纹；导出成功不代表金蝶导入成功。");content.Children.Add(Btn("返回订单",OpenOrderWorkspace));Table(store.ExportHistory(),r=>Detail("导出详情",string.Join("\n\n",r.Select(p=>p.Key+"："+p.Value)),null));}
   void TemplateSettings(){Heading("金蝶导入模板","两个账套的销售订单及商品模板已内置；使用原版前三行及字典，不导出示例数据。");foreach(string account in new[]{"doon","moni"})foreach(string kind in new[]{"sales","material"}){string type=kind,acct=account;var info=store.CurrentTemplate(type,acct);content.Children.Add(Label(AccountFlow.Name(acct)+" · "+(type=="sales"?"销售订单":"商品新建")+"："+(info==null?"未设置":info.File+"\n"+info.Hash)));content.Children.Add(Btn("更新"+AccountFlow.Name(acct)+(type=="sales"?"销售订单":"商品")+"模板",()=>{string path=Pick("选择金蝶原版模板");if(path!=null){store.InstallTemplate(path,type,acct);TemplateSettings();}}));}content.Children.Add(Btn("返回订单",Orders));}
   // Modal editing uses a detached copy. Cancel/close never writes a business draft.
   bool EditFields(string title,object target,IEnumerable<string[]> fields,Dictionary<string,List<string>> options){var win=new Window{Title=title,Owner=this,Width=720,Height=690,WindowStartupLocation=WindowStartupLocation.CenterOwner};var dock=new DockPanel{Margin=new Thickness(22)};var form=new StackPanel();var readers=new Dictionary<string,Func<string>>();foreach(var pair in fields){string key=pair[0];form.Children.Add(Label(pair[1]));string value=(string)target.GetType().GetField(key).GetValue(target);List<string> values;if(options.TryGetValue(key,out values)){var cb=new ComboBox{IsEditable=true,ItemsSource=values,Text=value,MinHeight=30};form.Children.Add(cb);readers[key]=()=>cb.Text.Trim();}else{var box=new TextBox{Text=value,MinHeight=30,TextWrapping=TextWrapping.Wrap,AcceptsReturn=key=="Note",MaxHeight=140};form.Children.Add(box);readers[key]=()=>box.Text.Trim();}}

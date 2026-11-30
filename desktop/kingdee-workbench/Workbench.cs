@@ -12,17 +12,26 @@ using Microsoft.Win32;
 namespace DoonPanelPreview {
  public sealed partial class Workbench : Window {
   readonly PriceStore store; readonly StackPanel content=new StackPanel();
+  readonly ContentControl workspace=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
+  readonly ScrollViewer scrollPage=new ScrollViewer{VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new Thickness(24)};
   readonly Brush green=new SolidColorBrush(Color.FromRgb(36,92,64));
 
   public Workbench(PriceStore database){store=database;Title="度昂 · 订单与价格工作台 v"+AppVersion.Text;Width=1260;Height=820;MinWidth=960;MinHeight=650;WindowStartupLocation=WindowStartupLocation.CenterScreen;FontFamily=new FontFamily("Microsoft YaHei UI");FontSize=14;Background=new SolidColorBrush(Color.FromRgb(244,246,244));
    var root=new DockPanel();Content=root;var foot=UpdateFooter();DockPanel.SetDock(foot,Dock.Bottom);root.Children.Add(foot);
    var top=new TextBlock{Text="DOON    订单与工程工作台     /     度昂 + 魔你",FontSize=21,FontWeight=FontWeights.SemiBold,Foreground=green,Padding=new Thickness(26,20,26,20),Background=Brushes.White};DockPanel.SetDock(top,Dock.Top);root.Children.Add(top);
-   var side=new StackPanel{Width=185,Margin=new Thickness(12)};DockPanel.SetDock(side,Dock.Left);root.Children.Add(side);side.Children.Add(Label("日常作业",12));side.Children.Add(Btn("订单识别与匹配",Orders));side.Children.Add(Btn("批量订单",BatchOrders));side.Children.Add(Btn("商品信息表",ProductInformation));side.Children.Add(Btn("四文件下载",DownloadHub));side.Children.Add(Btn("客户价格库",Prices));side.Children.Add(Btn("客户资料",Customers));side.Children.Add(Btn("成品名称对应表",ProductNames));side.Children.Add(Btn("金蝶成品与物料库",Materials));side.Children.Add(Btn("成品编码规则",()=>CodingView()));side.Children.Add(Label("后续模块",12));foreach(string name in new[]{"BOM 编制"}){string n=name;side.Children.Add(Btn(n,()=>Placeholder(n)));}
-   root.Children.Add(new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Padding=new Thickness(24)});Orders();
+   var side=new StackPanel{Width=185,Margin=new Thickness(12)};DockPanel.SetDock(side,Dock.Left);root.Children.Add(side);side.Children.Add(Label("日常作业",12));side.Children.Add(Btn("订单识别与匹配",OpenOrderWorkspace));side.Children.Add(Btn("商品信息表",ProductInformation));side.Children.Add(Btn("四文件下载",DownloadHub));side.Children.Add(Btn("客户价格库",Prices));side.Children.Add(Btn("客户资料",Customers));side.Children.Add(Btn("成品名称对应表",ProductNames));side.Children.Add(Btn("金蝶成品与物料库",Materials));side.Children.Add(Btn("成品编码规则",()=>CodingView()));side.Children.Add(Label("后续模块",12));foreach(string name in new[]{"BOM 编制"}){string n=name;side.Children.Add(Btn(n,()=>Placeholder(n)));}
+   scrollPage.Content=content;
+   root.Children.Add(workspace);
+   AllowDrop=true;
+   PreviewDragEnter+=OrderFileDragOver;
+   PreviewDragOver+=OrderFileDragOver;
+   PreviewDrop+=OrderFileDrop;
+   Orders();
   }
   TextBlock Label(string s,double size=14){return new TextBlock{Text=s,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,12)};}
   Button Btn(string s,Action a){var b=new Button{Content=s,Padding=new Thickness(13,9,13,9),Margin=new Thickness(0,5,8,5),Background=Brushes.White,Foreground=green,BorderBrush=Brushes.LightGray,Cursor=Cursors.Hand};b.Click+=(x,e)=>{try{a();}catch(Exception ex){MessageBox.Show(this,ex.Message,"操作未完成",MessageBoxButton.OK,MessageBoxImage.Warning);}};return b;}
-  void Heading(string title,string subtitle){content.Children.Clear();var heading=Label(title,26);heading.Margin=new Thickness(0,0,0,10);content.Children.Add(heading);if(!string.IsNullOrWhiteSpace(subtitle))content.Children.Add(Label(subtitle));}
+  void Heading(string title,string subtitle){workspace.Content=scrollPage;content.Children.Clear();content.Children.Add(PageTitle(title));if(!string.IsNullOrWhiteSpace(subtitle))content.Children.Add(Label(subtitle));}
+  TextBlock PageTitle(string title){var heading=Label(title,26);heading.Margin=new Thickness(0,0,0,10);return heading;}
   static string Pick(string title){var d=new OpenFileDialog{Title=title,Filter="Excel 工作簿 (*.xlsx)|*.xlsx",Multiselect=false};return d.ShowDialog()==true?d.FileName:null;}
   void Placeholder(string name){Heading(name,"此模块保留面板入口，业务功能尚未接入。");content.Children.Add(Label("本版已实现客户价格导入、本地保存、来源追溯，以及订单的客户识别和价格匹配。\n工程 BOM 后续接入。"));}
   void Customers(){var rows=store.All();Heading("客户资料","从报价单的客户编号、PI 与客户 PO 提取；不从文件名猜客户。");foreach(var g in rows.GroupBy(x=>x.Customer)){string id=g.Key;content.Children.Add(Btn((id==""?"待识别客户":id)+"  ·  "+g.Count()+" 条价格来源",()=>Prices(id)));}if(rows.Count==0)content.Children.Add(Label("价格库尚无资料。请先导入客户报价文件。"));}
