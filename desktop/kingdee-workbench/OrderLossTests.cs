@@ -78,9 +78,9 @@ namespace DoonPanelPreview {
    Check(draft.SampleToFive&&OrderFlow.Preview(draft,ctx).Lines.All(l=>l.Qty==5),"sample checkbox works alone and persists through account switches");
    draft.Lines[0].Source.Kind="正式";
    draft.Lines[1].Quantity=draft.Lines[1].Source.Quantity="3";
-   Check(OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{1m,3m}),"formal rows and sample sizes above two are not topped up");
+   Check(OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{5m,3m}),"manual checkbox applies to one or two even when the source labels the order formal");
    draft.AddLoss=true;ctx.LossStandard=Standard();
-   Check(OrderLoss.NeedsStandard(draft)&&OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{3m,5m}),"ineligible rows still follow the ordinary loss checkbox");
+   Check(OrderLoss.NeedsStandard(draft)&&OrderFlow.Preview(draft,ctx).Lines.Select(l=>l.Qty).SequenceEqual(new[]{5m,5m}),"eligible rows top up once while larger rows still follow the ordinary loss checkbox");
   }
  }
 }

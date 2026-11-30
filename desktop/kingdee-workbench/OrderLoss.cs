@@ -54,16 +54,15 @@ namespace DoonPanelPreview {
   public const string Policy="order-loss-v4-optional-sample-top-up";
   const decimal SampleTarget=5m;
   public static bool Enabled(OrderDraft draft){return draft.Account=="doon"&&draft.AddLoss;}
-  public static bool IsSample(OrderLine line){return line.Source!=null&&line.Source.Kind=="样办";}
   public static bool SampleTopUpEnabled(OrderDraft draft){return draft.Account=="doon"&&draft.SampleToFive;}
-  static bool TopsUpSample(OrderDraft draft,OrderLine line,decimal? quantity){
-   return SampleTopUpEnabled(draft)&&IsSample(line)&&(quantity==1m||quantity==2m);
+  static bool TopsUpSample(OrderDraft draft,decimal? quantity){
+   return SampleTopUpEnabled(draft)&&(quantity==1m||quantity==2m);
   }
   public static bool NeedsStandard(OrderDraft draft){
-   return Enabled(draft)&&draft.Lines.Any(line=>!TopsUpSample(draft,line,PriceParser.Number(line.Quantity)));
+   return Enabled(draft)&&draft.Lines.Any(line=>!TopsUpSample(draft,PriceParser.Number(line.Quantity)));
   }
   public static readonly string[] Kinds={"金属白架","金属配件","胶圈","胶脾","成品角花"};
-  public static string Kind(OrderLine line){if(!string.IsNullOrWhiteSpace(line.LossKind))return line.LossKind;string material=OrderMaterial.Frame(string.IsNullOrWhiteSpace(line.Frame)?line.Category:line.Frame);if(new[]{"TI","SS","CP","银架"}.Contains(material))return "金属白架";if(new[]{"AC","NJ","MU+SS"}.Contains(material))return "胶圈";return "";}
+  public static string Kind(OrderLine line){if(!string.IsNullOrWhiteSpace(line.LossKind))return line.LossKind;string material=OrderMaterial.FrameForDefaults(string.IsNullOrWhiteSpace(line.Frame)?line.Category:line.Frame);if(new[]{"TI","SS","CP","银架"}.Contains(material))return "金属白架";if(new[]{"AC","NJ","MU+SS"}.Contains(material))return "胶圈";return "";}
   static string Special(OrderLine line,LossStandard standard){if(!string.IsNullOrWhiteSpace(line.LossSpecial))return line.LossSpecial=="普通订单"?"":line.LossSpecial;string text=(line.Remark??"")+"\n"+string.Join("\n",(line.CustomerFields??new Dictionary<string,string>()).Values);var found=standard.Specials.Keys.Where(text.Contains).ToList();if(found.Count>1)throw new InvalidDataException("匹配多个特殊损耗要求，请选择特殊工艺");return found.Count==1?found[0]:"";}
   public static LossBand Select(LossTable table,decimal quantity){if(quantity<=0||quantity!=decimal.Ceiling(quantity))throw new InvalidDataException("原单数量须为正整数");var open=table.Bands.Last();if(quantity>=open.Lower)return open;var result=table.Bands.FirstOrDefault(b=>!b.OpenEnded&&quantity<=b.Upper);if(result==null)throw new InvalidDataException("数量不在损耗区间内");return result;}
   static decimal Allowance(LossStandard standard,LossTable table,string special,string basis,string percentBasis,decimal quantity,out string evidence){
@@ -90,7 +89,7 @@ namespace DoonPanelPreview {
     line.OriginalQty=line.Qty;
     line.LossEvidence=addLoss?"":draft.Account=="moni"?"魔你账套：使用原单数量":"未勾选添加损耗：使用原单数量";
     try{
-     if(TopsUpSample(draft,line.Input,line.OriginalQty)){
+     if(TopsUpSample(draft,line.OriginalQty)){
       decimal extra=SampleTarget-line.OriginalQty;
       ApplyQuantity(line,extra,"样办单补至5副："+PriceParser.Num(line.OriginalQty)+" + "+PriceParser.Num(extra)+" = 5");
       continue;

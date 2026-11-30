@@ -62,7 +62,9 @@ namespace DoonPanelPreview {
     if(category=="")category=categories.FirstOrDefault(c=>K((p.RawDrawing??"").Split('\n')[0]).EndsWith("-"+c,StringComparison.Ordinal))??"";
     d.Lines.Add(new OrderLine{Id=p.Id,Source=p,BillNo=p.Pi,Po=p.Po,Customer=p.Customer,Drawing=SourceDrawing(p,rules),Model=p.Model,ModelName=p.ModelName,Size=p.Size,Color=p.Color,Category=category,BaseMaterial=p.BaseMaterial??p.Category,Frame=OrderMaterial.Frame(p.BaseMaterial??p.Category),Lens=p.Lens??"",Board=OrderItemCode.InitialBoard(p),Plating=CustomerTemplateFields.CodingPlatingValue(p.PlatingColor),Quantity=p.Quantity,Unit="",ChosenCode=p.MaterialCode??"",CustomerFields=new Dictionary<string,string>(p.CustomerFields??new Dictionary<string,string>()),RequestedDelivery=p.RequestedDelivery,LotNo=p.LotNo,SerialNumber=p.SerialNumber,Barcode=p.Barcode,SalesSampleOpticalQty=p.SalesSampleOpticalQty,SalesSampleSunQty=p.SalesSampleSunQty,MassOpticalQty=p.MassOpticalQty,MassSunQty=p.MassSunQty,Remark=p.Notes});
    }
-   if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");OrderSalesperson.Fill(d);return d;
+   if(d.Lines.Count==0)throw new InvalidDataException("没有选择有效的订单明细。");
+   d.SampleToFive=d.Lines.All(line=>line.Source.Kind=="样办");
+   OrderSalesperson.Fill(d);return d;
   }
   public static int FillMissingSourceFields(OrderDraft draft,ParsedFile source,IEnumerable<CodingRule> rules){
    if(draft.SourceHash!=source.Hash)throw new InvalidDataException("原件哈希与草稿不一致，不能补齐字段。");

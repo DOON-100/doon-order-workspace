@@ -28,8 +28,7 @@ namespace DoonPanelPreview {
    var meta=new WrapPanel();meta.Children.Add(CompactText("业务员："+(s.Salesperson==""?"未选":s.Salesperson)+"    单据日期："+s.BillDate));meta.Children.Add(Btn("修改参数",()=>EditOrderSettings(ctx)));
    if(currentDraft.Account=="doon"){
     meta.Children.Add(QuantityCheckBox("添加损耗",d=>d.AddLoss,(d,value)=>d.AddLoss=value));
-    if(currentDraft.Lines.Any(OrderLoss.IsSample))
-     meta.Children.Add(QuantityCheckBox("样办单补至 5 副",d=>d.SampleToFive,(d,value)=>d.SampleToFive=value));
+    meta.Children.Add(QuantityCheckBox("样办单补至 5 副",d=>d.SampleToFive,(d,value)=>d.SampleToFive=value));
    }
    content.Children.Add(meta);
    var issues=OrderIssues(preview);if(customerNeedsRefill)issues.Insert(0,"客户编号冲突");int badLines=preview.Lines.Count(l=>l.SalesErrors.Count>0);if(issues.Count>0||badLines>0){string text=string.Join("；",issues.Take(2));if(issues.Count>2)text+="；另有"+(issues.Count-2)+"项";if(badLines>0)text+=(text==""?"":"；")+badLines+"行明细待处理";OrderNotice("待处理："+text,true,()=>{if(string.IsNullOrWhiteSpace(s.Salesperson))EditOrderSettings(ctx);else Detail("待处理问题",string.Join("\n",issues.Concat(preview.Lines.Where(l=>l.SalesErrors.Count>0).Select(l=>l.Input.Color+"："+string.Join("；",l.SalesErrors)))),null);},string.IsNullOrWhiteSpace(s.Salesperson)?"选择业务员":"查看问题");}

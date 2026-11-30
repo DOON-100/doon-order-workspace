@@ -46,7 +46,7 @@ namespace DoonPanelPreview {
     }return output.ToArray();
    }
   }
-  static byte[] SampleFixture(int header,bool reordered,bool stacked=false,bool conflict=false,bool layered=false,bool orderSuffix=false){
+  static byte[] SampleFixture(int header,bool reordered,bool stacked=false,bool conflict=false,bool layered=false,bool orderSuffix=false,string orderType="",string orderNo=null){
    var labels=new[]{"Drawing No.","Colour Code","Base Material","Model Code","Total Order Qty","Sales Sample Sun Frame Qty","Mass Production Optical Frame Qty","Unit","","Requested Delivery","Sun Lenses Color"};
    var localized=new[]{"图纸号","色号","基材","","订单总数量","销售办太阳架数量","大货光学架数量","单位",stacked?"":"单价","要求交货期",""};
    var columns=Enumerable.Range(0,labels.Length).ToArray();if(reordered)Array.Reverse(columns);
@@ -55,18 +55,22 @@ namespace DoonPanelPreview {
    if(layered)foreach(int i in deferred)labels[i]=localized[i]="";
    Func<int,int,string> address=(row,index)=>XlsxSource.Address(row,Array.IndexOf(columns,index)+1);
    var data=new XElement(N+"sheetData",
-    new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"Drawing No."),Cell(1,3,stacked?"PI/Order Confirmation No.":"生产单号"),Cell(1,4,stacked?"2024-C998-001":"2026-C999-YB-001")),
+    new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"Drawing No."),Cell(1,3,stacked?"PI/Order Confirmation No.":"生产单号"),Cell(1,4,stacked?"2024-C998-001":orderNo??"2026-C999-YB-001")),
     new XElement(N+"row",new XAttribute("r",header),columns.Select((i,c)=>Cell(header,c+1,labels[i]))),
     new XElement(N+"row",new XAttribute("r",header+1),columns.Select((i,c)=>Cell(header+1,c+1,localized[i]))));
    int priceColumn=Array.IndexOf(columns,8)+1,feeColumn=columns.Length+1;
    if(stacked){
-    data.AddFirst(new XElement(N+"row",new XAttribute("r",3),Cell(3,1,"客户编号"),Cell(3,2,conflict?"C998":"C999"),Cell(3,3,"生产单号"),Cell(3,9,orderSuffix?"2026-C999A-YB-001":"2026-C999-YB-001")));
+    data.AddFirst(new XElement(N+"row",new XAttribute("r",3),Cell(3,1,"客户编号"),Cell(3,2,conflict?"C998":"C999"),Cell(3,3,"生产单号"),Cell(3,9,orderNo??(orderSuffix?"2026-C999A-YB-001":"2026-C999-YB-001"))));
     data.AddFirst(new XElement(N+"row",new XAttribute("r",2),Cell(2,3,"Customer PO No."),Cell(2,4,"2024-C998-002")));
     data.ReplaceNodes(data.Elements().OrderBy(e=>(int)e.Attribute("r")).ToList());
     var lower=new XElement(N+"row",new XAttribute("r",header+2),Cell(header+2,priceColumn,"价格"),Cell(header+2,feeColumn,"模具费"));
     if(layered)foreach(int i in deferred.Where(i=>i!=9))lower.Add(Cell(header+2,Array.IndexOf(columns,i)+1,deferredLabels[i]));
     data.Add(lower);
     if(layered)data.Add(new XElement(N+"row",new XAttribute("r",header+3),Cell(header+3,Array.IndexOf(columns,9)+1,deferredLabels[9]),Cell(header+3,feeColumn+1,"业务员")));
+   }
+   if(orderType!=""){
+    int row=stacked?3:1;
+    data.Elements().Single(e=>(int)e.Attribute("r")==row).Add(Cell(row,12,"订单类别"),Cell(row,13,orderType));
    }
    for(int i=0;i<3;i++){
     int r=header+(layered?4:3)+i;
@@ -173,6 +177,13 @@ namespace DoonPanelPreview {
    var multilayer=PriceParser.Parse(SampleFixture(52,true,true,false,true),"synthetic-multilayer.xlsx");
    Check(multilayer.Rows.Count==3&&multilayer.Rows.All(r=>r.HeaderRow==52&&r.Color=="C01"&&r.Unit=="PCS"&&r.UnitPrice=="100"),"reordered columns, blank primary fields and third-row color or price headers");
    Check(multilayer.Rows.Select(r=>r.Quantity).SequenceEqual(new[]{"3","7","3"})&&multilayer.Rows.All(r=>r.RequestedDelivery=="12月30日"&&r.Salesperson=="合成业务员"),"quantity, delivery and salesperson can be supplied by later header rows");
+   Check(OrderFlow.Create(multilayer,multilayer.Rows.Select(r=>r.Sheet).Distinct(),ctx.Rules).SampleToFive,"YB production number preselects sample top-up on import");
+   var sampleLabel=PriceParser.Parse(SampleFixture(8,false,orderType:"样板单",orderNo:"2026-C999-001"),"synthetic-sample-label.xlsx");
+   Check(sampleLabel.Rows.All(r=>r.Kind=="样办")&&OrderFlow.Create(sampleLabel,sampleLabel.Rows.Select(r=>r.Sheet).Distinct(),ctx.Rules).SampleToFive,"labelled sample orders preselect the option without a YB number");
+   var sampleNumber=PriceParser.Parse(SampleFixture(8,false,orderNo:"2026-C999-SAMPLE-001"),"synthetic-sample-number.xlsx");
+   Check(sampleNumber.Rows.All(r=>r.Kind=="样办"),"English sample markers in the order number retain sample classification");
+   var bulkLabel=PriceParser.Parse(SampleFixture(8,false,orderType:"大货订单"),"synthetic-bulk-label.xlsx");
+   Check(bulkLabel.Rows.All(r=>r.Kind=="正式")&&!OrderFlow.Create(bulkLabel,bulkLabel.Rows.Select(r=>r.Sheet).Distinct(),ctx.Rules).SampleToFive,"explicit bulk classification takes priority over the fallback code");
    return count;
   }
  }

@@ -219,6 +219,14 @@ namespace DoonPanelPreview {
    return null;
   }
   static string HeaderValue(SourceSheet s,int before,string pattern,int onlyRow=0){foreach(var c in s.Cells.Values){int row=CellRow(c);if(row>=before||(onlyRow>0&&row!=onlyRow)||!Regex.IsMatch(Head(c.Value),pattern,RegexOptions.IgnoreCase))continue;int col=XlsxSource.Col(c.Address);for(int cc=col+1;cc<=Math.Min(col+18,120);cc++){var next=s.Get(row,cc);if(next.Address==c.Address||next.Value.Trim()=="")continue;return next.Value.Trim();}}return "";}
+  static string OrderKind(string orderType,string sheetName,string pi,string po){
+   string type=Key(orderType);
+   if(Regex.IsMatch(type,@"^(?:(?:正式|大货|大貨|量产|量產)(?:订单|訂單|单|單)?|(?:BULK|MASSPRODUCTION|PRODUCTION)(?:ORDER)?)$"))return "正式";
+   const string sample=@"样[办板版品]|樣[辦板版品]|SAMPLE";
+   if(Regex.IsMatch(type,sample))return "样办";
+   string numbers=Key(pi)+"-"+Key(po);
+   return Regex.IsMatch(numbers,@"(?:^|[-_/])YB(?=$|[-_/0-9])")||Regex.IsMatch(numbers+" "+Key(sheetName),sample)?"样办":"正式";
+  }
   public static ParsedFile Parse(string file){return Parse(XlsxSource.ReadFile(file),Path.GetFileName(file));}
   public static ParsedFile Parse(byte[] bytes,string filename){
    var parsed=new ParsedFile{Bytes=bytes,Name=filename,Hash=Hash(bytes)};
@@ -278,7 +286,7 @@ namespace DoonPanelPreview {
     }
     string customer=customers.Count==1?customers.First():"";
     string orderType=HeaderValue(sheet,header,@"^订[单單](类别|類別|类型|類型)$|^訂[单單](类别|類別|类型|類型)$|^ORDERTYPE$");
-    string scope=Key(sheet.Name+" "+pi+" "+po+" "+orderType);string kind=Regex.IsMatch(scope,@"SAMPLE|样办|樣辦|样板|樣板|样品|(?:^|-)YB(?:-|\d)")?"样办":"正式";
+    string kind=OrderKind(orderType,sheet.Name,pi,po);
     var detailColumns=new[]{sampleOptical,sampleSun,massOptical,massSun};
     for(int r=header+1;r<=sheet.LastRow;r++){
      string first=Key(sheet.Get(r,itemColumn>0?itemColumn:drawing).Value);if(Regex.IsMatch(first,@"^(TOTALQUANTITY|TOTALAMOUNT|TOTAL:|合计|总计|DEPOSIT|BALANCE|REMARKS:?)"))break;

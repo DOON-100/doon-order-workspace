@@ -13,14 +13,21 @@ namespace DoonPanelPreview {
    return Compose(frame,lens,frames,configured);
   }
   public static ComposedName Compose(string frame,string lens,IEnumerable<ProductName> frames,IEnumerable<LensNameRule> lensRules){
-   var result=new ComposedName();var baseNames=frames.Where(x=>PriceParser.Key(x.Code)==PriceParser.Key(frame)).Select(x=>x.Name).Distinct().ToList();
+   var result=new ComposedName();
+   string key=PriceParser.Key(frame),defaultFrame=OrderMaterial.FrameForDefaults(frame),frameBasis="";
+   var frameMatches=frames.Where(x=>PriceParser.Key(x.Code)==key).ToList();
+   if(frameMatches.Count==0&&defaultFrame!=key){
+    frameMatches=frames.Where(x=>PriceParser.Key(x.Code)==defaultFrame).ToList();
+    frameBasis=key+" 按 "+defaultFrame+" 的镜架名称匹配";
+   }
+   var baseNames=frameMatches.Select(x=>x.Name).Distinct().ToList();
    if(baseNames.Count!=1)result.Issues.Add("镜架材质名称未配置或不唯一");
    string value=PriceParser.Key(lens);var matched=lensRules.Where(x=>value.Contains(PriceParser.Key(x.Keyword))&&PriceParser.Key(x.Keyword)!="").ToList();
    if(value=="")result.Issues.Add("缺少镜片描述");
    else if(matched.Any(x=>new[]{"非","不要","不是","不含"}.Any(prefix=>value.Contains(prefix+PriceParser.Key(x.Keyword)))))result.Issues.Add("镜片描述含否定，须核对");
    else if(Regex.IsMatch(value,@"[/|、]|或者|或")&&Regex.Split(value,@"[/|、]|或者|或").Any(part=>lensRules.Where(x=>PriceParser.Key(x.Keyword)!=""&&part.Contains(PriceParser.Key(x.Keyword))).Select(x=>x.Name).Distinct().Count()!=1))result.Issues.Add("镜片描述含未识别的备选，须核对");
    else if(matched.Select(x=>x.Name).Distinct().Count()!=1)result.Issues.Add(matched.Count==0?"镜片关键词尚未配置":"镜片命中不同名称，须核对");
-   if(result.Issues.Count==0){result.Value=baseNames[0]+"（"+matched[0].Name+"）";result.Basis=string.Join("；",frames.Where(x=>PriceParser.Key(x.Code)==PriceParser.Key(frame)).Select(x=>x.Source).Concat(matched.Select(x=>x.Source+"，命中“"+x.Keyword+"”")).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct());}
+   if(result.Issues.Count==0){result.Value=baseNames[0]+"（"+matched[0].Name+"）";result.Basis=string.Join("；",new[]{frameBasis}.Concat(frameMatches.Select(x=>x.Source)).Concat(matched.Select(x=>x.Source+"，命中“"+x.Keyword+"”")).Where(s=>!string.IsNullOrWhiteSpace(s)).Distinct());}
    return result;
   }
  }
