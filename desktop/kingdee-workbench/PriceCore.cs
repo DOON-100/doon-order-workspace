@@ -15,8 +15,13 @@ namespace DoonPanelPreview {
  public sealed class SourceCell {
   public string Address="", Value="", Formula="", Format="", Type="";
  }
+ internal sealed class SharedFormulaAnchor {
+  internal string Address,Range,Formula;
+ }
  public sealed class SourceSheet {
   public Dictionary<string,string> NumberFormats=new Dictionary<string,string>();
+  internal Dictionary<string,string> SharedFormulaIds=new Dictionary<string,string>();
+  internal Dictionary<string,SharedFormulaAnchor> SharedFormulaAnchors=new Dictionary<string,SharedFormulaAnchor>();
   public string NumberFormat(int row,int col){string value;return NumberFormats.TryGetValue(Get(row,col).Address,out value)?value:"";}
   public string Name=""; public bool Hidden,Date1904;
   public Dictionary<string,SourceCell> Cells=new Dictionary<string,SourceCell>();
@@ -47,7 +52,15 @@ namespace DoonPanelPreview {
      var xml=Xml(zip,Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')));var sheet=new SourceSheet{Name=Attr(meta,"name"),Hidden=Attr(meta,"state")=="hidden"||Attr(meta,"state")=="veryHidden",Date1904=date1904};
      foreach(var cell in xml.Descendants(S+"sheetData").Descendants(S+"c")){
       string a=Attr(cell,"r");if(!Regex.IsMatch(a,@"^[A-Z]{1,3}[1-9][0-9]*$"))continue;int row=Row(a);if(row>50000||Col(a)>1000)throw new InvalidDataException("工作表行列超过支持范围。");
-      string type=Attr(cell,"t"),v=(string)cell.Element(S+"v")??"",formula=cell.Element(S+"f")==null?"":((string)cell.Element(S+"f")==""?"[共享公式，原件保留]":(string)cell.Element(S+"f"));int index;
+      var formulaNode=cell.Element(S+"f");
+      string type=Attr(cell,"t"),v=(string)cell.Element(S+"v")??"",formula=formulaNode==null?"":(formulaNode.Value==""?"[共享公式，原件保留]":formulaNode.Value);int index;
+      if(formulaNode!=null&&Attr(formulaNode,"t")=="shared"){
+       string id=Attr(formulaNode,"si");
+       if(id!=""){
+        if(formulaNode.Value=="")sheet.SharedFormulaIds[a]=id;
+        else sheet.SharedFormulaAnchors[id]=sheet.SharedFormulaAnchors.ContainsKey(id)?null:new SharedFormulaAnchor{Address=a,Range=Attr(formulaNode,"ref"),Formula=formulaNode.Value};
+       }
+      }
       if(type=="s"){if(v=="")v="";else if(!int.TryParse(v,out index)||index<0||index>=shared.Count)throw new InvalidDataException("共享文本索引无效。");else v=shared[index];}else if(type=="inlineStr")v=string.Concat(cell.Descendants(S+"t").Select(t=>t.Value));
       string fmt=int.TryParse(Attr(cell,"s"),out index)&&index>=0&&index<styles.Count?styles[index]:"";sheet.NumberFormats[a]=index>=0&&index<styleIds.Count?styleIds[index]:"0";sheet.Cells[a]=new SourceCell{Address=a,Value=v,Formula=formula,Format=fmt,Type=type};sheet.LastRow=Math.Max(row,sheet.LastRow);
      }
@@ -83,13 +96,14 @@ namespace DoonPanelPreview {
   public static decimal? Number(string s){decimal n;return decimal.TryParse(s,NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out n)?(decimal?)n:null;}
   public static string Num(decimal? d){return d.HasValue?d.Value.ToString("0.############################",CultureInfo.InvariantCulture):"";}
   static string Head(string s){return Key(s).Replace(":","");}
+  static int CellRow(SourceCell cell){return int.Parse(Regex.Match(cell.Address,@"\d+$").Value,CultureInfo.InvariantCulture);}
   static int Find(Dictionary<int,string> h,Func<string,bool> test){var cols=h.Where(x=>test(x.Value)).Select(x=>x.Key).ToList();if(cols.Count>1)throw new InvalidDataException("表头存在多个同类字段，须先明确字段映射。");return cols.FirstOrDefault();}
   static bool ColorHeader(string title){return new[]{"COLOURWAY","COLORWAY","COLOURNAME","COLORNAME","COLOURCODE","COLORCODE","色号","COLORNO."}.Contains(title);}
   static Dictionary<int,string> HeaderTitles(SourceSheet sheet,int row,int lastColumn){
    var titles=new Dictionary<int,string>();
    for(int col=1;col<=lastColumn;col++){
-    string title=sheet.Get(row,col).Value;
-    if(!string.IsNullOrWhiteSpace(title))titles[col]=title;
+    var cell=sheet.Get(row,col);
+    if(!string.IsNullOrWhiteSpace(cell.Value)&&col==XlsxSource.Col(cell.Address))titles[col]=cell.Value;
    }
    return titles;
   }
@@ -97,6 +111,26 @@ namespace DoonPanelPreview {
    return primary.Any(p=>CustomerTemplateFields.BasicHeader(p.Value)=="DRAWING"&&secondary.ContainsKey(p.Key)
     &&CustomerTemplateFields.BasicHeader(secondary[p.Key])=="DRAWING"
     &&sheet.Get(row,p.Key).Address!=sheet.Get(row+1,p.Key).Address);
+  }
+  static bool IdentityHeader(string title){return title=="DRAWING"||title=="MODEL"||ColorHeader(title);}
+  static void ReadSupplementalHeaders(SourceSheet sheet,int firstRow,Dictionary<int,string> titles,Dictionary<int,string> headers,ILookup<int,SourceCell> occupiedRows){
+   // Use the identity columns already found to stop at the first detail row.
+   // Only recognized heading labels can attach a new field to an unused column.
+   foreach(var row in occupiedRows.Where(r=>r.Key>=firstRow).OrderBy(r=>r.Key)){
+    if(row.Any(cell=>CustomerTemplateFields.BasicHeader(cell.Value)=="DRAWING"))break;
+    bool detail=headers.Where(p=>IdentityHeader(p.Value)).Any(p=>{
+     string value=sheet.Get(row.Key,p.Key).Value;
+     return !string.IsNullOrWhiteSpace(value)&&!IdentityHeader(CustomerTemplateFields.BasicHeader(value));
+    });
+    if(detail)break;
+    foreach(var cell in row){
+     if(cell.Formula!=""||Regex.IsMatch(Key(cell.Value),@"^P[0-9]+$")||SourceFieldAudit.Meaning(cell.Value)=="未映射（原值保留）")continue;
+     int column=XlsxSource.Col(cell.Address);
+     if(headers.ContainsKey(column))continue;
+     titles.Add(column,cell.Value);
+     headers.Add(column,CustomerTemplateFields.BasicHeader(cell.Value));
+    }
+   }
   }
   static SourceCell SelectQuantity(SourceSheet sheet,int row,int quantity,int[] detailColumns){
    var total=quantity>0?sheet.Get(row,quantity):new SourceCell();
@@ -111,7 +145,7 @@ namespace DoonPanelPreview {
    try{combined.Value=Num(numbers.Sum());}catch(OverflowException){}
    return combined;
   }
-  static SourceCell SelectPrice(SourceSheet sheet,int row,List<int> columns){var filled=columns.Select(c=>sheet.Get(row,c)).Where(c=>!string.IsNullOrWhiteSpace(c.Value)).ToList();
+  static SourceCell SelectPrice(SourceSheet sheet,int row,List<int> columns){var filled=columns.Select(c=>sheet.Get(row,c)).Where(c=>!string.IsNullOrWhiteSpace(c.Value)||c.Formula!="").ToList();
    if(filled.Select(c=>c.Value+"|"+c.Format).Distinct().Count()>1)throw new InvalidDataException("单价栏存在多个不同的非空值："+string.Join("、",filled.Select(c=>c.Address))+"，请核对价格来源。");
    return filled.FirstOrDefault()??(columns.Count>0?sheet.Get(row,columns[0]):new SourceCell());
   }
@@ -119,13 +153,79 @@ namespace DoonPanelPreview {
    if(!Regex.IsMatch(expression,@"^[+-]?\d+(?:\.\d+)?(?:[+-]\d+(?:\.\d+)?)+$"))return false;
    try{decimal sum=0;foreach(Match term in Regex.Matches(expression,@"[+-]?\d+(?:\.\d+)?"))sum=checked(sum+decimal.Parse(term.Value,CultureInfo.InvariantCulture));return Number(cell.Value)==sum;}catch(OverflowException){return false;}
   }
-  static string HeaderValue(SourceSheet s,int before,string pattern){foreach(var pair in s.Cells){var c=pair.Value;int row=int.Parse(Regex.Match(c.Address,@"\d+$").Value);if(row>=before||!Regex.IsMatch(Head(c.Value),pattern,RegexOptions.IgnoreCase))continue;int col=XlsxSource.Col(c.Address);for(int cc=col+1;cc<=Math.Min(col+18,120);cc++){var next=s.Get(row,cc);if(next.Address==c.Address||next.Value.Trim()=="")continue;return next.Value.Trim();}}return "";}
+  static string PriceCurrency(string format){
+   string value=(format??"").ToUpperInvariant();
+   return Regex.IsMatch(value,@"US\$|USD")?"USD":Regex.IsMatch(value,@"CNY|RMB|￥|¥")?"CNY":Regex.IsMatch(value,@"EUR|€")?"EUR":"";
+  }
+  static List<string> RowPriceReferences(SourceSheet sheet,SourceCell total){
+   string expression=total.Formula,id;
+   int offset=0;
+   if(sheet.SharedFormulaIds.TryGetValue(total.Address,out id)){
+    SharedFormulaAnchor anchor;
+    if(!sheet.SharedFormulaAnchors.TryGetValue(id,out anchor)||anchor==null)return null;
+    var range=Regex.Match(anchor.Range,@"^(?<col>[A-Z]{1,3})(?<first>[1-9]\d*):\k<col>(?<last>[1-9]\d*)$");
+    int first,last,row=CellRow(total);
+    if(!range.Success||!int.TryParse(range.Groups["first"].Value,out first)||!int.TryParse(range.Groups["last"].Value,out last)||
+      anchor.Address!=range.Groups["col"].Value+first||XlsxSource.Col(anchor.Address)!=XlsxSource.Col(total.Address)||row<first||row>last)return null;
+    expression=anchor.Formula;offset=row-first;
+   }
+   expression=Key(expression).TrimStart('=');
+   if(!Regex.IsMatch(expression,@"^\$?[A-Z]{1,3}\$?[1-9]\d*(?:\+\$?[A-Z]{1,3}\$?[1-9]\d*)+$"))return null;
+   var refs=new List<string>();
+   foreach(string text in expression.Split('+')){
+    var term=Regex.Match(text,@"^(?<col>\$?[A-Z]+)(?<fixed>\$?)(?<row>\d+)$");
+    int row;
+    if(!int.TryParse(term.Groups["row"].Value,out row)||row>50000)return null;
+    if(term.Groups["fixed"].Value=="")row+=offset;
+    refs.Add(term.Groups["col"].Value.TrimStart('$')+row.ToString(CultureInfo.InvariantCulture));
+   }
+   return refs;
+  }
+  static bool VerifiedRowPrice(SourceSheet sheet,SourceCell total,IEnumerable<SourceCell> components,ref string currency,out decimal sum){
+   sum=0;
+   var refs=RowPriceReferences(sheet,total);
+   if(refs==null||refs.Distinct().Count()!=refs.Count)return false;
+   var expected=components.GroupBy(c=>c.Address).ToDictionary(g=>g.Key,g=>g.First());
+   var currencies=new HashSet<string>();
+   if(currency!="")currencies.Add(currency);
+   try{
+    foreach(string reference in refs){
+     SourceCell part;
+     if(!expected.TryGetValue(reference,out part)||part.Type=="e"||part.Type=="b"||(part.Formula!=""&&!VerifiedLiteralPrice(part)))return false;
+     decimal? amount=Number(part.Value);
+     if(!amount.HasValue||amount<0)return false;
+     string code=PriceCurrency(part.Format);
+     if(code!="")currencies.Add(code);
+     sum=checked(sum+amount.Value);
+    }
+   }catch(OverflowException){return false;}
+   // Excel stores approximate floating-point caches. Accept only rounding noise
+   // and pass the exact, independently calculated currency amount to export.
+   decimal? cached=Number(total.Value);
+   if(currencies.Count>1||!cached.HasValue||cached<0||Math.Abs(cached.Value-sum)>Math.Max(1m,sum)*0.000000000000001m)return false;
+   currency=currencies.FirstOrDefault()??"";
+   return true;
+  }
+  const string CustomerLabel=@"^CUSTOMER(CODE|NO\.?|NUMBER|NAME)$|^客户(名称|编码|编号|代码)$";
+  static readonly Regex ProductionId=new Regex(@"^\d{4}-C[A-Z0-9]+-(?:[A-Z0-9]+-)*\d+$");
+  static SourceCell ProductionNumber(SourceSheet sheet,int header){
+   var labels=sheet.Cells.Values.Where(c=>Regex.IsMatch(Head(c.Value),@"^(生产单号|生產單號|内部订单号|內部訂單號)$")).Where(c=>CellRow(c)<header);
+   foreach(var label in labels.OrderByDescending(CellRow)){
+    int row=CellRow(label),column=XlsxSource.Col(label.Address);
+    var value=sheet.Cells.Values.Where(c=>!string.IsNullOrWhiteSpace(c.Value)&&CellRow(c)==row&&XlsxSource.Col(c.Address)>column)
+     .OrderBy(c=>XlsxSource.Col(c.Address)).FirstOrDefault();
+    if(value!=null&&ProductionId.IsMatch(Key(value.Value)))return value;
+   }
+   return null;
+  }
+  static string HeaderValue(SourceSheet s,int before,string pattern,int onlyRow=0){foreach(var c in s.Cells.Values){int row=CellRow(c);if(row>=before||(onlyRow>0&&row!=onlyRow)||!Regex.IsMatch(Head(c.Value),pattern,RegexOptions.IgnoreCase))continue;int col=XlsxSource.Col(c.Address);for(int cc=col+1;cc<=Math.Min(col+18,120);cc++){var next=s.Get(row,cc);if(next.Address==c.Address||next.Value.Trim()=="")continue;return next.Value.Trim();}}return "";}
   public static ParsedFile Parse(string file){return Parse(XlsxSource.ReadFile(file),Path.GetFileName(file));}
   public static ParsedFile Parse(byte[] bytes,string filename){
    var parsed=new ParsedFile{Bytes=bytes,Name=filename,Hash=Hash(bytes)};
    foreach(var sheet in XlsxSource.Read(bytes)){
     Dictionary<int,string> sourceHeaders=null,headers=null;int header=0;bool bilingual=false;
     int lastColumn=sheet.Cells.Keys.Select(XlsxSource.Col).DefaultIfEmpty(0).Max();
+    var occupiedRows=sheet.Cells.Values.Where(c=>!string.IsNullOrWhiteSpace(c.Value)).ToLookup(CellRow);
     int[] anchorRows=sheet.Cells.Values.Where(c=>CustomerTemplateFields.BasicHeader(c.Value)=="DRAWING")
      .Select(c=>int.Parse(Regex.Match(c.Address,@"\d+$").Value)).Distinct().OrderBy(r=>r).ToArray();
     foreach(int candidate in anchorRows){
@@ -137,6 +237,7 @@ namespace DoonPanelPreview {
       if(!titles.TryGetValue(pair.Key,out primary)||(SourceFieldAudit.Meaning(primary)=="未映射（原值保留）"&&SourceFieldAudit.Meaning(pair.Value)!="未映射（原值保留）"))titles[pair.Key]=pair.Value;
      }
      var semantic=titles.ToDictionary(p=>p.Key,p=>CustomerTemplateFields.BasicHeader(p.Value));
+     ReadSupplementalHeaders(sheet,candidate+(paired?2:1),titles,semantic,occupiedRows);
      if(!semantic.Values.Any(ColorHeader))continue;
      header=candidate;sourceHeaders=titles;headers=semantic;bilingual=paired;break;
     }
@@ -145,6 +246,8 @@ namespace DoonPanelPreview {
     var salesColumns=headers.Where(p=>p.Value=="SALESPERSON").Select(p=>p.Key).ToList();int brCode=Find(headers,t=>t=="BRCODE");
     int drawing=Find(headers,t=>t.StartsWith("DRAWING")||t.Contains("图纸编号")),model=Find(headers,t=>t=="MODEL"||t.StartsWith("MODELCODE")||t.StartsWith("MODEL款号")||t=="款号"),color=Find(headers,ColorHeader),sku=Find(headers,t=>t=="SKU"),plating=Find(headers,t=>t.StartsWith("EXTRAPLATINGCOST")),moq=Find(headers,t=>t.StartsWith("PRICEFORNOTREACHMOQ")),qty=Find(headers,t=>t.StartsWith("ORDERQTY")||t=="TOTALORDERQTY"||t=="QUANTITY"||t=="数量"),sampleQty=Find(headers,t=>t.StartsWith("SAMPLEQTY")||t=="样办数量"),unit=Find(headers,t=>t=="UNIT"||t=="单位"),remark=Find(headers,t=>t.StartsWith("REMARK")||t=="备注"),total=Find(headers,t=>t=="ITEMNET"||t=="TOTAL");
     var priceColumns=headers.Where(p=>p.Value=="UNITPRICE"||p.Value=="FRAMEPRICE").Select(p=>p.Key).ToList();
+    var totalPriceColumns=headers.Where(p=>p.Value=="TOTALUNITPRICE").Select(p=>p.Key).ToList();
+    var componentColumns=priceColumns.Concat(headers.Where(p=>p.Value=="DEMOLENSPRICE"||p.Value=="SUNLENSPRICE").Select(p=>p.Key)).Concat(new[]{plating,moq}.Where(c=>c>0)).ToArray();
     int modelName=Find(headers,t=>t=="MODELNAME"||t=="型号名称"),size=Find(headers,t=>t=="SIZE"||t=="尺寸"),delivery=Find(headers,t=>t.StartsWith("REQUESTEDDELIVERY")||t=="要求交货日"),lot=Find(headers,t=>t.StartsWith("LOT#")||t=="批次号"),serial=Find(headers,t=>t.StartsWith("SERIALNUMBER")||t=="序列号标识"),barcode=Find(headers,t=>t.StartsWith("BARCODE")||t=="条码");
     int sampleOptical=Find(headers,t=>t.StartsWith("SALESSAMPLEOPTICALFRAMEQTY")||t=="销售样品光学框数量"),sampleSun=Find(headers,t=>t.StartsWith("SALESSAMPLESUNFRAMEQTY")||t=="销售样品太阳框数量"),massOptical=Find(headers,t=>t.StartsWith("MASSPRODUCTIONOPTICALFRAMEQTY")||t=="量产光学框数量"),massSun=Find(headers,t=>t.StartsWith("MASSPRODUCTIONSUNFRAMEQTY")||t=="量产太阳框数量");
     int lens=Find(headers,t=>t.StartsWith("LENS")||t=="镜片"||t=="镜片描述"||t=="镜片颜色");
@@ -152,10 +255,18 @@ namespace DoonPanelPreview {
     int baseMaterialColumn=Find(headers,t=>t=="BASEMATERIAL"||t=="基础材质");if(category==0)category=baseMaterialColumn;
     int itemColumn=Find(headers,t=>t=="ITEM"||t=="ITEM#"||t=="NO"||t=="序号");
     if(color==0){parsed.Skipped.Add(sheet.Name+"：缺少明确色号列");continue;}
-    string pi=HeaderValue(sheet,header,@"^PI/ORDERCONFIRMATIONNO\.?$|^PI(NO|NUMBER)\.?$|^INVOICENO\.?$|^单据编号$|^生产单号$|^内部订单号$"),po=HeaderValue(sheet,header,@"^CUSTOMERPONO\.?$|^客户订单号$"),explicitCustomer=HeaderValue(sheet,header,@"^CUSTOMER(CODE|NO\.?|NUMBER|NAME)$|^客户(名称|编码|编号|代码)$");
-    string orderNoFallback=sheet.Cells.Values.Where(c=>{int rr=int.Parse(Regex.Match(c.Address,@"\d+$").Value);return rr<header;}).Select(c=>c.Value.Trim()).FirstOrDefault(v=>Regex.IsMatch(Key(v),@"^\d{4}-C[A-Z0-9]+-(?:[A-Z0-9]+-)*\d+$"))??"";
-    if(pi=="")pi=orderNoFallback;
-    if(po=="")po=pi;
+    var production=ProductionNumber(sheet,header);
+    string pi,po,explicitCustomer;
+    if(production!=null){
+     pi=po=production.Value.Trim();
+     explicitCustomer=HeaderValue(sheet,header,CustomerLabel,CellRow(production));
+    }else{
+     pi=HeaderValue(sheet,header,@"^PI/ORDERCONFIRMATIONNO\.?$|^PI(NO|NUMBER)\.?$|^INVOICENO\.?$|^单据编号$|^生产单号$|^内部订单号$");
+     if(pi=="")pi=sheet.Cells.Values.Where(c=>ProductionId.IsMatch(Key(c.Value))&&CellRow(c)<header).Select(c=>c.Value.Trim()).FirstOrDefault()??"";
+     po=HeaderValue(sheet,header,@"^CUSTOMERPONO\.?$|^客户订单号$");
+     if(po=="")po=pi;
+     explicitCustomer=HeaderValue(sheet,header,CustomerLabel);
+    }
     var customers=new HashSet<string>();foreach(string text in new[]{pi,po})foreach(Match m in Regex.Matches(Key(text),@"(?<![A-Z0-9])\d{4}-(C[A-Z0-9]+)(?=-)"))customers.Add(m.Groups[1].Value);if(Regex.IsMatch(Key(explicitCustomer),@"^C[A-Z0-9]+$"))customers.Add(Key(explicitCustomer));string customer=customers.Count==1?customers.First():"";
     string orderType=HeaderValue(sheet,header,@"^订[单單](类别|類別|类型|類型)$|^訂[单單](类别|類別|类型|類型)$|^ORDERTYPE$");
     string scope=Key(sheet.Name+" "+pi+" "+po+" "+orderType);string kind=Regex.IsMatch(scope,@"SAMPLE|样办|樣辦|样板|樣板|样品|(?:^|-)YB(?:-|\d)")?"样办":"正式";
@@ -165,20 +276,33 @@ namespace DoonPanelPreview {
      var dc=sheet.Get(r,drawing);var mc=sheet.Get(r,model);var cc=sheet.Get(r,color);
      if(cc.Value.Trim()==""||Regex.IsMatch(Head(cc.Value),@"^(COLOURWAY|COLORWAY|COLOURNAME|色号)$"))continue;
      if(dc.Value.Trim()==""&&mc.Value.Trim()=="")continue;
-     var pc=SelectPrice(sheet,r,priceColumns);
+     var basePriceCell=SelectPrice(sheet,r,priceColumns);
+     var totalPriceCell=SelectPrice(sheet,r,totalPriceColumns);
+     bool hasTotalPrice=!string.IsNullOrWhiteSpace(totalPriceCell.Value)||totalPriceCell.Formula!="";
+     var pc=hasTotalPrice?totalPriceCell:basePriceCell;
      var qc=kind=="样办"&&sampleQty>0?sheet.Get(r,sampleQty):new SourceCell();
      if(string.IsNullOrWhiteSpace(qc.Value)&&string.IsNullOrEmpty(qc.Formula))qc=SelectQuantity(sheet,r,qty,detailColumns);
      var ec=plating>0?sheet.Get(r,plating):new SourceCell();var ac=moq>0?sheet.Get(r,moq):new SourceCell();var tc=total>0?sheet.Get(r,total):new SourceCell();
      var issues=new List<string>();if(sheet.Cells.Values.Any(c=>c.Formula!=""&&int.Parse(Regex.Match(c.Address,@"\d+$").Value)<header))issues.Add("识别字段含公式待核对");if(customer=="")issues.Add(customers.Count>1?"客户编号冲突":"缺客户编号依据");if(sheet.Hidden)issues.Add("隐藏工作表");
-     decimal? bp=Number(pc.Value),ex=Number(ec.Value),mq=Number(ac.Value);if(pc.Type=="e"||!bp.HasValue)issues.Add("缺有效单价");if(bp<0)issues.Add("负单价");if(bp==0)issues.Add("零价需确认");if((pc.Formula!=""&&!VerifiedLiteralPrice(pc))||ec.Formula!=""||ac.Formula!="")issues.Add("单价含公式，仅保留缓存待核对");
+     decimal? bp=pc.Type=="e"||pc.Type=="b"?null:Number(pc.Value),ex=Number(ec.Value),mq=Number(ac.Value);
+     string currency=PriceCurrency(pc.Format);
+     bool validPriceFormula=pc.Formula==""||VerifiedLiteralPrice(pc);
+     decimal verifiedPrice;
+     if(!validPriceFormula&&hasTotalPrice&&bp.HasValue&&VerifiedRowPrice(sheet,pc,componentColumns.Select(c=>sheet.Get(r,c)),ref currency,out verifiedPrice)){
+      validPriceFormula=true;bp=verifiedPrice;
+     }
+     if(!bp.HasValue)issues.Add("缺有效单价");if(bp<0)issues.Add("负单价");if(bp==0)issues.Add("零价需确认");
+     if(!validPriceFormula||ec.Formula!=""||ac.Formula!="")issues.Add("单价含公式，仅保留缓存待核对");
      if(ec.Value!=""&&!ex.HasValue)issues.Add("电镀加价非数值");if(ac.Value!=""&&!mq.HasValue)issues.Add("起订量加价非数值");if(ex<0||mq<0)issues.Add("负附加费");
-     string fmt=pc.Format.ToUpperInvariant();string currency=Regex.IsMatch(fmt,@"US\$|USD")?"USD":Regex.IsMatch(fmt,@"CNY|RMB|￥|¥")?"CNY":Regex.IsMatch(fmt,@"EUR|€")?"EUR":"";if(currency=="")issues.Add("币种待核对");
+     if(currency=="")issues.Add("币种待核对");
      bool nonTextModel=SourceFieldAudit.NonTextModel(mc);
      string d=DrawingKey(dc.Value),mkey=nonTextModel?"":Key(mc.Value),ckey=Key(cc.Value);
      if(d=="")issues.Add("缺图纸号");
      if(mkey==""&&!nonTextModel&&baseMaterialColumn==0&&pColumns.Count==0)issues.Add("缺客款号");
      if(dc.Formula!=""||(!nonTextModel&&mc.Formula!="")||cc.Formula!=""||qc.Formula!=""||(unit>0&&sheet.Get(r,unit).Formula!="")||(sku>0&&sheet.Get(r,sku).Formula!="")||(lens>0&&sheet.Get(r,lens).Formula!=""))issues.Add("识别字段含公式待核对");
-     if(new[]{category,board,platingColor,materialCode}.Any(c=>c>0&&sheet.Get(r,c).Formula!="")||(platingColor==0&&pColumns.Any(p=>p.Value=="P1"&&sheet.Get(r,p.Key).Formula!="")))issues.Add("识别字段含公式待核对"); decimal? effective=bp.HasValue?bp+(ex??0)+(mq??0):null;
+     if(new[]{category,board,platingColor,materialCode}.Any(c=>c>0&&sheet.Get(r,c).Formula!="")||(platingColor==0&&pColumns.Any(p=>p.Value=="P1"&&sheet.Get(r,p.Key).Formula!="")))issues.Add("识别字段含公式待核对");
+     decimal? effective=hasTotalPrice||!bp.HasValue?bp:bp+(ex??0)+(mq??0);
+     decimal? framePrice=hasTotalPrice?Number(basePriceCell.Value)??bp:bp;
      string u=unit>0?Key(sheet.Get(r,unit).Value):"";if(u=="")issues.Add("缺单位");
      if(mq>0)issues.Add("含起订量附加费，按单核对");
      if(ex>0||mq>0){string form=Key(tc.Formula).Replace("$","");var referenced=Regex.Matches(form,@"[A-Z]+[1-9][0-9]*").Cast<Match>().Select(x=>x.Value).ToList();if((ex>0&&!referenced.Contains(ec.Address))||(mq>0&&!referenced.Contains(ac.Address)))issues.Add("附加费与原金额公式不一致");}
@@ -188,11 +312,15 @@ namespace DoonPanelPreview {
      var customerFields=pColumns.ToDictionary(p=>p.Value,p=>sheet.Get(r,p.Key).Value);
      var sourceFields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(r,p.Key),p=>p.Value+"："+sheet.Get(r,p.Key).Value);
      var fieldSources=pColumns.ToDictionary(p=>p.Value,p=>sourceHeaders[p.Key]+" / "+sheet.Get(r,p.Key).Address);
-     var fields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(1,p.Key).TrimEnd('1'),p=>new OrderSourceField{Column=XlsxSource.Address(1,p.Key).TrimEnd('1'),EnglishHeader=sheet.Get(header,p.Key).Value,ChineseHeader=bilingual?sheet.Get(header+1,p.Key).Value:"",Guide=sheet.Get(header+3,p.Key).Value,Meaning=SourceFieldAudit.Meaning(p.Value),NumberFormatId=sheet.NumberFormat(r,p.Key),Cell=sheet.Get(r,p.Key)});
+     var fields=sourceHeaders.ToDictionary(p=>XlsxSource.Address(1,p.Key).TrimEnd('1'),p=>{
+      string english=sheet.Get(header,p.Key).Value,chinese=bilingual?sheet.Get(header+1,p.Key).Value:"";
+      if(english==""&&chinese=="")chinese=p.Value;
+      return new OrderSourceField{Column=XlsxSource.Address(1,p.Key).TrimEnd('1'),EnglishHeader=english,ChineseHeader=chinese,Guide=sheet.Get(header+3,p.Key).Value,Meaning=SourceFieldAudit.Meaning(p.Value),NumberFormatId=sheet.NumberFormat(r,p.Key),Cell=sheet.Get(r,p.Key)};
+     });
      string sampleOpticalValue=sampleOptical>0?sheet.Get(r,sampleOptical).Value:"",sampleSunValue=sampleSun>0?sheet.Get(r,sampleSun).Value:"",massOpticalValue=massOptical>0?sheet.Get(r,massOptical).Value:"",massSunValue=massSun>0?sheet.Get(r,massSun).Value:"";
      string baseMaterial=baseMaterialColumn>0?sheet.Get(r,baseMaterialColumn).Value:category>0?sheet.Get(r,category).Value:"";
      string salesIssue;string salesperson=OrderSalesperson.Read(sheet,r,salesColumns,out salesIssue);
-     parsed.Rows.Add(new PriceRow{Salesperson=salesperson,SalespersonIssue=salesIssue,BrCode=brCode>0?sheet.Get(r,brCode).Value:"",Category=category>0?sheet.Get(r,category).Value:"",BaseMaterial=baseMaterial,Board=customerFields.ContainsKey("P10")?customerFields["P10"]:board>0?sheet.Get(r,board).Value:"",BoardIsCode=!customerFields.ContainsKey("P10")&&board>0&&headers[board]=="板料编码",PlatingColor=platingColor>0?sheet.Get(r,platingColor).Value:customerFields.ContainsKey("P1")?customerFields["P1"]:"",MaterialCode=materialCode>0?sheet.Get(r,materialCode).Value:"",Lens=lens>0?sheet.Get(r,lens).Value:SourceFieldAudit.Lens(customerFields),RawPrice=pc.Value,Id=Hash(Encoding.UTF8.GetBytes(parsed.Hash+"\n"+sheet.Name+"\n"+r)),Customer=customer,Drawing=d,Model=mkey,Sku=sku>0?Key(sheet.Get(r,sku).Value):"",Color=ckey,Kind=kind,Unit=u,Currency=currency,BasePrice=Num(bp),Plating=Num(ex),Moq=Num(mq),UnitPrice=Num(effective),Quantity=qc.Value,Pi=pi,Po=po,Sheet=sheet.Name,Row=r,File=filename,Hash=parsed.Hash,Status=issues.Count==0?"可匹配":string.Join("；",issues.Distinct()),Notes=notes,Evidence="图纸 "+dc.Address+"；款号 "+mc.Address+(nonTextModel?"（非文本，编码省略）":"")+"；色号 "+cc.Address+"；数量 "+qc.Address+"；单价 "+pc.Address+"；加价 "+ec.Address+"；MOQ "+ac.Address,PriceCell=pc.Address,RawDrawing=dc.Value,RawModel=mc.Value,Formula=pc.Formula!=""?pc.Formula:tc.Formula,HeaderRow=header,Fields=fields,CustomerFields=customerFields,SourceFields=sourceFields,FieldSources=fieldSources,ModelName=modelName>0?sheet.Get(r,modelName).Value:"",Size=size>0?sheet.Get(r,size).Value:"",RequestedDelivery=delivery>0?SourceFieldAudit.DateText(sheet.Get(r,delivery).Value,sheet.Date1904):"",LotNo=lot>0?sheet.Get(r,lot).Value:"",SerialNumber=serial>0?sheet.Get(r,serial).Value:"",Barcode=barcode>0?sheet.Get(r,barcode).Value:"",SalesSampleOpticalQty=sampleOpticalValue,SalesSampleSunQty=sampleSunValue,MassOpticalQty=massOpticalValue,MassSunQty=massSunValue});
+     parsed.Rows.Add(new PriceRow{Salesperson=salesperson,SalespersonIssue=salesIssue,BrCode=brCode>0?sheet.Get(r,brCode).Value:"",Category=category>0?sheet.Get(r,category).Value:"",BaseMaterial=baseMaterial,Board=customerFields.ContainsKey("P10")?customerFields["P10"]:board>0?sheet.Get(r,board).Value:"",BoardIsCode=!customerFields.ContainsKey("P10")&&board>0&&headers[board]=="板料编码",PlatingColor=platingColor>0?sheet.Get(r,platingColor).Value:customerFields.ContainsKey("P1")?customerFields["P1"]:"",MaterialCode=materialCode>0?sheet.Get(r,materialCode).Value:"",Lens=lens>0?sheet.Get(r,lens).Value:SourceFieldAudit.Lens(customerFields),RawPrice=pc.Value,Id=Hash(Encoding.UTF8.GetBytes(parsed.Hash+"\n"+sheet.Name+"\n"+r)),Customer=customer,Drawing=d,Model=mkey,Sku=sku>0?Key(sheet.Get(r,sku).Value):"",Color=ckey,Kind=kind,Unit=u,Currency=currency,BasePrice=Num(framePrice),Plating=Num(ex),Moq=Num(mq),UnitPrice=Num(effective),Quantity=qc.Value,Pi=pi,Po=po,Sheet=sheet.Name,Row=r,File=filename,Hash=parsed.Hash,Status=issues.Count==0?"可匹配":string.Join("；",issues.Distinct()),Notes=notes,Evidence="图纸 "+dc.Address+"；款号 "+mc.Address+(nonTextModel?"（非文本，编码省略）":"")+"；色号 "+cc.Address+"；数量 "+qc.Address+(hasTotalPrice?"；总单价 ":"；单价 ")+pc.Address+"；加价 "+ec.Address+"；MOQ "+ac.Address,PriceCell=pc.Address,RawDrawing=dc.Value,RawModel=mc.Value,Formula=pc.Formula!=""?pc.Formula:tc.Formula,HeaderRow=header,Fields=fields,CustomerFields=customerFields,SourceFields=sourceFields,FieldSources=fieldSources,ModelName=modelName>0?sheet.Get(r,modelName).Value:"",Size=size>0?sheet.Get(r,size).Value:"",RequestedDelivery=delivery>0?SourceFieldAudit.DateText(sheet.Get(r,delivery).Value,sheet.Date1904):"",LotNo=lot>0?sheet.Get(r,lot).Value:"",SerialNumber=serial>0?sheet.Get(r,serial).Value:"",Barcode=barcode>0?sheet.Get(r,barcode).Value:"",SalesSampleOpticalQty=sampleOpticalValue,SalesSampleSunQty=sampleSunValue,MassOpticalQty=massOpticalValue,MassSunQty=massSunValue});
     }
     var sheetRows=parsed.Rows.Where(p=>p.Sheet==sheet.Name).ToList();if(sheetRows.Count>0){int lastDetail=sheetRows.Max(p=>p.Row);foreach(var row in sheetRows){row.DocumentCells=sheet.Cells.Where(c=>int.Parse(Regex.Match(c.Key,@"\d+$").Value)<header&&c.Value.Value!="").ToDictionary(c=>c.Key,c=>c.Value);row.FooterCells=sheet.Cells.Where(c=>int.Parse(Regex.Match(c.Key,@"\d+$").Value)>lastDetail&&c.Value.Value!="").ToDictionary(c=>c.Key,c=>c.Value);}}
    }return parsed;

@@ -3,7 +3,12 @@ using System.Linq;
 using System.Text.RegularExpressions;
 namespace DoonPanelPreview {
  public static class OrderItemCode {
-  public static bool CustomerTemplate(PriceRow source){return source!=null&&((source.CustomerFields!=null&&source.CustomerFields.Count>0)||(source.Fields!=null&&source.Fields.Values.Any(f=>f.Meaning=="BaseMaterial")&&source.Fields.Values.Any(f=>Regex.IsMatch(f.EnglishHeader??"",@"DRAWING\s*NO(?:\.|\b)",RegexOptions.IgnoreCase))));}
+  public static bool CustomerTemplate(PriceRow source){
+   if(source==null)return false;
+   if(source.CustomerFields!=null&&source.CustomerFields.Count>0)return true;
+   return source.Fields!=null&&source.Fields.Values.Any(f=>f.Meaning=="BaseMaterial")&&source.Fields.Values.Any(f=>
+    f.Meaning=="Drawing"&&CustomerTemplateFields.BasicHeader(f.EnglishHeader)=="DRAWING"&&PriceParser.Key(f.EnglishHeader)!="DRAWING");
+  }
   public static bool OptionalModel(PriceRow source){
    return CustomerTemplate(source)||(source!=null&&source.Fields!=null&&source.Fields.Values.Any(f=>f.Meaning=="Model"&&SourceFieldAudit.NonTextModel(f.Cell)));
   }

@@ -49,6 +49,9 @@ namespace DoonPanelPreview {
  }
  public static class OrderFlow {
   static string K(string s){return PriceParser.Key(s);}static bool Same(string a,string b){return K(a)==K(b);}
+  static bool RefillFromSource(string current,string oldSource,string newValue){
+   return !string.IsNullOrWhiteSpace(newValue)&&current!=newValue&&(string.IsNullOrWhiteSpace(current)||current==oldSource);
+  }
   public static string BoardCode(string description){
    return OrderItemCode.Board(description);
   }
@@ -71,14 +74,20 @@ namespace DoonPanelPreview {
     if(string.IsNullOrWhiteSpace(line.Plating)&&!string.IsNullOrWhiteSpace(input.Plating)){line.Plating=input.Plating;changed++;}
     if(string.IsNullOrWhiteSpace(line.Lens)&&!string.IsNullOrWhiteSpace(input.Lens)){line.Lens=input.Lens;changed++;}
     if(line.RequestedDelivery!=input.RequestedDelivery&&(string.IsNullOrWhiteSpace(line.RequestedDelivery)||line.RequestedDelivery==line.Source.RequestedDelivery)){line.RequestedDelivery=input.RequestedDelivery;changed++;}
-    if(string.IsNullOrWhiteSpace(line.Po)&&!string.IsNullOrWhiteSpace(input.Po)){line.Po=input.Po;changed++;}
+    if(RefillFromSource(line.BillNo,line.Source.Pi,input.BillNo)){line.BillNo=input.BillNo;changed++;}
+    if(RefillFromSource(line.Po,line.Source.Po,input.Po)){line.Po=input.Po;changed++;}
+    if(RefillFromSource(line.Customer,line.Source.Customer,input.Customer)){line.Customer=input.Customer;changed++;}
     if(line.Quantity!=input.Quantity&&(string.IsNullOrWhiteSpace(line.Quantity)||line.Quantity==line.Source.Quantity)&&PriceParser.Number(input.Quantity)>0){line.Quantity=input.Quantity;changed++;}
     if(line.Model!=input.Model&&line.Model==line.Source.Model&&OrderItemCode.OptionalModel(input.Source)){line.Model=input.Model;changed++;}
     bool improvedSource=(!string.IsNullOrWhiteSpace(input.Source.RawPrice)&&line.Source.RawPrice!=input.Source.RawPrice&&string.IsNullOrWhiteSpace(line.Source.RawPrice))||
+      (input.Source.PriceCell!=line.Source.PriceCell&&PriceParser.Number(input.Source.UnitPrice)>0&&input.Source.Fields!=null&&
+       input.Source.Fields.Values.Any(f=>f.Meaning=="TotalUnitPrice"&&f.Cell.Address==input.Source.PriceCell))||
       (PriceParser.Number(input.Quantity)>0&&line.Source.Quantity!=input.Source.Quantity)||
       (line.Source.Model!=input.Source.Model&&OrderItemCode.OptionalModel(input.Source))||
       (line.Source.RequestedDelivery!=input.Source.RequestedDelivery&&!string.IsNullOrWhiteSpace(input.Source.RequestedDelivery))||
-      (string.IsNullOrWhiteSpace(line.Source.Po)&&!string.IsNullOrWhiteSpace(input.Source.Po))||
+      RefillFromSource(line.Source.Pi,line.Source.Pi,input.Source.Pi)||
+      RefillFromSource(line.Source.Po,line.Source.Po,input.Source.Po)||
+      RefillFromSource(line.Source.Customer,line.Source.Customer,input.Source.Customer)||
       (OrderItemCode.HasFormula(input.Source,"P10")&&line.Source.Status!=input.Source.Status);
     if(improvedSource){line.Source=input.Source;changed++;}
     if(line.Source.Salesperson==null){line.Source.Salesperson=input.Source.Salesperson;line.Source.SalespersonIssue=input.Source.SalespersonIssue;changed++;}

@@ -12,13 +12,18 @@ namespace DoonPanelPreview {
   public static string Meaning(string title){string p=CustomerTemplateFields.PField(title);if(p!="")return p;
    string key=CustomerTemplateFields.BasicHeader(title);switch(key){
     case "ITEM":case "ITEM#":case "NO":case "序号":return "Item";
-    case "DRAWING":return "Drawing";case "MODEL":return "Model";case "COLOURCODE":case "COLOURWAY":return "Color";
-    case "BASEMATERIAL":return "BaseMaterial";case "TOTALORDERQTY":case "QUANTITY":return "Quantity";case "UNIT":case "单位":return "Unit";
-    case "UNITPRICE":case "FRAMEPRICE":case "单价":return "UnitPrice";case "DEMOLENSPRICE":return "DemoLensPrice";case "SUNLENSPRICE":return "SunLensPrice";case "ITEMNET":return "ItemNet";
+    case "DRAWING":return "Drawing";case "MODEL":return "Model";
+    case "COLOURCODE":case "COLOURWAY":case "COLORWAY":case "COLOURNAME":case "COLORNAME":return "Color";
+    case "BASEMATERIAL":return "BaseMaterial";case "TOTALORDERQTY":case "ORDERQTY":case "QUANTITY":case "数量":return "Quantity";
+    case "SAMPLEQTY":return "SampleQty";case "UNIT":case "单位":return "Unit";
+    case "UNITPRICE":case "FRAMEPRICE":return "UnitPrice";case "TOTALUNITPRICE":return "TotalUnitPrice";
+    case "DEMOLENSPRICE":return "DemoLensPrice";case "SUNLENSPRICE":return "SunLensPrice";case "ITEMNET":return "ItemNet";
     case "SALESSAMPLEOPTICALFRAMEQTY":return "SalesSampleOpticalQty";case "SALESSAMPLESUNFRAMEQTY":return "SalesSampleSunQty";
     case "MASSPRODUCTIONOPTICALFRAMEQTY":return "MassOpticalQty";case "MASSPRODUCTIONSUNFRAMEQTY":return "MassSunQty";
     case "REQUESTEDDELIVERY":return "RequestedDelivery";case "LOT#":return "LotNo";case "SERIALNUMBERMARKING":return "SerialNumber";case "BARCODE/LOT":return "Barcode";case "REMARK":case "备注":return "Remark";
-    case "MODELNAME":return "ModelName";case "SIZE":return "Size";case "MOULDFEE":return "MouldFee";case "SAMPLEFEE":return "SampleFee";
+    case "MODELNAME":return "ModelName";case "SIZE":case "尺寸":return "Size";case "MOULDFEE":return "MouldFee";case "SAMPLEFEE":return "SampleFee";
+    case "SKU":return "Sku";case "镜片":case "镜片描述":case "镜片颜色":case "LENS":return "Lens";
+    case "物料编码":case "MATERIALCODE":return "MaterialCode";case "板料编码":return "BoardCode";case "电镀色":return "PlatingColor";
     case "SALESPERSON":return "Salesperson";case "BRCODE":return "BrCode";
     default:return "未映射（原值保留）";
    }

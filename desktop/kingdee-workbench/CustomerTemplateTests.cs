@@ -24,31 +24,59 @@ namespace DoonPanelPreview {
    }
   }
   static string Business(PriceRow p){return PriceParser.Json.Serialize(new{p.Drawing,p.Model,p.Color,p.Category,p.BaseMaterial,p.Quantity,p.Unit,p.Size,P=p.CustomerFields.OrderBy(v=>v.Key).ToArray()});}
-  static byte[] PriceFixture(bool conflict,bool corrupt,bool unsupported){
+  static byte[] PriceFixture(bool conflict,bool corrupt,bool unsupported,string totalFormula=null,bool totalMismatch=false,bool sharedTotal=false){
    var data=new XElement(N+"sheetData",new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"PI No."),Cell(1,2,"2026-C999-001")),new XElement(N+"row",new XAttribute("r",8),new[]{"Drawing No.","Model Code","Colour Code","Quantity","Unit","Unit Price"}.Select((s,i)=>Cell(8,i+1,s))),new XElement(N+"row",new XAttribute("r",9),Cell(9,1,"图纸号"),Cell(9,2,"款号"),Cell(9,8,"单价")));
-   for(int r=12;r<=13;r++){var price=new XElement(N+"c",new XAttribute("r","H"+r),new XAttribute("s",1),new XElement(N+"v",r==12?"72.96":corrupt?"75":"74.49"));if(r==13)price.AddFirst(new XElement(N+"f",unsupported?"SUM(H12,1.53)":"72.96+1.53"));var row=new XElement(N+"row",new XAttribute("r",r),Cell(r,1,"DN9001"),Cell(r,2,"TEST001"),Cell(r,3,"C"+r),Cell(r,4,"10"),Cell(r,5,"PCS"),price);if(conflict)row.Add(new XElement(N+"c",new XAttribute("r","F"+r),new XAttribute("s",1),new XElement(N+"v","99")));data.Add(row);}
+   if(totalFormula!=null)data.Elements().First(e=>(int)e.Attribute("r")==8).Add(Cell(8,10,"Sun Lens Price"),Cell(8,11,"Total Unit Price"));
+   for(int r=12;r<=13;r++){var price=new XElement(N+"c",new XAttribute("r","H"+r),new XAttribute("s",1),new XElement(N+"v",r==12?"72.96":corrupt?"75":"74.49"));if(r==13)price.AddFirst(new XElement(N+"f",unsupported?"SUM(H12,1.53)":"72.96+1.53"));var row=new XElement(N+"row",new XAttribute("r",r),Cell(r,1,"DN9001"),Cell(r,2,"TEST001"),Cell(r,3,"C"+r),Cell(r,4,"10"),Cell(r,5,"PCS"),price);if(conflict)row.Add(new XElement(N+"c",new XAttribute("r","F"+r),new XAttribute("s",1),new XElement(N+"v","99")));
+    if(totalFormula!=null){
+     var formula=new XElement(N+"f",totalFormula.Replace("{row}",r.ToString()));
+     string cached=r==12?(totalMismatch?"75.95":"75.96"):"77.49";
+     if(sharedTotal){
+      formula.SetAttributeValue("t","shared");formula.SetAttributeValue("si",0);
+      if(r==12){formula.SetAttributeValue("ref","K12:K13");cached="75.959999999999994";}
+      else formula.Value="";
+     }
+     row.Add(new XElement(N+"c",new XAttribute("r","J"+r),new XAttribute("s",1),new XElement(N+"v","3")),new XElement(N+"c",new XAttribute("r","K"+r),formula,new XElement(N+"v",cached)));
+    }
+    data.Add(row);
+   }
    using(var input=new MemoryStream(SelfTests.Workbook()))using(var zip=new ZipArchive(input,ZipArchiveMode.Read))using(var output=new MemoryStream()){
     using(var target=new ZipArchive(output,ZipArchiveMode.Create,true))foreach(var entry in zip.Entries)using(var stream=target.CreateEntry(entry.FullName).Open()){
      if(entry.FullName=="xl/worksheets/sheet1.xml")using(var writer=new StreamWriter(stream,new UTF8Encoding(false)))writer.Write(new XElement(N+"worksheet",data));else using(var original=entry.Open())original.CopyTo(stream);
     }return output.ToArray();
    }
   }
-  static byte[] SampleFixture(int header,bool reordered){
+  static byte[] SampleFixture(int header,bool reordered,bool stacked=false,bool conflict=false,bool layered=false){
    var labels=new[]{"Drawing No.","Colour Code","Base Material","Model Code","Total Order Qty","Sales Sample Sun Frame Qty","Mass Production Optical Frame Qty","Unit","","Requested Delivery","Sun Lenses Color"};
-   var localized=new[]{"图纸号","色号","基材","","订单总数量","销售办太阳架数量","大货光学架数量","单位","单价","要求交货期",""};
+   var localized=new[]{"图纸号","色号","基材","","订单总数量","销售办太阳架数量","大货光学架数量","单位",stacked?"":"单价","要求交货期",""};
    var columns=Enumerable.Range(0,labels.Length).ToArray();if(reordered)Array.Reverse(columns);
+   var deferred=new[]{1,4,5,6,7,9};
+   var deferredLabels=deferred.ToDictionary(i=>i,i=>localized[i]);
+   if(layered)foreach(int i in deferred)labels[i]=localized[i]="";
    Func<int,int,string> address=(row,index)=>XlsxSource.Address(row,Array.IndexOf(columns,index)+1);
    var data=new XElement(N+"sheetData",
-    new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"Drawing No."),Cell(1,3,"生产单号"),Cell(1,4,"2026-C999-YB-001")),
+    new XElement(N+"row",new XAttribute("r",1),Cell(1,1,"Drawing No."),Cell(1,3,stacked?"PI/Order Confirmation No.":"生产单号"),Cell(1,4,stacked?"2024-C998-001":"2026-C999-YB-001")),
     new XElement(N+"row",new XAttribute("r",header),columns.Select((i,c)=>Cell(header,c+1,labels[i]))),
     new XElement(N+"row",new XAttribute("r",header+1),columns.Select((i,c)=>Cell(header+1,c+1,localized[i]))));
+   int priceColumn=Array.IndexOf(columns,8)+1,feeColumn=columns.Length+1;
+   if(stacked){
+    data.AddFirst(new XElement(N+"row",new XAttribute("r",3),Cell(3,1,"客户编号"),Cell(3,2,conflict?"C998":"C999"),Cell(3,3,"生产单号"),Cell(3,9,"2026-C999-YB-001")));
+    data.AddFirst(new XElement(N+"row",new XAttribute("r",2),Cell(2,3,"Customer PO No."),Cell(2,4,"2024-C998-002")));
+    data.ReplaceNodes(data.Elements().OrderBy(e=>(int)e.Attribute("r")).ToList());
+    var lower=new XElement(N+"row",new XAttribute("r",header+2),Cell(header+2,priceColumn,"价格"),Cell(header+2,feeColumn,"模具费"));
+    if(layered)foreach(int i in deferred.Where(i=>i!=9))lower.Add(Cell(header+2,Array.IndexOf(columns,i)+1,deferredLabels[i]));
+    data.Add(lower);
+    if(layered)data.Add(new XElement(N+"row",new XAttribute("r",header+3),Cell(header+3,Array.IndexOf(columns,9)+1,deferredLabels[9]),Cell(header+3,feeColumn+1,"业务员")));
+   }
    for(int i=0;i<3;i++){
-    int r=header+3+i;
+    int r=header+(layered?4:3)+i;
     var row=new XElement(N+"row",new XAttribute("r",r));
     var values=new[]{"DN990"+i,"C01","X",i==0?"":"TXT001",i==1?"7":"","1",i==1?"8":"2","PCS","","12月30日","渐变灰"};
     foreach(int index in columns.Where(c=>c!=8&&(i!=0||c!=3)))row.Add(Cell(r,Array.IndexOf(columns,index)+1,values[index]));
     if(i==0)row.Add(new XElement(N+"c",new XAttribute("r",address(r,3)),new XAttribute("t","str"),new XElement(N+"f","_xlfn.DISPIMG(\"ID_SYNTH\",1)"),new XElement(N+"v","=DISPIMG(\"ID_SYNTH\",1)")));
     row.Add(new XElement(N+"c",new XAttribute("r",address(r,8)),new XAttribute("s",1),new XElement(N+"v","100")));
+    if(stacked)row.Add(new XElement(N+"c",new XAttribute("r",XlsxSource.Address(r,feeColumn)),new XAttribute("s",1),new XElement(N+"v","500")));
+    if(layered)row.Add(Cell(r,feeColumn+1,"合成业务员"));
     data.Add(row);
    }
    using(var input=new MemoryStream(SelfTests.Workbook()))using(var zip=new ZipArchive(input,ZipArchiveMode.Read))using(var output=new MemoryStream()){
@@ -84,6 +112,14 @@ namespace DoonPanelPreview {
    Check(PriceParser.Parse(PriceFixture(false,true,false),"bad-cache.xlsx").Rows[1].Status.Contains("单价含公式"),"mismatched cache is not trusted");
    Check(PriceParser.Parse(PriceFixture(false,false,true),"unsupported.xlsx").Rows[1].Status.Contains("单价含公式"),"unsupported formula remains pending");
    rejected=false;try{PriceParser.Parse(PriceFixture(true,false,false),"price-conflict.xlsx");}catch(InvalidDataException){rejected=true;}Check(rejected,"different populated price columns are rejected");
+   var totals=PriceParser.Parse(PriceFixture(false,false,false,"$H{row}+J${row}"),"synthetic-total-unit-price.xlsx");
+   Check(totals.Rows[0].PriceCell=="K12"&&totals.Rows[0].UnitPrice=="75.96"&&totals.Rows[0].BasePrice=="72.96"&&totals.Rows[0].Currency=="USD"&&totals.Rows.All(r=>r.Status=="可匹配"),"confirmed same-row frame and lens total is used without adding the lens charge again");
+   var shared=PriceParser.Parse(PriceFixture(false,false,false,"H{row}+J{row}",false,true),"synthetic-shared-total.xlsx");
+   Check(shared.Rows.Select(r=>r.UnitPrice).SequenceEqual(new[]{"75.96","77.49"})&&shared.Rows.All(r=>r.Status=="可匹配"),"shared relative rows and floating-point noise verified with exact money output");
+   Check(shared.Rows[0].RawPrice=="75.959999999999994"&&shared.Rows[1].Fields["K"].Cell.Formula.Contains("共享公式"),"source cache and shared-formula audit are retained");
+   Check(PriceParser.Parse(PriceFixture(false,false,false,"H{row}+J{row}",true),"stale-total.xlsx").Rows[0].Status.Contains("单价含公式"),"unequal formula cache is blocked");
+   Check(PriceParser.Parse(PriceFixture(false,false,false,"H13+J{row}"),"cross-row-total.xlsx").Rows[0].Status.Contains("单价含公式"),"cross-row references are not trusted as a unit price");
+   Check(PriceParser.Parse(PriceFixture(false,false,false,"H{row}+E{row}"),"other-field-total.xlsx").Rows[0].Status.Contains("单价含公式"),"references outside the related price columns are not trusted");
    foreach(var rearranged in new[]{false,true}){
     int header=rearranged?19:8;
     var sample=PriceParser.Parse(SampleFixture(header,rearranged),"synthetic-image-sample.xlsx");
@@ -104,6 +140,27 @@ namespace DoonPanelPreview {
     Check(OrderFlow.FillMissingSourceFields(sd,sample,sc.Rules)>0&&line.Model==""&&line.Po==picture.Po&&line.Source.Quantity=="3"&&line.Quantity=="9"&&line.Source.Status=="可匹配","refill fixes imported fields while preserving manual quantity");
     Check(OrderFlow.FillMissingSourceFields(sd,sample,sc.Rules)==0,"sample refill is idempotent");
    }
+   foreach(bool reordered in new[]{false,true}){
+    var sample=PriceParser.Parse(SampleFixture(reordered?21:8,reordered,true),"synthetic-stacked.xlsx");
+    Check(sample.Rows.Count==3&&sample.Rows.All(r=>r.Customer=="C999"&&r.Pi=="2026-C999-YB-001"&&r.Po==r.Pi),"production block supplies customer and PO ahead of historical quotation");
+    Check(sample.Rows.All(r=>r.UnitPrice=="100"&&r.Currency=="USD"&&r.Fields.Values.Any(f=>f.Meaning=="UnitPrice"&&f.ChineseHeader=="价格"&&f.Cell.Address==r.PriceCell)),"additional header before details supplies unit price");
+    Check(sample.Rows.All(r=>r.Fields.Values.Any(f=>f.Meaning=="MouldFee"&&f.Cell.Value=="500")&&r.DocumentCells.Values.Any(c=>c.Value=="2024-C998-001")),"separate fee and historical quotation retained as source evidence");
+    var oldDraft=OrderFlow.Create(sample,sample.Rows.Select(r=>r.Sheet).Distinct(),ctx.Rules);
+    foreach(var line in oldDraft.Lines){
+     line.Source=PriceParser.Json.Deserialize<PriceRow>(PriceParser.Json.Serialize(line.Source));
+     line.BillNo=line.Source.Pi="2024-C998-001";
+     line.Po=line.Source.Po="2024-C998-002";
+     line.Customer=line.Source.Customer="";
+     line.Source.RawPrice=line.Source.UnitPrice="";
+    }
+    oldDraft.Lines[1].Po="手动保留的PO";
+    Check(OrderFlow.FillMissingSourceFields(oldDraft,sample,ctx.Rules)>0&&oldDraft.Lines.All(l=>l.BillNo=="2026-C999-YB-001"&&l.Customer=="C999"&&l.Source.UnitPrice=="100")&&oldDraft.Lines[0].Po=="2026-C999-YB-001"&&oldDraft.Lines[1].Po=="手动保留的PO","previous misread draft can be refilled without overwriting manual fields");
+    Check(OrderFlow.FillMissingSourceFields(oldDraft,sample,ctx.Rules)==0,"repeated refresh does not write another change");
+   }
+   Check(PriceParser.Parse(SampleFixture(8,false,true,true),"synthetic-conflict.xlsx").Rows.All(r=>r.Customer==""&&r.Status.Contains("客户编号冲突")),"a conflict inside the active production block still requires review");
+   var multilayer=PriceParser.Parse(SampleFixture(52,true,true,false,true),"synthetic-multilayer.xlsx");
+   Check(multilayer.Rows.Count==3&&multilayer.Rows.All(r=>r.HeaderRow==52&&r.Color=="C01"&&r.Unit=="PCS"&&r.UnitPrice=="100"),"reordered columns, blank primary fields and third-row color or price headers");
+   Check(multilayer.Rows.Select(r=>r.Quantity).SequenceEqual(new[]{"3","7","3"})&&multilayer.Rows.All(r=>r.RequestedDelivery=="12月30日"&&r.Salesperson=="合成业务员"),"quantity, delivery and salesperson can be supplied by later header rows");
    return count;
   }
  }

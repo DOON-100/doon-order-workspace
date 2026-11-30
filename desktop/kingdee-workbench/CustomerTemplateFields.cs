@@ -24,12 +24,19 @@ namespace DoonPanelPreview {
   }
   public static string BasicHeader(string title){var lines=(title??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);string first=lines.FirstOrDefault()??"";
    string key=PriceParser.Key(first).Replace(":","");switch(Key(first)){
-    case "图纸号":case "图纸编号":case "DRAWINGNO":case "DRAWINGNUMBER":return "DRAWING";
-    case "MODELCODE":case "MODELNO":case "MODELNUMBER":case "客款号":case "款号":return "MODEL";
+    case "图纸号":case "图纸编号":case "图号":case "DRAWINGNO":case "DRAWINGNUMBER":return "DRAWING";
+    case "MODELCODE":case "MODELNO":case "MODELNUMBER":case "客款号":case "款号":case "客款编号":return "MODEL";
     case "色号":case "COLORCODE":case "COLORNO":case "COLORNUMBER":return "COLOURCODE";
     case "BASEMATERIAL":case "基础材质":case "基材":return "BASEMATERIAL";
     case "订单总数量":case "订单总量":case "TOTALORDERQTY":case "TOTALORDERQUANTITY":return "TOTALORDERQTY";
-    case "UNITPRICE":case "单价":return "UNITPRICE";
+    case "ORDERQUANTITY":case "ORDERQTY":case "订单数量":return "ORDERQTY";
+    case "SAMPLEQTY":case "SAMPLEQUANTITY":case "样办数量":case "樣辦數量":case "样品数量":return "SAMPLEQTY";
+    case "UNITPRICE":case "PRICE":case "单价":case "价格":case "销售单价":return "UNITPRICE";
+    case "TOTALUNITPRICE":case "总单价":case "合计单价":return "TOTALUNITPRICE";
+    case "SUNLENSPRICE":case "SUNLENSESPRICE":case "太阳镜片价格":case "太阳镜片单价":return "SUNLENSPRICE";
+    case "DEMOLENSPRICE":case "DEMOLENSESPRICE":case "光学镜片价格":case "光学镜片单价":return "DEMOLENSPRICE";
+    case "MOULDFEE":case "MOLDFEE":case "模具费":return "MOULDFEE";
+    case "SAMPLEFEE":case "样办费":case "样品费":return "SAMPLEFEE";
     case "销售办光学架数量":case "销售样品光学框数量":case "SALESSAMPLEOPTICALFRAMEQTY":case "SALESSAMPLEOPTICALFRAMEQUANTITY":return "SALESSAMPLEOPTICALFRAMEQTY";
     case "销售办太阳架数量":case "销售样品太阳框数量":case "SALESSAMPLESUNFRAMEQTY":case "SALESSAMPLESUNFRAMEQUANTITY":return "SALESSAMPLESUNFRAMEQTY";
     case "大货光学架数量":case "量产光学框数量":case "MASSPRODUCTIONOPTICALFRAMEQTY":case "MASSPRODUCTIONOPTICALFRAMEQUANTITY":return "MASSPRODUCTIONOPTICALFRAMEQTY";
