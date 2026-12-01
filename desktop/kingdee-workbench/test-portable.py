@@ -127,6 +127,50 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             seed.verify(self.package(), "0" * 64)
 
+    def test_remove_old_desktop_releases_after_publish(self):
+        with patch.dict(sys.modules, {"fcntl": types.SimpleNamespace()}):
+            module_spec = importlib.util.spec_from_file_location("publisher", HERE / "publish-remote.py")
+            publisher = importlib.util.module_from_spec(module_spec)
+            module_spec.loader.exec_module(publisher)
+        staging = self.base / "tmp"
+        modern = self.base / "modern"
+        legacy = self.base / "legacy"
+        for folder in (staging, modern, legacy):
+            folder.mkdir()
+        config = {"releaseDirectory": str(modern), "legacyManifest": str(legacy / "desktop-latest.json"), "promoteLegacy": True}
+
+        def make_stage(number, version, settings):
+            path = staging / ("doon-workbench-release-" + str(number) * 32)
+            path.mkdir()
+            (path / "latest.json").write_text(json.dumps({"version": version}))
+            (path / "context.json").write_text(json.dumps({"config": settings}))
+            (path / "new.exe").write_bytes(b"synthetic staged binary")
+            return path
+
+        current = make_stage(1, "0.13.24", config)
+        old = make_stage(2, "0.13.7", config)
+        other = make_stage(3, "0.13.7", dict(config, releaseDirectory="/var/www/other"))
+        incoming = make_stage(4, "0.13.25", config)
+        retired = [
+            modern / "DoonWorkbench-0.13.7.exe",
+            legacy / "doon-workbench-0.12.8-portable-with-catalogs.zip",
+            legacy / ("doon-workbench-0.13.22-ready-" + "a" * 64 + ".zip"),
+        ]
+        kept = [
+            modern / "DoonWorkbench-0.13.24.exe",
+            modern / "DoonWorkbench-0.13.25.exe",
+            legacy / "desktop-latest.json",
+            legacy / "other-workbench-0.13.7.exe",
+            legacy / ("doon-workbench-0.13.24-ready-" + "a" * 64 + ".zip"),
+        ]
+        for path in retired + kept:
+            path.write_bytes(b"synthetic published file")
+        with patch.object(publisher, "STAGING_ROOT", staging):
+            self.assertEqual(publisher.prune_releases(current, config, "0.13.24"),
+                             {"oldFilesRemoved": 3, "oldStagesRemoved": 1})
+        self.assertTrue(all(not path.exists() for path in retired + [current, old]))
+        self.assertTrue(all(path.exists() for path in kept + [other, incoming]))
+
     def test_failed_publish_restores_zip_and_exe_pointers(self):
         with patch.dict(sys.modules, {"fcntl": types.SimpleNamespace()}):
             module_spec = importlib.util.spec_from_file_location("publisher", HERE / "publish-remote.py")

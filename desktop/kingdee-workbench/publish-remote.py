@@ -15,6 +15,14 @@ import zipfile
 from urllib.parse import urlsplit
 
 
+STAGING_ROOT = Path("/tmp")
+STAGE_NAME = re.compile(r"doon-workbench-release-[a-f0-9]{32}")
+RELEASE_FILE = re.compile(
+    r"(?:DoonWorkbench|doon-workbench)-(\d+\.\d+\.\d+)"
+    r"(?:\.exe|-windows-x64\.exe|-portable(?:-with-catalogs)?\.zip|-ready-[a-f0-9]{64}\.zip)"
+)
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -182,6 +190,45 @@ def get(url):
         return response.read()
 
 
+def prune_releases(stage, config, version):
+    """Run under the publish lock, after both enabled channels verify over HTTPS."""
+    if stage.parent != STAGING_ROOT or not STAGE_NAME.fullmatch(stage.name) or stage.is_symlink():
+        raise ValueError("Invalid desktop release staging directory")
+    current = tuple(map(int, version.split(".")))
+    directories = [Path(config["releaseDirectory"])]
+    if config.get("promoteLegacy"):
+        directories.append(Path(config["legacyManifest"]).parent)
+    for directory in directories:
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Invalid desktop release directory: " + str(directory))
+
+    old_files = []
+    for directory in directories:
+        for entry in directory.iterdir():
+            match = RELEASE_FILE.fullmatch(entry.name)
+            if match and tuple(map(int, match[1].split("."))) < current and not entry.is_symlink() and entry.is_file():
+                old_files.append(entry)
+    for entry in old_files:
+        entry.unlink()
+
+    old_stages = 0
+    for candidate in STAGING_ROOT.iterdir():
+        if candidate == stage or not STAGE_NAME.fullmatch(candidate.name) or candidate.is_symlink() or not candidate.is_dir():
+            continue
+        try:
+            previous = json.loads((candidate / "latest.json").read_bytes())
+            previous_config = json.loads((candidate / "context.json").read_bytes())["config"]
+            old_version = previous["version"]
+            same_channel = all(previous_config[key] == config[key] for key in ("releaseDirectory", "legacyManifest"))
+        except (FileNotFoundError, ValueError, KeyError, TypeError):
+            continue
+        if same_channel and isinstance(old_version, str) and re.fullmatch(r"\d+\.\d+\.\d+", old_version) and tuple(map(int, old_version.split("."))) < current:
+            shutil.rmtree(candidate)
+            old_stages += 1
+    shutil.rmtree(stage)
+    return {"oldFilesRemoved": len(old_files), "oldStagesRemoved": old_stages}
+
+
 def publish_locked(stage):
     context = json.loads((stage / "context.json").read_text(encoding="utf-8"))
     config = context["config"]
@@ -266,7 +313,7 @@ def publish_locked(stage):
                 time.sleep(1)
         if legacy is None and digest(Path(config["legacyManifest"])) != context["legacyHash"]:
             raise ValueError("Legacy complete-workbench release pointer changed")
-        print(json.dumps({"published": True, "version": version, "sha256": manifest["sha256"], "download": config.get("canonicalOrigin", config["origin"]) + "DoonWorkbench.exe", "originalEntryUpdated": legacy is not None, "applicationRestarted": False}))
+        return manifest
     except Exception:
         if legacy_changed or legacy_pointer_changed:
             original_legacy = (stage / "legacy.before").read_bytes()
@@ -301,7 +348,10 @@ def publish(stage):
         raise ValueError("Release directory cannot be a symlink")
     with (directory / ".publish.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        publish_locked(stage)
+        manifest = publish_locked(stage)
+        # Rollback is finished before any older binaries are removed.
+        cleanup = prune_releases(stage, config, manifest["version"])
+        print(json.dumps({"published": True, "version": manifest["version"], "sha256": manifest["sha256"], "download": config.get("canonicalOrigin", config["origin"]) + "DoonWorkbench.exe", "originalEntryUpdated": bool(config.get("promoteLegacy")), "applicationRestarted": False, **cleanup}))
 
 
 if __name__ == "__main__":
