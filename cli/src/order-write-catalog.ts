@@ -2,6 +2,7 @@ const specs=[
  ['sales orders','schema','schema --type <type>','订单修改/交接字段','local-read'],
  ['sales orders','form','form <id>','读取订单修改字段','read'],
  ['sales orders','update','update --input <file> --version <number>','更新指定订单字段','write'],
+ ['sales orders','delivery-month','delivery-month --input <file> --version <number>','仅 candy 修改 V 交期月','write'],
  ['sales orders','workflow','workflow --type <type> --input <file> --version <number>','业务客服PMC交接','write'],
  ['sales sources','schema','schema','销售原单证据字段','local-read'],
  ['sales sources','import','import --input <file> --request-id <uuid>','管理员迁入原单证据','write'],

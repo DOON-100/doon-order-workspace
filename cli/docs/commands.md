@@ -1,6 +1,6 @@
 # CLI 命令目录
 
-由命令登记自动生成，客户端版本 0.45.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
+由命令登记自动生成，客户端版本 0.46.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
 
 | 用法 | 行为 | 副作用 |
 | --- | --- | --- |
@@ -233,6 +233,7 @@
 | `doon sales orders schema --type <type>` | 订单修改/交接字段 | local-read |
 | `doon sales orders form <id>` | 读取订单修改字段 | business-read-and-session-last-seen |
 | `doon sales orders update --input <file> --version <number>` | 更新指定订单字段 | business-write |
+| `doon sales orders delivery-month --input <file> --version <number>` | 仅 candy 修改 V 交期月 | business-write |
 | `doon sales orders workflow --type <type> --input <file> --version <number>` | 业务客服PMC交接 | business-write |
 | `doon sales sources schema` | 销售原单证据字段 | local-read |
 | `doon sales sources import --input <file> --request-id <uuid>` | 管理员迁入原单证据 | business-write |

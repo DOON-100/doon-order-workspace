@@ -50,12 +50,17 @@ CLI 0.32.0复用现有网站接口，不增加确认提示。先用对应`schema
 doon sales orders schema --type order --json
 doon sales orders form <lineId> --json
 doon sales orders update --input order.json --version 3 --json
+doon sales orders delivery-month --input delivery-month.json --version 3 --json
 doon sales orders workflow --type submit-service --input handoff.json --version 4 --json
 doon purchasing factory-orders form <lineId> --json
 doon purchasing factory-orders save --type draft --input factory.json --version 2 --order-version 5 --request-id <uuid> --json
 ```
 
-订单修改文件为`{"id":"<lineId>","patch":{"notes":"待核实资料"}}`，只改指定字段。允许字段按网站原角色规则校验；服务端允许旧版本的不冲突字段合并，冲突时拒绝，不提供强制覆盖。交接共用`workflow --type submit-service|return-business|submit-pmc|accept-pmc`，文件包含`id`及可选`note`，退回须原因；排期`save-pmc`按W5继续。
+订单修改文件为`{"id":"<lineId>","patch":{"notes":"待核实资料"}}`，只改指定字段。允许字段按网站原角色规则校验；服务端允许旧版本的不冲突字段合并，冲突时拒绝，不提供强制覆盖。
+
+V 交期月使用独立文件 `{"id":"<lineId>","deliveryMonth":"26-12"}` 和 `delivery-month` 命令，只允许系统登录名 `candy` 的在用 PMC 账号写入。可填写 `26-12` 或 `2026-12`，也可用空字符串 `""` 清空，或用 `"-"` 表示不适用。
+
+交接共用`workflow --type submit-service|return-business|submit-pmc|accept-pmc`，文件包含`id`及可选`note`，退回须原因；其他排期字段`save-pmc`按W5继续。
 
 内部订单文件包含`lineId`和本次指定的`sourceEnglish/chineseProcess/materialSpec/platingSpec/lensSpec/materialImageConfirmed`字段，其余从明确指定的历史版本保留。`save --type draft|service-confirm|pmc-confirm|release`共用一条命令；内部订单版本首次0，源订单版本须当前正整数，二者均由服务端核对。下发仍须既有PMC权限、前置状态和生产门禁。修改新增历史版本，原件、原记录与旧版不覆盖。服务器须支持`factory-order-version-token-v1`；旧服务器在发送写入前明确拒绝，网站和CLI须配套更新。
 

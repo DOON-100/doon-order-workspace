@@ -48,6 +48,7 @@ await fs.writeFile(path.join(runtime,'seed.mjs'), `
 import fs from 'node:fs/promises';import path from 'node:path';import {createHash} from 'node:crypto';import {db,saveRecords,dataDir,env as nativeEnv} from './runtime.mjs';import {createAccount} from './auth.mjs';
 const at='2026-10-20T00:00:00.000Z',a=await createAccount({username:'sales_a',name:'Synthetic Sales A',role:'sales',password:'Synthetic-Only-2026!'},null),b=await createAccount({username:'sales_b',name:'Synthetic Sales B',role:'sales',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'admin_test',name:'Synthetic Admin',role:'admin',password:'Synthetic-Only-2026!'},null);
+await createAccount({username:'candy',name:'Synthetic Candy',role:'pmc',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'engineering_writer',name:'Synthetic Engineer',role:'clerk',departments:['engineering'],password:'Synthetic-Only-2026!'},null);await createAccount({username:'engineering_reviewer',name:'Synthetic Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
 const reviewer=await createAccount({username:'reviewer',name:'Synthetic Reviewer',role:'sales',password:'Synthetic-Only-2026!'},null);
 const recipient=await createAccount({username:'quote_recipient',name:'Synthetic Quote Recipient',role:'sales',password:'Synthetic-Only-2026!'},null);
@@ -74,7 +75,7 @@ const doc=(id,type,cid,oid,kind='handoff_business_document')=>({id,kind,type,cus
 const po=doc('po1','po','c1','o1','handoff_business_source'),pi=doc('pi1','pi','c1','o1'),invoice=doc('invoice1','invoice','c1','o1'),production=doc('production1','production_order','c1','o1','handoff_business_source');
 pi.sourceRefs=[{id:'po1',version:2}];pi.sourceSnapshots=[po];
 const members=db.prepare("SELECT data FROM records WHERE kind='member'").all().map(row=>JSON.parse(row.data)).map(row=>({...row,orderScope:row.role==='viewer'?'all':'assigned',customers:row.id===a.memberId?['C1','C2']:row.id===b.memberId?['C2']:[]}));
-saveRecords([...members,order('o1','C1'),order('o2','C2'),source('source1','C1'),source('source2','C2'),po,pi,invoice,production,doc('pi2','pi','c2','o2'),
+saveRecords([...members,order('o1','C1'),order('o2','C2'),{...order('delivery1','C1'),extra:{'V · 交期月':'26-12'},ledger:{columns:{V:'26-12'},sourceRow:1}},source('source1','C1'),source('source2','C2'),po,pi,invoice,production,doc('pi2','pi','c2','o2'),
 ...([pi,invoice,production].map(row=>({id:'hist-'+row.id,kind:'handoff_business_history',recordId:row.id,customerId:row.customerId,version:1,action:'合成保存',actor:'Synthetic',createdAt:at,snapshot:{...row,version:1,status:'draft'}})))
 ]);
 const drawing=(id,cid)=>({id,kind:'engineering_drawing',version:2,customerId:cid,customerCode:cid.toUpperCase(),drawingType:'2d',requestedDate:'2026-10-20',newCount:0,revisionCount:null,requester:'Synthetic',modelNo:'MODEL',drawingNotes:'',assigneeId:'',assignee:'',deadline:'',completedDate:'',approval:'待审核',status:'待分配',upstreamDepartment:'',priority:'普通',requirement:'待核对',downstream:'',deliveredDate:'',deliveryNote:'',source:{rawColumns:{private:'SYNTHETIC_SOURCE_SECRET'}},legacyNeedsReview:true,approvalNote:'',approvalBy:'',approvalAt:'',createdAt:at,updatedAt:at,updatedBy:'Synthetic',createdBy:'Synthetic'});
@@ -160,7 +161,7 @@ try{
   let ready=false;for(let i=0;i<80;i++){try{if((await fetch(origin+'/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready,'Native server starts');
   const services={};
   const syntheticTransport=async(url,init)=>{const response=await fetch(url,init);if(process.argv.includes('--debug-errors')&&!response.ok)console.error('Synthetic handler rejection',new URL(url).pathname,response.status,await response.clone().text());return response;};
-  for(const username of ['admin_test','engineering_writer','engineering_reviewer','reviewer','sales_a','sales_b','broad','unassigned','pmc_test','initial','quote_recipient']){
+  for(const username of ['admin_test','candy','engineering_writer','engineering_reviewer','reviewer','sales_a','sales_b','broad','unassigned','pmc_test','initial','quote_recipient']){
     const state=new StateStore(path.join(dir,username),testCodec());await state.setup(origin,true);const f=new FoundationService(state,syntheticTransport);await f.login(async()=>({username,password:'Synthetic-Only-2026!'}));services[username]={foundation:f,sales:f.sales(),state};
   }
   // Authentication audit may advance the workspace revision; establish all test sessions before the read-only baseline.
@@ -196,9 +197,9 @@ try{
   assert.equal((await eng.execute('ie-quotes','list',{})).page.total,1);assert.equal((await eng.execute('ie-quotes','show',{},'ie1')).record.exchangeRateCnyPerUsd,null);assert.equal((await eng.execute('ie-quotes','history',{},'ie1')).page.total,1);assert.equal((await eng.execute('ie-quotes','version',{},'ie1','1')).record.version,1);await assert.rejects(eng.execute('ie-quotes','list',{team:'t1'}),{code:'INVALID_ARGUMENT'});pass();
   const unassigned=services.unassigned.foundation.engineering();assert.equal((await unassigned.execute('drawings','list')).page.total,0);await assert.rejects(unassigned.execute('ie-quotes','list'),{code:'FORBIDDEN'});pass();
   const orders=services.sales_a.foundation.orders(),otherOrders=services.sales_b.foundation.orders();
-  assert.equal((await orders.execute('orders','list',{team:'t1'})).page.total,1);assert.equal((await orders.execute('orders','show',{},'o1')).record.customer,'C1');await assert.rejects(otherOrders.execute('orders','show',{},'o1'),{code:'NOT_IN_SCOPE'});pass();
+  assert.equal((await orders.execute('orders','list',{team:'t1'})).page.total,2);assert.equal((await orders.execute('orders','show',{},'o1')).record.customer,'C1');await assert.rejects(otherOrders.execute('orders','show',{},'o1'),{code:'NOT_IN_SCOPE'});pass();
   assert.equal((await orders.execute('sources','list',{team:'t1'})).page.total,1);assert.equal((await orders.execute('sources','show',{},'source1')).lines.rows[0].sampleQuantity,null);pass();
-  const broad=services.broad.foundation.orders();assert.equal((await broad.execute('orders','list')).page.total,2);assert.equal((await broad.execute('sources','list')).page.total,0);assert.equal((await broad.execute('pi','list')).page.total,0);pass();
+  const broad=services.broad.foundation.orders();assert.equal((await broad.execute('orders','list')).page.total,3);assert.equal((await broad.execute('sources','list')).page.total,0);assert.equal((await broad.execute('pi','list')).page.total,0);pass();
   const sourceOutput=path.join(dir,'source.xlsx');await orders.execute('sources','export',{team:'t1',output:sourceOutput},'source1');assert(XLSX.read(await fs.readFile(sourceOutput),{type:'buffer'}).SheetNames.length>0);pass();
   for(const resource of ['pi','documents','production-orders']){
     const id=resource==='production-orders'?'production1':'pi1';assert((await orders.execute(resource,'list',{team:'t1'})).page.total>0);const shown=await orders.execute(resource,'show',{team:'t1'},id);assert.equal(shown.record.customerId,'c1');assert(!JSON.stringify(shown).includes('SYNTHETIC_COURIER_PRIVATE'));assert(!JSON.stringify(shown).includes('SYNTHETIC_PRIVATE_PATH'));assert.equal((await orders.execute(resource,'history',{team:'t1'},id)).page.rows[0].version,1);
@@ -519,7 +520,7 @@ try{
   }
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w4-only')){
     const beforeW3=snapshot();testedCommands.push(...await verifyOrderWrites({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState)}));
-    const afterW3=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW3.records)assert.equal(afterW3.get(row.id),row.data,'W3 changed unrelated original records');
+    const afterW3=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW3.records)if(row.id!=='delivery1')assert.equal(afterW3.get(row.id),row.data,'W3 changed unrelated original records');
   }
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')){
     const beforeW4=snapshot();testedCommands.push(...await verifyEngineeringWrites({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState)}));const afterW4=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW4.records)assert.equal(afterW4.get(row.id),row.data,'W4 changed unrelated original records');

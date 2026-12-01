@@ -11,24 +11,24 @@ import {main} from '../../dist/program.js';
 import {orderWriteCommands} from '../../dist/catalog.js';
 import {syntheticKingdeeSalesTemplate} from '../../../tests/kingdee-sales-cases.mjs';
 export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32'}){
- const admin=services.admin_test.foundation,a=services.sales_a.foundation,denied=services.unassigned.foundation;
+ const admin=services.admin_test.foundation,candy=services.candy.foundation,a=services.sales_a.foundation,denied=services.unassigned.foundation;
  const inputFile=path.join(dir,'w3-input.json'),input=async value=>{await fs.writeFile(inputFile,JSON.stringify(value));return inputFile;};
- let state,foundation;
- if(nativeCommands){state=new StateStore(path.join(dir,'w3-admin-process'),windowsCodec);await state.setup(origin,true);foundation=new FoundationService(state);await foundation.login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));}
+ let state,foundation,candyState,candyFoundation;
+ if(nativeCommands){state=new StateStore(path.join(dir,'w3-admin-process'),windowsCodec);await state.setup(origin,true);foundation=new FoundationService(state);await foundation.login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));candyState=new StateStore(path.join(dir,'w3-candy-process'),windowsCodec);await candyState.setup(origin,true);candyFoundation=new FoundationService(candyState);await candyFoundation.login(async()=>({username:'candy',password:'Synthetic-Only-2026!'}));}
  const flag=process.argv.indexOf('--cli-root'),cliRoot=flag<0?path.join(root,'cli'):path.resolve(process.argv[flag+1]),binary=flag<0?process.execPath:path.join(cliRoot,'node.exe'),tested=new Set();
  if(!nativeCommands&&flag>=0)throw Error('Downloaded package acceptance requires native Windows command execution');
- const run=async args=>{
+ const run=async(args,actor='admin')=>{
   const expected=orderWriteCommands.find(row=>row.name.split(' ').every((part,index)=>args[index]===part))?.name;
   assert(expected,'W3 command must be registered');
   let value;
   if(nativeCommands){
-   try{value=JSON.parse(execFileSync(binary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:state.directory},windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024}));}
+   try{value=JSON.parse(execFileSync(binary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:(actor==='candy'?candyState:state).directory},windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024}));}
    catch(error){if(error.stdout)throw Error('Synthetic W3 command failed: '+expected+' '+error.stdout);throw error;}
   }else{
    // Reuse the synthetic service's in-memory codec. The production CLI still requires DPAPI.
    let output='';const write=process.stdout.write;
    process.stdout.write=(chunk,encoding,callback)=>{output+=chunk.toString();if(typeof encoding==='function')encoding();else callback?.();return true;};
-   try{assert.equal(await main([...args,'--json'],admin),0,output);value=JSON.parse(output);}
+   try{assert.equal(await main([...args,'--json'],actor==='candy'?candy:admin),0,output);value=JSON.parse(output);}
    finally{process.stdout.write=write;}
   }
   assert.equal(value.ok,true);assert.equal(value.command,expected);tested.add(value.command);return value.data;
@@ -54,6 +54,11 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
   await assert.rejects(a.orderWrite().saveFactory('release',await input({lineId:orderId}),'2','3',randomUUID()),{code:'FORBIDDEN'});pass();
   const factoryUpdated=await admin.orderWrite().saveFactory('service-confirm',await input({lineId:orderId}),'2','3',randomUUID());assert.equal(factoryUpdated.record.status,'待PMC补图');assert.equal(factoryUpdated.record.sourceEnglish,factoryPayload.sourceEnglish);
   await assert.rejects(a.orderWrite().saveFactory('draft',await input(factoryPayload),'1','3',factoryToken),{code:'CONFLICT'});
+  const saveMonth=async(deliveryMonth,version)=>run(['sales','orders','delivery-month','--input',await input({id:'delivery1',deliveryMonth}),'--version',version],'candy');
+  const month=await saveMonth('2027-01','1');assert.equal(month.record.deliveryMonth,'27-1');
+  await assert.rejects(admin.orderWrite().saveDeliveryMonth(await input({id:'delivery1',deliveryMonth:'27-2'}),'2'),{code:'FORBIDDEN'});
+  const notApplicable=await saveMonth('-','2');assert.equal(notApplicable.record.deliveryMonth,'-');
+  const cleared=await saveMonth('','3');assert.equal(cleared.record.deliveryMonth,'');pass();
   const raceFile=await input({lineId:orderId,materialSpec:'Synthetic concurrent edit'}),race=await Promise.allSettled([admin.orderWrite().saveFactory('draft',raceFile,'3','3',randomUUID()),admin.orderWrite().saveFactory('draft',raceFile,'3','3',randomUUID())]);assert.equal(race.filter(row=>row.status==='fulfilled').length,1);assert.equal(race.find(row=>row.status==='rejected').reason.code,'CONFLICT');
   assert.equal((await admin.orderWrite().saveFactory('draft',await input(factoryPayload),'1','3',factoryToken)).record.id,saved.record.id);
   const stalePreview=await admin.orderWrite().tablePreview(await input({customer:'C1',orderNo:'SYN-W3-ORDER',customerPO:'SYN-W3-PO'}),factoryFile);await admin.orderWrite().saveFactory('draft',await input({lineId:orderId}),'4','3',randomUUID());await assert.rejects(admin.orderWrite().tableCommit(await input({id:stalePreview.previewId})),{code:'CONFLICT'});pass();
@@ -81,5 +86,5 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
   await run(['sales','kingdee','export',draftId,'--version','4','--output',path.join(dir,'w3-kingdee-export.xlsx')]);await assert.rejects(admin.kingdeeSales().action('upload',await input({id:draftId}),'4'),{code:'SERVER_UNAVAILABLE'});await assert.rejects(admin.kingdeeSales().action('reconcile',inputFile,'4'));assert.equal((await admin.kingdeeSales().form(draftId)).record.status,'confirmed');pass();
   assert.deepEqual([...tested].sort(),orderWriteCommands.map(row=>row.name).sort(),'Every W3 command must execute the CLI parser and real business handler');
   return [...tested];
- }finally{if(foundation)await foundation.logout();}
+ }finally{if(foundation)await foundation.logout();if(candyFoundation)await candyFoundation.logout();}
 }

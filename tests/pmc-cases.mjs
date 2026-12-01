@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  const sheet={I3:{t:'s',v:'订单号'},M3:{t:'s',v:'订单数量'},BF3:{t:'s',v:'包装入仓数量'}};
- for(let row=4;row<=6;row++)for(const [col,value] of Object.entries({B:'CANDY',C:'测试客户甲',I:'PMC-TEST',J:'DN-PMC',L:row===6?'C2':'C1',H:'白片',M:100,T:row<6?'2026-10-01':'',U:'2026-09-20',W:row<6?'钛架':'',AB:'原备注',AC:'2026-09-18',AD:row===4?'-':row===5?'2026-09-19':'',BF:row===5?100:0,...(row<6?{AF:'2026-09-17',AG:50,BD:100}:{})}))sheet[col+row]={t:typeof value==='number'?'n':'s',v:value};
+ for(let row=4;row<=6;row++)for(const [col,value] of Object.entries({B:'CANDY',C:'测试客户甲',I:'PMC-TEST',J:'DN-PMC',L:row===6?'C2':'C1',H:'白片',M:100,T:row<6?'2026-10-01':'',U:'2026-09-20',V:'26-10',W:row<6?'钛架':'',AB:'原备注',AC:'2026-09-18',AD:row===4?'-':row===5?'2026-09-19':'',BF:row===5?100:0,...(row<6?{AF:'2026-09-17',AG:50,BD:100}:{})}))sheet[col+row]={t:typeof value==='number'?'n':'s',v:value};
+ sheet.AP4={t:'s',v:'2026-09-21'};
+ sheet.BB4={t:'s',v:'2026-09-22'};
  sheet['!ref']='A1:BF6';const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'动态表');const job=await original(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),'active','PMC核对测试.xlsx');await ok('ledger-commit',{id:job.id,offset:0});
  const getRows=async()=>(await state()).orders.filter(o=>o.orderNo==='PMC-TEST').sort((a,b)=>a.ledger.sourceRow-b.ledger.sourceRow);
  let [a,b,c]=await getRows();const initialA=a;
@@ -40,6 +42,25 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  const save=(o,col,value)=>({changes:[{id:o.id,version:o.version,col,value}]});
  assert.equal((await call('pmc-save',save(a,'U','2026-09-22'),clerk)).status,403);assert.equal((await call('pmc-data',undefined,sales)).status,403);assert.equal((await call('pmc-save',{changes:[{id:a.id,version:a.version,col:'BF',value:'999'}]})).status,400);
  assert.equal((await call('pmc-save',save(a,'U','2026-02-30'))).status,400);pass('PMC总表服务端拦截越权、非PMC工序与非法日期');
+ const candy={userId:'test_candy',username:'candy',email:'unrelated-login-email@test.invalid',displayName:'李湘',fullName:'李湘'};await ok('member',{name:'李湘',email:candy.email,role:'pmc',customers:[],active:true});await ok('enroll',{},candy);
+ assert.equal((await call('pmc-save',save(a,'V','27-1'))).status,403);assert.equal((await call('pmc-save',save(a,'V','2027/1'),candy)).status,400);
+ const beforeMonth=a;
+ assert.equal(beforeMonth.ledger.columns.AP,'2026-09-21');
+ assert.equal(beforeMonth.ledger.columns.BB,'2026-09-22');
+ await ok('pmc-save',save(beforeMonth,'V','2027-01'),candy);
+ [a]=await getRows();
+ assert.deepEqual(a,{
+  ...beforeMonth,
+  ledger:{...beforeMonth.ledger,columns:{...beforeMonth.ledger.columns,V:'27-1'}},
+  extra:{...beforeMonth.extra,'V · 交期月':'27-1'},
+  version:beforeMonth.version+1,
+  updatedAt:a.updatedAt,
+  updatedBy:candy.displayName,
+ });
+ assert.equal((await call('pmc-save',save(beforeMonth,'V','27-2'),candy)).status,409);
+ assert.deepEqual((await getRows())[0],a);
+ pass('交期月保存只修改 V 和版本元数据，保留原表齐套日并阻止旧交期月覆盖');
+ pass('仅系统登录名 candy 的 PMC 账号可修改 V 交期月，权限不依赖邮箱或显示姓名');
  assert.equal((await call('pmc-save',save(a,'T','2027-01-20'),clerk)).status,403);
  assert.equal((await call('pmc-save',save(a,'T','2027-02-30'))).status,400);
  const beforeDate=a;await ok('pmc-save',save(a,'T','2027-01-20'));[a]=await getRows();assert.equal(a.requestedDate,'2027-01-20');assert.equal(a.ledger.columns.T,a.requestedDate);assert.equal(a.plannedDate,beforeDate.plannedDate);

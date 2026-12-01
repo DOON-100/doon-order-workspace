@@ -1,10 +1,10 @@
 import {assertHandoffProductionGate,requiresProductionGate} from './handoff-production-gate';
 import {processDate} from './process-date';
 import {z} from 'zod';
-import {all,broad,canRead,now,strictDate,type Entity,type Member,type Order,type State} from './domain';
+import {all,broad,canEditDeliveryMonth,canRead,now,strictDate,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {active,automaticDates,colLabels} from './ledger';
-import {pmcColumns,pmcValue,type PmcRound} from './pmc';
+import {deliveryMonthLabel,deliveryMonthValue,pmcOrderColumnRestriction,pmcSaveColumns,pmcValue,type PmcRound} from './pmc';
 import {inProductionScope,productionScope,isFinishedOutsource} from './manufacturing';
 
 function access(m:Member){if(!broad(m))throw new AppError('权限受限：仅 PMC 和管理员可以修改排期或登记核对进度。',403);}
@@ -21,17 +21,26 @@ export async function pmcPost(action:string,req:Request,s:State,m:Member){
  if(!['pmc-save','pmc-round','pmc-review'].includes(action))return null;access(m);
  try{
  if(action==='pmc-save'){
-  const {changes}=z.object({changes:z.array(z.object({id:z.string(),version:z.number().int().positive(),col:z.enum(pmcColumns),value:z.string().max(3000)})).min(1).max(100)}).parse(await req.json());
+  const {changes}=z.object({changes:z.array(z.object({id:z.string(),version:z.number().int().positive(),col:z.enum(pmcSaveColumns),value:z.string().max(3000)})).min(1).max(100)}).parse(await req.json());
   const updates=new Map<string,Order>(),originals=new Map<string,Order>(),seen=new Set<string>();
   for(const change of changes){
    const key=change.id+':'+change.col;if(seen.has(key))throw new AppError('同一单元格不能在一批中重复提交。');seen.add(key);
-   const o=order(s,m,change.id);originals.set(o.id,o);if(isFinishedOutsource(o)&&!['T','U','AB'].includes(change.col))throw new AppError('成品外发订单只在此表维护排期和状态备注，内部工序不报工。',403);if(!o.ledger&&!['T','U','AB'].includes(change.col))throw new AppError('此明细没有原表工序字段。');
-   let value=change.value.trim();if(change.col!=='AB'&&value&&value!=='-')try{value=processDate(value,`${change.col} · ${colLabels[change.col]}`);}catch(e){throw new AppError((e as Error).message);}
+   if(change.col==='V'&&!canEditDeliveryMonth(m))throw new AppError('仅系统登录名 candy 的 PMC 账号可以修改交期月。',403);
+   const o=order(s,m,change.id);originals.set(o.id,o);
+   const restriction=pmcOrderColumnRestriction(o,change.col);
+   if(restriction)throw new AppError(restriction.message,restriction.status);
+   let value=change.value.trim();if(change.col==='V')try{value=deliveryMonthValue(value);}catch(e){throw new AppError((e as Error).message);}else if(change.col!=='AB'&&value&&value!=='-')try{value=processDate(value,`${change.col} · ${colLabels[change.col]}`);}catch(e){throw new AppError((e as Error).message);}
    const base=o.version===change.version?o:all(s,'audit').filter(r=>r.lineId===o.id).flatMap(r=>[r.before,r.after]).find(r=>r?.kind==='order'&&r.version===change.version);
    if(!base)throw new AppError('原版本已失效，请刷新并重新核对；本批未保存。',409);
    if(pmcValue(o,change.col)!==pmcValue(base,change.col)&&pmcValue(o,change.col)!==value)throw new AppError(`原表第 ${o.ledger?.sourceRow||'—'} 行 ${o.orderNo} / ${o.drawing} / ${o.color} 的「${colLabels[change.col]}」已由其他同事修改。本批未保存，请比较最新值后再提交。`,409);
    if(pmcValue(o,change.col)===value)continue;
    let next=updates.get(o.id)||{...o,extra:{...o.extra},version:o.version+1,updatedAt:now(),updatedBy:m.name};
+   if(change.col==='V'&&next.ledger){
+    next.ledger={...next.ledger,columns:{...next.ledger.columns,V:value}};
+    next.extra[deliveryMonthLabel]=value;
+    updates.set(o.id,next);
+    continue;
+   }
    if(next.ledger){const columns={...next.ledger.columns,U:pmcValue(next,'U'),AB:pmcValue(next,'AB'),[change.col]:value};if(!isFinishedOutsource(next))Object.assign(columns,automaticDates(columns));next={...next,ledger:{...next.ledger,columns},extra:{...next.extra,[`${change.col} · ${colLabels[change.col]}`]:value}};}
    if(change.col==='T')next.requestedDate=value==='-'?'':value;if(change.col==='U')next.plannedDate=value==='-'?'':value;if(change.col==='AB')next.notes=value;
    if(next.ledger){next.extra['U · '+colLabels.U]=pmcValue(next,'U');next.extra['AB · '+colLabels.AB]=next.notes;}

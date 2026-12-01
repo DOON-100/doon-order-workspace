@@ -7,9 +7,10 @@ export function registerOrderWrites(program:Command,foundation:()=>FoundationSer
  const version=(command:Command)=>command.requiredOption('--version <number>','当前版本，新增支持时为0');
  const request=(command:Command)=>command.requiredOption('--request-id <uuid>','操作UUID');
  const orders=group('sales','orders'),sources=group('sales','sources'),factory=group('purchasing','factory-orders'),documents=group('service','documents'),kingdee=group('sales','kingdee');
- orders.command('schema').requiredOption('--type <type>','order|workflow').action(o=>result('sales orders schema',foundation().orderWrite().schema(o.type)));
+ orders.command('schema').requiredOption('--type <type>','order|delivery-month|workflow').action(o=>result('sales orders schema',foundation().orderWrite().schema(o.type)));
  orders.command('form <id>').action(async id=>result('sales orders form',await foundation().orderWrite().order(id)));
  version(input(orders.command('update'))).action(async o=>result('sales orders update',await foundation().orderWrite().update(o.input,o.version)));
+ version(input(orders.command('delivery-month'))).action(async o=>result('sales orders delivery-month',await foundation().orderWrite().saveDeliveryMonth(o.input,o.version)));
  version(input(orders.command('workflow').requiredOption('--type <type>','submit-service|return-business|submit-pmc|accept-pmc'))).action(async o=>result('sales orders workflow',await foundation().orderWrite().workflow(o.type,o.input,o.version)));
  sources.command('schema').action(()=>result('sales sources schema',foundation().orderWrite().schema('source')));
  request(input(sources.command('import'))).action(async o=>result('sales sources import',await foundation().orderWrite().importSource(o.input,o.requestId)));

@@ -8,12 +8,13 @@ import {workspaceReadQueue,setWorkspaceReadRevision,workspaceFetch} from './work
 import {workspaceQueryPolicy,refreshWorkspaceQueries} from './workspace-query-policy';
 import {MetricCards,MetricDetails} from './metric-details';
 import type {MetricKey} from '@/lib/metric-details';
-import {readsAllOrders} from '@/lib/domain';
+import {canEditDeliveryMonth,readsAllOrders} from '@/lib/domain';
+import {deliveryMonthLabel,deliveryMonthOf,pmcOrderColumnRestriction} from '@/lib/pmc';
 import {canUseFixedDataTools} from '@/lib/fixed-data-tools-access';
 import {useState,useMemo,useEffect,useRef,useCallback} from 'react';
 import {QueryClient,QueryClientProvider,useQuery,useQueryClient} from '@tanstack/react-query';
-import {useReactTable,getCoreRowModel,getSortedRowModel,getPaginationRowModel,flexRender,type ColumnDef,type SortingState,type VisibilityState} from '@tanstack/react-table';
-import {LayoutGrid,ClipboardList,UploadCloud,Factory,FileBarChart2,Users,Search,Plus,ArrowUpRight,RefreshCw,ChevronRight,Download,ShieldCheck,SlidersHorizontal,ArrowDownUp,X,BriefcaseBusiness,Headphones,ContactRound,Languages,FileText,PanelLeftClose,PanelLeftOpen} from 'lucide-react';
+import {useReactTable,getCoreRowModel,getSortedRowModel,getPaginationRowModel,flexRender,type CellContext,type ColumnDef,type SortingState,type VisibilityState} from '@tanstack/react-table';
+import {LayoutGrid,ClipboardList,UploadCloud,Factory,FileBarChart2,Users,Search,Plus,ArrowUpRight,RefreshCw,ChevronRight,Download,ShieldCheck,SlidersHorizontal,ArrowDownUp,X,BriefcaseBusiness,Headphones,ContactRound,Languages,FileText,PanelLeftClose,PanelLeftOpen,Check} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {CompanyLogo} from '@/components/company-logo';
 import {Table,TableHeader,TableBody,TableRow,TableHead,TableCell} from '@/components/ui/table';
@@ -74,6 +75,34 @@ export type Data={collaborationAssignments?:Array<{customerId:string;orderKeys:s
 type Props={identity:{id:string;name:string;email:string;role?:Role;personnelType?:PersonnelType}|null;signInUrl:string;initialView?:string;accountControls?:React.ReactNode;AccountPanel?:React.ComponentType<{data:Data;act:Act;busy:boolean;onDirtyChange?:(dirty:boolean)=>void}>;MaintenancePanel?:React.ComponentType<{data:Data}>};
 type ProjectAssignmentIntent={projectId:string;key:string};
 type ProjectAssignmentProps={projectAssignmentIntent:ProjectAssignmentIntent|null;setProjectAssignmentIntent:React.Dispatch<React.SetStateAction<ProjectAssignmentIntent|null>>};
+const deliveryMonthColumnId='extra:'+deliveryMonthLabel;
+type DeliveryMonthChange={id:string;version:number;value:string};
+function DeliveryMonthCell({order,value,disabled,save}:{order:Order;value:string;disabled:boolean;save:(change:DeliveryMonthChange)=>Promise<unknown>}){
+ const [edit,setEdit]=useState<(DeliveryMonthChange&{originalValue:string})|null>(null);
+ const [saving,setSaving]=useState(false);
+ const commit=async()=>{
+  if(disabled||saving||!edit||edit.id!==order.id)return;
+  if(edit.value.trim()===edit.originalValue){setEdit(null);return;}
+  setSaving(true);
+  try{
+   await save({id:edit.id,version:edit.version,value:edit.value});
+   setEdit(null);
+  }catch{
+   // The workspace displays the error. Keep the draft and its original version for comparison.
+  }finally{setSaving(false);}
+ };
+ if(disabled)return <span className="text-sm tabular-nums text-slate-700">{value||'—'}</span>;
+ if(!edit||edit.id!==order.id)return <button type="button" className="m-0 border-0 bg-transparent p-0 text-left text-sm tabular-nums text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" title="点击修改交期月" aria-label={`${order.orderNo} 当前交期月 ${value||'未填写'}，点击修改`} onClick={()=>setEdit({id:order.id,version:order.version,value,originalValue:value})}>{value||'—'}</button>;
+ return <div className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white p-1 shadow-sm">
+  <Input autoFocus aria-label={`${order.orderNo} 交期月`} className="h-7 w-24 px-2 text-sm tabular-nums" value={edit.value} disabled={saving} placeholder="26-12" onChange={event=>setEdit({...edit,value:event.target.value})} onKeyDown={event=>{
+   if(event.nativeEvent.isComposing)return;
+   if(event.key==='Enter'){event.preventDefault();void commit();}
+   else if(event.key==='Escape'){event.preventDefault();setEdit(null);}
+  }}/>
+  <button type="button" className="inline-flex size-7 items-center justify-center rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50" aria-label="保存交期月" title="保存" disabled={saving} onClick={()=>void commit()}><Check className="size-4" aria-hidden="true"/></button>
+  <button type="button" className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-50" aria-label="取消修改交期月" title="取消" disabled={saving} onClick={()=>setEdit(null)}><X className="size-4" aria-hidden="true"/></button>
+ </div>;
+}
 const navigation=[{id:PRODUCTION_PLANNING_ID,label:PRODUCTION_PLANNING_TITLE,group:'工作空间'},...handoffNavigation,...existingBusinessTools,{id:'documents',label:'文本与单据处理',group:'工作区'},{id:'payment-terms',label:'公司付款条件库',group:'客户业务'}];
 const navIcons={home:LayoutGrid,mail:Mail,message:MessageCircle,messages:MessagesSquare,customer:ContactRound,project:FolderOpen,orders:Package,document:FileCheck2,engineering:DraftingCompass,production:ClipboardList,shipment:PackageCheck,truck:Truck,finance:Files,book:BookOpen,settings:Settings2,business:BriefcaseBusiness,chart:FileBarChart2,text:FileText,support:Headphones,languages:Languages,people:Users,factory:Factory,upload:UploadCloud,sliders:SlidersHorizontal};
 export default function Workspace(props:Props){return <BusinessScopedWorkspace key={props.identity?.id||'guest'} {...props}/>;}
@@ -111,7 +140,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  const [metric,setMetric]=useState<MetricKey|null>(null);
  const [navigationContext,setNavigationContext]=useState<WorkspaceNavigationContext>(()=>typeof location==='undefined'?{}:readWorkspaceContext(location.search));
  const navigationContextRef=useRef(navigationContext);navigationContextRef.current=navigationContext;
- const cache=useQueryClient(),[view,changeView]=useState(()=>resolveWorkspaceView(initialView,navigationContext)),[q,setQ]=useState(''),[customer,setCustomer]=useState(''),[owner,setOwner]=useState(''),[status,setStatus]=useState(''),[notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[selected,setSelected]=useState<Order|null>(null),[sorting,setSorting]=useState<SortingState>([]),[visibility,setVisibility]=useState<VisibilityState>({}),[busy,setBusy]=useState(false),[reportType,setReportType]=useState('customer');
+ const cache=useQueryClient(),[view,changeView]=useState(()=>resolveWorkspaceView(initialView,navigationContext)),[q,setQ]=useState(''),[customer,setCustomer]=useState(''),[owner,setOwner]=useState(''),[status,setStatus]=useState(''),[notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[selected,setSelected]=useState<Order|null>(null),[sorting,setSorting]=useState<SortingState>([]),[visibility,setVisibility]=useState<VisibilityState>({[deliveryMonthColumnId]:false}),[busy,setBusy]=useState(false),[reportType,setReportType]=useState('customer');
  const [evidenceDirty,setEvidenceDirty]=useState(false);
  const [pmcDirty,setPmcDirty]=useState(false),[supplierDirty,setSupplierDirty]=useState(false),[supplierScheduleDirty,setSupplierScheduleDirty]=useState(false),pageDirty=pmcDirty||supplierDirty||supplierScheduleDirty||evidenceDirty,pmcDirtyRef=useRef(false),landingApplied=useRef(false),currentViewRef=useRef(view);pmcDirtyRef.current=pageDirty;currentViewRef.current=view;
  const personalDirtyChanged=useCallback((value:boolean)=>{pmcDirtyRef.current=value;setPmcDirty(value);},[]);
@@ -133,12 +162,17 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  useEffect(()=>{if(!data)return;const key=[me?.id,view,navigationContext.orderId,navigationContext.recordId,navigationContext.tab].join(':');if(openedOrderContext.current!==key){openedOrderContext.current=key;const canOpen=['orders','mine','sales','pmc-handoff','department','losses','dashboard','completed','mes'].includes(view);setSelected(canOpen&&navigationContext.orderId?data.orders.find(o=>o.id===navigationContext.orderId)||null:null);}else setSelected(current=>current&&!data.orders.some(o=>o.id===current.id)?null:current);},[data,me?.id,view,navigationContext.orderId,navigationContext.recordId,navigationContext.tab]);
  useEffect(()=>{if(!me||landingApplied.current)return;landingApplied.current=true;if(me.role!=='supplier'&&['workbench','login'].includes(initialView)){changeView('personal-tasks');history.replaceState({},'','/personal-tasks');}},[me,initialView]);
  useEffect(()=>{window.scrollTo({top:0,behavior:'instant'});document.querySelector(`[data-nav-id="${view}"]`)?.scrollIntoView({block:'nearest'});},[view,me?.id]);
- const action:Act=async(name,body)=>{setBusy(true);try{const result=await request(name,body);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:name==='commit-import'?`已合并 ${result.count||0} 条记录。`:name==='preview'?'差异预览已生成，请核对后提交。':'已保存。',error:false});return result;}catch(e){setNotice({text:(e as Error).message,error:true});throw e;}finally{setBusy(false);}};
+ const action=useCallback<Act>(async(name,body)=>{setBusy(true);try{const result=await request(name,body);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:name==='commit-import'?`已合并 ${result.count||0} 条记录。`:name==='preview'?'差异预览已生成，请核对后提交。':'已保存。',error:false});return result;}catch(e){setNotice({text:(e as Error).message,error:true});throw e;}finally{setBusy(false);}},[cache]);
  const filters={q,customer,owner,status,mine:view==='mine'?'1':''};
  const baseOrders=useMemo(()=>orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||(o.ownerUsername===owner||ownerLabel(o)===owner))&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))),[orders,reports,me,view,q,customer,owner,status]);
  const names=(mail:string)=>data?.members.find(m=>m.username===mail)?.name||mail||'待分配';
- const extraKeys=useMemo(()=>[...new Set(orders.flatMap(o=>Object.keys(o.extra||{})))],[orders]);
+ const extraKeys=useMemo(()=>[...new Set(orders.flatMap(o=>Object.keys(o.extra||{})))].filter(key=>key!==deliveryMonthLabel),[orders]);
  useEffect(()=>{setVisibility(old=>({...Object.fromEntries(extraKeys.map(k=>['extra:'+k,false])),...old}));},[extraKeys.join('|')]);
+ const mayEditDeliveryMonth=canEditDeliveryMonth(me);
+ const renderDeliveryMonth=useCallback(({row}:CellContext<Order,unknown>)=>{
+  const order=row.original;
+  return <DeliveryMonthCell order={order} value={deliveryMonthOf(order)} disabled={!mayEditDeliveryMonth||!!pmcOrderColumnRestriction(order,'V')} save={change=>action('pmc-save',{changes:[{...change,col:'V'}]})}/>;
+ },[action,mayEditDeliveryMonth]);
  const columns=useMemo<ColumnDef<Order>[]>(()=>[
   {accessorKey:'orderNo',header:'订单 / 客户',size:205,cell:({row})=><button className="text-link" onClick={()=>setSelected(row.original)}><span className="order-id">{row.original.orderNo}</span><span className="subline">{row.original.customer}{row.original.customerPO?' · '+row.original.customerPO:''}</span></button>},
   {accessorKey:'drawing',header:'图纸编号',size:140,cell:({row})=><><b>{row.original.drawing}</b><span className="subline">{row.original.batch||'未分批'}</span></>},
@@ -154,8 +188,9 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   {accessorKey:'requestedDate',header:'客户要求交期',size:140,cell:({getValue})=>String(getValue()||'待确认')},
   {id:'promise',header:'回复交期',size:140,accessorFn:o=>o.promiseConfirmed?o.promisedDate:'待确认'},
   {id:'progress',header:'当前进度',size:180,accessorFn:o=>o.ledger?currentStage(o):progress(o,reports),cell:({row})=><span className={'pill '+((warehouse(row.original)??packed(row.original,reports))>row.original.quantity?'red':(warehouse(row.original)??packed(row.original,reports))>0?'green':'blue')}>{row.original.ledger?currentStage(row.original):progress(row.original,reports)}</span>},
+  {id:deliveryMonthColumnId,header:deliveryMonthLabel,accessorFn:deliveryMonthOf,size:220,cell:renderDeliveryMonth},
   ...extraKeys.map(k=>({id:'extra:'+k,header:k,accessorFn:(o:Order)=>o.extra[k]||'',size:170})),
- ],[reports,data?.members,data?.losses,extraKeys]);
+ ],[reports,data?.members,data?.losses,extraKeys,renderDeliveryMonth]);
  const visibleColumnKeys=columns.map(column=>column.id||('accessorKey' in column?String(column.accessorKey):'')).filter(key=>visibility[key]!==false);
  const orderFilterValues=useCallback((o:Order)=>visibleColumnKeys.map(key=>{
   switch(key){
@@ -173,13 +208,14 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
    case 'requestedDate':return o.requestedDate||'待确认';
    case 'promise':return o.promiseConfirmed?o.promisedDate:'待确认';
    case 'progress':return o.ledger?currentStage(o):progress(o,reports);
+   case deliveryMonthColumnId:return deliveryMonthOf(o);
    default:return key.startsWith('extra:')?o.extra[key.slice(6)]||'':'';
   }
  }),[visibleColumnKeys.join('|'),reports,data?.members,data?.losses]);
  const columnModel=useExcelColumnFilters(baseOrders,orderFilterValues),filtered=columnModel.rows;
  const visibleColumnKey=visibleColumnKeys.join('|');
  useEffect(()=>columnModel.clearFilters(),[visibleColumnKey,view,me?.id]);
- const table=useReactTable({data:filtered,columns,state:{sorting,columnVisibility:visibility},onSortingChange:setSorting,onColumnVisibilityChange:setVisibility,getCoreRowModel:getCoreRowModel(),getSortedRowModel:getSortedRowModel(),getPaginationRowModel:getPaginationRowModel(),columnResizeMode:'onChange',initialState:{pagination:{pageSize:20}}});
+ const table=useReactTable({data:filtered,columns,getRowId:order=>order.id,state:{sorting,columnVisibility:visibility},onSortingChange:setSorting,onColumnVisibilityChange:setVisibility,getCoreRowModel:getCoreRowModel(),getSortedRowModel:getSortedRowModel(),getPaginationRowModel:getPaginationRowModel(),columnResizeMode:'onChange',initialState:{pagination:{pageSize:20}}});
  async function exportFile(type:string,additional:Record<string,string>={}){setBusy(true);try{const res=await workspaceFetch('/api/workspace/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,filters:{...filters,...additional,businessTeamId:teamId}})});if(!res.ok)throw new Error(((await res.json()) as any).error);const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=decodeURIComponent(res.headers.get('Content-Disposition')?.split("UTF-8''")[1]||'订单报表.xlsx');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:'报表已生成，已发起下载。也可在报表中心下载该版本。',error:false});}catch(e){setNotice({text:(e as Error).message,error:true});}finally{setBusy(false);}}
  const toolsRef=useRef({data,filtered,setView,setQ,view});toolsRef.current={data,filtered,setView,setQ,view};
  useEffect(()=>{const ctx=(document as any).modelContext;if(!ctx?.registerTool)return;const lifecycle=new AbortController();const tools=[{name:'read_visible_orders',title:'读取当前筛选订单',description:'读取当前页面授权且筛选后的订单；不修改数据。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:(input:any)=>{if(!input||Object.keys(input).length)throw new Error('不接受参数');if(!['orders','mine','reports'].includes(toolsRef.current.view))throw new Error('请先打开动态订单总表或我的订单，再读取当前筛选明细。');return {orders:toolsRef.current.filtered.map(o=>({id:o.id,orderNo:o.orderNo,customer:o.customer,drawing:o.drawing,quantity:o.quantity})),count:toolsRef.current.filtered.length};}},{name:'filter_order_workspace',title:'筛选订单工作空间',description:'打开订单总表并设置搜索词，仅改变可见筛选，不写入业务数据。',inputSchema:{type:'object',properties:{query:{type:'string',maxLength:100}},required:['query'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:false},execute:async(input:any)=>{if(typeof input?.query!=='string'||input.query.length>100||Object.keys(input).some(k=>k!=='query'))throw new Error('query 必须是最多 100 字的字符串');toolsRef.current.setQ(input.query);toolsRef.current.setView('orders');await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));return {view:'orders',query:input.query};}}];for(const tool of tools)Promise.resolve(ctx.registerTool(tool,{signal:lifecycle.signal})).catch(()=>{});return()=>lifecycle.abort();},[]);
