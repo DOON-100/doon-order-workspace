@@ -36,7 +36,7 @@ try{
  await page.getByLabel('PMC跟单员',{exact:true}).selectOption('');await stageFilter.selectOption('入仓足量 · 待结单');await eventually(async()=>/^5\s/.test(await table.locator('tr[data-line-id]').innerText()));
  await page.getByRole('button',{name:'清除筛选',exact:true}).click();assert.equal(await stageFilter.inputValue(),'');await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();
  pass('当前工序筛选与展示一致，可组合跟单员和搜索，重置滚动、核对范围及清除筛选正确');
- const columnLabels=['原行号','订单 / 图纸编号','产品类型','跟单员','PMC排期','状态备注','色号','镜片','订单数','欠数','客原交期','配件齐日期','板料齐期','配套齐料期','投产日','当前工序','结单','本轮核对'];
+ const columnLabels=['原行号','订单 / 图纸编号','产品类型','跟单员','交期月','PMC排期','状态备注','色号','镜片','订单数','欠数','客原交期','配件齐日期','板料齐期','配套齐料期','投产日','当前工序','结单','本轮核对'];
  for(const label of columnLabels){
   const trigger=table.getByRole('button',{name:'筛选'+label,exact:true});assert.equal(await trigger.count(),1,label);await trigger.click();
   const menu=page.getByRole('dialog',{name:'筛选'+label,exact:true});await menu.waitFor();
@@ -45,7 +45,7 @@ try{
   await menu.press('Escape');await menu.waitFor({state:'hidden'});
  }
  const headerWidths=await table.locator('thead th').evaluateAll(cells=>cells.map(cell=>Math.round(cell.getBoundingClientRect().width)));
- assert.deepEqual(headerWidths,[76,278,125,95,130,290,110,95,90,90,120,130,130,130,130,160,110,185]);
+ assert.deepEqual(headerWidths,[76,278,125,95,120,130,290,110,95,90,90,120,130,130,130,130,160,110,185]);
  async function chooseColumn(label,value,target=page,search=''){
   await target.getByRole('button',{name:'筛选'+label,exact:true}).click();
   const menu=target.getByRole('dialog',{name:'筛选'+label,exact:true});await menu.waitFor();
@@ -77,7 +77,7 @@ try{
  assert.deepEqual(await table.locator('thead th').evaluateAll(cells=>cells.map(cell=>Math.round(cell.getBoundingClientRect().width))),headerWidths);
  assert((await table.locator('tr[data-line-id]').evaluateAll(rows=>rows.map(row=>Math.round(row.getBoundingClientRect().height)))).every(height=>height===76));
  const afterColumnFilters=await api('workspace/data');assert.equal(afterColumnFilters.revision,beforeColumnFilters.revision);assert.deepEqual(afterColumnFilters.orders,beforeColumnFilters.orders);assert.deepEqual(afterColumnFilters.reports,beforeColumnFilters.reports);
- pass('18列表头可下拉搜索筛选，支持多列交集、零欠数、空白与横线日期；导出一致且不改数据、列宽、行高和原行序');
+ pass('19列表头可下拉搜索筛选，支持多列交集、零欠数、空白与横线日期；导出一致且不改数据、列宽、行高和原行序');
  await page.getByRole('button',{name:'字段顺序',exact:true}).click();await page.getByRole('button',{name:'当前工序向左移动',exact:true}).click();let stageAt=await table.getByRole('columnheader',{name:'当前工序',exact:true}).evaluate(x=>x.cellIndex),startAt=await table.getByRole('columnheader',{name:/AF\s*投产日/}).evaluate(x=>x.cellIndex);assert(stageAt<startAt);await page.reload();stageAt=await table.getByRole('columnheader',{name:'当前工序',exact:true}).evaluate(x=>x.cellIndex);startAt=await table.getByRole('columnheader',{name:/AF\s*投产日/}).evaluate(x=>x.cellIndex);assert(stageAt<startAt);pass('业务字段可向左或向右移动，并按账号浏览器保存字段顺序');
  await page.getByRole('button',{name:/^原表4行 PMC排期/}).click();await page.getByLabel('编辑 4 PMC排期',{exact:true}).fill('2026-09-27');await page.getByRole('button',{name:'保存后结单',exact:true}).first().click();const closeDialog=page.getByRole('dialog',{name:'办理订单结单'});await closeDialog.waitFor();assert.match(await closeDialog.innerText(),/当前欠数/);assert.equal(await page.getByLabel('PMC结单日期').inputValue(),new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}));await page.getByRole('button',{name:'取消结单',exact:true}).click();await closeDialog.waitFor({state:'hidden'});let autoSaved=await api('workspace/data');assert.equal(autoSaved.orders.find(o=>o.ledger.sourceRow===4).plannedDate,'2026-09-27');pass('有待填单元格时结单会先自动保存，再展示日期、依据、入仓数及欠数提醒');
  await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);await page.getByText('1174',{exact:true}).waitFor();assert((await table.locator('tr[data-line-id]').count())<=28);await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=0);await page.getByRole('button',{name:/^原表4行 PMC排期/}).waitFor();pass('连续虚拟滚动保持76像素行高，原表4至1174行全部可达');

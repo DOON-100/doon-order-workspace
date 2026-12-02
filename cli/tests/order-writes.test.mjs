@@ -49,8 +49,11 @@ test('delivery month uses login username candy and the dedicated PMC field',asyn
  }
  await setInput('2027-13');
  await assert.rejects(service.saveDeliveryMonth(file,String(row.version)),{code:'INVALID_INPUT'});
+ username='it_admin';
+ await setInput('27-3');
+ assert.equal((await service.saveDeliveryMonth(file,String(row.version))).record.deliveryMonth,'27-3');
  username='admin';
  await setInput('27-2');
  await assert.rejects(service.saveDeliveryMonth(file,String(row.version)),{code:'FORBIDDEN'});
- assert.equal(posts.length,6);
+ assert.equal(posts.length,7);
 });

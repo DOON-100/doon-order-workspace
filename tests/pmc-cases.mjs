@@ -20,14 +20,14 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  assert.deepEqual(await exportedIds({currentStage:'入仓足量 · 待结单',owner:'CANDY',q:'DN-PMC C2'}),[]);
  assert.deepEqual(await exportedIds({currentStage:'包装入仓',owner:'TINA'}),[]);
  assert.deepEqual(await exportedIds({currentStage:'包装入仓',production:'external'}),[]);
- assert.deepEqual(await exportedIds(byColumns({sourceRow:'5',order:'PMC-TEST · 测试客户甲 · DN-PMC · C1 · 白片',productType:'钛架',owner:'CANDY',U:'2026-09-20',AB:'原备注',color:'C1',lens:'白片',quantity:'100',balance:'0',requestedDate:'2026-10-01',AC:'2026-09-18',AD:'2026-09-19',AE:'',AF:'2026-09-17',stage:'入仓足量 · 待结单',close:'办理结单',review:'未开始'})),[b.id]);
+ assert.deepEqual(await exportedIds(byColumns({sourceRow:'5',order:'PMC-TEST · 测试客户甲 · DN-PMC · C1 · 白片',productType:'钛架',owner:'CANDY',V:'26-10',U:'2026-09-20',AB:'原备注',color:'C1',lens:'白片',quantity:'100',balance:'0',requestedDate:'2026-09-20',AC:'2026-09-18',AD:'2026-09-19',AE:'',AF:'2026-09-17',stage:'入仓足量 · 待结单',close:'办理结单',review:'未开始'})),[b.id]);
  assert.deepEqual(await exportedIds(byColumns({color:'C1'})),[a.id,b.id]);
  assert.deepEqual(await exportedIds({...byColumns({color:'C1',balance:'100'}),currentStage:'包装入仓',owner:'CANDY',q:'DN-PMC C1'}),[a.id]);
  assert.deepEqual(await exportedIds({...byColumns({color:'C2'}),currentStage:'包装入仓'}),[]);
  assert.deepEqual(await exportedIds(byColumns({balance:'0'})),[b.id]);
  assert.deepEqual(await exportedIds(byColumns({balance:''})),[]);
  assert.deepEqual(await exportedIds(byColumns({AD:'-'})),[a.id]);
- assert.deepEqual(await exportedIds(byColumns({AD:'',AF:'',requestedDate:'',productType:'未填写'})),[c.id]);
+ assert.deepEqual(await exportedIds(byColumns({AD:'',AF:'',requestedDate:'2026-09-20',productType:'未填写'})),[c.id]);
  assert.deepEqual(await exportedIds(byColumns({review:'未开始'})),[a.id,b.id,c.id]);
  assert.deepEqual(await exportedIds(byColumns({review:'已核对'})),[]);
  assert.deepEqual(await exportedIds({...byColumns({color:'C1'}),production:'external'}),[]);
@@ -38,7 +38,7 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  }
  const afterExport=await state();assert.equal(afterExport.revision,beforeExport.revision);assert.deepEqual(afterExport.orders,beforeExport.orders);
  pass('PMC导出按显示的当前工序精确筛选，保留原工序在制量口径，组合跟单员、搜索及生产范围且不改数据');
- pass('PMC全部18列表头筛选按显示值精确取交集，区分空白、零和不适用，保持原行序并拒绝无效筛选');
+ pass('PMC全部19列表头筛选按显示值精确取交集，区分空白、零和不适用，保持原行序并拒绝无效筛选');
  const save=(o,col,value)=>({changes:[{id:o.id,version:o.version,col,value}]});
  assert.equal((await call('pmc-save',save(a,'U','2026-09-22'),clerk)).status,403);assert.equal((await call('pmc-data',undefined,sales)).status,403);assert.equal((await call('pmc-save',{changes:[{id:a.id,version:a.version,col:'BF',value:'999'}]})).status,400);
  assert.equal((await call('pmc-save',save(a,'U','2026-02-30'))).status,400);pass('PMC总表服务端拦截越权、非PMC工序与非法日期');
@@ -60,7 +60,12 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  assert.equal((await call('pmc-save',save(beforeMonth,'V','27-2'),candy)).status,409);
  assert.deepEqual((await getRows())[0],a);
  pass('交期月保存只修改 V 和版本元数据，保留原表齐套日并阻止旧交期月覆盖');
- pass('仅系统登录名 candy 的 PMC 账号可修改 V 交期月，权限不依赖邮箱或显示姓名');
+ const itAdmin={userId:'test_it_admin',username:'it_admin',email:'it-admin@test.invalid',displayName:'合成测试管理员',fullName:'合成测试管理员'};
+ await ok('member',{name:itAdmin.displayName,email:itAdmin.email,role:'admin',customers:[],active:true});await ok('enroll',{},itAdmin);
+ await ok('pmc-save',save(a,'V','2027-02'),itAdmin);[a]=await getRows();assert.equal(a.ledger.columns.V,'27-2');
+ assert.deepEqual(await exportedIds(byColumns({V:'27-2'})),[a.id]);
+ assert.equal((await call('pmc-save',save(b,'V','27-2'),clerk)).status,403);
+ pass('candy PMC 与 it_admin 管理员可修改 V；其他管理员和文员被拒，V 列筛选与导出一致');
  assert.equal((await call('pmc-save',save(a,'T','2027-01-20'),clerk)).status,403);
  assert.equal((await call('pmc-save',save(a,'T','2027-02-30'))).status,400);
  const beforeDate=a;await ok('pmc-save',save(a,'T','2027-01-20'));[a]=await getRows();assert.equal(a.requestedDate,'2027-01-20');assert.equal(a.ledger.columns.T,a.requestedDate);assert.equal(a.plannedDate,beforeDate.plannedDate);

@@ -44,7 +44,7 @@ export const businessKey=(x:Partial<Order>)=>[x.orderNo,x.drawing,x.color,x.lens
 export const broad=(m:Member)=>m.role==='admin'||m.role==='pmc';
 export const managesProduction=(m:Member)=>broad(m)||m.role==='production';
 export const readsAllOrders=(m:Member)=>m.role!=='supplier'&&(managesProduction(m)||m.role==='finance'||m.orderScope==='all');
-export const canEditDeliveryMonth=(m:Member|undefined|null)=>!!m?.active&&m.role==='pmc'&&clean(m.username).toLowerCase()==='candy';
+export const canEditDeliveryMonth=(m:Member|undefined|null)=>!!m?.active&&(m.role==='pmc'&&clean(m.username).toLowerCase()==='candy'||m.role==='admin'&&clean(m.username).toLowerCase()==='it_admin');
 // New and standard orders use productType; historical ledger orders retain the source value in column W.
 export const productTypeOf=(o:Order)=>clean(o.productType||o.ledger?.columns?.W||o.extra?.['W · 产品类型']||o.extra?.['产品类型']);
 export const assignedOrder=(m:Member,o:Order)=>!!m.username&&o.ownerUsername===m.username||m.customers.includes(o.customer);
@@ -89,4 +89,4 @@ export function mergeFields(current:Order,base:Order,patch:Record<string,any>){
 }
 export const customerFields=['orderNo','customer','customerPO','drawing','color','lens','batch','quantity','requestedDate','promisedDate','arrangement','customerNote'];
 
-export type Ledger={columns:Record<string,string>;sourceRow:number;sheet:string;filename:string;sourceHash:string;issues:string[];ownerName:string;originalOutstanding:string};
+export type Ledger={columns:Record<string,string>;sourceRow:number;sheet:string;filename:string;sourceHash:string;issues:string[];ownerName:string;originalOutstanding:string;originalRequestedDate?:string};

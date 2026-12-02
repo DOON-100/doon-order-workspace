@@ -2,9 +2,9 @@ import {clean,type Entity,type Order} from './domain';
 import {active,colLabels,dateValue} from './ledger';
 import {inProductionScope,isFinishedOutsource,productionScope,type ProductionScope} from './manufacturing';
 
-export const pmcColumns=['T','U','AB','AC','AD','AE','AF'] as const;
+export const pmcColumns=['T','V','U','AB','AC','AD','AE','AF'] as const;
 export type PmcColumn=typeof pmcColumns[number];
-export const pmcSaveColumns=[...pmcColumns,'V'] as const;
+export const pmcSaveColumns=pmcColumns;
 export const deliveryMonthLabel=`V · ${colLabels.V}`;
 export const deliveryMonthOf=(order:Order)=>order.ledger?.columns.V??order.extra?.[deliveryMonthLabel]??'';
 

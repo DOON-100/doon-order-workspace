@@ -25,7 +25,7 @@ export async function pmcPost(action:string,req:Request,s:State,m:Member){
   const updates=new Map<string,Order>(),originals=new Map<string,Order>(),seen=new Set<string>();
   for(const change of changes){
    const key=change.id+':'+change.col;if(seen.has(key))throw new AppError('同一单元格不能在一批中重复提交。');seen.add(key);
-   if(change.col==='V'&&!canEditDeliveryMonth(m))throw new AppError('仅系统登录名 candy 的 PMC 账号可以修改交期月。',403);
+   if(change.col==='V'&&!canEditDeliveryMonth(m))throw new AppError('仅 candy 的 PMC 账号或 it_admin 的管理员账号可以修改交期月。',403);
    const o=order(s,m,change.id);originals.set(o.id,o);
    const restriction=pmcOrderColumnRestriction(o,change.col);
    if(restriction)throw new AppError(restriction.message,restriction.status);

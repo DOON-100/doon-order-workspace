@@ -58,7 +58,7 @@ doon purchasing factory-orders save --type draft --input factory.json --version 
 
 订单修改文件为`{"id":"<lineId>","patch":{"notes":"待核实资料"}}`，只改指定字段。允许字段按网站原角色规则校验；服务端允许旧版本的不冲突字段合并，冲突时拒绝，不提供强制覆盖。
 
-V 交期月使用独立文件 `{"id":"<lineId>","deliveryMonth":"26-12"}` 和 `delivery-month` 命令，只允许系统登录名 `candy` 的在用 PMC 账号写入。可填写 `26-12` 或 `2026-12`，也可用空字符串 `""` 清空，或用 `"-"` 表示不适用。
+V 交期月使用独立文件 `{"id":"<lineId>","deliveryMonth":"26-12"}` 和 `delivery-month` 命令，只允许系统登录名 `candy` 的在用 PMC 账号或 `it_admin` 的在用管理员账号写入。可填写 `26-12` 或 `2026-12`，也可用空字符串 `""` 清空，或用 `"-"` 表示不适用。
 
 交接共用`workflow --type submit-service|return-business|submit-pmc|accept-pmc`，文件包含`id`及可选`note`，退回须原因；其他排期字段`save-pmc`按W5继续。
 

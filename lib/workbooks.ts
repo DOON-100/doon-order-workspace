@@ -3,8 +3,10 @@ import * as cptable from 'xlsx/dist/cpexcel.full.mjs';
 XLSX.set_cptable(cptable);
 import {AppError} from './store';
 import {all,clean,email,fields,fieldLabels,normalizeField,businessKey,canRead,allowedFields,broad,mergeFields,newId,now,strictDate,type State,type Member,type Order,type Report,type PreviewRow} from './domain';
+import {isPmcScheduleHeader,pmcImportDate} from './pmc-import-dates';
+import {colLabels} from './ledger';
 import {isLedgerDrawingExtra,matchesOrderIdentity,sameOrderIdentity} from './order-identity';
-const aliases:Record<string,string[]>={orderNo:['订单号','销售订单号','订单编号'],customer:['客户','客户号','客户编号'],customerPO:['客户 PO','客户PO','客户订单号'],drawing:['图纸编号','图号','款号','产品'],color:['色号','L · 色号','圈色','颜色','颜色代码'],lens:['镜片类型','镜片'],productCode:['产品编码','物料编码','成品编码'],productType:['产品类型','品类'],specialRequirements:['特殊要求','客户特殊要求'],quantity:['订单数量','数量','订购数量'],requestedDate:['客户要求交期','客户交期','交货日期'],ownerUsername:['负责人登录名'],batch:['交货批次'],stage:['计划阶段','生产状态'],plannedDate:['预计完工日'],shipDate:['预计可出货日'],promisedDate:['回复交期','承诺交期'],promiseConfirmed:['交期已确认'],notes:['内部跟进备注','备注'],customerNote:['对客备注'],arrangement:['分批交货安排'],sourceStatus:['订单来源状态']};
+const aliases:Record<string,string[]>={orderNo:['订单号','销售订单号','订单编号'],customer:['客户','客户号','客户编号'],customerPO:['客户 PO','客户PO','客户订单号'],drawing:['图纸编号','图号','款号','产品'],color:['色号','L · 色号','圈色','颜色','颜色代码'],lens:['镜片类型','镜片'],productCode:['产品编码','物料编码','成品编码'],productType:['产品类型','品类'],specialRequirements:['特殊要求','客户特殊要求'],quantity:['订单数量','数量','订购数量'],requestedDate:['客户要求交期','客人要求交期','客户交期','客原交货期','交货日期'],ownerUsername:['负责人登录名'],batch:['交货批次'],stage:['计划阶段','生产状态'],plannedDate:['预计完工日'],shipDate:['预计可出货日'],promisedDate:['回复交期','承诺交期'],promiseConfirmed:['交期已确认'],notes:['内部跟进备注','备注'],customerNote:['对客备注'],arrangement:['分批交货安排'],sourceStatus:['订单来源状态']};
 export function openWorkbook(bytes:ArrayBuffer){
  if(bytes.byteLength>10*1024*1024)throw new AppError('文件超过 10 MB，请分批上传。');
  const data=new Uint8Array(bytes),dv=new DataView(bytes);let inflated=0,entries=0;
@@ -21,7 +23,7 @@ export function sheetRows(book:XLSX.WorkBook,sheetName:string,headerRow:number){
  const body=rows.slice(headerRow).map((r,i)=>({index:headerRow+i+1,values:r})).filter(r=>r.values.some(v=>clean(v)));
  return {headers,body,sheet};
 }
-export function suggestMapping(headers:string[]){return Object.fromEntries(fields.map(([k,label])=>[k,(aliases[k]||[label]).find(h=>headers.includes(h))||'']));}
+export function suggestMapping(headers:string[]){return Object.fromEntries(fields.map(([k,label])=>[k,(k==='plannedDate'?headers.find(isPmcScheduleHeader):undefined)||(aliases[k]||[label]).find(h=>headers.includes(h))||'']));}
 export function isOriginalLedger(book:XLSX.WorkBook){const s=book.Sheets['动态表'];return !!s&&clean(s.I3?.v)==='订单号'&&clean(s.M3?.v)==='订单数量'&&clean(s.BF3?.v)==='包装入仓数量';}
 export function detectHeader(book:XLSX.WorkBook,sheetName:string){
  const sheet=book.Sheets[sheetName];if(!sheet)return 1;
@@ -40,7 +42,13 @@ export async function previewOrders(s:State,m:Member,book:XLSX.WorkBook,sheetNam
  const orders=all(s,'order') as Order[],result:PreviewRow[]=[];
  for(const row of body){try{
   const patch:Record<string,any>={};
-  for(const [key] of fields){const h=mapping[key];if(!h)continue;const val=rawCell(row.values,headers,h);const cell=sheet[XLSX.utils.encode_cell({r:row.index-1,c:headers.indexOf(h)})];if(cell?.f)throw new Error(`${h}含公式，请先粘贴为值后导入。`);if(clean(val)!=='')patch[key]=normalizeField(key,val);}
+  const pmcHeader=isPmcScheduleHeader(mapping.plannedDate||'')?mapping.plannedDate:'';
+  const pmcCell=pmcHeader?sheet[XLSX.utils.encode_cell({r:row.index-1,c:headers.indexOf(pmcHeader)})]:undefined;
+  if(pmcCell?.f)throw new Error(`${pmcHeader}含公式，请先粘贴为值后导入。`);
+  const pmcDate=pmcHeader?pmcImportDate(pmcCell?.t==='n'?pmcCell.v:rawCell(row.values,headers,pmcHeader)):'';
+  if(pmcDate)for(const h of headers.filter(isPmcScheduleHeader)){const cell=sheet[XLSX.utils.encode_cell({r:row.index-1,c:headers.indexOf(h)})];if(cell?.f)throw new Error(`${h}含公式，请先粘贴为值后导入。`);const other=pmcImportDate(cell?.t==='n'?cell.v:rawCell(row.values,headers,h));if(other&&other!==pmcDate)throw new Error('多个PMC交期列的日期不一致，请核对后重新预览。');}
+  for(const [key] of fields){if(pmcDate&&key==='requestedDate'||pmcHeader&&key==='plannedDate'&&!pmcDate)continue;const h=mapping[key];if(!h)continue;const val=rawCell(row.values,headers,h);const cell=sheet[XLSX.utils.encode_cell({r:row.index-1,c:headers.indexOf(h)})];if(cell?.f)throw new Error(`${h}含公式，请先粘贴为值后导入。`);if(clean(val)!=='')patch[key]=normalizeField(key,key==='plannedDate'&&pmcDate?pmcDate:val);}
+  if(pmcDate)patch.requestedDate=patch.plannedDate=pmcDate;
   for(const key of ['orderNo','drawing','color','lens'])if(!patch[key]&&!clean(rawCell(row.values,headers,'_明细编号')))throw new Error(`${fieldLabels[key]}不能为空。`);
   const codes=['色号','L · 色号',...(headers.includes('_导出批次')?['圈色']:[])].filter(h=>headers.includes(h)).map(h=>clean(rawCell(row.values,headers,h))).filter(Boolean);if(new Set(codes).size>1)throw new Error('色号与旧版圈色/原表 L 色号不一致，请核对后保留正确的色号。');
   const rid=clean(rawCell(row.values,headers,'_明细编号')),exportId=clean(rawCell(row.values,headers,'_导出批次'));
@@ -61,9 +69,11 @@ export async function previewOrders(s:State,m:Member,book:XLSX.WorkBook,sheetNam
   let conflicts:string[]=[];
   if(before&&base){const merged=mergeFields(before,base,patch);after=merged.next;conflicts=merged.conflicts;for(const k of conflicts)(after as any)[k]=patch[k];}
   else{after={...after,...patch};if(before)conflicts=Object.keys(patch).filter(k=>JSON.stringify(patch[k])!==JSON.stringify((before as any)[k]));}
+  if(pmcDate)for(const key of ['requestedDate','plannedDate'] as const){if(base&&before&&before[key]!==base[key]&&before[key]!==pmcDate&&!conflicts.includes(key))conflicts.push(key);after[key]=pmcDate;}
   if(before&&(before.ledger||before.identityHistory?.length)&&after.drawing!==before.drawing)throw new Error('图纸编号不能通过工作表覆盖，请由 PMC / 管理员在订单详情的“修改图纸编号”入口更正后重新导出。');
   if(broad(m)){after.extra={...after.extra};for(const [key,value] of Object.entries(extras)){if(base&&value===base.extra?.[key])continue;if(base&&before?.extra?.[key]!==base.extra?.[key]&&before?.extra?.[key]!==value&&!conflicts.includes('extra'))conflicts.push('extra');after.extra[key]=value;}}
   if(before?.ledger&&Object.keys(after.extra).some(key=>isLedgerDrawingExtra(key)&&after.extra[key]!==before.extra?.[key]))throw new Error('原表 J 列不能通过额外字段覆盖，请使用“修改图纸编号”入口并重新导出工作表。');
+  if(pmcDate&&after.ledger)after={...after,ledger:{...after.ledger,columns:{...after.ledger.columns,T:after.requestedDate}},extra:{...after.extra,['T · '+colLabels.T]:after.requestedDate}};
   if(patch.promisedDate!==undefined&&patch.promisedDate!==(base||before)?.promisedDate&&after.promisedDate!==before?.promisedDate&&patch.promiseConfirmed!==true)after.promiseConfirmed=false;
   if(after.promiseConfirmed&&!after.promisedDate)throw new Error('确认交期前必须填写回复交期。');
   if(!broad(m)&&m.role!=='sales'&&after.promiseConfirmed!==before?.promiseConfirmed)throw new Error('交期确认须由 PMC、客服/销售或管理员操作。');

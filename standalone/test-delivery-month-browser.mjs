@@ -81,7 +81,7 @@ async function seedOrders() {
 async function signIn(username) {
  const session = {};
  const first = 'Synthetic-V-Initial-2026!', personal = 'Synthetic-V-Personal-2026!';
- await api('auth/accounts', {username, name: `合成测试 ${username}`, role: 'pmc', password: first, customers: []});
+ await api('auth/accounts', {username, name: `合成测试 ${username}`, role: username==='it_admin'?'admin':'pmc', password: first, customers: []});
  await api('auth/login', {username, password: first}, session);
  await api('auth/password', {currentPassword: first, password: personal}, session);
  const context = await browser.newContext({viewport: {width: 1536, height: 960}});
@@ -170,6 +170,62 @@ try {
   extra: {...original.extra, [monthKey]: ''}, ledger: {...original.ledger, columns: {...original.ledger.columns, V: ''}},
  });
  console.log('PASS The save button clears V and preserves all other order fields.');
+
+ const pmcRow=(target,number)=>target.locator('.pmc-sheet tr[data-line-id]').filter({hasText:number});
+ const pmcCell=(target,number)=>pmcRow(target,number).getByRole('button',{name:/^原表.*行 交期月：/});
+ const pmcEditor=(target,number)=>pmcRow(target,number).getByRole('textbox',{name:/^编辑 .* 交期月$/});
+ async function setMonth(target,number,value,expectedStatus=200){
+  await pmcCell(target,number).click();await pmcEditor(target,number).fill(value);
+  const [response]=await Promise.all([target.waitForResponse(r=>new URL(r.url()).pathname==='/api/workspace/pmc-save'&&r.request().method()==='POST'),target.getByLabel('搜索PMC总表',{exact:true}).click()]);
+  assert.equal(response.status(),expectedStatus);return response;
+ }
+ await page.goto(origin+'/pmc');
+ const response=await setMonth(page,orderA,'2027-03');assert.equal(response.request().postDataJSON().changes[0].col,'V');
+ await pmcCell(page,orderA).filter({hasText:'27-3'}).waitFor();
+ const tester=await signIn('it_admin');assert.equal(await editButton(tester,orderA).count(),1,'it_admin can edit V in the order list too');
+ await tester.goto(origin+'/pmc');
+ assert.equal(await pmcCell(tester,standard).isDisabled(),true);
+ await setMonth(tester,orderB,'2027-04');await pmcCell(tester,orderB).filter({hasText:'27-4'}).waitFor();
+ await tester.reload();await pmcCell(tester,orderB).filter({hasText:'27-4'}).waitFor();
+ await setMonth(tester,orderB,'27-13',400);
+ const conflict=tester.locator('.pmc-conflict');await conflict.waitFor();assert.match(await conflict.innerText(),/27-13/);assert.match(await conflict.innerText(),/27-4/);
+ await conflict.getByRole('button',{name:'继续编辑',exact:true}).click();await pmcEditor(tester,orderB).fill('2027-05');
+ await tester.getByLabel('搜索PMC总表',{exact:true}).click();await pmcCell(tester,orderB).filter({hasText:'27-5'}).waitFor();await conflict.waitFor({state:'detached'});
+ await other.goto(origin+'/pmc');assert.equal(await pmcCell(other,orderA).isDisabled(),true,'Other PMC accounts cannot edit V');
+ await tester.getByRole('button',{name:'筛选交期月',exact:true}).click();const filter=tester.getByRole('dialog',{name:'筛选交期月',exact:true});await filter.getByRole('button',{name:'27-5',exact:true}).click();
+ assert.equal(await tester.locator('.pmc-sheet tr[data-line-id]').count(),1);assert.match(await tester.locator('.pmc-sheet tr[data-line-id]').innerText(),new RegExp(orderB));
+ console.log('PASS PMC: candy and it_admin save V, reload persists it, other accounts are read-only, invalid input stays visible, correction and V filtering work.');
+
+ await tester.getByRole('button',{name:'清除筛选',exact:true}).click();
+ let releaseRead,signalRead,finishRead;
+ const readGate=new Promise(resolve=>{releaseRead=resolve;}),readStarted=new Promise(resolve=>{signalRead=resolve;}),readFinished=new Promise(resolve=>{finishRead=resolve;});
+ let firstRead=true;
+ const delayedRead=async route=>{
+  if(!firstRead){await route.continue();return;}
+  firstRead=false;const response=await route.fetch();signalRead();
+  try{await readGate;await route.fulfill({response});}catch{}finally{finishRead();}
+ };
+ await tester.route('**/api/workspace/data',delayedRead);
+ try{
+  await setMonth(tester,orderA,'27-6');await pmcCell(tester,orderA).filter({hasText:'27-6'}).waitFor();
+  await Promise.race([readStarted,new Promise((_,reject)=>setTimeout(()=>reject(new Error('Background read did not start')),8000))]);
+  const first=(await orders()).find(o=>o.orderNo===orderA);assert.equal(first.ledger.columns.V,'27-6');
+  const fresh=tester.waitForResponse(async response=>new URL(response.url()).pathname==='/api/workspace/data'&&response.status()===200&&(await response.json()).orders.some(o=>o.orderNo===orderB&&o.ledger?.columns.V==='27-7'));
+  const began=Date.now();await setMonth(tester,orderB,'27-7');await pmcCell(tester,orderB).filter({hasText:'27-7'}).waitFor();
+  assert.equal((await orders()).find(o=>o.orderNo===orderB).ledger.columns.V,'27-7','Second write must be durable while the first background read is held');
+  console.log('PASS Sequential saves finish while background refresh is paused; second save ms: '+(Date.now()-began));
+  releaseRead();await readFinished;await fresh;await pmcCell(tester,orderB).filter({hasText:'27-7'}).waitFor();
+ }finally{releaseRead();await tester.unroute('**/api/workspace/data',delayedRead);}
+ const failedRead=route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Synthetic background refresh failure'})});
+ await tester.route('**/api/workspace/data',failedRead);
+ try{
+  await setMonth(tester,orderB,'27-8');await pmcCell(tester,orderB).filter({hasText:'27-8'}).waitFor();
+  await tester.getByRole('alert').filter({hasText:'数据已保存，但后台刷新未完成'}).waitFor();
+  assert.equal(await tester.locator('.pmc-conflict').count(),0,'A failed refresh must not turn a successful write into an unsaved draft');
+  assert.doesNotMatch(await tester.locator('.pmc-sheet-status').innerText(),/待保存/);
+  assert.equal((await orders()).find(o=>o.orderNo===orderB).ledger.columns.V,'27-8');
+ }finally{await tester.unroute('**/api/workspace/data',failedRead);}
+ console.log('PASS Late refreshes cannot revert a newer saved value; failed background refresh preserves saved data and reports a refresh warning only.');
 } catch (error) {
  if (logs) console.error(logs);
  throw error;

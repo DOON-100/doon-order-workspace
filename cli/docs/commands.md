@@ -233,7 +233,7 @@
 | `doon sales orders schema --type <type>` | 订单修改/交接字段 | local-read |
 | `doon sales orders form <id>` | 读取订单修改字段 | business-read-and-session-last-seen |
 | `doon sales orders update --input <file> --version <number>` | 更新指定订单字段 | business-write |
-| `doon sales orders delivery-month --input <file> --version <number>` | 仅 candy 修改 V 交期月 | business-write |
+| `doon sales orders delivery-month --input <file> --version <number>` | 仅 candy / it_admin 修改 V 交期月 | business-write |
 | `doon sales orders workflow --type <type> --input <file> --version <number>` | 业务客服PMC交接 | business-write |
 | `doon sales sources schema` | 销售原单证据字段 | local-read |
 | `doon sales sources import --input <file> --request-id <uuid>` | 管理员迁入原单证据 | business-write |

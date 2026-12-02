@@ -100,6 +100,7 @@ if(process.env.DOON_TEST_ORIGINALS==='1'){
  pass('另行提供的本地工作簿行数与数量校验通过');
 }
 const {testLosses}=await import('./loss-cases.mjs');await testLosses({ok,call,state,original,admin,clerk,sales,pass});
+const {testPmcImportDates}=await import('./pmc-import-dates-cases.mjs');await testPmcImportDates({ok,call,state,preview,original,pass});
 const {testPmc}=await import('./pmc-cases.mjs');await testPmc({ok,call,state,original,admin,clerk,sales,pass});
 const {testPurchases}=await import('./purchase-cases.mjs');await testPurchases({ok,call,sales,pass});
 const {testKingdeePending}=await import('./kingdee-pending-cases.mjs');await testKingdeePending({ok,call,api,identity,admin,files,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});

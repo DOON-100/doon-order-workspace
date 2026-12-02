@@ -12,7 +12,7 @@ export function automaticDates(c:Record<string,string>){const max=(keys:string[]
 export function warehouse(o:Order):number|null{if(!o.ledger)return null;const v=o.ledger.columns.BF;return !v?0:countValue(v);}
 export function outstanding(o:Order){const n=warehouse(o);return n===null?null:o.quantity-n;}
 export function balance(o:Order,reports:Report[]){return o.ledger?outstanding(o):o.quantity-packed(o,reports);}
-export const ownerLabel=(o:Order)=>o.ownerUsername||o.ledger?.ownerName||'待分配';
+export const ownerLabel=(o:Order)=>{const name=o.ownerUsername||o.ledger?.ownerName||'待分配';return name.trim().toLowerCase()==='candy'?'CANDY':name;};
 export const active=(o:Order)=>o.lifecycle!=='archived'&&o.sourceStatus!=='已取消';
 export const promisedDue=(o:Order)=>o.plannedDate||o.requestedDate;
 export const overdue=(o:Order)=>active(o)&&(outstanding(o)??o.quantity)>0&&!!promisedDue(o)&&promisedDue(o)<today();
