@@ -1277,3 +1277,174 @@ body .ed-choice-menu .ed-choice-option svg {
 .ed-calendar-footer button:hover {
   background: var(--brand-50);
 }
+
+/* ---------- 8. 流程协同与部门交接台（齐料与开工条件确认 / 仓储 / 质检 / 业务总览 / 部门交接） ---------- */
+.handoff-shell .process-workspace,
+.handoff-shell .process-overview,
+.handoff-shell .hb-workspace {
+  color: var(--text);
+}
+
+.handoff-shell .process-hero,
+.handoff-shell .process-list,
+.handoff-shell .process-editor,
+.handoff-shell .process-ribbon article,
+.handoff-shell .process-paths article,
+.handoff-shell .process-stage,
+.handoff-shell .process-empty {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .process-stage.parallel {
+  background: var(--subtle);
+  border-color: var(--border-strong);
+}
+
+.handoff-shell .process-eyebrow,
+.handoff-shell .hb-eyebrow {
+  color: var(--text-3);
+}
+
+.handoff-shell .process-hero p,
+.handoff-shell .process-section-heading p,
+.handoff-shell .process-note,
+.handoff-shell .process-help,
+.handoff-shell .process-ribbon p,
+.handoff-shell .process-paths p,
+.handoff-shell .process-stage dd,
+.handoff-shell .process-gate,
+.handoff-shell .hb-empty,
+.handoff-shell .hb-muted {
+  color: var(--text-2);
+}
+
+.handoff-shell .process-note,
+.handoff-shell .hb-note {
+  background: var(--subtle);
+  border-left-color: var(--brand);
+  color: var(--text-2);
+}
+
+.handoff-shell .process-related button,
+.handoff-shell .process-stage-links button,
+.handoff-shell .process-paths button {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+  border-radius: var(--r-md);
+  font-weight: 500;
+}
+
+.handoff-shell .process-related button:hover,
+.handoff-shell .process-stage-links button:hover,
+.handoff-shell .process-paths button:hover {
+  border-color: var(--brand);
+  background: var(--brand-50);
+  color: var(--brand);
+}
+
+.handoff-shell .process-record-title,
+.handoff-shell .process-filter-reset,
+.handoff-shell .hb-table a,
+.handoff-shell .hb-workspace a {
+  color: var(--brand);
+}
+
+.handoff-shell .process-ribbon svg,
+.handoff-shell .process-gate svg,
+.handoff-shell .process-empty svg {
+  color: var(--text-3);
+}
+
+.handoff-shell .process-ribbon b,
+.handoff-shell .process-paths h4,
+.handoff-shell .process-department,
+.handoff-shell .process-editor legend {
+  color: var(--text);
+}
+
+.handoff-shell .process-stage header > span {
+  background: var(--subtle);
+  color: var(--text-2);
+}
+
+.handoff-shell .process-stage header > small {
+  color: var(--text-3);
+}
+
+.handoff-shell .process-filters input:not([type="checkbox"]),
+.handoff-shell .process-filters select,
+.handoff-shell .process-field input,
+.handoff-shell .process-field select,
+.handoff-shell .process-field textarea,
+.handoff-shell .hb-workspace input,
+.handoff-shell .hb-workspace select,
+.handoff-shell .hb-workspace textarea {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.handoff-shell .process-filters input:focus,
+.handoff-shell .process-filters select:focus,
+.handoff-shell .process-field input:focus,
+.handoff-shell .process-field select:focus,
+.handoff-shell .process-field textarea:focus,
+.handoff-shell .hb-workspace input:focus,
+.handoff-shell .hb-workspace select:focus,
+.handoff-shell .hb-workspace textarea:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
+}
+
+.handoff-shell .process-checkbox input {
+  accent-color: var(--brand);
+}
+
+.handoff-shell .process-table tr.selected > td {
+  background: var(--brand-50);
+}
+
+.handoff-shell .process-editor > header,
+.handoff-shell .process-completion,
+.handoff-shell .process-list-footer {
+  background: var(--subtle);
+  border-color: var(--border);
+}
+
+.handoff-shell .process-history details {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.handoff-shell .process-history summary {
+  color: var(--text-2);
+}
+
+.handoff-shell .hb-tabs button {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.handoff-shell .hb-tabs button:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.handoff-shell .hb-tabs button[aria-current="page"],
+.handoff-shell .hb-tabs button[aria-pressed="true"] {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+
+.handoff-shell .hb-workspace label {
+  color: var(--text-2);
+}
