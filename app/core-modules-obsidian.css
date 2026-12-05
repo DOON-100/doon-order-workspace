@@ -2926,6 +2926,28 @@ body .pmc-workbench .pmc-sheet textarea {
   min-width: 960px;
 }
 
+.workspace-loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52vh;
+}
+
+.workspace-spinner {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2.5px solid var(--border-strong, #D2D2D7);
+  border-top-color: var(--accent, #0071E3);
+  animation: doon-spin 0.72s linear infinite;
+}
+
+@keyframes doon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .ar-badge {
   display: inline-flex;
   align-items: center;
