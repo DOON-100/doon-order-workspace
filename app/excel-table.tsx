@@ -431,7 +431,54 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(body.hasAttribute('data-excel-ui'))continue;
       forEachGridCell(Array.from(body.rows),applyCellPrefs);
     }
-    const cols=Array.from(element.querySelectorAll(':scope > colgroup > col'));
+    // Mount drag-to-resize handles on leaf header cells.
+    const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
+    for(const h of snapshot.headers){
+      let handle=Array.from(h.cell.children).find(child=>child.hasAttribute('data-excel-resizer')) as HTMLSpanElement|undefined;
+      if(!handle){
+        handle=document.createElement('span');
+        handle.setAttribute('data-excel-resizer','');
+        handle.setAttribute('data-excel-ui','');
+        handle.className='excel-col-resizer';
+        handle.title='拖动调整列宽（双击恢复默认）';
+        h.cell.appendChild(handle);
+      }
+      const w=prefs.widths[h.column];
+      const colEl=cols[h.column];
+      if(colEl){
+        if(!colEl.hasAttribute('data-excel-orig-width'))colEl.setAttribute('data-excel-orig-width',colEl.style.width||'');
+        if(w){
+          colEl.style.width=`${w}px`;
+        }else if(colEl.hasAttribute('data-excel-resized')){
+          colEl.style.width=colEl.getAttribute('data-excel-orig-width')||'';
+          colEl.removeAttribute('data-excel-resized');
+        }
+        if(w)colEl.setAttribute('data-excel-resized','1');
+      }else{
+        if(w){
+          h.cell.style.width=`${w}px`;
+          h.cell.style.minWidth=`${w}px`;
+          h.cell.setAttribute('data-excel-resized','1');
+        }else if(h.cell.hasAttribute('data-excel-resized')){
+          h.cell.style.width='';
+          h.cell.style.minWidth='';
+          h.cell.removeAttribute('data-excel-resized');
+        }
+      }
+    }
+    if(cols.length){
+      if(!element.hasAttribute('data-excel-orig-table-width'))element.setAttribute('data-excel-orig-table-width',element.style.width||'');
+      if(Object.keys(prefs.widths).length>0){
+        const totalW=cols.reduce((sum,col,idx)=>{
+          if(hiddenSet.has(idx))return sum;
+          const parsed=parseFloat(col.style.width||'0');
+          return sum+(Number.isFinite(parsed)&&parsed>0?parsed:110);
+        },0);
+        if(totalW>0)element.style.width=`${Math.round(totalW)}px`;
+      }else if(element.getAttribute('data-excel-orig-table-width')){
+        element.style.width=element.getAttribute('data-excel-orig-table-width')||'';
+      }
+    }
     cols.forEach((col,idx)=>{
       if(hiddenSet.has(idx))col.setAttribute('data-excel-hidden','1');else col.removeAttribute('data-excel-hidden');
     });
@@ -580,14 +627,78 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
     };
 
+    const onMouseDown=(event:MouseEvent)=>{
+      const target=event.target as HTMLElement|null;
+      const resizer=target?.closest('[data-excel-resizer]') as HTMLElement|null;
+      if(!resizer)return;
+      const th=resizer.closest('th') as HTMLTableCellElement|null;
+      if(!th||th.closest('table')!==element)return;
+      const match=snapshot.headers.find(h=>h.cell===th);
+      if(!match)return;
+      event.preventDefault();
+      event.stopPropagation();
+      resizer.classList.add('is-resizing');
+      const startX=event.clientX;
+      const startWidth=Math.max(48,Math.round(th.getBoundingClientRect().width));
+      const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
+      const colEl=cols[match.column];
+      const startTableW=cols.length?Math.round(element.getBoundingClientRect().width):0;
+      let latestWidth=startWidth;
+
+      const onMove=(moveEvent:MouseEvent)=>{
+        latestWidth=Math.max(56,Math.min(900,Math.round(startWidth+(moveEvent.clientX-startX))));
+        if(colEl){
+          colEl.style.width=`${latestWidth}px`;
+          colEl.setAttribute('data-excel-resized','1');
+          if(startTableW>0)element.style.width=`${Math.max(300,startTableW+(latestWidth-startWidth))}px`;
+        }else{
+          th.style.width=`${latestWidth}px`;
+          th.style.minWidth=`${latestWidth}px`;
+          th.setAttribute('data-excel-resized','1');
+        }
+      };
+      const onUp=()=>{
+        resizer.classList.remove('is-resizing');
+        window.removeEventListener('mousemove',onMove);
+        window.removeEventListener('mouseup',onUp);
+        if(latestWidth!==startWidth){
+          updatePrefs(prev=>({...prev,widths:{...prev.widths,[match.column]:latestWidth}}));
+        }
+      };
+      window.addEventListener('mousemove',onMove);
+      window.addEventListener('mouseup',onUp);
+    };
+
+    const onDblClick=(event:MouseEvent)=>{
+      const target=event.target as HTMLElement|null;
+      const resizer=target?.closest('[data-excel-resizer]');
+      if(!resizer)return;
+      const th=resizer.closest('th') as HTMLTableCellElement|null;
+      if(!th||th.closest('table')!==element)return;
+      const match=snapshot.headers.find(h=>h.cell===th);
+      if(!match)return;
+      event.preventDefault();
+      event.stopPropagation();
+      updatePrefs(prev=>{
+        if(!(match.column in prev.widths))return prev;
+        const next={...prev.widths};
+        delete next[match.column];
+        return {...prev,widths:next};
+      });
+    };
+
     element.addEventListener('wheel',onWheel,{passive:false});
     element.addEventListener('click',onClick);
     element.addEventListener('contextmenu',onContextMenu);
+    element.addEventListener('mousedown',onMouseDown);
+    element.addEventListener('dblclick',onDblClick);
     element.addEventListener('doon-excel-col-action',onExternalColAction);
     return()=>{
       element.removeEventListener('wheel',onWheel);
       element.removeEventListener('click',onClick);
       element.removeEventListener('contextmenu',onContextMenu);
+      element.removeEventListener('mousedown',onMouseDown);
+      element.removeEventListener('dblclick',onDblClick);
       element.removeEventListener('doon-excel-col-action',onExternalColAction);
     };
   },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol]);

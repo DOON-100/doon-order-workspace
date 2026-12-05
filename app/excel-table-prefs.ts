@@ -17,6 +17,7 @@ export type ExcelTablePrefs = {
   density: ExcelDensity;
   wrap: boolean;
   aligns: Record<number, ExcelAlign>;
+  widths: Record<number, number>;
   hidden: number[];
   frozenCount: number;
   condRules: ExcelCondRule[];
@@ -28,6 +29,7 @@ export const DEFAULT_EXCEL_PREFS: ExcelTablePrefs = {
   density: 'normal',
   wrap: false,
   aligns: {},
+  widths: {},
   hidden: [],
   frozenCount: 0,
   condRules: [],
@@ -74,6 +76,14 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
       density: parsed.density === 'compact' ? 'compact' : 'normal',
       wrap: Boolean(parsed.wrap),
       aligns: parsed.aligns && typeof parsed.aligns === 'object' ? { ...parsed.aligns } : {},
+      widths:
+        parsed.widths && typeof parsed.widths === 'object'
+          ? Object.fromEntries(
+              Object.entries(parsed.widths).filter(
+                ([, v]) => typeof v === 'number' && Number.isFinite(v) && v >= 48 && v <= 1200,
+              ),
+            )
+          : {},
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((n): n is number => typeof n === 'number' && n >= 0) : [],
       frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(8, Math.floor(parsed.frozenCount)) : 0,
       condRules: Array.isArray(parsed.condRules)
@@ -118,6 +128,7 @@ export function isDefaultExcelPrefs(prefs: ExcelTablePrefs): boolean {
     prefs.hidden.length === 0 &&
     prefs.condRules.length === 0 &&
     Object.keys(prefs.aligns).length === 0 &&
+    Object.keys(prefs.widths).length === 0 &&
     Object.keys(prefs.rowMarks).length === 0
   );
 }
