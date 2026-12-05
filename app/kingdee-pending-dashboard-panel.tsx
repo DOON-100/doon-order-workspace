@@ -829,14 +829,14 @@ export function KingdeePendingDashboardPanel({
                       onClick={() => jumpToTable({label: `采购单号：${it.po}`, q: it.po, preset: {kind: 'po', po: it.po}})}
                     >
                       <div className="pmc-ocard-top">
-                        <span className="pmc-ocard-po">{it.po}</span>
+                        <span className="pmc-ocard-po">{it.po} · {it.buyer}</span>
                         <span className={`pmc-ocard-tier-tag tier-${tier}`}>{tierBadgeText(tier)}</span>
                       </div>
                       <div className="pmc-ocard-title" title={`${it.supplier} · ${it.itemName}`}>
                         {it.supplier} · {it.itemName}
                       </div>
-                      <div className="pmc-ocard-spec" title={it.spec || it.itemCode || it.inStatus}>
-                        {it.spec || it.itemCode || it.inStatus}
+                      <div className="pmc-ocard-spec" title={it.spec || it.itemCode || ''}>
+                        {it.spec || it.itemCode || '—'} · {it.inStatus}
                       </div>
                       <div className="pmc-ocard-meta">
                         <span>数量 <b>{it.qty || '—'}{it.unit !== '未填' ? ` ${it.unit}` : ''}</b></span>
@@ -844,7 +844,6 @@ export function KingdeePendingDashboardPanel({
                       </div>
                       <div className="pmc-ocard-days">
                         {it.overdueDays > 0 ? <>-{it.overdueDays}<small>天</small></> : <>剩 {Math.abs(it.overdueDays)}<small>天</small></>}
-                        <span className="pmc-ocard-sub">{it.inStatus} · {it.buyer}</span>
                       </div>
                     </button>
                   );
