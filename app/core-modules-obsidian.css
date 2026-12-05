@@ -2948,6 +2948,16 @@ body .pmc-workbench .pmc-sheet textarea {
   }
 }
 
+.handoff-shell .main .content {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 54px);
+}
+
+.handoff-shell .page-footer {
+  margin-top: auto;
+}
+
 .ar-badge {
   display: inline-flex;
   align-items: center;
