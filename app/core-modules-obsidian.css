@@ -1,0 +1,884 @@
+/* ==========================================================================
+   DOON 核心业务模块 · D 极简曜石（Obsidian Minimal）统一样式层
+   覆盖：客户项目 / 工程画图 / 报价（客户报价 + IE报价）/ PMC 与生产计划 / 应收
+   原则：只统一色板、圆角、边框、页头、页签与选中态；保留业务排版、打印与语义状态色。
+   ========================================================================== */
+
+/* ---------- 1. 客户项目（Customer Projects） ---------- */
+.handoff-shell .cp-workspace {
+  --cp-ink: var(--text);
+  --cp-muted: var(--text-2);
+  --cp-line: var(--border);
+  --cp-accent: var(--brand);
+  color: var(--text);
+}
+
+.handoff-shell .cp-hero {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .cp-hero .cp-eyebrow,
+.handoff-shell .cp-eyebrow {
+  color: var(--text-3);
+}
+
+.handoff-shell .cp-hero h2 {
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.handoff-shell .cp-hero p {
+  color: var(--text-2);
+}
+
+.handoff-shell .cp-hero button {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+}
+
+.handoff-shell .cp-hero button:hover:not(:disabled) {
+  background: var(--brand-50);
+  border-color: var(--text-3);
+}
+
+.handoff-shell .cp-preservation-note,
+.handoff-shell .cp-stage-strip,
+.handoff-shell .cp-loading {
+  background: var(--subtle);
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+
+.handoff-shell .cp-metrics button {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-sm);
+  transition: border-color 0.14s, background 0.14s;
+}
+
+.handoff-shell .cp-metrics button:hover {
+  border-color: var(--border-strong);
+}
+
+.handoff-shell .cp-metrics button.active {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
+
+.handoff-shell .cp-metrics b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.handoff-shell .cp-section,
+.handoff-shell .cp-project-heading,
+.handoff-shell .cp-money-summary article,
+.handoff-shell .cp-client-sidebar,
+.handoff-shell .scp-board {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .cp-section-heading,
+.handoff-shell .cp-project-meta,
+.handoff-shell .cp-timeline article {
+  border-color: var(--border);
+}
+
+.handoff-shell .cp-table th {
+  background: var(--excel-head);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.handoff-shell .cp-table td {
+  border-top-color: var(--border);
+}
+
+.handoff-shell .cp-table tbody tr:hover {
+  background: var(--row-hover);
+}
+
+.handoff-shell .cp-tabs {
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .cp-tabs button {
+  color: var(--text-2);
+  border-bottom-width: 2px;
+}
+
+.handoff-shell .cp-tabs button:hover {
+  color: var(--text);
+}
+
+.handoff-shell .cp-tabs button.active {
+  color: var(--text);
+  border-color: var(--brand);
+  background: transparent;
+}
+
+.handoff-shell .cp-client-sidebar button {
+  color: var(--text-2);
+  border-radius: var(--r-md);
+}
+
+.handoff-shell .cp-client-sidebar button:hover {
+  background: var(--brand-50);
+  color: var(--text);
+}
+
+.handoff-shell .cp-client-sidebar button.active {
+  background: var(--sidebar-active);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.handoff-shell .cp-next {
+  background: var(--subtle);
+  border-left-color: var(--brand);
+}
+
+.handoff-shell .cp-file-list > a,
+.handoff-shell .cp-internal-files a,
+.handoff-shell .cp-task-history summary,
+.handoff-shell .scp-project-link {
+  color: var(--brand);
+}
+
+.handoff-shell .cp-file-list > a {
+  border-color: var(--border);
+}
+
+.handoff-shell .cp-file-list > a:hover {
+  background: var(--brand-50);
+}
+
+.handoff-shell .scp-agent {
+  background: var(--subtle);
+  border-color: var(--border);
+}
+
+.handoff-shell .scp-agent-flow {
+  color: var(--text);
+}
+
+.handoff-shell .cp-badge {
+  background: var(--neutral-bg);
+  color: var(--neutral-fg);
+  border-radius: 99px;
+}
+
+.handoff-shell .cp-badge.blue {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.handoff-shell .cp-badge.green {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.handoff-shell .cp-badge.amber {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.cp-dialog-backdrop {
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.cp-dialog {
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--sh-lg);
+}
+
+.cp-dialog-heading {
+  background: var(--surface);
+  border-bottom-color: var(--border);
+}
+
+.cp-dialog-footer {
+  border-top-color: var(--border);
+}
+
+.cp-field > span {
+  color: var(--text);
+}
+
+.cp-field input:not([type="checkbox"]),
+.cp-field select,
+.cp-field textarea,
+.handoff-shell .cp-customer-search,
+.handoff-shell .cp-column-filters input,
+.handoff-shell .cp-column-filters select {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.cp-field input:focus,
+.cp-field select:focus,
+.cp-field textarea:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.1);
+}
+
+.cp-multi input,
+.cp-checkbox input,
+.cp-scope-editor input[type="checkbox"] {
+  accent-color: var(--brand);
+}
+
+/* ---------- 2. 工程画图（Engineering Drawings） ---------- */
+.handoff-shell .engineering-drawings {
+  color: var(--text);
+}
+
+.handoff-shell .ed-intro {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ed-kicker {
+  color: var(--text-3);
+}
+
+.handoff-shell .ed-intro h2 {
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.handoff-shell .ed-intro p,
+.handoff-shell .ed-editor-heading p,
+.handoff-shell .ed-email > p,
+.handoff-shell .ed-review p {
+  color: var(--text-2);
+}
+
+.handoff-shell .ed-metrics button {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ed-metrics button.selected {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
+
+.handoff-shell .ed-metrics span {
+  color: var(--text-2);
+}
+
+.handoff-shell .ed-metrics strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.handoff-shell .ed-tabs button {
+  background: var(--brand-50);
+  color: var(--text-2);
+  border-radius: var(--r-md);
+}
+
+.handoff-shell .ed-tabs button:hover {
+  color: var(--text);
+}
+
+.handoff-shell .ed-tabs .selected {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.handoff-shell .engineering-drawings input,
+.handoff-shell .engineering-drawings select,
+.handoff-shell .engineering-drawings textarea {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.handoff-shell .engineering-drawings :is(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.1);
+}
+
+.handoff-shell .ed-table th {
+  background: var(--excel-head);
+  color: var(--text-2);
+}
+
+.handoff-shell .ed-table td {
+  border-top-color: var(--border);
+}
+
+.handoff-shell .ed-table .ed-grid-edit {
+  background: var(--brand-50);
+}
+
+.handoff-shell .ed-table td > input[type="checkbox"] {
+  accent-color: var(--brand);
+}
+
+.handoff-shell .ed-savebar {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: var(--sh-md);
+  color: var(--text);
+}
+
+.handoff-shell .engineering-drawings summary,
+.handoff-shell .ed-field > span {
+  color: var(--text);
+}
+
+.handoff-shell .ed-editor fieldset {
+  border-color: var(--border);
+}
+
+.handoff-shell .ed-requester-options {
+  border-color: var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-md);
+}
+
+.handoff-shell .ed-requester-options button:hover,
+.handoff-shell .ed-requester-options button[aria-selected="true"] {
+  background: var(--brand-50);
+}
+
+/* ---------- 3. 报价（客户报价 + IE 核价） ---------- */
+.handoff-shell .customer-quote-panel {
+  --cq-green: var(--brand);
+  --cq-ink: var(--text);
+  --cq-muted: var(--text-2);
+  color: var(--text);
+}
+
+.handoff-shell .cq-intro {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .cq-intro p {
+  color: var(--text-2);
+}
+
+.handoff-shell .cq-intro > svg,
+.handoff-shell .cq-eyebrow {
+  color: var(--text-3);
+}
+
+.handoff-shell .cq-toolbar,
+.handoff-shell .cq-list-item,
+.handoff-shell .cq-search,
+.handoff-shell .cq-upload,
+.handoff-shell .cq-line-editor,
+.handoff-shell .cq-term-editor,
+.handoff-shell .cq-template-binding,
+.handoff-shell .cq-editor-guide,
+.handoff-shell .cq-editor-footer {
+  border-color: var(--border);
+}
+
+.handoff-shell .cq-list-item.selected {
+  border-color: var(--brand);
+  box-shadow: inset 3px 0 var(--brand);
+  background: var(--brand-50);
+}
+
+.handoff-shell .cq-tabs {
+  background: var(--brand-50);
+  border-radius: var(--r-md);
+}
+
+.handoff-shell .cq-tabs button {
+  color: var(--text-2);
+}
+
+.handoff-shell .cq-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .cq-line-editor,
+.handoff-shell .cq-template-binding,
+.handoff-shell .cq-editor-guide,
+.handoff-shell .cq-line-media-item,
+.handoff-shell .cq-version-archive {
+  background: var(--subtle);
+}
+
+.handoff-shell .cq-field {
+  color: var(--text);
+}
+
+.handoff-shell .cq-field input,
+.handoff-shell .cq-field textarea,
+.handoff-shell .cq-field select,
+.handoff-shell .cq-term-review > input,
+.handoff-shell .cq-archive-toolbar select,
+.handoff-shell .cq-archive-toolbar input {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.handoff-shell .cq-field input:focus,
+.handoff-shell .cq-field textarea:focus,
+.handoff-shell .cq-field select:focus,
+.handoff-shell .cq-search:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.1);
+}
+
+.handoff-shell .ieq-workspace {
+  --ieq-ink: var(--text);
+  --ieq-accent: var(--brand);
+  --ieq-muted: var(--text-2);
+  --ieq-border: var(--border);
+  --ieq-soft: var(--subtle);
+  color: var(--text);
+}
+
+.handoff-shell .ieq-eyebrow {
+  color: var(--text-3);
+}
+
+.handoff-shell .ieq-flow,
+.handoff-shell .ieq-review,
+.handoff-shell .ieq-notifications,
+.handoff-shell .ieq-registry {
+  background: var(--subtle);
+  border-color: var(--border);
+  color: var(--text-2);
+}
+
+.handoff-shell .ieq-tabs button {
+  color: var(--text-2);
+  border-bottom-width: 2px;
+}
+
+.handoff-shell .ieq-tabs button.active {
+  border-color: var(--brand);
+  color: var(--text);
+}
+
+.handoff-shell .ieq-list,
+.handoff-shell .ieq-card,
+.handoff-shell .ieq-tasks,
+.handoff-shell .ieq-rules section {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ieq-list-controls {
+  background: var(--subtle);
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .ieq-quote-item {
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .ieq-quote-item:hover {
+  background: var(--row-hover);
+}
+
+.handoff-shell .ieq-quote-item.selected {
+  background: var(--brand-50);
+  box-shadow: inset 3px 0 var(--brand);
+}
+
+.handoff-shell .ieq-section-tabs {
+  background: var(--brand-50);
+}
+
+.handoff-shell .ieq-section-tabs button {
+  color: var(--text-2);
+}
+
+.handoff-shell .ieq-section-tabs button.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ieq-product-tabs button.active {
+  background: var(--brand-50);
+  border-color: var(--brand);
+  color: var(--text);
+}
+
+.handoff-shell .ieq-workspace input:not([type="checkbox"]),
+.handoff-shell .ieq-workspace select,
+.handoff-shell .ieq-workspace textarea {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.handoff-shell .ieq-workspace input:focus,
+.handoff-shell .ieq-workspace select:focus,
+.handoff-shell .ieq-workspace textarea:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.1);
+}
+
+.handoff-shell .ieq-cost-grid .total,
+.handoff-shell .ieq-cost-grid .factory {
+  background: var(--brand-50);
+  border-color: var(--border-strong);
+}
+
+.handoff-shell .ieq-cost-grid .factory strong {
+  color: var(--text);
+}
+
+.handoff-shell .ieq-task-grid button,
+.handoff-shell .ieq-catalog-grid button {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.handoff-shell .ieq-task-grid button:hover,
+.handoff-shell .ieq-catalog-grid button:not(:disabled):hover {
+  background: var(--brand-50);
+  border-color: var(--border-strong);
+}
+
+/* ---------- 4. PMC 与生产计划（PMC + Planning Control） ---------- */
+.handoff-shell .pmc-workbench {
+  color: var(--text);
+}
+
+.handoff-shell .pmc-intro {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .pmc-intro-icon {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-radius: var(--r-md);
+}
+
+.handoff-shell .pmc-intro p,
+.handoff-shell .pmc-review-heading p {
+  color: var(--text-2);
+}
+
+.handoff-shell .pmc-live {
+  color: var(--text-2);
+}
+
+.handoff-shell .pmc-live i {
+  background: var(--success);
+}
+
+.handoff-shell .pmc-review-card {
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .pmc-progress-bar {
+  background: var(--brand-100);
+}
+
+.handoff-shell .pmc-progress-bar > span {
+  background: var(--brand);
+}
+
+.handoff-shell .pmc-toolbar,
+.handoff-shell .pmc-column-panel {
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .pmc-column-panel {
+  background: var(--subtle);
+}
+
+.handoff-shell .pmc-search,
+.handoff-shell .pmc-toolbar select,
+.handoff-shell .pmc-batch-fields select {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet th {
+  background: var(--excel-head);
+  color: var(--text-2);
+  border-right-color: var(--border);
+  border-bottom-color: var(--border-strong);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet th.pmc-freeze-one,
+.handoff-shell .pmc-workbench .pmc-sheet th.pmc-freeze-two {
+  background: var(--excel-head);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet td {
+  border-bottom-color: var(--border);
+  border-right-color: var(--border);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet .pmc-order-start td {
+  border-top-color: var(--border-strong);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet tr.pmc-current td,
+.handoff-shell .pmc-workbench .pmc-sheet tr.pmc-current td.pmc-readonly-cell {
+  background: var(--brand-50);
+}
+
+.handoff-shell .pmc-workbench .pmc-sheet tr.pmc-current .pmc-freeze-one {
+  box-shadow: inset 3px 0 var(--brand);
+}
+
+.handoff-shell .pmc-freeze-one input {
+  accent-color: var(--brand);
+}
+
+.handoff-shell .pmc-order-link,
+.handoff-shell .pmc-select-order,
+.handoff-shell .pmc-review-cell button {
+  color: var(--brand);
+}
+
+.handoff-shell .pmc-cell-button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--brand-50);
+}
+
+.handoff-shell .pmc-cell-button:focus-visible,
+.handoff-shell .pmc-workbench .pmc-sheet textarea {
+  border-color: var(--brand);
+  outline-color: var(--brand);
+}
+
+.handoff-shell .pmc-filter-trigger.is-filtered > svg {
+  color: var(--brand);
+}
+
+.pmc-filter-popover {
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-md);
+  color: var(--text);
+}
+
+.pmc-filter-option:hover,
+.pmc-filter-option:focus-visible {
+  background: var(--brand-50);
+  outline-color: var(--border-strong);
+}
+
+.pmc-filter-option[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--sidebar-active);
+  font-weight: 600;
+}
+
+.handoff-shell .planning-control-panel {
+  --pc-ink: var(--text);
+  --pc-muted: var(--text-2);
+  --pc-line: var(--border);
+  --pc-soft: var(--subtle);
+  --pc-accent: var(--brand);
+  color: var(--text);
+}
+
+.handoff-shell .planning-control-hero {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .planning-control-panel button {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.handoff-shell .planning-control-panel button:hover {
+  background: var(--brand-50);
+  border-color: var(--text-3);
+}
+
+.handoff-shell .planning-control-panel button.planning-control-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
+
+.handoff-shell .planning-control-panel button.planning-control-primary:hover {
+  background: var(--brand-h);
+}
+
+/* ---------- 5. 应收（AR Workspace + Master Ledger） ---------- */
+.handoff-shell .ar-workspace {
+  --ar-ink: var(--text);
+  --ar-teal: var(--brand);
+  --ar-border: var(--border);
+  color: var(--text);
+}
+
+.handoff-shell .ar-hero {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ar-hero h2 {
+  color: var(--text);
+}
+
+.handoff-shell .ar-hero p {
+  color: var(--text-2);
+}
+
+.handoff-shell .ar-eyebrow {
+  color: var(--text-3);
+}
+
+.handoff-shell .ar-hero-actions button {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.handoff-shell .ar-hero-actions button:hover:not(:disabled) {
+  background: var(--brand-50);
+  border-color: var(--brand);
+}
+
+.handoff-shell .ar-tabs {
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .ar-tabs button {
+  color: var(--text-2);
+}
+
+.handoff-shell .ar-tabs button.active {
+  color: var(--text);
+  box-shadow: inset 0 -2px var(--brand);
+}
+
+.handoff-shell .ar-note {
+  background: var(--subtle);
+  color: var(--text-2);
+  border-left-color: var(--brand);
+}
+
+.handoff-shell .ar-currency-card,
+.handoff-shell .ar-table-wrap {
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .ar-workspace th {
+  background: var(--excel-head);
+  color: var(--text-2);
+}
+
+.handoff-shell .ar-workspace td {
+  border-bottom-color: var(--border);
+}
+
+.handoff-shell .ar-workspace select,
+.handoff-shell .ar-workspace input,
+.handoff-shell .ar-workspace textarea {
+  border-color: var(--border-strong);
+  border-radius: var(--r-md);
+  color: var(--text);
+}
+
+.handoff-shell .aml {
+  --aml-teal: var(--brand);
+  --aml-border: var(--border);
+  color: var(--text);
+}
+
+.handoff-shell .aml-intro {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .aml-intro > div > span,
+.handoff-shell .aml-eyebrow,
+.handoff-shell .aml-intro > svg {
+  color: var(--text-3);
+}
+
+.handoff-shell .aml-intro p {
+  color: var(--text-2);
+}
+
+.handoff-shell .aml-counts,
+.handoff-shell .aml-raw-totals article,
+.handoff-shell .aml-registration,
+.handoff-shell .aml-confirmed-totals,
+.handoff-shell .aml-history-fact,
+.handoff-shell .aml-linked-current {
+  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+
+.handoff-shell .aml-counts b,
+.handoff-shell .aml-raw-totals strong,
+.handoff-shell .aml-registration b {
+  color: var(--text);
+}
+
+.handoff-shell .aml-counts span,
+.handoff-shell .aml-raw-totals article > span,
+.handoff-shell .aml-raw-totals p,
+.handoff-shell .aml-registration p {
+  color: var(--text-2);
+}
+
+.handoff-shell .aml-table th:first-child {
+  background: var(--excel-head);
+}
+
+.handoff-shell .aml button.aml-primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: var(--on-brand);
+}
