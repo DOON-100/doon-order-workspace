@@ -22,7 +22,24 @@ type BoardFilter =
   | {kind: 'owner'; value: string; label: string}
   | {kind: 'customer'; value: string; label: string}
   | {kind: 'productType'; value: string; label: string}
+  | {kind: 'order'; value: string; label: string}
   | {kind: 'kitGap'; col: 'AC' | 'AD' | 'AE' | 'AF'; label: string};
+
+type OrderCardTier = 'severe' | 'warn' | 'soon';
+type OrderCard = {
+  orderNo: string;
+  customer: string;
+  owner: string;
+  lines: number;
+  lateLines: number;
+  drawings: string;
+  colors: string;
+  totalBal: number;
+  totalQty: number;
+  /** Positive = overdue days (max across lines); negative/zero = remaining days until soonest due date */
+  urgencyDays: number;
+  tier: OrderCardTier;
+};
 
 type EnrichedOrder = {
   order: Order;
@@ -45,6 +62,12 @@ type EnrichedOrder = {
 };
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function diffDays(fromIso: string, toIso: string): number {
+  const a = Date.parse(`${fromIso}T12:00:00Z`);
+  const b = Date.parse(`${toIso}T12:00:00Z`);
+  return Math.round((b - a) / 86400000);
+}
 
 function addDays(iso: string, days: number): string {
   const dt = new Date(`${iso}T12:00:00Z`);
@@ -85,6 +108,9 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   const [scope, setScope] = useState<ScopeMode>('internal');
   const [metric, setMetric] = useState<MetricMode>('rows');
   const [boardFilter, setBoardFilter] = useState<BoardFilter | null>(null);
+  const [cardTier, setCardTier] = useState<'all' | OrderCardTier>('all');
+  const [cardSort, setCardSort] = useState<'days' | 'balance'>('days');
+  const [showAllCards, setShowAllCards] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(30);
 
@@ -177,20 +203,66 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
     return [...map.values()].sort((a, b) => sortMonthLabels(a.label, b.label)).slice(0, 10);
   }, [enriched, metric]);
 
-  // 3. Health donut distribution (U column)
+  // 3. Health donut distribution (U column, P3 palette: 7-day due = safe green)
   const healthBuckets = useMemo(() => {
     const defs: Array<{key: HealthBucket; label: string; color: string; filterKey: 'late' | 'soon' | 'unscheduled' | 'ready' | null}> = [
-      {key: 'normal', label: '排期正常', color: 'var(--brand)', filterKey: null},
-      {key: 'unscheduled', label: '待填排期 (U空)', color: 'var(--text-3)', filterKey: 'unscheduled'},
-      {key: 'late', label: '已逾期', color: 'var(--danger)', filterKey: 'late'},
-      {key: 'soon', label: '7天内到期', color: 'var(--warning-fg)', filterKey: 'soon'},
-      {key: 'ready', label: '已齐货待结单', color: 'var(--ok-fg)', filterKey: 'ready'},
+      {key: 'normal', label: '排期正常', color: 'var(--pmc-chart-main)', filterKey: null},
+      {key: 'unscheduled', label: '待填排期 (U空)', color: 'var(--pmc-chart-muted)', filterKey: 'unscheduled'},
+      {key: 'late', label: '已逾期', color: 'var(--pmc-chart-late)', filterKey: 'late'},
+      {key: 'soon', label: '7天内到期（安全期）', color: 'var(--pmc-chart-safe)', filterKey: 'soon'},
+      {key: 'ready', label: '已齐货待结单', color: 'var(--pmc-chart-warn)', filterKey: 'ready'},
     ];
     return defs.map(d => {
       const list = enriched.filter(x => x.health === d.key);
       return {...d, value: sumMetric(list), rows: list.length};
     }).filter(d => d.rows > 0);
   }, [enriched, sumMetric]);
+
+  // 8b. Merged-by-orderNo quick alert cards (severe >=30d overdue, warn 1~29d overdue, soon 0~7d remaining green)
+  const orderCards = useMemo<OrderCard[]>(() => {
+    const byOrder = new Map<string, EnrichedOrder[]>();
+    for (const item of enriched) {
+      if (item.health !== 'late' && item.health !== 'soon') continue;
+      const list = byOrder.get(item.order.orderNo) || [];
+      list.push(item);
+      byOrder.set(item.order.orderNo, list);
+    }
+    const cards: OrderCard[] = [];
+    for (const [orderNo, list] of byOrder) {
+      const drawingsSet = [...new Set(list.map(x => x.order.drawing).filter(Boolean))];
+      const colorsSet = [...new Set(list.map(x => x.order.color).filter(Boolean))];
+      const totalBal = list.reduce((s, x) => s + x.bal, 0);
+      const totalQty = list.reduce((s, x) => s + x.qty, 0);
+      let lateLines = 0;
+      let maxOverdue = -9999;
+      for (const x of list) {
+        const d = diffDays(x.pmcDate, todayStr); // >0 overdue, <=0 remaining
+        if (d > 0) lateLines++;
+        if (d > maxOverdue) maxOverdue = d;
+      }
+      const tier: OrderCardTier = maxOverdue >= 30 ? 'severe' : maxOverdue > 0 ? 'warn' : 'soon';
+      cards.push({
+        orderNo,
+        customer: list[0].customer,
+        owner: list[0].owner,
+        lines: list.length,
+        lateLines,
+        drawings: drawingsSet.length > 1 ? `${drawingsSet[0]} 等${drawingsSet.length}款` : (drawingsSet[0] || '—'),
+        colors: colorsSet.length > 3 ? `${colorsSet.slice(0, 3).join(' / ')} 等` : (colorsSet.join(' / ') || '—'),
+        totalBal,
+        totalQty,
+        urgencyDays: maxOverdue,
+        tier,
+      });
+    }
+    return cards;
+  }, [enriched, todayStr]);
+
+  const visibleCards = useMemo(() => {
+    const filtered = cardTier === 'all' ? orderCards : orderCards.filter(c => c.tier === cardTier);
+    const sorted = [...filtered].sort((a, b) => (cardSort === 'days' ? b.urgencyDays - a.urgencyDays : b.totalBal - a.totalBal));
+    return {total: sorted.length, items: showAllCards ? sorted : sorted.slice(0, 24)};
+  }, [orderCards, cardTier, cardSort, showAllCards]);
 
   const buildRank = useCallback(
     (getter: (item: EnrichedOrder) => string, limit = 8) => {
@@ -245,6 +317,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
       if (boardFilter.kind === 'owner') return x.owner === boardFilter.value;
       if (boardFilter.kind === 'customer') return x.customer === boardFilter.value;
       if (boardFilter.kind === 'productType') return x.productType === boardFilter.value;
+      if (boardFilter.kind === 'order') return x.order.orderNo === boardFilter.value;
       if (boardFilter.kind === 'kitGap') {
         if (boardFilter.col === 'AC') return !x.hasAc;
         if (boardFilter.col === 'AD') return !x.hasAd;
@@ -348,12 +421,12 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
 
         <button
           type="button"
-          className={'pmc-dash-kpi is-warn' + (boardFilter?.kind === 'kpi' && boardFilter.key === 'soon' ? ' is-active' : '')}
-          onClick={() => toggleBoardFilter({kind: 'kpi', key: 'soon', label: '7天内到期'})}
+          className={'pmc-dash-kpi is-safe' + (boardFilter?.kind === 'kpi' && boardFilter.key === 'soon' ? ' is-active' : '')}
+          onClick={() => toggleBoardFilter({kind: 'kpi', key: 'soon', label: '7天内到期（安全期）'})}
         >
           <span className="pmc-dash-kpi-label">7 天内到期</span>
           <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.soon))}<small>{unit}</small></strong>
-          <span className="pmc-dash-kpi-sub">{fmt(kpiStats.soon.length)} 条 · {todayStr} ~ {soonCutoff}</span>
+          <span className="pmc-dash-kpi-sub">{fmt(kpiStats.soon.length)} 条 · 安全期内（{todayStr} ~ {soonCutoff}）</span>
         </button>
 
         <button
@@ -608,6 +681,68 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
             })}
           </div>
         </article>
+      </section>
+
+      {/* Order Quick Alert Card Wall (merged by orderNo, placed below charts) */}
+      <section className="pmc-dash-card pmc-dash-wall-section">
+        <div className="pmc-dash-wall-head">
+          <div className="pmc-dash-card-head">
+            <h3>订单快速预警看板</h3>
+            <span>按订单号合并 · 共 {fmt(visibleCards.total)} 个订单 · 点击卡片展开该单全部明细</span>
+          </div>
+          <div className="pmc-dash-wall-controls">
+            <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
+              {([['all', '全部'], ['severe', '严重逾期 (≥30天)'], ['warn', '一般逾期 (1~29天)'], ['soon', '7天内安全期']] as Array<['all' | OrderCardTier, string]>).map(([k, lbl]) => (
+                <button key={k} type="button" className={cardTier === k ? 'is-active' : ''} onClick={() => {setCardTier(k); setShowAllCards(false);}}>{lbl}</button>
+              ))}
+            </div>
+            <div className="pmc-dash-seg" role="group" aria-label="卡片排序">
+              <button type="button" className={cardSort === 'days' ? 'is-active' : ''} onClick={() => setCardSort('days')}>按超期天数</button>
+              <button type="button" className={cardSort === 'balance' ? 'is-active' : ''} onClick={() => setCardSort('balance')}>按总欠数</button>
+            </div>
+          </div>
+        </div>
+        {visibleCards.items.length ? (
+          <>
+            <div className="pmc-dash-card-wall">
+              {visibleCards.items.map(c => {
+                const isAct = boardFilter?.kind === 'order' && boardFilter.value === c.orderNo;
+                return (
+                  <button
+                    key={c.orderNo}
+                    type="button"
+                    className={`pmc-ocard tier-${c.tier}${isAct ? ' is-active' : ''}`}
+                    title={`点击展开订单 ${c.orderNo} 全部 ${c.lines} 条 PMC 明细`}
+                    onClick={() => toggleBoardFilter({kind: 'order', value: c.orderNo, label: `订单「${c.orderNo}」`})}
+                  >
+                    <div className="pmc-ocard-top">
+                      <span className="pmc-ocard-k">订单号</span>
+                      <span className="pmc-ocard-badge">{c.lines} 条明细</span>
+                    </div>
+                    <div className="pmc-ocard-no">{c.orderNo}</div>
+                    <div className="pmc-ocard-kv"><span>客户/跟单</span><b>{c.customer} · {c.owner}</b></div>
+                    <div className="pmc-ocard-kv"><span>款号</span><b title={c.drawings}>{c.drawings}</b></div>
+                    <div className="pmc-ocard-kv"><span>色号</span><b title={c.colors}>{c.colors}</b></div>
+                    <div className="pmc-ocard-kv"><span>总欠数</span><b className={c.tier !== 'soon' ? 'is-qty-late' : ''}>{fmt(c.totalBal)} / {fmt(c.totalQty)}</b></div>
+                    <div className="pmc-ocard-days">
+                      {c.urgencyDays > 0 ? <>最长逾期 {c.urgencyDays}<small>天</small></> : <>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
+                      {c.lateLines > 0 && <span className="pmc-ocard-sub">{c.lateLines} / {c.lines} 条已逾期</span>}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {visibleCards.total > 24 && (
+              <div className="pmc-dash-wall-more">
+                <Button size="sm" variant="outline" onClick={() => setShowAllCards(v => !v)}>
+                  {showAllCards ? '收起至前 24 个订单' : `展开全部 ${fmt(visibleCards.total)} 个预警订单`}
+                </Button>
+              </div>
+            )}
+          </>
+        ) : (
+          <p className="pmc-dash-empty">当前筛选条件下暂无逾期或 7 天内到期订单</p>
+        )}
       </section>
 
       {/* Drill-down table using unified ExcelTable */}

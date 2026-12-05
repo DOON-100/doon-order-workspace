@@ -93,11 +93,24 @@
   --sidebar-accent-foreground: var(--sidebar-active-text);
   --sidebar-border: var(--border-default);
   --sidebar-ring: #6eb4ff;
-  --chart-1: #0071e3;
-  --chart-2: #248a3d;
-  --chart-3: #c96a00;
-  --chart-4: #86868b;
-  --chart-5: #d70015;
+  --chart-1: #0a66c2;
+  --chart-2: #2d8a56;
+  --chart-3: #d0831a;
+  --chart-4: #b8c4d4;
+  --chart-5: #d64545;
+  /* PMC 看板 P3 柔雾蓝商务色板（7天内到期归为安全绿） */
+  --pmc-chart-main: #0a66c2;
+  --pmc-chart-main-soft: #ebf4fc;
+  --pmc-chart-warn: #d0831a;
+  --pmc-chart-warn-soft: #fff7ea;
+  --pmc-chart-warn-bd: #edc58a;
+  --pmc-chart-late: #d64545;
+  --pmc-chart-late-soft: #fdf0f0;
+  --pmc-chart-late-bd: #eea6a6;
+  --pmc-chart-safe: #2d8a56;
+  --pmc-chart-safe-soft: #eef9f2;
+  --pmc-chart-safe-bd: #b6e0c6;
+  --pmc-chart-muted: #b8c4d4;
 }
 
 /* 通用微交互动效 */

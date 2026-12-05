@@ -1634,15 +1634,19 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .pmc-dash-kpi.is-danger .pmc-dash-kpi-val {
-  color: var(--danger);
+  color: var(--pmc-chart-late);
 }
 
 .pmc-dash-kpi.is-warn .pmc-dash-kpi-val {
-  color: var(--warning-fg);
+  color: var(--pmc-chart-warn);
+}
+
+.pmc-dash-kpi.is-safe .pmc-dash-kpi-val {
+  color: var(--pmc-chart-safe);
 }
 
 .pmc-dash-kpi.is-brand .pmc-dash-kpi-val {
-  color: var(--brand);
+  color: var(--pmc-chart-main);
 }
 
 .pmc-dash-kpi-sub {
@@ -1753,15 +1757,15 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .pmc-dash .seg-ok {
-  background: var(--brand);
+  background: var(--pmc-chart-main);
 }
 
 .pmc-dash .seg-soon {
-  background: var(--warning-fg);
+  background: var(--pmc-chart-safe);
 }
 
 .pmc-dash .seg-late {
-  background: var(--danger);
+  background: var(--pmc-chart-late);
 }
 
 .pmc-dash-legend {
@@ -1977,13 +1981,172 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .pmc-dash-cell-late {
-  color: var(--danger);
+  color: var(--pmc-chart-late);
   font-weight: 600;
 }
 
 .pmc-dash-cell-soon {
-  color: var(--warning-fg);
+  color: var(--pmc-chart-safe);
   font-weight: 600;
+}
+
+/* 订单快速预警卡片墙（按订单号合并） */
+.pmc-dash-wall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pmc-dash-wall-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pmc-dash-card-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+  gap: 10px;
+}
+
+.pmc-ocard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  text-align: left;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 11px;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.14s, border-color 0.14s;
+}
+
+.pmc-ocard:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-md);
+}
+
+.pmc-ocard.is-active {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pmc-chart-main) 20%, transparent);
+}
+
+.pmc-ocard.tier-severe {
+  border-color: var(--pmc-chart-late-bd);
+}
+
+.pmc-ocard.tier-warn {
+  border-color: var(--pmc-chart-warn-bd);
+}
+
+.pmc-ocard.tier-soon {
+  border-color: var(--pmc-chart-safe-bd);
+}
+
+.pmc-ocard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pmc-ocard-k {
+  font-size: 10px;
+  color: var(--text-3);
+}
+
+.pmc-ocard-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--text-2);
+}
+
+.pmc-ocard-no {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 2px;
+}
+
+.pmc-ocard-kv {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.pmc-ocard-kv span {
+  color: var(--text-3);
+  flex: none;
+}
+
+.pmc-ocard-kv b {
+  color: var(--text-2);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pmc-ocard-kv b.is-qty-late {
+  color: var(--pmc-chart-late);
+  font-weight: 700;
+}
+
+.pmc-ocard-days {
+  margin-top: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.pmc-ocard-days small {
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+
+.pmc-ocard-sub {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+.pmc-ocard.tier-severe .pmc-ocard-days {
+  background: var(--pmc-chart-late-soft);
+  color: var(--pmc-chart-late);
+}
+
+.pmc-ocard.tier-warn .pmc-ocard-days {
+  background: var(--pmc-chart-warn-soft);
+  color: var(--pmc-chart-warn);
+}
+
+.pmc-ocard.tier-soon .pmc-ocard-days {
+  background: var(--pmc-chart-safe-soft);
+  color: var(--pmc-chart-safe);
+}
+
+.pmc-dash-wall-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
 }
 
 .pmc-dash-note-cell {
