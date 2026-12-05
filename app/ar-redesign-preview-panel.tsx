@@ -1,17 +1,18 @@
 'use client';
 
 import {useEffect,useMemo,useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
-import {AlertCircle,ArrowLeft,CheckCircle2,Clock3,FileText,Plus,RefreshCw,Search,Upload,Wallet} from 'lucide-react';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {AlertCircle,CheckCircle2,Clock3,FileText,Plus,RefreshCw,Search,Upload,Wallet,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {ExcelTable} from './excel-table';
 import {useBusinessTeamScope} from './business-team-context';
 import {request} from './ui';
 import {notify} from './ui-feedback';
+import {clientId} from '@/lib/client-id';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 
 type Row = Record<string, any>;
-type PreviewTab = 'board' | 'pi' | 'ivy' | 'recon';
+type ArTab = 'board' | 'pi' | 'ivy' | 'recon';
 type AgingKey = 'all' | 'pending_start' | 'due_soon' | 'late_1_7' | 'late_8_30' | 'late_31';
 
 const ENTITY_MAP: Record<string, string> = {
@@ -20,41 +21,6 @@ const ENTITY_MAP: Record<string, string> = {
   doon_hk: '香港度昂',
   doon_jp: '日本公司',
 };
-
-const DEMO_CLAIMS: Row[] = [
-  {
-    id: 'demo-claim-1',
-    isDemo: true,
-    customer: 'C155 · Nordic Optics（示例）',
-    currency: 'USD',
-    amountCents: 2200000,
-    payer: 'NORDIC OPTICS AB',
-    paidDate: '2026-12-04',
-    reference: 'TT20261204-8891',
-    piNumbers: ['PI-2611-089'],
-    receivingEntity: 'doon_hk',
-    receivingAccount: '香港度昂 · HSBC',
-    status: 'submitted',
-    actor: '张妮妮',
-    createdAt: '2026-12-05 14:20',
-  },
-  {
-    id: 'demo-claim-2',
-    isDemo: true,
-    customer: 'C091 · Vista Europe（示例）',
-    currency: 'EUR',
-    amountCents: 1450000,
-    payer: 'VISTA EUROPE GMBH',
-    paidDate: '2026-12-05',
-    reference: 'SEPA-20261205-332',
-    piNumbers: ['PI-2611-076', 'PI-2611-082'],
-    receivingEntity: 'doon_hk',
-    receivingAccount: '香港度昂 · HSBC EUR',
-    status: 'submitted',
-    actor: '朱了青',
-    createdAt: '2026-12-05 11:05',
-  },
-];
 
 function fmtMoney(cents: unknown, currency = ''): string {
   if (typeof cents !== 'number' || !Number.isFinite(cents)) return '—';
@@ -84,49 +50,71 @@ function agingOf(r: Row, today: string): AgingKey | 'not_due' | 'settled' {
 
 export function ArRedesignPreviewPanel({
   data,
-  onBack,
   onNavigate,
 }: {
   data: any;
-  onBack: () => void;
   onNavigate: WorkspaceNavigate;
 }) {
+  const client = useQueryClient();
   const teamId = useBusinessTeamScope()?.teamId || '';
   const today = useMemo(() => todayIso(), []);
+  const isAdmin = Boolean(data.arModuleAccess?.admin);
 
   const piQuery = useQuery({
-    queryKey: ['ar-order-pi-preview', data.me?.id, teamId, data.revision],
+    queryKey: ['ar-order-pi-workspace', data.me?.id, teamId, data.revision],
     queryFn: () => request('ar-order-pi-data' + (teamId ? '?teamId=' + encodeURIComponent(teamId) : '')),
   });
   const payQuery = useQuery({
-    queryKey: ['ar-order-pi-payments-preview', data.me?.id, teamId, data.revision],
+    queryKey: ['ar-order-pi-payments-workspace', data.me?.id, teamId, data.revision],
     queryFn: () => request('ar-order-pi-payments-data' + (teamId ? '?teamId=' + encodeURIComponent(teamId) : '')),
   });
 
-  const [tab, setTab] = useState<PreviewTab>('board');
+  const [tab, setTab] = useState<ArTab>(() => (isAdmin && !data.arModuleAccess?.readOnly ? 'ivy' : 'board'));
   const [aging, setAging] = useState<AgingKey>('all');
   const [search, setSearch] = useState('');
   const [piTypeFilter, setPiTypeFilter] = useState<'all' | 'prepayment' | 'receivable'>('all');
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
 
-  // Interactive 3-step Create PI drawer state (read-only preview)
+  // Create PI state
   const [showCreate, setShowCreate] = useState(false);
   const [draftType, setDraftType] = useState<'receivable' | 'prepayment'>('receivable');
   const [draftOrderId, setDraftOrderId] = useState('');
-  const [draftPiNo, setDraftPiNo] = useState('PI-2612-NEW');
-  const [draftFace, setDraftFace] = useState('10000.00');
-  const [draftTerm, setDraftTerm] = useState('complete30');
+  const [draftPiNo, setDraftPiNo] = useState('');
+  const [draftFace, setDraftFace] = useState('');
+  const [draftIssueDate, setDraftIssueDate] = useState(today);
+  const [draftSentDate, setDraftSentDate] = useState(today);
+  const [draftTerm, setDraftTerm] = useState('cash');
   const [draftMethod, setDraftMethod] = useState('T/T 银行电汇');
-  const [draftSeller, setDraftSeller] = useState('doon_hk');
+  const [draftSeller, setDraftSeller] = useState<'doon_cn' | 'moni_cn' | 'doon_hk' | 'doon_jp'>('doon_hk');
+  const [draftAccount, setDraftAccount] = useState('');
+  const [draftBasis, setDraftBasis] = useState('按客户确认 PI 及双方约定付款条件执行');
+  const [draftNote, setDraftNote] = useState('');
   const [draftShowAuto, setDraftShowAuto] = useState(false);
-  const [draftAddTerm, setDraftAddTerm] = useState(false);
+  const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState('');
-  const [pdfFileName, setPdfFileName] = useState('');
+  const [sheetPreview, setSheetPreview] = useState<{name: string; rows: string[][]} | null>(null);
 
-  // Ivy dual-slip workbench state
+  // Report customer remittance (客服提交客户水单)
+  const [reportPi, setReportPi] = useState<Row | null>(null);
+  const [claimAmount, setClaimAmount] = useState('');
+  const [claimPayer, setClaimPayer] = useState('');
+  const [claimDate, setClaimDate] = useState(today);
+  const [claimRef, setClaimRef] = useState('');
+  const [claimMissingReason, setClaimMissingReason] = useState('');
+  const [claimNote, setClaimNote] = useState('');
+  const [claimFile, setClaimFile] = useState<File | null>(null);
+
+  // Ivy dual-slip confirmation state
   const [selectedClaimId, setSelectedClaimId] = useState('');
   const [ivyDate, setIvyDate] = useState(today);
   const [ivyNetAmount, setIvyNetAmount] = useState('');
   const [ivyBankRef, setIvyBankRef] = useState('');
+  const [ivyAccount, setIvyAccount] = useState('');
+  const [ivyDiffReason, setIvyDiffReason] = useState('');
+  const [ivyBankFile, setIvyBankFile] = useState<File | null>(null);
+  const [ivyExceptionReason, setIvyExceptionReason] = useState('');
+  const [showExceptionBox, setShowExceptionBox] = useState(false);
 
   useEffect(() => () => { if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl); }, [pdfPreviewUrl]);
 
@@ -135,18 +123,32 @@ export function ArRedesignPreviewPanel({
   const customers: Row[] = piQuery.data?.customers || [];
   const teams: Row[] = piQuery.data?.teams || [];
   const terms: Row[] = piQuery.data?.terms || [];
-  const realClaims: Row[] = payQuery.data?.claims || [];
+  const canWrite = Boolean(piQuery.data?.canWrite);
+  const claims: Row[] = payQuery.data?.claims || [];
   const receipts: Row[] = payQuery.data?.receipts || [];
+  const canConfirm = Boolean(payQuery.data?.canConfirm);
 
-  const displayClaims = realClaims.length ? realClaims : DEMO_CLAIMS;
-  const activeClaim = displayClaims.find(c => c.id === selectedClaimId) || displayClaims[0] || null;
+  const pendingClaims = useMemo(() => claims.filter(c => ['submitted', 'exception'].includes(c.status)), [claims]);
+  const activeClaim = claims.find(c => c.id === selectedClaimId) || pendingClaims[0] || claims[0] || null;
 
   useEffect(() => {
-    if (activeClaim) {
-      setIvyNetAmount(activeClaim.amountCents ? (activeClaim.amountCents / 100).toFixed(2) : '');
-      setIvyBankRef(activeClaim.reference ? `BANK-${activeClaim.reference}` : '');
-    }
+    if (!activeClaim) return;
+    setIvyNetAmount(activeClaim.amountCents ? (activeClaim.amountCents / 100).toFixed(2) : '');
+    setIvyBankRef(activeClaim.reference || '');
+    setIvyAccount(activeClaim.bankAccountPrefill?.accounts?.[0] || activeClaim.receivingAccount || '');
+    setIvyDiffReason('');
+    setShowExceptionBox(false);
+    setIvyExceptionReason('');
+    setIvyBankFile(null);
   }, [activeClaim?.id]);
+
+  async function refreshAll() {
+    await Promise.all([
+      client.invalidateQueries({queryKey: ['ar-order-pi-workspace']}),
+      client.invalidateQueries({queryKey: ['ar-order-pi-payments-workspace']}),
+      client.invalidateQueries({queryKey: ['workspace']}),
+    ]);
+  }
 
   // Aggregate totals by currency (SOP 08)
   const currencySummary = useMemo(() => {
@@ -192,7 +194,6 @@ export function ArRedesignPreviewPanel({
     });
   }, [items, piTypeFilter, search]);
 
-  // Customer reconciliation summary
   const reconRows = useMemo(() => {
     const map = new Map<string, {customer: string; entity: string; currency: string; receivable: number; received: number; balance: number; pendingClaims: number; count: number}>();
     for (const r of items) {
@@ -218,10 +219,11 @@ export function ArRedesignPreviewPanel({
     return [...map.values()].sort((a, b) => b.balance - a.balance);
   }, [items]);
 
-  // Selected order in Create PI drawer
+  // Create PI auto-filled context
   const selectedOrder = useMemo(() => orders.find(o => `${o.kind}:${o.id}` === draftOrderId) || orders[0] || null, [orders, draftOrderId]);
   const selectedCustomer = useMemo(() => customers.find(c => c.id === selectedOrder?.customerId) || null, [customers, selectedOrder]);
   const selectedTeam = useMemo(() => teams.find(t => t.customerIds?.includes(selectedCustomer?.id)) || teams[0] || null, [teams, selectedCustomer]);
+  const selectedTermObj = useMemo(() => terms.find(t => t.id === draftTerm) || terms[0] || null, [terms, draftTerm]);
   const matchingDeposits = useMemo(() => {
     if (draftType !== 'receivable' || !selectedOrder) return [];
     return items.filter(r => r.piType === 'prepayment' && r.status === 'registered' && r.kingdeeOrderNo === selectedOrder.orderNo && r.remainingDepositCents > 0);
@@ -230,43 +232,246 @@ export function ArRedesignPreviewPanel({
   const faceCents = Math.round((Number(draftFace) || 0) * 100);
   const netNewCents = Math.max(0, faceCents - (draftType === 'receivable' ? depositTotalCents : 0));
 
-  const ivyDiff = activeClaim ? (Number(ivyNetAmount || 0) * 100) - (activeClaim.amountCents || 0) : 0;
+  const ivyDiff = activeClaim ? Math.round((Number(ivyNetAmount || 0) * 100) - (activeClaim.amountCents || 0)) : 0;
+
+  async function submitPi(registerNow: boolean) {
+    if (!selectedOrder || !selectedCustomer || !selectedTeam) {
+      setActionError('请先选择有效的关联订单（确保客户已归入授权业务组）。');
+      return;
+    }
+    if (!draftPiNo.trim()) { setActionError('请填写 PI 编号。'); return; }
+    if (!Number(draftFace) || Number(draftFace) <= 0) { setActionError('请填写大于 0 的 PI 票面金额。'); return; }
+    setBusy(true);
+    setActionError('');
+    try {
+      const currency = (selectedOrder.currency || 'USD') as string;
+      const saved = await request('ar-order-pi-save', {
+        token: clientId(),
+        customerId: selectedCustomer.id,
+        teamId: selectedTeam.id,
+        sourceKind: selectedOrder.kind,
+        sourceId: selectedOrder.id,
+        sourceVersion: selectedOrder.version || 1,
+        kingdeeOrderNo: selectedOrder.orderNo,
+        piNo: draftPiNo.trim(),
+        piType: draftType,
+        issueDate: draftIssueDate,
+        currency,
+        faceAmount: Number(draftFace).toFixed(2),
+        seller: draftSeller,
+        receivingEntity: draftSeller,
+        receivingAccount: draftAccount.trim(),
+        termCode: selectedTermObj?.id || 'cash',
+        termVersion: selectedTermObj?.version || 1,
+        basis: `${draftBasis.trim()}${draftMethod ? `（付款方式：${draftMethod}）` : ''}`,
+        batchReference: '',
+        sentDate: draftSentDate,
+        shipmentDate: '',
+        completedDate: '',
+        plannedShipmentDate: '',
+        fixedDueDate: '',
+        note: draftNote.trim(),
+        covers: draftType === 'receivable'
+          ? matchingDeposits.map(d => ({piId: d.id, amount: (d.remainingDepositCents / 100).toFixed(2)}))
+          : [],
+      });
+      const created = saved.item;
+      if (pdfFile && created?.id) {
+        const form = new FormData();
+        form.append('token', clientId());
+        form.append('piId', created.id);
+        form.append('piVersion', String(created.version || 1));
+        form.append('category', 'support');
+        form.append('note', 'PI 原件');
+        form.append('file', pdfFile);
+        await request('ar-order-pi-attachment', form);
+      }
+      if (registerNow && created?.id) {
+        await request('ar-order-pi-register', {token: clientId(), id: created.id, version: created.version});
+      }
+      await refreshAll();
+      setShowCreate(false);
+      setDraftPiNo('');
+      setDraftFace('');
+      setPdfFile(null);
+      if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
+      notify.success(registerNow ? 'PI 已登记并生效' : 'PI 草稿已保存');
+    } catch (e) {
+      setActionError((e as Error).message || '保存 PI 失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openReportDialog(pi: Row) {
+    setReportPi(pi);
+    setClaimAmount(pi.balanceCents ? (pi.balanceCents / 100).toFixed(2) : '');
+    setClaimPayer(pi.customer || '');
+    setClaimDate(today);
+    setClaimRef('');
+    setClaimMissingReason('');
+    setClaimNote('');
+    setClaimFile(null);
+    setActionError('');
+  }
+
+  async function submitCustomerClaim() {
+    if (!reportPi) return;
+    if (!Number(claimAmount) || Number(claimAmount) <= 0) { setActionError('请填写大于 0 的报汇金额。'); return; }
+    if (!claimPayer.trim()) { setActionError('请填写付款人名称。'); return; }
+    if (!claimFile && !claimMissingReason.trim()) { setActionError('请上传客户水单；如暂缺请填写待补原因。'); return; }
+    setBusy(true);
+    setActionError('');
+    try {
+      const proofIds: string[] = [];
+      if (claimFile) {
+        const form = new FormData();
+        form.append('token', clientId());
+        form.append('piId', reportPi.id);
+        form.append('piVersion', String(reportPi.version || 1));
+        form.append('category', 'customer_proof');
+        form.append('note', '客户汇款水单');
+        form.append('file', claimFile);
+        const uploaded = await request('ar-order-pi-attachment', form);
+        if (uploaded?.item?.id) proofIds.push(uploaded.item.id);
+      }
+      await request('ar-order-pi-claim-submit', {
+        token: clientId(),
+        piIds: [reportPi.id],
+        piVersions: {[reportPi.id]: reportPi.version},
+        amount: Number(claimAmount).toFixed(2),
+        currency: reportPi.currency,
+        payer: claimPayer.trim(),
+        date: claimDate,
+        reference: claimRef.trim(),
+        proofIds,
+        missingProofReason: claimMissingReason.trim(),
+        note: claimNote.trim(),
+      });
+      await refreshAll();
+      setReportPi(null);
+      notify.success('客户水单已提交，待 Ivy 核对银行确认');
+    } catch (e) {
+      setActionError((e as Error).message || '提交水单失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function ivyConfirm(allocateNow: boolean) {
+    if (!activeClaim) return;
+    if (!ivyAccount.trim()) { setActionError('请填写收款银行账户。'); return; }
+    if (!ivyBankRef.trim()) { setActionError('请填写银行流水号。'); return; }
+    if (!Number(ivyNetAmount) || Number(ivyNetAmount) <= 0) { setActionError('请填写实际净入账金额。'); return; }
+    if (!ivyBankFile) { setActionError('请上传度昂银行收款水单原件（PDF 或图片）。'); return; }
+    setBusy(true);
+    setActionError('');
+    try {
+      const form = new FormData();
+      form.append('token', clientId());
+      form.append('receivingEntity', activeClaim.receivingEntity);
+      form.append('file', ivyBankFile);
+      const proofRes = await request('ar-order-pi-bank-proof', form);
+      const proof = proofRes.item;
+      const confirmed = await request('ar-order-pi-receipt-confirm', {
+        token: clientId(),
+        customerId: activeClaim.customerId || '',
+        receivingEntity: activeClaim.receivingEntity,
+        account: ivyAccount.trim(),
+        reference: ivyBankRef.trim(),
+        payer: activeClaim.payer || activeClaim.customer || '待核对付款人',
+        date: ivyDate,
+        currency: activeClaim.currency,
+        amount: Number(ivyNetAmount).toFixed(2),
+        proofKind: 'ar_order_pi_bank_proof',
+        proofId: proof.id,
+        proofHash: proof.hash,
+        sourceKind: 'manual',
+        sourceId: '',
+        sourceVersion: 0,
+        sourceLineIndex: 0,
+        claimVersions: {[activeClaim.id]: activeClaim.version},
+        differenceReason: ivyDiffReason.trim(),
+        note: '双水单查账台确认到账',
+        bankChecked: true,
+      });
+      const receipt = confirmed.item;
+      if (allocateNow && receipt?.id && activeClaim.piIds?.length === 1) {
+        const targetPi = items.find(p => p.id === activeClaim.piIds[0]);
+        if (targetPi && targetPi.balanceCents > 0) {
+          const allocCents = Math.min(receipt.amountCents, targetPi.balanceCents);
+          await request('ar-order-pi-allocate', {
+            token: clientId(),
+            receiptId: receipt.id,
+            receiptVersion: receipt.version,
+            expectedAvailableCents: receipt.amountCents,
+            lines: [{
+              piId: targetPi.id,
+              piVersion: targetPi.version,
+              expectedBalanceCents: targetPi.balanceCents,
+              amount: (allocCents / 100).toFixed(2),
+            }],
+            reason: '确认到账后直接分配至对应 PI',
+          });
+        }
+      }
+      await refreshAll();
+      setIvyBankFile(null);
+      notify.success(allocateNow ? '已确认到账并完成 PI 分配' : '已确认银行到账');
+    } catch (e) {
+      setActionError((e as Error).message || '确认到账失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function ivyMarkException() {
+    if (!activeClaim) return;
+    if (!ivyExceptionReason.trim()) { setActionError('请填写异常或退回原因。'); return; }
+    setBusy(true);
+    setActionError('');
+    try {
+      await request('ar-order-pi-claim-event', {
+        token: clientId(),
+        id: activeClaim.id,
+        version: activeClaim.version,
+        status: 'exception',
+        reason: ivyExceptionReason.trim(),
+      });
+      await refreshAll();
+      setShowExceptionBox(false);
+      setIvyExceptionReason('');
+      notify.info('已标记查账异常并退回客服');
+    } catch (e) {
+      setActionError((e as Error).message || '标记异常失败');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="ar-preview-shell">
-      {/* Top Preview Banner */}
-      <div className="ar-preview-banner">
-        <div className="ar-preview-banner-left">
-          <span className="ar-preview-pill">新版界面 · 临时预览</span>
-          <span>已接入 8797 真实应收数据（只读预览，不写入数据库），按 SOP V1.0 将 13 个旧页面收敛为 4 个岗位化视图</span>
+      {actionError && (
+        <div className="error notice" role="alert">
+          <span>{actionError}</span>
+          <button type="button" aria-label="关闭提示" onClick={() => setActionError('')}><X size={15} /></button>
         </div>
-        <div className="ar-preview-banner-right">
-          <Button size="sm" variant="outline" onClick={() => { void piQuery.refetch(); void payQuery.refetch(); }}>
-            <RefreshCw size={13} />刷新数据
-          </Button>
-          <Button size="sm" variant="outline" onClick={onBack}>
-            <ArrowLeft size={13} />返回旧版界面
-          </Button>
-          <Button size="sm" onClick={() => { setTab('pi'); setShowCreate(true); }}>
-            <Plus size={14} />极速登记 PI
-          </Button>
-        </div>
-      </div>
+      )}
 
-      {/* 4 Primary Role-based Tabs */}
+      {/* Clean 4-Tab Bar (no step numbers, no nested selects) */}
       <div className="ar-preview-nav">
         <div className="ar-preview-tabs" role="tablist">
           <button type="button" className={`ar-preview-tab${tab === 'board' ? ' is-active' : ''}`} onClick={() => setTab('board')}>
-            ① 应收看板与催收 <em>{openItems.length}</em>
+            应收看板与催收 <em>{openItems.length}</em>
           </button>
           <button type="button" className={`ar-preview-tab${tab === 'pi' ? ' is-active' : ''}`} onClick={() => setTab('pi')}>
-            ② PI 台账与极速开单 <em>{items.length}</em>
+            PI 台账与开单 <em>{items.length}</em>
           </button>
           <button type="button" className={`ar-preview-tab${tab === 'ivy' ? ' is-active' : ''}`} onClick={() => setTab('ivy')}>
-            ③ 双水单查账与分配 <em className={displayClaims.length ? 'is-hot' : ''}>{displayClaims.length}</em>
+            双水单查账与分配 <em className={pendingClaims.length ? 'is-hot' : ''}>{pendingClaims.length}</em>
           </button>
           <button type="button" className={`ar-preview-tab${tab === 'recon' ? ' is-active' : ''}`} onClick={() => setTab('recon')}>
-            ④ 客户对账与财务核销 <em>{reconRows.length}</em>
+            客户对账与核销 <em>{reconRows.length}</em>
           </button>
         </div>
 
@@ -275,26 +480,36 @@ export function ArRedesignPreviewPanel({
             <Search size={14} />
             <input placeholder="搜索 PI、客户、金蝶订单…" value={search} onChange={e => setSearch(e.target.value)} />
           </label>
-          <Button size="sm" variant="outline" onClick={() => onNavigate('payment-terms')}>付款条件库</Button>
+          <Button size="sm" variant="outline" disabled={piQuery.isFetching || payQuery.isFetching} onClick={() => void refreshAll()}>
+            <RefreshCw size={13} />刷新
+          </Button>
+          {isAdmin && (
+            <Button size="sm" variant="outline" onClick={() => onNavigate('payment-terms')}>付款条件库</Button>
+          )}
+          {canWrite && (
+            <Button size="sm" onClick={() => { setTab('pi'); setShowCreate(true); setActionError(''); }}>
+              <Plus size={14} />登记 PI
+            </Button>
+          )}
         </div>
       </div>
 
-      {/* TAB 1: 应收看板与催收 (SOP 08-09) */}
+      {/* TAB: 应收看板与催收 */}
       {tab === 'board' && (
         <div className="ar-preview-stack">
           <div className="ar-preview-kpis">
             <div className="ar-preview-kpi is-brand">
               <div className="ar-preview-kpi-top"><span>应收总额（含订金）</span><Wallet size={16} /></div>
-              <strong>{currencySummary[0] ? fmtMoney(currencySummary[0].receivable, currencySummary[0].currency) : '暂无已登记 PI'}</strong>
+              <strong>{currencySummary[0] ? fmtMoney(currencySummary[0].receivable, currencySummary[0].currency) : '0.00'}</strong>
               <span className="ar-preview-kpi-sub">
-                {currencySummary.slice(1).map(c => fmtMoney(c.receivable, c.currency)).join(' · ') || `共 ${items.length} 张 PI · 同口径汇总`}
+                {currencySummary.slice(1).map(c => fmtMoney(c.receivable, c.currency)).join(' · ') || `共 ${items.length} 张有效 PI`}
               </span>
             </div>
             <div className="ar-preview-kpi is-safe">
               <div className="ar-preview-kpi-top"><span>实收总额（Ivy 已确认）</span><CheckCircle2 size={16} /></div>
               <strong>{currencySummary[0] ? fmtMoney(currencySummary[0].received, currencySummary[0].currency) : '0.00'}</strong>
               <span className="ar-preview-kpi-sub">
-                {currencySummary.slice(1).map(c => fmtMoney(c.received, c.currency)).join(' · ') || `公司收款流水 ${receipts.length} 笔`}
+                {currencySummary.slice(1).map(c => fmtMoney(c.received, c.currency)).join(' · ') || `收款流水 ${receipts.length} 笔`}
               </span>
             </div>
             <div className="ar-preview-kpi is-danger">
@@ -305,21 +520,21 @@ export function ArRedesignPreviewPanel({
               </span>
             </div>
             <div className="ar-preview-kpi is-warn" onClick={() => setTab('ivy')} style={{cursor: 'pointer'}}>
-              <div className="ar-preview-kpi-top"><span>已报汇待 Ivy 查账</span><Clock3 size={16} /></div>
-              <strong>{realClaims.filter(c => ['submitted', 'exception'].includes(c.status)).length}<small>笔</small></strong>
+              <div className="ar-preview-kpi-top"><span>已报汇待查账</span><Clock3 size={16} /></div>
+              <strong>{pendingClaims.length}<small>笔</small></strong>
               <span className="ar-preview-kpi-sub">点击进入双水单查账台 · 确认前不减待收</span>
             </div>
             <div className="ar-preview-kpi">
               <div className="ar-preview-kpi-top"><span>待起算 / 补出货凭证</span><FileText size={16} /></div>
               <strong>{agingCounts.pending_start}<small>笔</small></strong>
-              <span className="ar-preview-kpi-sub">SOP 03：缺起算事件不误判逾期</span>
+              <span className="ar-preview-kpi-sub">缺起算事件暂不误判逾期</span>
             </div>
           </div>
 
           <section className="ar-preview-card">
             <div className="ar-preview-card-head">
-              <h3>催收账龄队列（SOP 09 升级规则 · 命中 {boardRows.length} 笔）</h3>
-              <span className="ar-preview-muted">点选账龄胶囊即可实时筛选下方待收明细</span>
+              <h3>催收账龄队列（命中 {boardRows.length} 笔）</h3>
+              <span className="ar-preview-muted">经营应收含订金 · 同业务组共享</span>
             </div>
 
             <div className="ar-preview-aging">
@@ -371,11 +586,17 @@ export function ArRedesignPreviewPanel({
                         <td>{fmtMoney(r.receivedCents)}</td>
                         <td><b style={{color: days > 0 ? 'var(--pmc-chart-late)' : undefined}}>{fmtMoney(r.balanceCents)}</b></td>
                         <td><span className={`ar-badge ${r.pendingClaims ? 'is-warn' : 'is-blue'}`}>{r.pendingClaims ? `已报汇待查 (${r.pendingClaims})` : r.paymentStatus === 'partial' ? '部分收款' : '待收款'}</span></td>
-                        <td><Button size="sm" variant="outline" onClick={() => setTab('ivy')}>提交/查水单</Button></td>
+                        <td>
+                          {r.pendingClaims ? (
+                            <Button size="sm" variant="outline" onClick={() => setTab('ivy')}>查看查账</Button>
+                          ) : canWrite && r.status === 'registered' ? (
+                            <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                          ) : '—'}
+                        </td>
                       </tr>
                     );
                   }) : (
-                    <tr><td colSpan={10} style={{textAlign: 'center', padding: 28, color: 'var(--text-3)'}}>当前账龄范围暂无待收记录（点「极速登记 PI」可体验新版开单流程）</td></tr>
+                    <tr><td colSpan={10} style={{textAlign: 'center', padding: 28, color: 'var(--text-3)'}}>当前账龄范围暂无待收记录</td></tr>
                   )}
                 </tbody>
               </ExcelTable>
@@ -384,41 +605,73 @@ export function ArRedesignPreviewPanel({
         </div>
       )}
 
-      {/* TAB 2: PI 台账与左单右表极速开单 (SOP 02-04) */}
+      {/* TAB: PI 台账与开单 */}
       {tab === 'pi' && (
         <div className="ar-preview-stack">
-          {showCreate && (
+          {showCreate && canWrite && (
             <section className="ar-preview-card">
               <div className="ar-preview-card-head">
-                <h3>极速登记 PI（左 PDF 预览 + 右 3 步引导 · 自动带出基础字段）</h3>
-                <Button size="sm" variant="outline" onClick={() => setShowCreate(false)}>收起开单区</Button>
+                <h3>登记 PI（左单右表 · 选订单自动带出默认信息）</h3>
+                <Button size="sm" variant="outline" onClick={() => setShowCreate(false)}>收起</Button>
               </div>
 
               <div className="ar-create-split">
-                {/* Left: Real local PDF / Image preview */}
                 <div className="ar-pdf-pane">
                   <div className="ar-pdf-pane-head">
-                    <b>当版 PI PDF 预览（边看边核对）</b>
+                    <b>当版 PI 原件预览（PDF / 表格 / 图片）</b>
                     <label className="ar-pdf-upload-btn">
-                      <Upload size={13} />选择本地 PDF/图片
+                      <Upload size={13} />选择文件
                       <input
                         type="file"
-                        accept=".pdf,image/*"
+                        accept=".pdf,.xlsx,.xls,image/*"
                         style={{display: 'none'}}
-                        onChange={e => {
+                        onChange={async e => {
                           const f = e.target.files?.[0];
                           if (!f) return;
                           if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
-                          setPdfPreviewUrl(URL.createObjectURL(f));
-                          setPdfFileName(f.name);
+                          setPdfFile(f);
+                          setSheetPreview(null);
+                          const ext = f.name.split('.').at(-1)?.toLowerCase() || '';
+                          if (ext === 'xlsx' || ext === 'xls') {
+                            setPdfPreviewUrl('');
+                            try {
+                              const XLSX = await import('xlsx');
+                              const wb = XLSX.read(await f.arrayBuffer(), {type: 'array'});
+                              const sheetName = wb.SheetNames[0] || 'Sheet1';
+                              const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], {header: 1, raw: false}) as unknown[][];
+                              const rows = aoa.slice(0, 40).map(r => (Array.isArray(r) ? r.slice(0, 10).map(v => String(v ?? '')) : []));
+                              setSheetPreview({name: sheetName, rows});
+                            } catch {
+                              setSheetPreview({name: f.name, rows: [['表格文件已选中，保存时将保留完整原件上传']]});
+                            }
+                          } else {
+                            setPdfPreviewUrl(URL.createObjectURL(f));
+                          }
                         }}
                       />
                     </label>
                   </div>
-                  {pdfPreviewUrl ? (
+                  {sheetPreview && pdfFile ? (
                     <div className="ar-pdf-live">
-                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已加载：{pdfFileName}</div>
-                      {pdfFileName.toLowerCase().endsWith('.pdf') ? (
+                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选表格：{pdfFile.name}（{sheetPreview.name}，预览前 40 行）</div>
+                      <div style={{maxHeight: 410, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, background: '#fff'}}>
+                        <table style={{width: '100%', borderCollapse: 'collapse', fontSize: 11.5}}>
+                          <tbody>
+                            {sheetPreview.rows.map((row, ri) => (
+                              <tr key={ri}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci} style={{border: '1px solid var(--border)', padding: '4px 6px', whiteSpace: 'nowrap'}}>{cell}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : pdfPreviewUrl && pdfFile ? (
+                    <div className="ar-pdf-live">
+                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选文件：{pdfFile.name}</div>
+                      {pdfFile.name.toLowerCase().endsWith('.pdf') ? (
                         <iframe src={pdfPreviewUrl} title="PI PDF 预览" style={{width: '100%', height: 420, border: '1px solid var(--border)', borderRadius: 8}} />
                       ) : (
                         <img src={pdfPreviewUrl} alt="PI 预览" style={{maxWidth: '100%', maxHeight: 420, borderRadius: 8}} />
@@ -427,28 +680,27 @@ export function ArRedesignPreviewPanel({
                   ) : (
                     <div className="ar-pdf-placeholder">
                       <FileText size={32} />
-                      <b>拖入或点击右上角选择当版 PI PDF</b>
-                      <p>选中文件后会直接固定在左侧实时预览，右侧只需 3 步核对金额与付款条款，不再来回切窗口盲打。</p>
+                      <b>选择当版 PI 文件（PDF / Excel 表格 / 图片）</b>
+                      <p>选中后直接在左侧预览内容，保存时自动保留原件上传归档。</p>
                     </div>
                   )}
                 </div>
 
-                {/* Right: 3-step guided form connected to real 8797 orders/customers/terms */}
                 <div className="ar-create-steps">
                   <div className="ar-step-card">
-                    <div className="ar-step-title"><i>1</i>选择关联订单与 PI 类别（选完自动带出客户 / 业务组 / 币种 / 主体）</div>
+                    <div className="ar-step-title">关联订单与 PI 类别</div>
                     <div className="ar-form-grid-3">
                       <label>
                         <span>PI 类别</span>
                         <select value={draftType} onChange={e => setDraftType(e.target.value as 'receivable' | 'prepayment')}>
-                          <option value="receivable">出货应收 PI（尾款/结算）</option>
-                          <option value="prepayment">预收款 PI（订金/发货前收款）</option>
+                          <option value="receivable">出货应收 PI（尾款 / 结算）</option>
+                          <option value="prepayment">预收款 PI（订金 / 发货前收款）</option>
                         </select>
                       </label>
                       <label style={{gridColumn: 'span 2'}}>
-                        <span>关联已有订单（读取 8797 真实订单，共 {orders.length} 笔）</span>
+                        <span>关联已有订单（共 {orders.length} 笔）</span>
                         <select value={draftOrderId} onChange={e => setDraftOrderId(e.target.value)}>
-                          {orders.slice(0, 60).map(o => (
+                          {orders.slice(0, 80).map(o => (
                             <option key={`${o.kind}:${o.id}`} value={`${o.kind}:${o.id}`}>
                               {o.orderNo} · {o.label}{o.currency ? ` · ${o.currency}` : ''}
                             </option>
@@ -459,34 +711,36 @@ export function ArRedesignPreviewPanel({
                     </div>
                     <div className="ar-auto-strip">
                       <b>已自动带入：</b>
-                      <span>客户：{selectedCustomer ? `${selectedCustomer.customerCode || ''} ${selectedCustomer.customer}` : '自动匹配'}</span>
-                      <span>业务组：{selectedTeam?.name || '自动匹配'}</span>
+                      <span>客户：{selectedCustomer ? `${selectedCustomer.customerCode || ''} ${selectedCustomer.customer}` : '待匹配'}</span>
+                      <span>业务组：{selectedTeam?.name || '待匹配'}</span>
                       <span>币种：{selectedOrder?.currency || 'USD'}</span>
                       <span>收款主体：{ENTITY_MAP[draftSeller]}</span>
                       <button type="button" className="text-link" onClick={() => setDraftShowAuto(v => !v)}>
-                        {draftShowAuto ? '收起修改' : '需要修改默认项？'}
+                        {draftShowAuto ? '收起修改' : '修改主体/账户'}
                       </button>
                     </div>
                     {draftShowAuto && (
-                      <div className="ar-form-grid-3" style={{marginTop: 8}}>
+                      <div className="ar-form-grid-2" style={{marginTop: 8}}>
                         <label>
-                          <span>收款主体</span>
-                          <select value={draftSeller} onChange={e => setDraftSeller(e.target.value)}>
+                          <span>开单 / 收款主体</span>
+                          <select value={draftSeller} onChange={e => setDraftSeller(e.target.value as any)}>
                             {Object.entries(ENTITY_MAP).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
                           </select>
                         </label>
-                        <label><span>收款账户</span><input placeholder="按主体自动带入常用账户" /></label>
-                        <label><span>客户 PO 号</span><input defaultValue={selectedOrder?.customerPO || ''} placeholder="自动带入或补充" /></label>
+                        <label>
+                          <span>收款账户</span>
+                          <input value={draftAccount} onChange={e => setDraftAccount(e.target.value)} placeholder="如：香港汇丰 USD 账户" />
+                        </label>
                       </div>
                     )}
                   </div>
 
                   <div className="ar-step-card">
-                    <div className="ar-step-title"><i>2</i>核对票面金额与订金抵扣（SOP 02 防重复建账）</div>
+                    <div className="ar-step-title">票面金额与订金抵扣</div>
                     <div className="ar-form-grid-3">
-                      <label><span>PI 编号</span><input value={draftPiNo} onChange={e => setDraftPiNo(e.target.value)} /></label>
-                      <label><span>PI 票面总额（{selectedOrder?.currency || 'USD'}）</span><input value={draftFace} onChange={e => setDraftFace(e.target.value)} /></label>
-                      <label><span>开立 / 发送日期</span><input type="date" defaultValue={today} /></label>
+                      <label><span>PI 编号</span><input value={draftPiNo} onChange={e => setDraftPiNo(e.target.value)} placeholder="例如 PI-2612-001" /></label>
+                      <label><span>PI 票面总额（{selectedOrder?.currency || 'USD'}）</span><input value={draftFace} onChange={e => setDraftFace(e.target.value)} placeholder="0.00" /></label>
+                      <label><span>开立日期</span><input type="date" value={draftIssueDate} onChange={e => setDraftIssueDate(e.target.value)} /></label>
                     </div>
                     <div className="ar-formula-bar">
                       <span>
@@ -503,21 +757,16 @@ export function ArRedesignPreviewPanel({
                   </div>
 
                   <div className="ar-step-card">
-                    <div className="ar-step-title" style={{justifyContent: 'space-between'}}>
-                      <span style={{display: 'inline-flex', alignItems: 'center', gap: 8}}><i>3</i>付款条件、付款方式与自动到期日（SOP 03–04）</span>
-                      <Button size="sm" variant="outline" onClick={() => setDraftAddTerm(v => !v)}>
-                        {draftAddTerm ? '取消新增' : '+ 客服新增条款'}
-                      </Button>
-                    </div>
+                    <div className="ar-step-title">付款条件、方式与依据</div>
                     <div className="ar-form-grid-3">
                       <label>
-                        <span>付款条件（读取真实条款库）</span>
+                        <span>付款条件</span>
                         <select value={draftTerm} onChange={e => setDraftTerm(e.target.value)}>
                           {terms.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                       </label>
                       <label>
-                        <span>付款方式（SOP 03 独立字段）</span>
+                        <span>付款方式</span>
                         <select value={draftMethod} onChange={e => setDraftMethod(e.target.value)}>
                           <option>T/T 银行电汇</option>
                           <option>L/C 信用证</option>
@@ -526,22 +775,19 @@ export function ArRedesignPreviewPanel({
                         </select>
                       </label>
                       <label>
-                        <span>到期日（按起算事件自动算）</span>
-                        <input readOnly value={draftTerm === 'cash' ? today : '待出货/出齐后自动起算'} style={{background: 'var(--subtle)'}} />
+                        <span>发送日期</span>
+                        <input type="date" value={draftSentDate} onChange={e => setDraftSentDate(e.target.value)} />
                       </label>
                     </div>
-                    {draftAddTerm && (
-                      <div className="ar-auto-strip" style={{marginTop: 8, background: '#FFF7EB', borderColor: '#FDE68A', color: '#92400E'}}>
-                        SOP 04：客服可在此内联新增付款条款（中英文名 / 起算事件 / 天数 / 是否分期），标准规则直接复用，延长账期或质保条款提交财务与业务审批后生效。
-                      </div>
-                    )}
+                    <div className="ar-form-grid-2" style={{marginTop: 8}}>
+                      <label><span>条款依据</span><input value={draftBasis} onChange={e => setDraftBasis(e.target.value)} /></label>
+                      <label><span>备注（选填）</span><input value={draftNote} onChange={e => setDraftNote(e.target.value)} placeholder="批次、特殊约定说明" /></label>
+                    </div>
                   </div>
 
                   <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
-                    <Button variant="outline" onClick={() => setShowCreate(false)}>取消</Button>
-                    <Button onClick={() => notify.success('当前为新版临时预览，确认设计后再接入正式保存接口')}>
-                      确认登记并生效（演示）
-                    </Button>
+                    <Button variant="outline" disabled={busy} onClick={() => void submitPi(false)}>存为草稿</Button>
+                    <Button disabled={busy} onClick={() => void submitPi(true)}>{busy ? '保存中…' : '确认登记并生效'}</Button>
                   </div>
                 </div>
               </div>
@@ -550,14 +796,14 @@ export function ArRedesignPreviewPanel({
 
           <section className="ar-preview-card">
             <div className="ar-preview-card-head">
-              <h3>PI 台账（共 {piRows.length} 条真实记录）</h3>
+              <h3>PI 台账（共 {piRows.length} 条）</h3>
               <div style={{display: 'flex', gap: 8, alignItems: 'center'}}>
                 <div className="pmc-dash-seg">
                   {([['all', '全部'], ['prepayment', '预收订金 PI'], ['receivable', '出货应收 PI']] as const).map(([k, lbl]) => (
                     <button key={k} type="button" className={piTypeFilter === k ? 'is-active' : ''} onClick={() => setPiTypeFilter(k)}>{lbl}</button>
                   ))}
                 </div>
-                {!showCreate && <Button size="sm" onClick={() => setShowCreate(true)}><Plus size={14} />极速登记 PI</Button>}
+                {canWrite && !showCreate && <Button size="sm" onClick={() => setShowCreate(true)}><Plus size={14} />登记 PI</Button>}
               </div>
             </div>
             <div className="ar-preview-table-wrap">
@@ -576,6 +822,7 @@ export function ArRedesignPreviewPanel({
                     <th>待收余额</th>
                     <th>到期日</th>
                     <th>状态</th>
+                    <th data-excel-no-filter="">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -593,9 +840,14 @@ export function ArRedesignPreviewPanel({
                       <td><b>{fmtMoney(r.balanceCents)}</b></td>
                       <td>{r.dueDate || '待起算'}</td>
                       <td><span className="ar-badge is-gray">{r.status === 'registered' ? '已生效' : r.status === 'draft' ? '草稿' : r.status}</span></td>
+                      <td>
+                        {canWrite && r.status === 'registered' && r.balanceCents > 0 ? (
+                          <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                        ) : '—'}
+                      </td>
                     </tr>
                   )) : (
-                    <tr><td colSpan={12} style={{textAlign: 'center', padding: 28, color: 'var(--text-3)'}}>当前范围暂无 PI 记录，可点击上方「+ 极速登记 PI」预览左单右表开单体验</td></tr>
+                    <tr><td colSpan={13} style={{textAlign: 'center', padding: 28, color: 'var(--text-3)'}}>当前范围暂无 PI 记录</td></tr>
                   )}
                 </tbody>
               </ExcelTable>
@@ -604,101 +856,136 @@ export function ArRedesignPreviewPanel({
         </div>
       )}
 
-      {/* TAB 3: 双水单查账与分配（Ivy 专属分屏台 SOP 05-07） */}
+      {/* TAB: 双水单查账与分配 */}
       {tab === 'ivy' && (
         <section className="ar-preview-card">
           <div className="ar-preview-card-head">
-            <h3>双水单查账与 PI 分配（Ivy / 财务左右对照分屏）</h3>
-            <span className="ar-preview-muted">
-              {realClaims.length ? `已读取 ${realClaims.length} 笔真实报汇记录` : '当前 8797 暂无待查账报汇，以下展示 2 笔 SOP 演示样例供预览操作流'}
-            </span>
+            <h3>双水单查账与 PI 分配</h3>
+            <span className="ar-preview-muted">共 {claims.length} 笔报汇记录 · 其中待查账 {pendingClaims.length} 笔</span>
           </div>
 
-          <div className="ar-ivy-split">
-            <div className="ar-ivy-list">
-              <div className="ar-ivy-list-title">待查账队列（{displayClaims.length} 笔）</div>
-              {displayClaims.map(c => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`ar-ivy-item${activeClaim?.id === c.id ? ' is-active' : ''}`}
-                  onClick={() => setSelectedClaimId(c.id)}
-                >
-                  <div className="ar-ivy-item-top">
-                    <b>{c.customer || c.payer || '未标注客户'}</b>
-                    <span className="ar-badge is-warn">{c.status === 'matched' ? '已确认' : '待查账'}</span>
-                  </div>
-                  <div className="ar-ivy-item-amt">{fmtMoney(c.amountCents, c.currency)}</div>
-                  <div className="ar-preview-muted">关联 {(c.piNumbers || []).join('、') || '—'} · {c.actor || '客服'}</div>
-                </button>
-              ))}
-            </div>
-
-            {activeClaim && (
-              <div className="ar-ivy-detail">
-                <div className="ar-pipeline">
-                  <span className="ar-pipe is-done">✓ 1. 客服已报汇</span>
-                  <span>→</span>
-                  <span className="ar-pipe is-curr">2. Ivy 核对银行确认</span>
-                  <span>→</span>
-                  <span className="ar-pipe">3. 分配至 PI</span>
-                  <span>→</span>
-                  <span className="ar-pipe">4. 金蝶已核销</span>
-                </div>
-
-                <div className="ar-dual-slips">
-                  <div className="ar-slip-box">
-                    <h4><span>客户汇款水单（客服上传）</span><span className="ar-badge is-blue">已提交查账</span></h4>
-                    <div className="ar-slip-kv"><span>付款人</span><b>{activeClaim.payer || '—'}</b></div>
-                    <div className="ar-slip-kv"><span>汇出日期</span><b>{activeClaim.paidDate || '—'}</b></div>
-                    <div className="ar-slip-kv"><span>报汇金额</span><b>{fmtMoney(activeClaim.amountCents, activeClaim.currency)}</b></div>
-                    <div className="ar-slip-kv"><span>汇款参考号</span><b>{activeClaim.reference || '—'}</b></div>
-                    <div className="ar-slip-kv"><span>对应 PI</span><b>{(activeClaim.piNumbers || []).join('、') || '—'}</b></div>
-                  </div>
-
-                  <div className="ar-slip-box is-bank">
-                    <h4><span>度昂银行收款水单（Ivy 核对填写）</span><span className="ar-badge is-safe">{ENTITY_MAP[activeClaim.receivingEntity] || activeClaim.receivingAccount || '收款主体'}</span></h4>
-                    <div className="ar-form-grid-2">
-                      <label><span>实际到账日期</span><input type="date" value={ivyDate} onChange={e => setIvyDate(e.target.value)} /></label>
-                      <label><span>实际净入账（{activeClaim.currency}）</span><input value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
+          {claims.length ? (
+            <div className="ar-ivy-split">
+              <div className="ar-ivy-list">
+                <div className="ar-ivy-list-title">报汇列表（{claims.length} 笔）</div>
+                {claims.map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`ar-ivy-item${activeClaim?.id === c.id ? ' is-active' : ''}`}
+                    onClick={() => setSelectedClaimId(c.id)}
+                  >
+                    <div className="ar-ivy-item-top">
+                      <b>{c.customer || c.payer || '未标注客户'}</b>
+                      <span className={`ar-badge ${c.status === 'matched' ? 'is-safe' : c.status === 'exception' ? 'is-danger' : 'is-warn'}`}>
+                        {c.status === 'matched' ? '已到账' : c.status === 'exception' ? '异常待核' : '待查账'}
+                      </span>
                     </div>
-                    <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12}}>
-                      <span>银行流水号（按主体 + 账户自动去重）</span>
-                      <input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} />
-                    </label>
-                    {Math.abs(ivyDiff) >= 1 && (
-                      <div className="ar-auto-strip" style={{marginTop: 8, background: '#FFF7EB', borderColor: '#FDE68A', color: '#92400E'}}>
-                        实收与报汇存在差额 <b>{fmtMoney(Math.abs(ivyDiff), activeClaim.currency)}</b>（{ivyDiff < 0 ? '少付/疑似银行手续费，按净到账计实收，差额暂留待收' : '多付，超出部分暂挂余额'}）
+                    <div className="ar-ivy-item-amt">{fmtMoney(c.amountCents, c.currency)}</div>
+                    <div className="ar-preview-muted">关联 {(c.piNumbers || []).join('、') || '—'} · {c.createdBy || '客服'}</div>
+                  </button>
+                ))}
+              </div>
+
+              {activeClaim && (
+                <div className="ar-ivy-detail">
+                  <div className="ar-pipeline">
+                    <span className="ar-pipe is-done">✓ 客服已报汇</span>
+                    <span>→</span>
+                    <span className={`ar-pipe ${activeClaim.status === 'matched' ? 'is-done' : 'is-curr'}`}>
+                      {activeClaim.status === 'matched' ? '✓ 银行已确认到账' : 'Ivy 核对银行确认'}
+                    </span>
+                    <span>→</span>
+                    <span className="ar-pipe">分配至 PI</span>
+                    <span>→</span>
+                    <span className="ar-pipe">金蝶已核销</span>
+                  </div>
+
+                  <div className="ar-dual-slips">
+                    <div className="ar-slip-box">
+                      <h4><span>客户汇款水单（客服上传）</span><span className="ar-badge is-blue">{activeClaim.status === 'matched' ? '已核对' : '待银行确认'}</span></h4>
+                      <div className="ar-slip-kv"><span>付款人</span><b>{activeClaim.payer || '—'}</b></div>
+                      <div className="ar-slip-kv"><span>汇出日期</span><b>{activeClaim.date || '—'}</b></div>
+                      <div className="ar-slip-kv"><span>报汇金额</span><b>{fmtMoney(activeClaim.amountCents, activeClaim.currency)}</b></div>
+                      <div className="ar-slip-kv"><span>汇款参考号</span><b>{activeClaim.reference || '—'}</b></div>
+                      <div className="ar-slip-kv"><span>对应 PI</span><b>{(activeClaim.piNumbers || []).join('、') || '—'}</b></div>
+                      {activeClaim.missingProofReason && <div className="ar-slip-kv"><span>水单待补说明</span><b>{activeClaim.missingProofReason}</b></div>}
+                    </div>
+
+                    {canConfirm && activeClaim.status !== 'matched' ? (
+                      <div className="ar-slip-box is-bank">
+                        <h4><span>度昂银行收款水单（Ivy 核对填写）</span><span className="ar-badge is-safe">{ENTITY_MAP[activeClaim.receivingEntity] || activeClaim.receivingEntity}</span></h4>
+                        <div className="ar-form-grid-2">
+                          <label><span>实际到账日期</span><input type="date" value={ivyDate} onChange={e => setIvyDate(e.target.value)} /></label>
+                          <label><span>实际净入账（{activeClaim.currency}）</span><input value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
+                        </div>
+                        <div className="ar-form-grid-2" style={{marginTop: 8}}>
+                          <label><span>收款账户</span><input value={ivyAccount} onChange={e => setIvyAccount(e.target.value)} placeholder="如：香港汇丰账户" /></label>
+                          <label><span>银行流水号</span><input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} placeholder="用于自动去重" /></label>
+                        </div>
+                        <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12}}>
+                          <span>度昂银行收款水单原件（必传）</span>
+                          <input type="file" accept=".pdf,image/*" onChange={e => setIvyBankFile(e.target.files?.[0] || null)} style={{height: 'auto', padding: '6px 8px'}} />
+                        </label>
+                        {Math.abs(ivyDiff) >= 1 && (
+                          <div className="ar-auto-strip" style={{marginTop: 8, background: '#FFF7EB', borderColor: '#FDE68A', color: '#92400E'}}>
+                            差额 <b>{fmtMoney(Math.abs(ivyDiff), activeClaim.currency)}</b>（{ivyDiff < 0 ? '少付/手续费，按净到账计实收' : '多付'}）
+                            <input value={ivyDiffReason} onChange={e => setIvyDiffReason(e.target.value)} placeholder="填写差额说明" style={{height: 28, flex: '1 1 160px'}} />
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="ar-slip-box">
+                        <h4><span>银行查账状态</span><span className="ar-badge is-gray">{activeClaim.status === 'matched' ? '已确认到账' : '等待 Ivy 查账'}</span></h4>
+                        <p className="ar-preview-muted" style={{marginTop: 8}}>
+                          {activeClaim.status === 'matched'
+                            ? '该笔报汇已由 Ivy 核对银行确认到账。'
+                            : '已通知 Ivy 核对公司银行流水；仅 Ivy 及管理员可上传公司银行水单并点击确认到账。'}
+                        </p>
                       </div>
                     )}
                   </div>
-                </div>
 
-                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8}}>
-                  <Button variant="outline" onClick={() => notify.info('预览模式：标记异常并退回客服补证')}>
-                    信息不符 / 未到账 → 标记异常
-                  </Button>
-                  <div style={{display: 'flex', gap: 8}}>
-                    <Button variant="outline" onClick={() => notify.success('预览模式：仅确认银行到账，稍后手动分配')}>
-                      仅确认到账
-                    </Button>
-                    <Button onClick={() => notify.success('预览模式：已确认到账并直接分配至对应 PI')}>
-                      ✓ 确认到账并一键分配
-                    </Button>
-                  </div>
+                  {canConfirm && activeClaim.status !== 'matched' && (
+                    <>
+                      {showExceptionBox && (
+                        <div className="ar-auto-strip" style={{background: '#FEF2F2', borderColor: '#FECACA', color: '#991B1B'}}>
+                          <input
+                            value={ivyExceptionReason}
+                            onChange={e => setIvyExceptionReason(e.target.value)}
+                            placeholder="填写退回或查账异常原因（如：银行未查到此笔入账 / 金额不符）"
+                            style={{height: 32, flex: 1, padding: '0 10px', borderRadius: 7, border: '1px solid #FCA5A5', background: '#fff'}}
+                          />
+                          <Button size="sm" disabled={busy} onClick={() => void ivyMarkException()}>确认标异常</Button>
+                          <Button size="sm" variant="outline" onClick={() => setShowExceptionBox(false)}>取消</Button>
+                        </div>
+                      )}
+                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8}}>
+                        <Button variant="outline" disabled={busy} onClick={() => setShowExceptionBox(v => !v)}>
+                          未到账 / 信息不符 → 标记异常
+                        </Button>
+                        <div style={{display: 'flex', gap: 8}}>
+                          <Button variant="outline" disabled={busy} onClick={() => void ivyConfirm(false)}>仅确认到账</Button>
+                          <Button disabled={busy} onClick={() => void ivyConfirm(true)}>{busy ? '提交中…' : '✓ 确认到账并一键分配'}</Button>
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          ) : (
+            <p className="pmc-dash-empty">当前工作组暂无客户报汇记录；可在「应收看板与催收」或「PI 台账与开单」点击「提交水单」发起查账。</p>
+          )}
         </section>
       )}
 
-      {/* TAB 4: 客户对账与财务核销 */}
+      {/* TAB: 客户对账与核销 */}
       {tab === 'recon' && (
         <section className="ar-preview-card">
           <div className="ar-preview-card-head">
-            <h3>客户对账与金蝶三方核销（按客户 + 主体 + 原币汇总）</h3>
-            <span className="ar-preview-muted">SOP 08：不同币种分列统计，确保客户对账单同时列清未付订金与出货尾款</span>
+            <h3>客户对账与财务核销（按客户 + 收款主体 + 原币汇总）</h3>
+            <span className="ar-preview-muted">不同币种分列统计，同时涵盖未付订金与出货尾款</span>
           </div>
           <div className="ar-preview-table-wrap">
             <ExcelTable>
@@ -733,6 +1020,40 @@ export function ArRedesignPreviewPanel({
             </ExcelTable>
           </div>
         </section>
+      )}
+
+      {/* Customer Payment Claim Modal (客服提交水单) */}
+      {reportPi && (
+        <div className="pmc-modal-backdrop">
+          <section role="dialog" aria-modal="true" aria-label="提交客户水单报汇" className="pmc-modal" style={{maxWidth: 560}}>
+            <h2>提交客户水单 · {reportPi.piNo}</h2>
+            <p>{reportPi.customer} · 待收余额 <b>{fmtMoney(reportPi.balanceCents, reportPi.currency)}</b>（提交后保持待收，待 Ivy 银行确认后计入实收）</p>
+            <div className="ar-form-grid-2" style={{marginTop: 10}}>
+              <label><span>付款人</span><input value={claimPayer} onChange={e => setClaimPayer(e.target.value)} /></label>
+              <label><span>汇出日期</span><input type="date" value={claimDate} onChange={e => setClaimDate(e.target.value)} /></label>
+              <label><span>报汇金额（{reportPi.currency}）</span><input value={claimAmount} onChange={e => setClaimAmount(e.target.value)} /></label>
+              <label><span>汇款参考号</span><input value={claimRef} onChange={e => setClaimRef(e.target.value)} placeholder="如 TT 流水号" /></label>
+            </div>
+            <label style={{display: 'grid', gap: 4, marginTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
+              <span>上传客户银行水单（PDF / 图片）</span>
+              <input type="file" accept=".pdf,image/*" onChange={e => setClaimFile(e.target.files?.[0] || null)} />
+            </label>
+            {!claimFile && (
+              <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
+                <span>暂缺水单时的待补说明</span>
+                <input value={claimMissingReason} onChange={e => setClaimMissingReason(e.target.value)} placeholder="例如：客户已邮件确认汇出，水单明日补传" />
+              </label>
+            )}
+            <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
+              <span>备注（选填）</span>
+              <input value={claimNote} onChange={e => setClaimNote(e.target.value)} />
+            </label>
+            <div className="pmc-buttons" style={{marginTop: 14}}>
+              <Button variant="outline" disabled={busy} onClick={() => setReportPi(null)}>取消</Button>
+              <Button disabled={busy} onClick={() => void submitCustomerClaim()}>{busy ? '提交中…' : '提交待 Ivy 查账'}</Button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );
