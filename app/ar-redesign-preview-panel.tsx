@@ -653,15 +653,31 @@ export function ArRedesignPreviewPanel({
                   </div>
                   {sheetPreview && pdfFile ? (
                     <div className="ar-pdf-live">
-                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选表格：{pdfFile.name}（{sheetPreview.name}，预览前 40 行）</div>
+                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选表格：{pdfFile.name}（{sheetPreview.name} · 单击单元格自动复制，也可划选复制）</div>
                       <div style={{maxHeight: 410, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, background: '#fff'}}>
                         <table style={{width: '100%', borderCollapse: 'collapse', fontSize: 11.5}}>
                           <tbody>
                             {sheetPreview.rows.map((row, ri) => (
                               <tr key={ri}>
-                                {row.map((cell, ci) => (
-                                  <td key={ci} style={{border: '1px solid var(--border)', padding: '4px 6px', whiteSpace: 'nowrap'}}>{cell}</td>
-                                ))}
+                                {row.map((cell, ci) => {
+                                  const text = cell.trim();
+                                  return (
+                                    <td
+                                      key={ci}
+                                      title={text ? `单击复制：${text}` : undefined}
+                                      style={{border: '1px solid var(--border)', padding: '4px 6px', whiteSpace: 'nowrap', cursor: text ? 'pointer' : 'default'}}
+                                      onClick={() => {
+                                        if (!text || window.getSelection()?.toString()) return;
+                                        void navigator.clipboard?.writeText(text).then(
+                                          () => notify.success(`已复制：${text.length > 32 ? text.slice(0, 32) + '…' : text}`),
+                                          () => notify.info('请按 Ctrl+C 复制选中内容'),
+                                        );
+                                      }}
+                                    >
+                                      {cell}
+                                    </td>
+                                  );
+                                })}
                               </tr>
                             ))}
                           </tbody>
