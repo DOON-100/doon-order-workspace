@@ -2458,23 +2458,47 @@ body .pmc-workbench .pmc-sheet textarea {
   opacity: 0.82;
 }
 
-.pmc-dashboard-filter-bar {
-  display: flex;
+.supplier-source-title-row {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 12px;
-  margin-bottom: 8px;
-  border-radius: var(--radius-md, 10px);
-  border: 1px solid color-mix(in srgb, var(--accent, #0071E3) 26%, var(--border, #E5E5EA));
-  background: color-mix(in srgb, var(--accent, #0071E3) 7%, var(--surface, #FFFFFF));
-  color: var(--text, #1D1D1F);
-  font-size: 12.5px;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.pmc-dashboard-filter-bar b {
-  color: var(--accent, #0071E3);
+.dashboard-handoff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid #93C5FD;
+  background: #EBF4FF;
+  color: #0A4D94;
+  font-size: 12px;
   font-weight: 600;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+.dashboard-handoff-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(10, 77, 148, 0.14);
+  color: #0A4D94;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dashboard-handoff-chip button:hover {
+  background: #0A66C2;
+  color: #FFFFFF;
 }
 
 /* ── 在途订单交期分级：胶囊联动筛选 + 精细在途卡片 ── */
