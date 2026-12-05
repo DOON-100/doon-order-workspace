@@ -927,6 +927,17 @@
   box-shadow: inset 0 3px 0 var(--brand);
 }
 
+/* 区分“需处理”指标卡为柔和琥珀橙，一眼识别待办压力 */
+.handoff-shell .etb-metrics button:nth-child(2) strong {
+  color: var(--warning-fg);
+}
+
+.handoff-shell .etb-metrics button:nth-child(2).selected {
+  border-color: var(--warning);
+  background: var(--warning-bg);
+  box-shadow: inset 0 3px 0 var(--warning);
+}
+
 .handoff-shell .etb-metrics strong {
   color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -970,9 +981,37 @@
 
 .handoff-shell .etb-group > header span {
   background: var(--brand-50);
-  color: var(--text);
-  border: 1px solid var(--border);
+  color: var(--brand-h);
+  border: 1px solid var(--brand-100);
   border-radius: 99px;
+}
+
+.handoff-shell .etb-card.etb-attention {
+  border-left: 3px solid var(--warning);
+}
+
+.handoff-shell .etb-attention .etb-card-footer > span:first-child {
+  color: var(--danger-fg);
+  font-weight: 600;
+}
+
+.handoff-shell .etb-card-footer > span:first-child {
+  color: var(--info-fg);
+  font-weight: 500;
+}
+
+.handoff-shell .etb-status {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  border: 1px solid var(--warning-border);
+  border-radius: 99px;
+  padding: 2px 8px;
+}
+
+.handoff-shell .etb-status.done {
+  background: var(--success-bg);
+  color: var(--success-fg);
+  border-color: var(--success-border);
 }
 
 .handoff-shell .etb-card {

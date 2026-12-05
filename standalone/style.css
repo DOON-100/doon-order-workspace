@@ -7,7 +7,7 @@
   align-items:center;
   justify-content:center;
   padding:72px 20px 40px;
-  background:#fafafa;
+  background:#f3f5f8;
   color:var(--text,#09090b);
   font-family:var(--font-ui,-apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Microsoft YaHei",sans-serif);
   overflow:hidden;
@@ -188,8 +188,8 @@
 }
 
 .lan-input-wrap input:focus{
-  border-color:var(--brand,#18181b);
-  box-shadow:0 0 0 3px rgba(24,24,27,.09);
+  border-color:var(--brand,#2f66d0);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--brand,#2f66d0) 16%,transparent);
   outline:none;
 }
 
