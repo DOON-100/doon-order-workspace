@@ -698,7 +698,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     };
 
     const onExternalColAction=(event:Event)=>{
-      const detail=(event as CustomEvent<{th?:HTMLTableCellElement;action:'align'|'hide';align?:ExcelAlign}>).detail;
+      const detail=(event as CustomEvent<{th?:HTMLTableCellElement;action:'align'|'hide'|'freeze';align?:ExcelAlign}>).detail;
       if(!detail?.th)return;
       const match=snapshot.headers.find(h=>h.cell===detail.th);
       if(!match)return;
@@ -710,6 +710,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         });
       }else if(detail.action==='hide'){
         toggleHiddenCol(match.column);
+      }else if(detail.action==='freeze'){
+        updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===match.column+1?0:Math.min(8,match.column+1)}));
       }
     };
 

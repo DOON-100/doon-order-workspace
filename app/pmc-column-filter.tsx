@@ -1,16 +1,16 @@
 'use client';
 import {useMemo,useRef,useState,type ReactNode} from 'react';
 import {Check,ChevronDown} from 'lucide-react';
-import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff,IconSortAsc,IconSortDesc} from './excel-table-icons';
+import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff,IconPin,IconPinOff,IconSortAsc,IconSortDesc} from './excel-table-icons';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import type {ExcelAlign} from './excel-table-prefs';
 
-export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChange,children}:{label:string;value:string|undefined;options:string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;children:ReactNode}){
- const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[align,setAlign]=useState<ExcelAlign|undefined>(undefined);
+export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChange,allowFreeze=false,children}:{label:string;value:string|undefined;options:string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;allowFreeze?:boolean;children:ReactNode}){
+ const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[align,setAlign]=useState<ExcelAlign|undefined>(undefined),[isFrozenEdge,setIsFrozenEdge]=useState(false);
  const triggerRef=useRef<HTMLButtonElement>(null);
  const shown=useMemo(()=>options.filter(option=>(option||'（空白）').toLocaleLowerCase().includes(search.toLocaleLowerCase())),[options,search]);
  function choose(next:string|undefined){onChange(next);setOpen(false);}
- function dispatchColAction(action:'align'|'hide',nextAlign?:ExcelAlign){
+ function dispatchColAction(action:'align'|'hide'|'freeze',nextAlign?:ExcelAlign){
   const th=triggerRef.current?.closest('th');
   const tbl=th?.closest('table');
   if(!th||!tbl)return;
@@ -25,8 +25,10 @@ export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChan
   setOpen(next);
   if(next){
    setSearch('');
-   const current=triggerRef.current?.closest('th')?.getAttribute('data-excel-align');
+   const th=triggerRef.current?.closest('th');
+   const current=th?.getAttribute('data-excel-align');
    setAlign(current==='left'||current==='center'||current==='right'?current:undefined);
+   setIsFrozenEdge(th?.getAttribute('data-excel-sticky-edge')==='1');
   }
  }}>
   <PopoverTrigger asChild><button ref={triggerRef} type="button" className={'pmc-filter-trigger'+(value!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={value===undefined?'列设置、排序与筛选：'+label:label+'：'+(value||'（空白）')}><span>{children}</span>{sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button></PopoverTrigger>
@@ -42,8 +44,11 @@ export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChan
      <button type="button" className={align==='center'?'is-active':''} title="居中对齐（表头与内容同步）" aria-label="居中对齐" onClick={()=>toggleAlign('center')}><IconAlignCenter size={13}/></button>
      <button type="button" className={align==='right'?'is-active':''} title="右对齐（表头与内容同步）" aria-label="右对齐" onClick={()=>toggleAlign('right')}><IconAlignRight size={13}/></button>
     </div>
+    {allowFreeze&&<button type="button" className={'excel-col-action'+(isFrozenEdge?' is-active':'')} title={isFrozenEdge?'取消额外冻结列':'冻结至此列（横向滚动固定左侧）'} onClick={()=>{dispatchColAction('freeze');setOpen(false);}}>
+     {isFrozenEdge?<IconPinOff size={12}/>:<IconPin size={12}/>}<span>{isFrozenEdge?'取消冻结':'冻结至此列'}</span>
+    </button>}
     <button type="button" className="excel-col-action" title="隐藏此列（可在上方列管理恢复）" onClick={()=>{dispatchColAction('hide');setOpen(false);}}>
-     <IconEyeOff size={12}/><span>隐藏列</span>
+     <IconEyeOff size={12}/><span>隐藏</span>
     </button>
    </div>
    <input type="search" aria-label={'搜索'+label+'筛选值'} placeholder="搜索筛选值" value={search} onChange={e=>setSearch(e.target.value)}/>
