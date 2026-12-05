@@ -484,10 +484,11 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   function renderRankList(
     rank: Array<{label: string; total: number; late: number}>,
     onSelect: (label: string) => void,
+    stacked = false,
   ) {
     const max = Math.max(...rank.map(x => x.total), 1);
     return (
-      <div className="pmc-dash-hbars">
+      <div className={`pmc-dash-hbars${stacked ? ' is-stacked' : ''}`}>
         {rank.map(item => {
           const okW = ((item.total - item.late) / max) * 100;
           const lateW = (item.late / max) * 100;
@@ -688,7 +689,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
       return renderRankList(ownerRank, label => jumpToOrders({label: `跟单员：${label}`, owner: label}));
     }
     if (id === 'customer') {
-      return renderRankList(customerRank, label => jumpToOrders({label: `客户：${label}`, preset: {kind: 'customer', customer: label}}));
+      return renderRankList(customerRank, label => jumpToOrders({label: `客户：${label}`, preset: {kind: 'customer', customer: label}}), true);
     }
     if (id === 'productType') {
       return renderRankList(productTypeRank, label => jumpToOrders({label: `产品类型：${label}`, columnFilters: {productType: label}}));

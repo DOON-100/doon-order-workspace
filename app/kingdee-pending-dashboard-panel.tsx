@@ -484,10 +484,10 @@ export function KingdeePendingDashboardPanel({
   const hiddenCount = layout.filter(w => w.hidden).length;
   const customized = !isDefaultLayout(layout);
 
-  function renderRankList(rank: Array<{label: string; total: number; late: number}>, onSelect: (label: string) => void) {
+  function renderRankList(rank: Array<{label: string; total: number; late: number}>, onSelect: (label: string) => void, stacked = false) {
     const max = Math.max(...rank.map(x => x.total), 1);
     return (
-      <div className="pmc-dash-hbars">
+      <div className={`pmc-dash-hbars${stacked ? ' is-stacked' : ''}`}>
         {rank.map(item => {
           const okW = (Math.max(0, item.total - item.late) / max) * 100;
           const lateW = (item.late / max) * 100;
@@ -649,7 +649,7 @@ export function KingdeePendingDashboardPanel({
     }
 
     if (id === 'supplier') {
-      return renderRankList(supplierRank, label => jumpToTable({label: `供应商：${label}`, supplier: label}));
+      return renderRankList(supplierRank, label => jumpToTable({label: `供应商：${label}`, supplier: label}), true);
     }
     if (id === 'buyer') {
       return renderRankList(buyerRank, label => jumpToTable({label: `采购员：${label}`, buyer: label}));
