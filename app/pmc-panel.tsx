@@ -12,7 +12,7 @@ import {active,balance,colLabels,currentStage,ownerLabel,today,warehouse} from '
 import {broad,canCorrectDrawing,canEditDeliveryMonth,productTypeOf,type Order} from '@/lib/domain';
 import {pmcColumns,pmcOrder,pmcOrderColumnRestriction,pmcValue,reviewLabels,reviewState,type PmcColumn,type PmcReview,type PmcRound} from '@/lib/pmc';
 import {matchesPmcColumnFilters,pmcFilterColumns,pmcFilterLabels,pmcFilterValue,type PmcColumnFilters,type PmcFilterColumn} from '@/lib/pmc-column-filters';
-import {consumePmcDashboardHandoff,matchesPmcDashboardPreset,type PmcDashboardPreset} from '@/lib/pmc-dashboard-handoff';
+import {consumePmcDashboardHandoff,matchesPmcDashboardPreset,type PmcDashboardPreset,type PmcTimeRange} from '@/lib/pmc-dashboard-handoff';
 import {PmcColumnFilter} from './pmc-column-filter';
 import {clientId} from '@/lib/client-id';
 import {request} from './ui';
@@ -33,7 +33,7 @@ export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal
  const [factory,setFactory]=useState(''),[stage,setStage]=useState(()=>initialHandoff?.stage||''),[viewBarSlot,setViewBarSlot]=useState<HTMLDivElement|null>(null);
  const [columnFilters,setColumnFilters]=useState<PmcColumnFilters>(()=>initialHandoff?.columnFilters||{});
  const [columnSort,setColumnSort]=useState<{key:PmcFilterColumn;dir:'asc'|'desc'}|null>(null);
- const [dashboardFilter,setDashboardFilter]=useState<{label:string;preset?:PmcDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,preset:initialHandoff.preset}:null);
+ const [dashboardFilter,setDashboardFilter]=useState<{label:string;timeRange?:PmcTimeRange;preset?:PmcDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,timeRange:initialHandoff.timeRange,preset:initialHandoff.preset}:null);
  const todayStr=useMemo(()=>today(),[]);
  const cache=useQueryClient(),editable=broad(data.me),scroller=useRef<HTMLDivElement>(null),queue=useRef(Promise.resolve()),draftRef=useRef<Record<string,Draft>>({});
  const refreshTimer=useRef<ReturnType<typeof setTimeout>|null>(null),refreshEpoch=useRef(0),mounted=useRef(true);
@@ -52,7 +52,7 @@ export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal
  const scopeFilters=useMemo(()=>{const next={...columnFilters};delete next.review;return next;},[columnFilters]);
  const hasScopeColumnFilters=useMemo(()=>Object.keys(scopeFilters).length>0,[scopeFilters]);
  const qLower=q.toLowerCase();
- const scopeRows=useMemo(()=>allOrders.filter(o=>(!stage||currentStage(o)===stage)&&(!factory||factoryName(o)===factory)&&(!owner||(owner==='mine'?!!data.me.username&&o.ownerUsername===data.me.username:ownerLabel(o)===owner))&&(!qLower||[o.orderNo,o.customer,o.drawing,o.color,o.lens,productTypeOf(o),o.notes,ownerLabel(o),o.ledger?.sourceRow,factoryName(o)].join(' ').toLowerCase().includes(qLower))&&(!hasScopeColumnFilters||matchesPmcColumnFilters(o,scopeFilters,data.reports,states.get(o.id)!,productionScope))&&(!dashboardFilter?.preset||matchesPmcDashboardPreset(o,dashboardFilter.preset,data.reports,todayStr))),[allOrders,owner,qLower,factory,stage,data.me.username,data.reports,hasScopeColumnFilters,scopeFilters,states,productionScope,dashboardFilter,todayStr]);
+ const scopeRows=useMemo(()=>allOrders.filter(o=>(!stage||currentStage(o)===stage)&&(!factory||factoryName(o)===factory)&&(!owner||(owner==='mine'?!!data.me.username&&o.ownerUsername===data.me.username:ownerLabel(o)===owner))&&(!qLower||[o.orderNo,o.customer,o.drawing,o.color,o.lens,productTypeOf(o),o.notes,ownerLabel(o),o.ledger?.sourceRow,factoryName(o)].join(' ').toLowerCase().includes(qLower))&&(!hasScopeColumnFilters||matchesPmcColumnFilters(o,scopeFilters,data.reports,states.get(o.id)!,productionScope))&&(!dashboardFilter||matchesPmcDashboardPreset(o,dashboardFilter.preset,data.reports,todayStr,dashboardFilter.timeRange))),[allOrders,owner,qLower,factory,stage,data.me.username,data.reports,hasScopeColumnFilters,scopeFilters,states,productionScope,dashboardFilter,todayStr]);
  const filteredRows=useMemo(()=>scopeRows.filter(o=>(!filter||(filter==='todo'?['unreviewed','changed','pending'].includes(states.get(o.id)!):states.get(o.id)===filter))&&(columnFilters.review===undefined||reviewLabels[states.get(o.id)!]===columnFilters.review)),[scopeRows,filter,states,columnFilters.review]);
  const rows=useMemo(()=>{
   if(!columnSort)return filteredRows;

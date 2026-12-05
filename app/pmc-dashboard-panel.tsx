@@ -9,7 +9,7 @@ import {active,balance,currentStage,ownerLabel,today} from '@/lib/ledger';
 import {inProductionScope,type ProductionScope} from '@/lib/manufacturing';
 import {productTypeOf,type Order} from '@/lib/domain';
 import {pmcOrder,pmcValue} from '@/lib/pmc';
-import {setPmcDashboardHandoff,type PmcDashboardHandoff} from '@/lib/pmc-dashboard-handoff';
+import {matchesPmcTimeRange,setPmcDashboardHandoff,type PmcDashboardHandoff,type PmcTimeRange} from '@/lib/pmc-dashboard-handoff';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
 
@@ -165,6 +165,7 @@ function metricUnit(mode: MetricMode): string {
 export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: WorkspaceNavigate}) {
   const storageKey = `${LAYOUT_STORAGE_PREFIX}${data.me.id}`;
   const [scope, setScope] = useState<ScopeMode>('internal');
+  const [timeRange, setTimeRange] = useState<PmcTimeRange>('1y');
   const [metric, setMetric] = useState<MetricMode>('rows');
   const [cardTier, setCardTier] = useState<'all' | OrderCardTier>('all');
   const [cardSort, setCardSort] = useState<'days' | 'balance'>('days');
@@ -180,10 +181,10 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   const jumpToOrders = useCallback(
     (handoff: Omit<PmcDashboardHandoff, 'createdAt'>) => {
       if (!onNavigate) return;
-      setPmcDashboardHandoff(handoff);
+      setPmcDashboardHandoff({timeRange, ...handoff});
       onNavigate(scope === 'external' ? 'finished-outsourcing' : 'pmc');
     },
-    [onNavigate, scope],
+    [onNavigate, scope, timeRange],
   );
 
   useEffect(() => {
@@ -211,7 +212,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
 
   const enriched = useMemo<EnrichedOrder[]>(() => {
     const base = pmcOrder(data.orders).filter(
-      o => active(o) && (scope === 'all' || inProductionScope(o, scope as ProductionScope)),
+      o => active(o) && (scope === 'all' || inProductionScope(o, scope as ProductionScope)) && matchesPmcTimeRange(o, timeRange, todayStr),
     );
     return base.map(order => {
       const balRaw = balance(order, data.reports);
@@ -260,7 +261,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
         missingKit,
       };
     });
-  }, [data.orders, data.reports, scope, todayStr, soonCutoff]);
+  }, [data.orders, data.reports, scope, timeRange, todayStr, soonCutoff]);
 
   const sumMetric = useCallback(
     (list: EnrichedOrder[]) => list.reduce((acc, item) => acc + metricValue(item, metric), 0),
@@ -782,6 +783,11 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
           <div className="pmc-dash-seg" role="group" aria-label="生产范围">
             {([['internal', '厂内自制'], ['external', '成品外发'], ['all', '全部在制']] as Array<[ScopeMode, string]>).map(([k, label]) => (
               <button key={k} type="button" className={scope === k ? 'is-active' : ''} onClick={() => setScope(k)}>{label}</button>
+            ))}
+          </div>
+          <div className="pmc-dash-seg" role="group" aria-label="交期时间范围">
+            {([['3m', '近3个月'], ['6m', '近6个月'], ['1y', '近一年'], ['all', '全部时间']] as Array<[PmcTimeRange, string]>).map(([k, label]) => (
+              <button key={k} type="button" className={timeRange === k ? 'is-active' : ''} onClick={() => {setTimeRange(k); setShowAllCards(false);}}>{label}</button>
             ))}
           </div>
           <div className="pmc-dash-seg" role="group" aria-label="统计口径">

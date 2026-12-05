@@ -3,6 +3,8 @@ import {balance} from './ledger';
 import {pmcValue} from './pmc';
 import type {PmcColumnFilters} from './pmc-column-filters';
 
+export type PmcTimeRange = '3m' | '6m' | '1y' | 'all';
+
 export type PmcDashboardPreset =
   | {kind: 'health'; bucket: 'normal' | 'soon' | 'late' | 'unscheduled' | 'ready'}
   | {kind: 'delayed'}
@@ -14,6 +16,7 @@ export type PmcDashboardPreset =
 
 export type PmcDashboardHandoff = {
   label: string;
+  timeRange?: PmcTimeRange;
   q?: string;
   owner?: string;
   stage?: string;
@@ -71,12 +74,38 @@ export function consumePmcDashboardHandoff(): PmcDashboardHandoff | null {
   return item;
 }
 
+const pmcTimeCutoffCache = new Map<string, string>();
+export function getPmcTimeCutoff(range: PmcTimeRange, todayStr: string): string {
+  if (range === 'all') return '';
+  const key = `${todayStr}:${range}`;
+  const hit = pmcTimeCutoffCache.get(key);
+  if (hit) return hit;
+  const daysBack = range === '3m' ? 90 : range === '6m' ? 180 : 365;
+  const dt = new Date(`${todayStr}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() - daysBack);
+  const iso = dt.toISOString().slice(0, 10);
+  pmcTimeCutoffCache.set(key, iso);
+  return iso;
+}
+
+export function matchesPmcTimeRange(order: Order, range: PmcTimeRange | undefined, todayStr: string): boolean {
+  if (!range || range === 'all') return true;
+  const u = pmcValue(order, 'U').trim();
+  const t = pmcValue(order, 'T').trim();
+  const refDate = ISO_DATE_RE.test(u) ? u : ISO_DATE_RE.test(t) ? t : '';
+  if (!refDate) return true; // Keep unscheduled rows visible
+  return refDate >= getPmcTimeCutoff(range, todayStr);
+}
+
 export function matchesPmcDashboardPreset(
   order: Order,
-  preset: PmcDashboardPreset,
+  preset: PmcDashboardPreset | undefined,
   reports: Report[],
   todayStr: string,
+  timeRange?: PmcTimeRange,
 ): boolean {
+  if (timeRange && !matchesPmcTimeRange(order, timeRange, todayStr)) return false;
+  if (!preset) return true;
   const balRaw = balance(order, reports);
   const bal = typeof balRaw === 'number' && Number.isFinite(balRaw) ? Math.max(0, balRaw) : order.quantity;
   const pmcDate = pmcValue(order, 'U').trim();
