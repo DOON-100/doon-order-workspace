@@ -29,7 +29,7 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const query=useQuery<SourceData>({queryKey:['kingdee-pending',snapshotId,teamScope],queryFn:()=>request('kingdee-pending-data'+(snapshotId?'?id='+encodeURIComponent(snapshotId):''))});
  const snapshot=query.data?.snapshot,headers=snapshot?.headers||[],metadata=snapshot?.metadata;
  const [initialHandoff]=useState(()=>consumePendingDashboardHandoff());
- const [q,setQ]=useState(()=>initialHandoff?.q||''),[supplier,setSupplier]=useState(()=>initialHandoff?.supplier||''),[buyer,setBuyer]=useState(()=>initialHandoff?.buyer||''),[period,setPeriod]=useState<string>(()=>initialHandoff?.period||'all'),[page,setPage]=useState(0),[showSummary,setShowSummary]=useState(false);
+ const [q,setQ]=useState(()=>initialHandoff?.q||''),[supplier,setSupplier]=useState(()=>initialHandoff?.supplier||''),[buyer,setBuyer]=useState(()=>initialHandoff?.buyer||''),[period,setPeriod]=useState<string>(()=>initialHandoff?.period||'all'),[quickInStatus,setQuickInStatus]=useState(''),[page,setPage]=useState(0),[showSummary,setShowSummary]=useState(false);
  const [dashboardFilter,setDashboardFilter]=useState<{label:string;closeScope?:PendingCloseScope;timeRange?:PendingTimeRange;itemName?:string;preset?:PendingDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,closeScope:initialHandoff.closeScope,timeRange:initialHandoff.timeRange,itemName:initialHandoff.itemName,preset:initialHandoff.preset}:null);
  const sourceRows=useMemo(()=>(snapshot?.rows||[]).filter(row=>row.rowType==='data'),[snapshot]);
  const index=(name:string)=>headers.indexOf(name),cell=(row:SourceRow,name:string)=>String(row.displayValues[index(name)]??'').trim();
@@ -38,7 +38,18 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const currentDate=useMemo(()=>today(),[]),weekEnd=useMemo(()=>new Date(new Date(currentDate+'T00:00:00Z').getTime()+7*86400000).toISOString().slice(0,10),[currentDate]);
  const dueDate=(row:SourceRow)=>dateValue(cell(row,'预计交货日期'))||dateValue(row.values[index('预计交货日期')]);
  const late=(row:SourceRow)=>{const due=dueDate(row);return !!due&&due<currentDate;};
- const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName,dashboardFilter.timeRange))),[sourceRows,headers,q,supplier,buyer,period,dashboardFilter,currentDate,weekEnd]);
+ const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(!quickInStatus||cell(row,'行入库状态')===quickInStatus)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName,dashboardFilter.timeRange))),[sourceRows,headers,q,supplier,buyer,quickInStatus,period,dashboardFilter,currentDate,weekEnd]);
+ const metricCounts=useMemo(()=>{
+  const pos=new Set<string>();
+  let lateN=0,weekN=0,unreceivedN=0;
+  for(const row of sourceRows){
+   const po=cell(row,'单据编号');if(po)pos.add(po);
+   const due=dueDate(row);
+   if(due){if(due<currentDate)lateN++;else if(due<=weekEnd)weekN++;}
+   if(cell(row,'行入库状态')==='未入库')unreceivedN++;
+  }
+  return {poCount:pos.size,lateN,weekN,unreceivedN};
+ },[sourceRows,headers,currentDate,weekEnd]);
  const columnModel=useExcelColumnFilters(baseRows,row=>[row.sourceRow,...headers.map((_,i)=>row.displayValues[i]||'—')]);
  const filtered=columnModel.rows;
  const selectedRow=!query.isError&&selection?.snapshot===snapshot?.id&&selection?.team===teamScope?sourceRows.find(row=>row.sourceRow===selection.sourceRow&&JSON.stringify(row.values)===selection.values):undefined;
@@ -49,14 +60,35 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const headerSchema=JSON.stringify(headers);
  useEffect(()=>columnModel.clearFilters(),[snapshotId,headerSchema]);
  const pageCount=Math.max(1,Math.ceil(filtered.length/50)),safePage=Math.min(page,pageCount-1),visible=filtered.slice(safePage*50,(safePage+1)*50);
- useEffect(()=>{setPage(0);},[q,supplier,buyer,period,snapshotId]);
+ useEffect(()=>{setPage(0);},[q,supplier,buyer,quickInStatus,period,snapshotId]);
  useEffect(()=>{onDirtyChange(false);return()=>onDirtyChange(false);},[onDirtyChange]);
  useEffect(()=>{if(!initialHandoff)return;const raf=requestAnimationFrame(()=>{tablePanelRef.current?.scrollIntoView({behavior:'instant',block:'start'});});return()=>cancelAnimationFrame(raf);},[initialHandoff]);
- const reset=()=>{setQ('');setSupplier('');setBuyer('');setPeriod('all');setDashboardFilter(null);setPage(0);};
+ const reset=()=>{setQ('');setSupplier('');setBuyer('');setQuickInStatus('');setPeriod('all');setDashboardFilter(null);setPage(0);};
  return <div className="supplier-workspace">
   <section className="supplier-source-hero"><div><span className="supplier-eyebrow">DOON · 供应商管理</span><h2>{overview?'从未上货到齐料交付':'采购未上货订单总表'}</h2><p>以金蝶采购记录为依据，集中查看供应商、采购物料与交期。</p><div className="supplier-source-badges"><span>{metadata?'金蝶数据已同步':'等待首次同步'}</span><span>本次读取截至 {metadata?.sourceAsOf?dateText(metadata.sourceAsOf):'—'}</span><span>{metadata?.scope==='authorized'?'当前授权范围明细':'金蝶当前明细'}</span></div></div><div className="supplier-source-actions"><Button variant="outline" size="sm" onClick={()=>onNavigate('supplier-pending-dashboard')}>查看采购看板 <ArrowUpRight size={15}/></Button><a className="supplier-source-link" href={sourceUrl} target="_blank" rel="noreferrer">打开金蝶 <ArrowUpRight size={16}/></a>{query.data?.canImport&&<KingdeeSyncButton onSynchronized={()=>{setSnapshotId('');reset();void cache.invalidateQueries({queryKey:['kingdee-pending']});}}/>}</div></section>
   {query.isError&&<div className="error notice" role="alert">金蝶来源数据读取失败：{(query.error as Error).message}<Button variant="outline" onClick={()=>void query.refetch()}>重试</Button></div>}
-  <div className="supplier-source-metrics">{[[ClipboardList,'未上货明细',sourceRows.length],[Package,'采购订单',new Set(sourceRows.map(row=>cell(row,'单据编号'))).size],[Truck,'供应商',suppliers.length],[Clock3,'原交期已过',sourceRows.filter(late).length]].map(([Icon,label,count])=>{const MetricIcon=Icon as typeof Package;return <div key={String(label)}><MetricIcon size={20}/><span>{String(label)}</span><strong>{Number(count).toLocaleString('zh-CN')}</strong></div>;})}</div>
+  <div className="supplier-source-metrics supplier-source-metrics-interactive">
+   <button type="button" className={'supplier-metric-card'+(!dashboardFilter&&period==='all'&&!quickInStatus?' is-active':'')} onClick={reset}>
+    <span className="supplier-metric-top"><span>全部未上货</span><ClipboardList size={18}/></span>
+    <strong>{sourceRows.length.toLocaleString('zh-CN')}<small>条</small></strong>
+    <span className="supplier-metric-sub">{metricCounts.poCount.toLocaleString('zh-CN')} 张采购单 · {suppliers.length} 家供应商</span>
+   </button>
+   <button type="button" className={'supplier-metric-card is-danger'+(period==='late'?' is-active':'')} onClick={()=>{setDashboardFilter(null);setPeriod(period==='late'?'all':'late');}}>
+    <span className="supplier-metric-top"><span>原交期已过</span><Clock3 size={18}/></span>
+    <strong>{metricCounts.lateN.toLocaleString('zh-CN')}<small>条</small></strong>
+    <span className="supplier-metric-sub">点击筛选预计交货日期早于今日</span>
+   </button>
+   <button type="button" className={'supplier-metric-card is-safe'+(period==='week'?' is-active':'')} onClick={()=>{setDashboardFilter(null);setPeriod(period==='week'?'all':'week');}}>
+    <span className="supplier-metric-top"><span>未来 7 天到期</span><Truck size={18}/></span>
+    <strong>{metricCounts.weekN.toLocaleString('zh-CN')}<small>条</small></strong>
+    <span className="supplier-metric-sub">安全期内（{currentDate} ~ {weekEnd}）</span>
+   </button>
+   <button type="button" className={'supplier-metric-card is-brand'+(quickInStatus==='未入库'?' is-active':'')} onClick={()=>{setDashboardFilter(null);setQuickInStatus(quickInStatus==='未入库'?'':'未入库');}}>
+    <span className="supplier-metric-top"><span>完全未入库</span><Package size={18}/></span>
+    <strong>{metricCounts.unreceivedN.toLocaleString('zh-CN')}<small>条</small></strong>
+    <span className="supplier-metric-sub">点击筛选尚未有任何到货的明细</span>
+   </button>
+  </div>
   {overview&&<section className="supplier-space-grid" aria-label="供应商二级空间">{supplierWorkspaceSpaces.map((space,i)=><button key={space.id} onClick={()=>onNavigate(space.id)}><span>{String(i+1).padStart(2,'0')}</span><h3>{space.label}</h3><p>{space.detail}</p><ArrowUpRight size={18}/></button>)}</section>}
   <section ref={tablePanelRef} className="supplier-source-panel"><div className="supplier-source-heading"><div><h3 className="supplier-source-title-row"><span>金蝶采购总表 · {filtered.length.toLocaleString()} 条明细</span>{dashboardFilter&&<span className="dashboard-handoff-chip" role="status"><span>来自看板筛选 · {dashboardFilter.label}</span><button type="button" aria-label="清除看板筛选" title="清除看板筛选" onClick={reset}>×</button></span>}</h3><p>{metadata?`${metadata.sourceAccount||'金蝶采购报表'} · ${metadata.sourceSheet} · 最近成功同步 ${dateText(metadata.importedAt)}`:'同步后显示金蝶采购明细。'}</p></div><div className="supplier-source-actions"><Button variant="outline" size="sm" onClick={()=>void query.refetch()} disabled={query.isFetching}><RefreshCw size={15}/>刷新中台</Button>{snapshot&&query.data?.canDownloadOriginal&&<BusinessTeamDownloadButton variant="outline" size="sm" href={'/api/workspace/kingdee-pending-file?id='+encodeURIComponent(snapshot.id)}><Download size={15}/>来源原表</BusinessTeamDownloadButton>}</div></div>
    <div className="supplier-source-filter"><label className="supplier-source-search">搜索<input aria-label="搜索金蝶未上货记录" placeholder="采购单号、物料、客户订单或备注" value={q} onChange={e=>setQ(e.target.value)}/></label><label>供应商<select aria-label="未上货供应商" value={supplier} onChange={e=>setSupplier(e.target.value)}><option value="">全部供应商</option>{suppliers.map(name=><option key={name}>{name}</option>)}</select></label><label>采购员<select aria-label="未上货采购员" value={buyer} onChange={e=>setBuyer(e.target.value)}><option value="">全部采购员</option>{buyers.map(name=><option key={name}>{name}</option>)}</select></label><label>金蝶交期<select aria-label="未上货交期" value={period} onChange={e=>setPeriod(e.target.value)}><option value="all">全部交期</option><option value="late">原交期已过</option><option value="week">未来 7 天到期</option></select></label><Button variant="ghost" size="sm" onClick={reset}>清除筛选</Button></div>

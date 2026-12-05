@@ -2549,6 +2549,102 @@ body .pmc-workbench .pmc-sheet textarea {
   cursor: pointer;
 }
 
+/* ── 采购未上货总表：可点击快捷筛选指标卡（P3 语义色） ── */
+.supplier-source-metrics.supplier-source-metrics-interactive {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.supplier-metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: var(--r-lg, 12px);
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+
+.supplier-metric-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--sh-sm);
+  border-color: var(--text-3);
+}
+
+.supplier-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.supplier-metric-card strong {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.supplier-metric-card strong small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-left: 4px;
+}
+
+.supplier-metric-sub {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.supplier-metric-card.is-danger strong,
+.supplier-metric-card.is-danger .supplier-metric-top svg {
+  color: var(--pmc-chart-late);
+}
+
+.supplier-metric-card.is-safe strong,
+.supplier-metric-card.is-safe .supplier-metric-top svg {
+  color: var(--pmc-chart-safe);
+}
+
+.supplier-metric-card.is-brand strong,
+.supplier-metric-card.is-brand .supplier-metric-top svg {
+  color: var(--pmc-chart-main);
+}
+
+.supplier-metric-card.is-active {
+  border-color: var(--text);
+  background: var(--subtle);
+}
+
+.supplier-metric-card.is-danger.is-active {
+  border-color: var(--pmc-chart-late);
+  background: color-mix(in srgb, var(--pmc-chart-late) 7%, var(--surface));
+}
+
+.supplier-metric-card.is-safe.is-active {
+  border-color: var(--pmc-chart-safe);
+  background: color-mix(in srgb, var(--pmc-chart-safe) 7%, var(--surface));
+}
+
+.supplier-metric-card.is-brand.is-active {
+  border-color: var(--pmc-chart-main);
+  background: color-mix(in srgb, var(--pmc-chart-main) 7%, var(--surface));
+}
+
+@media (max-width: 900px) {
+  .supplier-source-metrics.supplier-source-metrics-interactive {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* ── 在途订单交期分级：胶囊联动筛选 + 精细在途卡片 ── */
 .pmc-wall-board {
   display: grid;
