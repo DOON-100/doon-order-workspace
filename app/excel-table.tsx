@@ -290,11 +290,11 @@ type ContextMenuState={
 
 const MARK_COLORS:ExcelMarkColor[]=['yellow','red','blue','green'];
 
-export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel;enhance?:boolean;filterDisabled?:boolean};
+export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null};
 function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|null){if(typeof ref==='function')ref(value);else if(ref)ref.current=value;}
 
 /** A native table with read-only Excel-style filtering & personal view extensions; its business children stay intact. */
-export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,ref,...props}:ExcelTableProps){
+export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
   const table=useRef<HTMLTableElement|null>(null),scan=useRef<()=>void>(()=>{}),schema=useRef('');
   const [snapshot,setSnapshot]=useState<Snapshot>(emptySnapshot),[filters,setFilters]=useState<ExcelFilters>({});
   const [schemaKey,setSchemaKey]=useState('');
@@ -667,8 +667,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
   const dialogContainer=table.current?.closest('dialog')||undefined;
 
-  return <>
-    {showViewBar&&<div data-excel-ui="" className="excel-view-bar" role="toolbar" aria-label="表格个人视图工具栏">
+  const viewBarNode=showViewBar?<div data-excel-ui="" className={'excel-view-bar'+(toolbarContainer?' is-inlined':'')} role="toolbar" aria-label="表格个人视图工具栏">
       <div className="excel-view-segment" role="group" aria-label="表格风格">
         {([['grid','网格'],['minimal','横线'],['zebra','斑马纹']] as Array<[ExcelTableStyle,string]>).map(([value,text])=>
           <button key={value} type="button" className={prefs.style===value?'is-active':''} onClick={()=>updatePrefs(p=>({...p,style:value}))}>{text}</button>
@@ -764,7 +763,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       </button>}
 
       <span className="excel-view-tip">Shift+滚轮横滑 · Ctrl+点击多格汇总 · 右键行标色</span>
-    </div>}
+    </div>:null;
+
+  return <>
+    {viewBarNode&&(toolbarContainer?createPortal(viewBarNode,toolbarContainer):viewBarNode)}
 
     <table
       {...props}

@@ -296,6 +296,9 @@ body .handoff-shell table.excel-table>tbody>tr>td[data-excel-cell-selected="1"]{
 .excel-view-reset{color:var(--text-3,#86868B)}
 .excel-view-reset:hover{color:var(--danger-fg,#D70015);border-color:#FFD1D4;background:#FFF2F2}
 .excel-view-tip{margin-left:4px;font-size:11px;color:var(--text-3,#86868B);white-space:nowrap}
+.pmc-view-bar-slot{flex:1 1 auto;display:flex;justify-content:center;align-items:center;min-width:0}
+.excel-view-bar.is-inlined{position:static;margin:0;padding:3px 6px;border-color:var(--border,#E5E5EA);background:var(--surface,#FFFFFF)}
+.excel-view-bar.is-inlined .excel-view-tip{display:none}
 
 /* ========== 8. 表头筛选与单列菜单 ========== */
 .excel-header-filter{display:inline-flex;vertical-align:middle;margin-left:7px;line-height:1}
