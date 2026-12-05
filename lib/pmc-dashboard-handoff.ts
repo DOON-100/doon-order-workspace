@@ -1,0 +1,112 @@
+import type {Order, Report} from './domain';
+import {balance} from './ledger';
+import {pmcValue} from './pmc';
+import type {PmcColumnFilters} from './pmc-column-filters';
+
+export type PmcDashboardPreset =
+  | {kind: 'health'; bucket: 'normal' | 'soon' | 'late' | 'unscheduled' | 'ready'}
+  | {kind: 'delayed'}
+  | {kind: 'missingKit'}
+  | {kind: 'missingCol'; col: 'AC' | 'AD' | 'AE' | 'AF'}
+  | {kind: 'customer'; customer: string}
+  | {kind: 'monthUnfilled'}
+  | {kind: 'orderNo'; orderNo: string};
+
+export type PmcDashboardHandoff = {
+  label: string;
+  q?: string;
+  owner?: string;
+  stage?: string;
+  columnFilters?: PmcColumnFilters;
+  preset?: PmcDashboardPreset;
+  createdAt: number;
+};
+
+const STORAGE_KEY = 'doon:pmc-dashboard-handoff:v1';
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HANDOFF_TTL_MS = 60_000;
+
+let pendingHandoff: PmcDashboardHandoff | null = null;
+
+function addDays(iso: string, days: number): string {
+  const dt = new Date(`${iso}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'createdAt'>): void {
+  const payload: PmcDashboardHandoff = {...handoff, createdAt: Date.now()};
+  pendingHandoff = payload;
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+}
+
+export function consumePmcDashboardHandoff(): PmcDashboardHandoff | null {
+  let item = pendingHandoff;
+  pendingHandoff = null;
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        window.sessionStorage.removeItem(STORAGE_KEY);
+        if (!item) item = JSON.parse(raw) as PmcDashboardHandoff;
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  if (!item || typeof item.createdAt !== 'number') return null;
+  if (Date.now() - item.createdAt > HANDOFF_TTL_MS) return null;
+  return item;
+}
+
+export function matchesPmcDashboardPreset(
+  order: Order,
+  preset: PmcDashboardPreset,
+  reports: Report[],
+  todayStr: string,
+): boolean {
+  const balRaw = balance(order, reports);
+  const bal = typeof balRaw === 'number' && Number.isFinite(balRaw) ? Math.max(0, balRaw) : order.quantity;
+  const pmcDate = pmcValue(order, 'U').trim();
+  const reqDate = pmcValue(order, 'T').trim();
+  const isDate = ISO_DATE_RE.test(pmcDate);
+  const isReqDate = ISO_DATE_RE.test(reqDate);
+
+  switch (preset.kind) {
+    case 'health': {
+      const soonCutoff = addDays(todayStr, 7);
+      let bucket: 'normal' | 'soon' | 'late' | 'unscheduled' | 'ready' = 'normal';
+      if (bal <= 0) bucket = 'ready';
+      else if (!isDate) bucket = 'unscheduled';
+      else if (pmcDate < todayStr) bucket = 'late';
+      else if (pmcDate <= soonCutoff) bucket = 'soon';
+      return bucket === preset.bucket;
+    }
+    case 'delayed':
+      return bal > 0 && isDate && isReqDate && pmcDate > reqDate;
+    case 'missingKit':
+      return (
+        bal > 0 &&
+        isDate &&
+        (!pmcValue(order, 'AC').trim() || !pmcValue(order, 'AD').trim() || !pmcValue(order, 'AE').trim())
+      );
+    case 'missingCol':
+      return bal > 0 && !pmcValue(order, preset.col).trim();
+    case 'customer':
+      return (order.customer || '未标注客户') === preset.customer;
+    case 'monthUnfilled': {
+      const v = pmcValue(order, 'V').trim();
+      return !v || v === '-';
+    }
+    case 'orderNo':
+      return order.orderNo === preset.orderNo;
+    default:
+      return true;
+  }
+}

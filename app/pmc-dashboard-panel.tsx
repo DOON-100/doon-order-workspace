@@ -9,6 +9,7 @@ import {active,balance,currentStage,ownerLabel,today} from '@/lib/ledger';
 import {inProductionScope,type ProductionScope} from '@/lib/manufacturing';
 import {productTypeOf,type Order} from '@/lib/domain';
 import {pmcOrder,pmcValue} from '@/lib/pmc';
+import {setPmcDashboardHandoff,type PmcDashboardHandoff} from '@/lib/pmc-dashboard-handoff';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
 
@@ -174,6 +175,16 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
   const [resizingId, setResizingId] = useState<WidgetId | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const dragAllowedRef = useRef(false);
+
+  const jumpToOrders = useCallback(
+    (handoff: Omit<PmcDashboardHandoff, 'createdAt'>) => {
+      if (!onNavigate) return;
+      setPmcDashboardHandoff(handoff);
+      onNavigate(scope === 'external' ? 'finished-outsourcing' : 'pmc');
+    },
+    [onNavigate, scope],
+  );
 
   useEffect(() => {
     setLayout(loadLayout(storageKey));
@@ -378,8 +389,12 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
     return {total: sorted.length, items: showAllCards ? sorted : sorted.slice(0, 24)};
   }, [orderCards, cardTier, cardSort, showAllCards]);
 
-  // Drag-and-drop reorder handlers
+  // Drag-and-drop reorder handlers (only allowed from header / ⋯ button so body clicks never hijack)
   function onDragStart(id: WidgetId, event: DragEvent) {
+    if (!dragAllowedRef.current) {
+      event.preventDefault();
+      return;
+    }
     setDraggingId(id);
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', id);
@@ -466,7 +481,10 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   const hiddenCount = layout.filter(w => w.hidden).length;
   const customized = !isDefaultLayout(layout);
 
-  function renderRankList(rank: Array<{label: string; total: number; late: number}>) {
+  function renderRankList(
+    rank: Array<{label: string; total: number; late: number}>,
+    onSelect: (label: string) => void,
+  ) {
     const max = Math.max(...rank.map(x => x.total), 1);
     return (
       <div className="pmc-dash-hbars">
@@ -474,14 +492,20 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
           const okW = ((item.total - item.late) / max) * 100;
           const lateW = (item.late / max) * 100;
           return (
-            <div key={item.label} className="pmc-dash-hbar is-static">
+            <button
+              key={item.label}
+              type="button"
+              className="pmc-dash-hbar"
+              title={`点击查看「${item.label}」对应的 ${fmt(item.total)} ${unit}明细`}
+              onClick={() => onSelect(item.label)}
+            >
               <span className="pmc-dash-hbar-name" title={item.label}>{item.label}</span>
               <span className="pmc-dash-hbar-track">
                 <span className="seg-ok" style={{width: `${okW}%`}} />
                 <span className="seg-late" style={{width: `${lateW}%`}} />
               </span>
               <span className="pmc-dash-hbar-val">{fmt(item.total)}{item.late > 0 && <small>逾{fmt(item.late)}</small>}</span>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -492,36 +516,66 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
     if (id === 'kpis') {
       return (
         <div className="pmc-dash-kpis">
-          <div className="pmc-dash-kpi is-static">
+          <button
+            type="button"
+            className="pmc-dash-kpi"
+            title="点击进入 PMC 排期总表查看全部在制订单"
+            onClick={() => jumpToOrders({label: '全部在制订单'})}
+          >
             <span className="pmc-dash-kpi-label">在制总计</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(enriched))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(enriched.length)} 条 · 欠数 {fmt(kpiStats.totalBal)} / 订单 {fmt(kpiStats.totalQty)} 副</span>
-          </div>
-          <div className="pmc-dash-kpi is-static is-danger">
+          </button>
+          <button
+            type="button"
+            className="pmc-dash-kpi is-danger"
+            title="点击查看所有已逾期明细"
+            onClick={() => jumpToOrders({label: '已逾期（U 列排期早于今日）', preset: {kind: 'health', bucket: 'late'}})}
+          >
             <span className="pmc-dash-kpi-label">已逾期</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.late))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.late.length)} 条 · U 列排期早于今日</span>
-          </div>
-          <div className="pmc-dash-kpi is-static is-safe">
+          </button>
+          <button
+            type="button"
+            className="pmc-dash-kpi is-safe"
+            title="点击查看 7 天内到期（安全期内）明细"
+            onClick={() => jumpToOrders({label: `7 天内到期（${todayStr} ~ ${soonCutoff}）`, preset: {kind: 'health', bucket: 'soon'}})}
+          >
             <span className="pmc-dash-kpi-label">7 天内到期</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.soon))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.soon.length)} 条 · 安全期内（{todayStr} ~ {soonCutoff}）</span>
-          </div>
-          <div className="pmc-dash-kpi is-static is-brand">
+          </button>
+          <button
+            type="button"
+            className="pmc-dash-kpi is-brand"
+            title="点击查看待填排期明细"
+            onClick={() => jumpToOrders({label: '待填排期（U 列尚未填日期）', preset: {kind: 'health', bucket: 'unscheduled'}})}
+          >
             <span className="pmc-dash-kpi-label">待填排期</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.unscheduled))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.unscheduled.length)} 条 · U 列尚未填日期</span>
-          </div>
-          <div className="pmc-dash-kpi is-static is-warn">
+          </button>
+          <button
+            type="button"
+            className="pmc-dash-kpi is-warn"
+            title="点击查看排期晚于客原交期的明细"
+            onClick={() => jumpToOrders({label: '晚于客原交期（U 排期晚于 T 客原交期）', preset: {kind: 'delayed'}})}
+          >
             <span className="pmc-dash-kpi-label">晚于客原交期</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.delayed))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.delayed.length)} 条 · U 排期晚于 T 客原交期</span>
-          </div>
-          <div className="pmc-dash-kpi is-static">
+          </button>
+          <button
+            type="button"
+            className="pmc-dash-kpi"
+            title="点击查看齐料待补明细"
+            onClick={() => jumpToOrders({label: '齐料待补（配件/板料/配套未齐）', preset: {kind: 'missingKit'}})}
+          >
             <span className="pmc-dash-kpi-label">齐料待补</span>
             <strong className="pmc-dash-kpi-val">{fmt(sumMetric(kpiStats.missingKit))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.missingKit.length)} 条 · 配件/板料/配套未齐</span>
-          </div>
+          </button>
         </div>
       );
     }
@@ -536,7 +590,17 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
               const soonH = m.total ? Math.round((m.soon / m.total) * h) : 0;
               const lateH = Math.max(0, h - okH - soonH);
               return (
-                <div key={m.label} className="pmc-dash-bar-col is-static" title={`${m.label}：合计 ${fmt(m.total)} ${unit}（${m.rows} 条）`}>
+                <button
+                  key={m.label}
+                  type="button"
+                  className="pmc-dash-bar-col"
+                  title={`点击查看交期月「${m.label}」的 ${m.rows} 条明细（合计 ${fmt(m.total)} ${unit}）`}
+                  onClick={() =>
+                    m.label === '未填'
+                      ? jumpToOrders({label: '交期月（V 列）：未填', preset: {kind: 'monthUnfilled'}})
+                      : jumpToOrders({label: `交期月（V 列）：${m.label}`, columnFilters: {V: m.label}})
+                  }
+                >
                   <span className="pmc-dash-bar-val">{fmt(m.total)}</span>
                   <span className="pmc-dash-bar-stack" style={{height: h}}>
                     <span className="seg-ok" style={{height: okH}} />
@@ -544,7 +608,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
                     <span className="seg-late" style={{height: lateH}} />
                   </span>
                   <span className="pmc-dash-bar-lbl">{m.label}</span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -563,7 +627,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
       return (
         <div className="pmc-dash-donut-wrap">
           <div className="pmc-dash-donut-box">
-            <svg viewBox="0 0 156 156" width="150" height="150" aria-hidden="true">
+            <svg viewBox="0 0 156 156" width="150" height="150" role="img" aria-label="交期健康占比">
               {(() => {
                 let offset = 0;
                 return healthBuckets.map(h => {
@@ -580,7 +644,11 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
                       strokeDasharray={`${len} ${Math.max(0, donutCirc - len)}`}
                       strokeDashoffset={-offset}
                       transform="rotate(-90 78 78)"
-                    />
+                      className="pmc-dash-donut-seg"
+                      onClick={() => jumpToOrders({label: `交期健康：${h.label}`, preset: {kind: 'health', bucket: h.key}})}
+                    >
+                      <title>{`点击查看「${h.label}」明细`}</title>
+                    </circle>
                   );
                   offset += len;
                   return el;
@@ -596,10 +664,16 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
             {healthBuckets.map(h => {
               const pct = ((h.value / healthTotal) * 100).toFixed(1);
               return (
-                <div key={h.key} className="pmc-dash-donut-item is-static">
+                <button
+                  key={h.key}
+                  type="button"
+                  className="pmc-dash-donut-item"
+                  title={`点击查看「${h.label}」对应明细`}
+                  onClick={() => jumpToOrders({label: `交期健康：${h.label}`, preset: {kind: 'health', bucket: h.key}})}
+                >
                   <span className="pmc-dash-donut-left"><i style={{background: h.color}} />{h.label}</span>
                   <span className="pmc-dash-donut-right">{fmt(h.value)} {unit}<em>{pct}%</em></span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -607,22 +681,36 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
       );
     }
 
-    if (id === 'stage') return renderRankList(stageRank);
-    if (id === 'owner') return renderRankList(ownerRank);
-    if (id === 'customer') return renderRankList(customerRank);
-    if (id === 'productType') return renderRankList(productTypeRank);
+    if (id === 'stage') {
+      return renderRankList(stageRank, label => jumpToOrders({label: `当前工序：${label}`, stage: label}));
+    }
+    if (id === 'owner') {
+      return renderRankList(ownerRank, label => jumpToOrders({label: `跟单员：${label}`, owner: label}));
+    }
+    if (id === 'customer') {
+      return renderRankList(customerRank, label => jumpToOrders({label: `客户：${label}`, preset: {kind: 'customer', customer: label}}));
+    }
+    if (id === 'productType') {
+      return renderRankList(productTypeRank, label => jumpToOrders({label: `产品类型：${label}`, columnFilters: {productType: label}}));
+    }
 
     if (id === 'kit') {
       return (
         <div className="pmc-dash-kits">
           {kitStats.map(k => (
-            <div key={k.col} className="pmc-dash-kit is-static">
+            <button
+              key={k.col}
+              type="button"
+              className="pmc-dash-kit"
+              title={`点击查看「${k.label}」待补的 ${fmt(k.missingCount)} 条明细`}
+              onClick={() => jumpToOrders({label: `${k.label} · 待补明细`, preset: {kind: 'missingCol', col: k.col}})}
+            >
               <div className="pmc-dash-kit-top">
                 <span>{k.label}</span>
                 <strong>{k.pct}%<small>已填 {fmt(k.readyCount)} · 待补 {fmt(k.missingCount)}</small></strong>
               </div>
               <div className="pmc-dash-hbar-track"><span className="seg-ok" style={{width: `${k.pct}%`}} /></div>
-            </div>
+            </button>
           ))}
         </div>
       );
@@ -641,16 +729,18 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
             <button type="button" className={cardSort === 'days' ? 'is-active' : ''} onClick={() => setCardSort('days')}>按超期天数</button>
             <button type="button" className={cardSort === 'balance' ? 'is-active' : ''} onClick={() => setCardSort('balance')}>按总欠数</button>
           </div>
-          <span className="pmc-dash-asof">按订单号合并 · 共 {fmt(visibleCards.total)} 个订单</span>
+          <span className="pmc-dash-asof">按订单号合并 · 共 {fmt(visibleCards.total)} 个订单 · 点击卡片跳转该订单明细</span>
         </div>
         {visibleCards.items.length ? (
           <>
             <div className="pmc-dash-card-wall">
               {visibleCards.items.map(c => (
-                <div
+                <button
                   key={c.orderNo}
+                  type="button"
                   className={`pmc-ocard tier-${c.tier}`}
-                  title={`订单 ${c.orderNo}（共 ${c.lines} 条 PMC 明细）`}
+                  title={`点击跳转查看订单 ${c.orderNo} 的全部 ${c.lines} 条 PMC 明细`}
+                  onClick={() => jumpToOrders({label: `订单号：${c.orderNo}`, q: c.orderNo, preset: {kind: 'orderNo', orderNo: c.orderNo}})}
                 >
                   <div className="pmc-ocard-top">
                     <span className="pmc-ocard-k">订单号</span>
@@ -665,7 +755,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
                     {c.urgencyDays > 0 ? <>最长逾期 {c.urgencyDays}<small>天</small></> : <>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
                     {c.lateLines > 0 && <span className="pmc-ocard-sub">{c.lateLines} / {c.lines} 条已逾期</span>}
                   </div>
-                </div>
+                </button>
               ))}
             </div>
             {visibleCards.total > 24 && (
@@ -755,7 +845,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
             onDragOver={e => onDragOver(widget.id, e)}
             onDragLeave={() => {if (dragOverId === widget.id) setDragOverId(null);}}
             onDrop={e => onDrop(widget.id, e)}
-            onDragEnd={() => {setDraggingId(null); setDragOverId(null);}}
+            onDragEnd={() => {dragAllowedRef.current = false; setDraggingId(null); setDragOverId(null);}}
             className={[
               'pmc-dash-card',
               'pmc-dash-widget',
@@ -768,7 +858,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
               height: widget.height ? `${widget.height}px` : undefined,
             }}
           >
-            <header className="pmc-dash-widget-head">
+            <header className="pmc-dash-widget-head" onMouseDown={() => {dragAllowedRef.current = true;}}>
               <h3 className="pmc-dash-drag-handle" title="按住拖动调整模块位置">{WIDGET_LABELS[widget.id]}</h3>
               <Popover>
                 <PopoverTrigger asChild>
@@ -819,7 +909,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
               </Popover>
             </header>
 
-            <div className="pmc-dash-widget-body">{renderWidgetBody(widget.id)}</div>
+            <div className="pmc-dash-widget-body" onMouseDown={() => {dragAllowedRef.current = false;}}>{renderWidgetBody(widget.id)}</div>
 
             {/* Free resize handles: right edge (width), bottom edge (height), bottom-right corner (both) */}
             <span className="pmc-dash-resize-e" title="拖动调整宽度" onMouseDown={e => startResize(widget, 'x', e)} />
