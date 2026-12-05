@@ -19,7 +19,10 @@ export const notify = {
     return toast.success(title, { description, duration: 3200 });
   },
   error(title: string, description?: string) {
-    return toast.error(title, { description, duration: Infinity });
+    return toast.error(title, {
+      description,
+      duration: 6000,
+    });
   },
   warning(title: string, description?: string) {
     return toast.warning(title, { description, duration: 4500 });

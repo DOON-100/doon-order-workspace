@@ -225,3 +225,51 @@ tr.doon-row-saved > td {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* 顶部居中轻提示（跟随文本自适应宽度、居中、无多余关闭按钮） */
+[data-sonner-toaster].doon-toaster {
+  --width: auto;
+  z-index: 10002 !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+[data-sonner-toaster].doon-toaster [data-sonner-toast].doon-toast {
+  width: fit-content !important;
+  min-width: 0 !important;
+  max-width: min(460px, calc(100vw - 32px));
+  left: 0 !important;
+  right: 0 !important;
+  margin-inline: auto !important;
+  padding: 10px 18px !important;
+  gap: 8px !important;
+  border: 1px solid var(--border-default) !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(12px);
+  color: var(--text) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+  font-size: 13px !important;
+  line-height: 1.45 !important;
+}
+
+[data-sonner-toaster].doon-toaster [data-sonner-toast].doon-toast:has([data-description]) {
+  border-radius: 14px !important;
+  padding: 11px 16px !important;
+}
+
+[data-sonner-toaster].doon-toaster .doon-toast-title {
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+[data-sonner-toaster].doon-toaster .doon-toast-desc {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+[data-sonner-toaster].doon-toaster [data-close-button] {
+  display: none !important;
+}

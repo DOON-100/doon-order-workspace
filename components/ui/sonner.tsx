@@ -15,27 +15,22 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme="light"
       position="top-center"
       visibleToasts={3}
-      closeButton
-      className="toaster group"
+      offset={16}
+      className="toaster group doon-toaster"
       icons={{
         success: <CircleCheckIcon className="size-4 text-emerald-600" />,
-        info: <InfoIcon className="size-4 text-blue-600" />,
+        info: <InfoIcon className="size-4 text-[#0071e3]" />,
         warning: <TriangleAlertIcon className="size-4 text-amber-600" />,
         error: <OctagonXIcon className="size-4 text-red-600" />,
         loading: <Loader2Icon className="size-4 animate-spin text-zinc-700" />,
       }}
       toastOptions={{
         classNames: {
-          toast:
-            "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)] shadow-[var(--sh-lg)] rounded-[var(--r-lg)] text-[13px]",
-          title: "font-semibold text-[var(--text)]",
-          description: "text-[var(--text-2)] text-[12px]",
-          actionButton:
-            "bg-[var(--brand)] text-[var(--on-brand)] rounded-[var(--r-md)] text-[12px] font-medium",
-          cancelButton:
-            "bg-[var(--brand-50)] text-[var(--text)] rounded-[var(--r-md)] text-[12px]",
-          closeButton:
-            "bg-[var(--surface)] border border-[var(--border)] text-[var(--text-2)] hover:text-[var(--text)]",
+          toast: "doon-toast",
+          title: "doon-toast-title",
+          description: "doon-toast-desc",
+          actionButton: "doon-toast-action",
+          cancelButton: "doon-toast-cancel",
         },
       }}
       style={
@@ -43,7 +38,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           "--normal-bg": "var(--surface)",
           "--normal-text": "var(--text)",
           "--normal-border": "var(--border)",
-          "--border-radius": "var(--r-lg)",
+          "--border-radius": "999px",
         } as React.CSSProperties
       }
       {...props}
