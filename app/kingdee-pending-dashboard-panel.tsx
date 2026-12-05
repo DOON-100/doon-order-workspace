@@ -950,7 +950,7 @@ export function KingdeePendingDashboardPanel({
   }
 
   if (query.isPending && !snapshot) {
-    return <div className="pmc-dash"><section className="pmc-dash-card"><p className="pmc-dash-empty">正在读取金蝶采购未上货数据…</p></section></div>;
+    return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner" /></div>;
   }
 
   return (

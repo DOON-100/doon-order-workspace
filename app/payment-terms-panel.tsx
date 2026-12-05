@@ -46,7 +46,7 @@ export function PaymentTermsPanel({data,onDirtyChange}:{data:Data;onDirtyChange?
   if(edit)setEdit({...edit,content:{...edit.content,[category]:edit.content[category].map((s,i)=>i===index?{...s,...patch}:s)}});
  }
 
- if(feed.isPending)return <section className="ar-preview-card"><p className="ar-preview-muted">正在读取公司付款条件…</p></section>;
+ if(feed.isPending)return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner"/></div>;
  if(feed.isError||!feed.data)return <section className="ar-preview-card"><p className="error" role="alert">{(feed.error as Error)?.message||'付款条件读取失败。'}</p><Button size="sm" variant="outline" onClick={()=>void feed.refetch()}>重试</Button></section>;
 
  return <div className="ar-preview-shell">

@@ -449,6 +449,10 @@ export function ArRedesignPreviewPanel({
     }
   }
 
+  if (piQuery.isPending && !piQuery.data) {
+    return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner" /></div>;
+  }
+
   return (
     <div className="ar-preview-shell">
       {actionError && (
