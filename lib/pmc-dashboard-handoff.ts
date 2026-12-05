@@ -28,10 +28,16 @@ const HANDOFF_TTL_MS = 60_000;
 
 let pendingHandoff: PmcDashboardHandoff | null = null;
 
-function addDays(iso: string, days: number): string {
-  const dt = new Date(`${iso}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt.toISOString().slice(0, 10);
+let cachedToday = '';
+let cachedSoonCutoff = '';
+
+function getSoonCutoff(todayStr: string): string {
+  if (cachedToday === todayStr && cachedSoonCutoff) return cachedSoonCutoff;
+  const dt = new Date(`${todayStr}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + 7);
+  cachedToday = todayStr;
+  cachedSoonCutoff = dt.toISOString().slice(0, 10);
+  return cachedSoonCutoff;
 }
 
 export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'createdAt'>): void {
@@ -80,7 +86,7 @@ export function matchesPmcDashboardPreset(
 
   switch (preset.kind) {
     case 'health': {
-      const soonCutoff = addDays(todayStr, 7);
+      const soonCutoff = getSoonCutoff(todayStr);
       let bucket: 'normal' | 'soon' | 'late' | 'unscheduled' | 'ready' = 'normal';
       if (bal <= 0) bucket = 'ready';
       else if (!isDate) bucket = 'unscheduled';

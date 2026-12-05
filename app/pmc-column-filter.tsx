@@ -5,10 +5,11 @@ import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff,IconPin,IconPinO
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import type {ExcelAlign} from './excel-table-prefs';
 
-export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChange,allowFreeze=false,children}:{label:string;value:string|undefined;options:string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;allowFreeze?:boolean;children:ReactNode}){
+export function PmcColumnFilter({label,value,options,getOptions,onChange,sortDir,onSortChange,allowFreeze=false,children}:{label:string;value:string|undefined;options?:string[];getOptions?:()=>string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;allowFreeze?:boolean;children:ReactNode}){
  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[align,setAlign]=useState<ExcelAlign|undefined>(undefined),[isFrozenEdge,setIsFrozenEdge]=useState(false);
  const triggerRef=useRef<HTMLButtonElement>(null);
- const shown=useMemo(()=>options.filter(option=>(option||'（空白）').toLocaleLowerCase().includes(search.toLocaleLowerCase())),[options,search]);
+ const resolvedOptions=useMemo(()=>open?(options??(getOptions?getOptions():[])):[],[open,options,getOptions]);
+ const shown=useMemo(()=>open?resolvedOptions.filter(option=>(option||'（空白）').toLocaleLowerCase().includes(search.toLocaleLowerCase())):[],[open,resolvedOptions,search]);
  function choose(next:string|undefined){onChange(next);setOpen(false);}
  function dispatchColAction(action:'align'|'hide'|'freeze',nextAlign?:ExcelAlign){
   const th=triggerRef.current?.closest('th');
