@@ -182,8 +182,16 @@ body .handoff-shell table.excel-table[data-excel-wrap="1"]>tbody>tr>td{
 body table.excel-table [data-excel-align="left"]{text-align:left!important}
 body table.excel-table [data-excel-align="center"]{text-align:center!important}
 body table.excel-table [data-excel-align="right"]{text-align:right!important}
+body table.excel-table th[data-excel-align="left"] .pmc-filter-trigger,
+body table.excel-table td[data-excel-align="left"] .pmc-cell-button{justify-content:flex-start!important;text-align:left!important}
+body table.excel-table th[data-excel-align="center"] .pmc-filter-trigger,
+body table.excel-table td[data-excel-align="center"] .pmc-cell-button{justify-content:center!important;text-align:center!important}
+body table.excel-table th[data-excel-align="right"] .pmc-filter-trigger,
+body table.excel-table td[data-excel-align="right"] .pmc-cell-button{justify-content:flex-end!important;text-align:right!important}
 
 body table.excel-table [data-excel-hidden="1"]{display:none!important}
+body table.excel-table col[data-excel-hidden="1"]{visibility:collapse;width:0!important}
+body table.excel-table>tbody>tr[aria-hidden="true"]>td{border:0!important;background:transparent!important;padding:0!important}
 
 body table.excel-table [data-excel-sticky="1"]{position:sticky!important;z-index:2}
 body table.excel-table>thead>tr>th[data-excel-sticky="1"]{z-index:4!important;background-color:var(--tbl-head-bg)}

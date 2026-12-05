@@ -2,25 +2,24 @@
 
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type ComponentProps,type Ref} from 'react';
 import {createPortal} from 'react-dom';
+import {ChevronDown,Filter} from 'lucide-react';
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  ChevronDown,
-  Columns3,
-  Copy,
-  EyeOff,
-  Filter,
-  Palette,
-  Pin,
-  PinOff,
-  Plus,
-  RotateCcw,
-  Rows3,
-  Trash2,
-  WrapText,
-  X,
-} from 'lucide-react';
+  IconAlignCenter,
+  IconAlignLeft,
+  IconAlignRight,
+  IconClose,
+  IconColumns,
+  IconCopy,
+  IconEyeOff,
+  IconPalette,
+  IconPin,
+  IconPinOff,
+  IconPlus,
+  IconReset,
+  IconRows,
+  IconTrash,
+  IconWrap,
+} from './excel-table-icons';
 import {Popover as PopoverPrimitive} from 'radix-ui';
 import {Popover,PopoverTrigger} from '@/components/ui/popover';
 import {normalizeExcelValue,matchesExcelFilters,excelConditionError,describeExcelFilter,type ExcelColumnFilter,type ExcelCondition,type ExcelFilters} from '@/lib/excel-filters';
@@ -73,7 +72,7 @@ export function useExcelColumnFilters<T>(records:T[],getValues:(row:T)=>unknown[
   return {rows,total:records.length,filters,setFilter,clearFilters,values};
 }
 
-type Header={cell:HTMLTableCellElement;host:HTMLSpanElement;column:number;label:string};
+type Header={cell:HTMLTableCellElement;host:HTMLSpanElement|null;column:number;label:string;externalFilter?:boolean};
 type RowGroup={rows:HTMLTableRowElement[];values:string[][]};
 type Snapshot={headers:Header[];groups:RowGroup[];columns:number};
 const emptySnapshot:Snapshot={headers:[],groups:[],columns:1};
@@ -115,10 +114,15 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
   const columns=Math.max(1,...headerGrid.map(row=>row.length));
   const leaves=Array.from({length:columns},(_,column)=>headerGrid.map(row=>row[column]).filter(Boolean).at(-1));
   for(const [column,cell] of leaves.entries()){
-    if(!cell||cell.colSpan>1||cell.hasAttribute('data-excel-no-filter')||headers.some(header=>header.cell===cell)||cell.querySelector('.pmc-filter-trigger'))continue;
+    if(!cell||cell.colSpan>1||cell.hasAttribute('data-excel-no-filter')||headers.some(header=>header.cell===cell))continue;
+    const hasExternal=!!cell.querySelector('.pmc-filter-trigger');
     const label=normalizeExcelValue(cellText(cell));
-    // Selection checkboxes are commands, not business fields.
-    if(!label||cell.querySelector('input[type="checkbox"],[role="checkbox"]'))continue;
+    // Selection checkboxes are commands, not business fields (unless external PMC filter trigger is present).
+    if(!label||(!hasExternal&&cell.querySelector('input[type="checkbox"],[role="checkbox"]')))continue;
+    if(hasExternal){
+      headers.push({cell,host:null,column,label,externalFilter:true});
+      continue;
+    }
     let host=Array.from(cell.children).find(child=>child.hasAttribute('data-excel-header-host')) as HTMLSpanElement|undefined;
     if(!host){host=document.createElement('span');host.setAttribute('data-excel-header-host','');host.setAttribute('data-excel-ui','');host.className='excel-header-filter';cell.appendChild(host);}
     headers.push({cell,host,column,label});
@@ -239,16 +243,16 @@ function ColumnFilter({
       </div>
       <div className="excel-col-quickbar" aria-label="列显示设置">
         <div className="excel-align-group" role="group" aria-label="列对齐方式">
-          <button type="button" className={align==='left'?'is-active':''} title="左对齐（表头与内容同步）" aria-label="左对齐" onClick={()=>toggleAlign('left')}><AlignLeft size={13}/></button>
-          <button type="button" className={align==='center'?'is-active':''} title="居中对齐（表头与内容同步）" aria-label="居中对齐" onClick={()=>toggleAlign('center')}><AlignCenter size={13}/></button>
-          <button type="button" className={align==='right'?'is-active':''} title="右对齐（表头与内容同步）" aria-label="右对齐" onClick={()=>toggleAlign('right')}><AlignRight size={13}/></button>
+          <button type="button" className={align==='left'?'is-active':''} title="左对齐（表头与内容同步）" aria-label="左对齐" onClick={()=>toggleAlign('left')}><IconAlignLeft size={13}/></button>
+          <button type="button" className={align==='center'?'is-active':''} title="居中对齐（表头与内容同步）" aria-label="居中对齐" onClick={()=>toggleAlign('center')}><IconAlignCenter size={13}/></button>
+          <button type="button" className={align==='right'?'is-active':''} title="右对齐（表头与内容同步）" aria-label="右对齐" onClick={()=>toggleAlign('right')}><IconAlignRight size={13}/></button>
         </div>
         <button type="button" className={'excel-col-action'+(isFrozenEdge?' is-active':'')} title={isFrozenEdge?'取消冻结列':'冻结至此列（横向滚动固定左侧）'} onClick={()=>{onToggleFreeze();setOpen(false);}}>
-          {isFrozenEdge?<PinOff size={12}/>:<Pin size={12}/>}
+          {isFrozenEdge?<IconPinOff size={12}/>:<IconPin size={12}/>}
           <span>{isFrozenEdge?'取消冻结':'冻结至此列'}</span>
         </button>
         {canHide&&<button type="button" className="excel-col-action" title="隐藏此列（可在上方列管理恢复）" onClick={()=>{onHideColumn();setOpen(false);}}>
-          <EyeOff size={12}/>
+          <IconEyeOff size={12}/>
           <span>隐藏</span>
         </button>}
       </div>
@@ -427,6 +431,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(body.hasAttribute('data-excel-ui'))continue;
       forEachGridCell(Array.from(body.rows),applyCellPrefs);
     }
+    const cols=Array.from(element.querySelectorAll(':scope > colgroup > col'));
+    cols.forEach((col,idx)=>{
+      if(hiddenSet.has(idx))col.setAttribute('data-excel-hidden','1');else col.removeAttribute('data-excel-hidden');
+    });
 
     // 2. Apply conditional formatting rules & personal manual row marks.
     let rowCounter=0;
@@ -463,6 +471,14 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       return prev.length?[]:prev;
     });
   },[]);
+
+  const toggleHiddenCol=useCallback((col:number)=>{
+    updatePrefs(prev=>{
+      const exists=prev.hidden.includes(col);
+      if(!exists&&snapshot.headers.length-prev.hidden.length<=1)return prev;
+      return {...prev,hidden:exists?prev.hidden.filter(c=>c!==col):[...prev.hidden,col]};
+    });
+  },[snapshot.headers.length,updatePrefs]);
 
   // Wire Shift+Wheel horizontal scroll, Ctrl/Cmd+Click multi-cell selection, and Row Context Menu.
   useEffect(()=>{
@@ -548,15 +564,33 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       });
     };
 
+    const onExternalColAction=(event:Event)=>{
+      const detail=(event as CustomEvent<{th?:HTMLTableCellElement;action:'align'|'hide';align?:ExcelAlign}>).detail;
+      if(!detail?.th)return;
+      const match=snapshot.headers.find(h=>h.cell===detail.th);
+      if(!match)return;
+      if(detail.action==='align'){
+        updatePrefs(prev=>{
+          const next={...prev.aligns};
+          if(!detail.align)delete next[match.column];else next[match.column]=detail.align;
+          return {...prev,aligns:next};
+        });
+      }else if(detail.action==='hide'){
+        toggleHiddenCol(match.column);
+      }
+    };
+
     element.addEventListener('wheel',onWheel,{passive:false});
     element.addEventListener('click',onClick);
     element.addEventListener('contextmenu',onContextMenu);
+    element.addEventListener('doon-excel-col-action',onExternalColAction);
     return()=>{
       element.removeEventListener('wheel',onWheel);
       element.removeEventListener('click',onClick);
       element.removeEventListener('contextmenu',onContextMenu);
+      element.removeEventListener('doon-excel-col-action',onExternalColAction);
     };
-  },[enhance,snapshot,prefs.rowMarks]);
+  },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol]);
 
   // Global Escape / click-away handler for context menu & cell selection.
   useEffect(()=>{
@@ -623,14 +657,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     setCondDraft(prev=>({...prev,value:''}));
   },[condDraft,prefs.condRules.length,updatePrefs]);
 
-  const toggleHiddenCol=useCallback((col:number)=>{
-    updatePrefs(prev=>{
-      const exists=prev.hidden.includes(col);
-      if(!exists&&snapshot.headers.length-prev.hidden.length<=1)return prev;
-      return {...prev,hidden:exists?prev.hidden.filter(c=>c!==col):[...prev.hidden,col]};
-    });
-  },[snapshot.headers.length,updatePrefs]);
-
   const setRowMark=useCallback((rowKey:string,color:ExcelMarkColor|null)=>{
     updatePrefs(prev=>{
       const nextMarks={...prev.rowMarks};
@@ -649,17 +675,17 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         )}
       </div>
       <button type="button" className={'excel-view-btn'+(prefs.density==='compact'?' is-active':'')} title="切换紧凑/标准行高" onClick={()=>updatePrefs(p=>({...p,density:p.density==='compact'?'normal':'compact'}))}>
-        <Rows3 size={13}/><span>{prefs.density==='compact'?'紧凑':'标准'}</span>
+        <IconRows size={13}/><span>{prefs.density==='compact'?'紧凑':'标准'}</span>
       </button>
       <button type="button" className={'excel-view-btn'+(prefs.wrap?' is-active':'')} title="开启/关闭单元格自动换行" onClick={()=>updatePrefs(p=>({...p,wrap:!p.wrap}))}>
-        <WrapText size={13}/><span>换行</span>
+        <IconWrap size={13}/><span>换行</span>
       </button>
 
       {/* Column visibility manager */}
       <Popover>
         <PopoverTrigger asChild>
           <button type="button" className={'excel-view-btn'+(hiddenCount>0?' is-active':'')} title="显示或隐藏列（仅影响个人视图）">
-            <Columns3 size={13}/><span>列{hiddenCount>0?` ${snapshot.headers.length-hiddenCount}/${snapshot.headers.length}`:''}</span>
+            <IconColumns size={13}/><span>列{hiddenCount>0?` ${snapshot.headers.length-hiddenCount}/${snapshot.headers.length}`:''}</span>
           </button>
         </PopoverTrigger>
         <PopoverPrimitive.Portal container={dialogContainer}>
@@ -683,7 +709,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       <Popover>
         <PopoverTrigger asChild>
           <button type="button" className={'excel-view-btn'+(prefs.condRules.length>0?' is-active':'')} title="按条件自动标记柔和底色（仅本地视图，不改数据）">
-            <Palette size={13}/><span>底色规则{prefs.condRules.length>0?` (${prefs.condRules.length})`:''}</span>
+            <IconPalette size={13}/><span>底色规则{prefs.condRules.length>0?` (${prefs.condRules.length})`:''}</span>
           </button>
         </PopoverTrigger>
         <PopoverPrimitive.Portal container={dialogContainer}>
@@ -700,7 +726,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
                 return <div key={rule.id} className="excel-cond-item">
                   <span className={`excel-swatch excel-swatch-${rule.color}`} aria-hidden="true"/>
                   <span className="excel-cond-desc" title={`${colName} ${opLabel} ${rule.value}`}>{colName} {opLabel}{rule.op==='empty'?'':`「${rule.value}」`}</span>
-                  <button type="button" aria-label="删除规则" onClick={()=>updatePrefs(p=>({...p,condRules:p.condRules.filter(r=>r.id!==rule.id)}))}><Trash2 size={12}/></button>
+                  <button type="button" aria-label="删除规则" onClick={()=>updatePrefs(p=>({...p,condRules:p.condRules.filter(r=>r.id!==rule.id)}))}><IconTrash size={12}/></button>
                 </div>;
               })}
             </div>}
@@ -721,7 +747,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
                   )}
                 </div>
                 <button type="button" className="excel-cond-add" disabled={condDraft.op!=='empty'&&!condDraft.value.trim()} onClick={handleAddCondRule}>
-                  <Plus size={12}/><span>添加</span>
+                  <IconPlus size={12}/><span>添加</span>
                 </button>
               </div>
             </div>}
@@ -730,11 +756,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       </Popover>
 
       <button type="button" className="excel-view-btn" title="复制当前筛选后可见表格（可直接粘贴到 Excel）" onClick={handleCopyVisibleTable}>
-        <Copy size={13}/><span>{copiedState==='table'?'已复制':'复制表'}</span>
+        <IconCopy size={13}/><span>{copiedState==='table'?'已复制':'复制表'}</span>
       </button>
 
       {hasCustomPrefs&&<button type="button" className="excel-view-btn excel-view-reset" title="恢复此表默认视图（清除对齐、冻结、隐藏、规则与行标记）" onClick={()=>{updatePrefs(()=>({...DEFAULT_EXCEL_PREFS}));clearSelectedCells();}}>
-        <RotateCcw size={12}/><span>重置视图</span>
+        <IconReset size={12}/><span>重置视图</span>
       </button>}
 
       <span className="excel-view-tip">Shift+滚轮横滑 · Ctrl+点击多格汇总 · 右键行标色</span>
@@ -752,7 +778,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       {active&&<tbody data-excel-ui="" className="excel-filter-status"><tr><td colSpan={snapshot.columns}><span role="status">{visible===0?'没有匹配记录 · ':''}已筛选 {visible} / {total} 条</span><button type="button" disabled={filterDisabled} onClick={clearFilters}>清除全部筛选</button><div className="excel-filter-summary">{Object.entries(activeFilters).map(([column,filter])=><span key={column} title={describeExcelFilter(filter)}>{snapshot.headers.find(header=>header.column===Number(column))?.label||'字段 '+(Number(column)+1)}：{describeExcelFilter(filter)}</span>)}</div></td></tr></tbody>}
     </table>
 
-    {enhance&&snapshot.headers.map(header=>createPortal(
+    {enhance&&snapshot.headers.filter((header):header is Header&{host:HTMLSpanElement}=>!!header.host&&!header.externalFilter).map(header=>createPortal(
       <ColumnFilter
         label={header.label}
         column={header.column}
@@ -788,13 +814,13 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         </div>
         <div className="excel-context-sep"/>
         <button type="button" className="excel-context-item" onClick={()=>{void copyPlainText(contextMenu.cellValue);setContextMenu(null);}}>
-          <Copy size={13}/><span>复制此单元格</span>
+          <IconCopy size={13}/><span>复制此单元格</span>
         </button>
         <button type="button" className="excel-context-item" onClick={()=>{void copyPlainText(toTsvLine(contextMenu.rowValues));setContextMenu(null);}}>
-          <Copy size={13}/><span>复制整行（Excel 格式）</span>
+          <IconCopy size={13}/><span>复制整行（Excel 格式）</span>
         </button>
         {snapshot.headers.some(h=>h.column===contextMenu.column)&&snapshot.headers.length-prefs.hidden.length>1&&<button type="button" className="excel-context-item" onClick={()=>{toggleHiddenCol(contextMenu.column);setContextMenu(null);}}>
-          <EyeOff size={13}/><span>隐藏「{contextMenu.columnLabel}」列</span>
+          <IconEyeOff size={13}/><span>隐藏「{contextMenu.columnLabel}」列</span>
         </button>}
       </div>,
       dialogContainer||document.body,
@@ -818,7 +844,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
             window.setTimeout(()=>setCopiedState(s=>s==='sel'?'idle':s),1500);
           }
         }}>{copiedState==='sel'?'已复制':'复制'}</button>
-        <button type="button" className="excel-summary-close" aria-label="清除选择" title="清除选择 (Esc)" onClick={clearSelectedCells}><X size={13}/></button>
+        <button type="button" className="excel-summary-close" aria-label="清除选择" title="清除选择 (Esc)" onClick={clearSelectedCells}><IconClose size={13}/></button>
       </div>,
       dialogContainer||document.body,
     )}
