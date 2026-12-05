@@ -19,7 +19,7 @@
 .pmc-batch-fields select,.pmc-batch-fields input[type="text"]{height:36px;padding:0 12px;line-height:34px}
 .pmc-batch-fields select{min-width:156px;max-width:none}
 .pmc-batch-fields input[type="text"]{flex:1;width:100%;min-width:0}
-.pmc-batch-fields textarea{flex:1;width:100%;min-width:0;min-height:36px;padding:7px 12px;line-height:1.5;resize:vertical}
+.pmc-batch-fields textarea{flex:1;width:100%;min-width:0;min-height:36px;max-height:180px;padding:7px 12px;line-height:1.5;resize:none;field-sizing:content;overflow-y:auto}
 .pmc-batch-fields select:focus,.pmc-batch-fields input[type="text"]:focus,.pmc-batch-fields textarea:focus{outline:none;border-color:var(--brand,#0071E3);box-shadow:0 0 0 3px rgba(0,113,227,.12)}
 .pmc-batch-append{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;color:var(--text-2,#515154);cursor:pointer}
 .pmc-batch-append input{width:14px;height:14px;accent-color:var(--brand,#0071E3)}

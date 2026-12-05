@@ -1485,3 +1485,16 @@ body .ed-choice-menu .ed-choice-option svg {
   color: var(--brand);
   text-decoration: underline;
 }
+
+/* ---------- 10. 全站多行文本框统一规范：禁止手动拖拽变形，按输入内容自动撑高并限高滚动 ---------- */
+body textarea {
+  resize: none !important;
+  field-sizing: content;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+body .pmc-workbench .pmc-sheet textarea {
+  field-sizing: fixed;
+  max-height: none;
+}
