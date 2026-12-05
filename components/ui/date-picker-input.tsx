@@ -210,7 +210,7 @@ export function DatePickerInput({
           <PopoverPrimitive.Content
             data-excel-ui=""
             className="doon-datepicker-popover"
-            align="end"
+            align="start"
             sideOffset={6}
             collisionPadding={12}
             onMouseDown={e => e.preventDefault()}

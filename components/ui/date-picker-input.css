@@ -10,7 +10,7 @@
   width:100%;
   min-width:0;
   height:36px;
-  padding:0 34px 0 11px;
+  padding:0 11px 0 34px;
   box-sizing:border-box;
   border:1px solid var(--border-strong,#D2D2D7);
   border-radius:8px;
@@ -27,13 +27,13 @@
 }
 .doon-datepicker.is-compact>input{
   height:32px;
-  padding:0 28px 0 8px;
+  padding:0 8px 0 28px;
   border-radius:6px;
   font-size:12px;
 }
 .doon-datepicker-btn{
   position:absolute;
-  right:4px;
+  left:4px;
   top:50%;
   transform:translateY(-50%);
   display:inline-flex;
@@ -50,7 +50,7 @@
   transition:background-color .12s,color .12s;
 }
 .doon-datepicker.is-compact .doon-datepicker-btn{
-  right:2px;
+  left:2px;
   width:24px;
   height:24px;
 }
