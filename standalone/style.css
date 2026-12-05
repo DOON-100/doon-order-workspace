@@ -1,28 +1,272 @@
-.lan-login{min-height:100vh;display:grid;grid-template-columns:1.1fr 1fr;background:var(--canvas,#f7f7f8);color:var(--text,#09090b);font-family:var(--font-ui,sans-serif)}
-.lan-login-intro{position:relative;overflow:hidden;background:linear-gradient(145deg,#18181b 0%,#27272a 55%,#3f3f46 100%);color:#fff;padding:12vh 9%;display:flex;flex-direction:column;justify-content:center}
-.lan-login-intro::after{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(circle at 1px 1px,rgba(255,255,255,.11) 1px,transparent 0);background-size:20px 20px}
-.lan-login-intro>*{position:relative;z-index:1}
-.lan-wordmark{width:280px;max-width:100%;padding:10px 12px;background:#fff;border-radius:var(--r-lg,12px);margin-bottom:44px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
-.lan-login-intro h1{font-size:clamp(32px,3.6vw,50px);line-height:1.3;font-weight:700;letter-spacing:-.02em;margin:0 0 22px;color:#fff}
-.lan-login-intro p{color:rgba(255,255,255,.78);line-height:1.9;font-size:14px}
-.lan-login-meta{margin-top:72px;font-size:12px;color:rgba(255,255,255,.58);letter-spacing:.04em}
-.lan-login-form{align-self:center;width:min(420px,88%);margin:48px auto;padding:32px;background:var(--surface,#fff);border:1px solid var(--border,#e9e9ec);border-radius:var(--r-xl,16px);box-shadow:var(--sh-md);display:flex;flex-direction:column;gap:18px}
-.lan-login-form h2{font-size:22px;font-weight:700;letter-spacing:-.02em;margin:0;color:var(--text,#09090b)}
-.lan-login-form>p{color:var(--text-2,#52525b);font-size:13px;margin:-8px 0 4px}
-.lan-login-form input{background:var(--surface,#fff);min-height:40px}
-.lan-login-help{text-align:center;font-size:12px!important;color:var(--text-3,#8e8e98)!important;margin-top:4px!important}
+/* DOON 登录页 — 借鉴 Vercel / Linear / Apple 居中极简卡片 + 细网格画布（D 极简曜石主题） */
+.lan-login{
+  position:relative;
+  min-height:100vh;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:72px 20px 40px;
+  background:#fafafa;
+  color:var(--text,#09090b);
+  font-family:var(--font-ui,-apple-system,BlinkMacSystemFont,"Inter","PingFang SC","Microsoft YaHei",sans-serif);
+  overflow:hidden;
+}
+
+/* 极细建筑网格 + 柔和径向渐隐，避免大块暗色色块压抑感 */
+.lan-login-bg{
+  position:fixed;
+  inset:0;
+  pointer-events:none;
+  background-image:
+    linear-gradient(to right,rgba(24,24,27,.045) 1px,transparent 1px),
+    linear-gradient(to bottom,rgba(24,24,27,.045) 1px,transparent 1px);
+  background-size:32px 32px;
+  mask-image:radial-gradient(ellipse 72% 64% at 50% 42%,#000 35%,transparent 100%);
+  -webkit-mask-image:radial-gradient(ellipse 72% 64% at 50% 42%,#000 35%,transparent 100%);
+}
+
+/* 顶部极简状态栏 */
+.lan-login-topbar{
+  position:fixed;
+  top:0;
+  left:0;
+  right:0;
+  z-index:10;
+  height:56px;
+  padding:0 28px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  font-size:12px;
+  color:var(--text-3,#8e8e98);
+}
+
+.lan-login-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:4px 10px;
+  border-radius:99px;
+  background:rgba(255,255,255,.85);
+  border:1px solid var(--border,#e9e9ec);
+  color:var(--text-2,#52525b);
+  font-weight:500;
+  backdrop-filter:blur(8px);
+}
+
+.lan-login-pill i{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:#10b981;
+  box-shadow:0 0 0 3px rgba(16,185,129,.18);
+}
+
+.lan-login-env-tag{
+  letter-spacing:.04em;
+  font-weight:500;
+}
+
+.lan-login-shell{
+  position:relative;
+  z-index:2;
+  width:100%;
+  max-width:420px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:20px;
+}
+
+/* 居中纯白卡片：白底 Logo 自然融入，无生硬贴片感 */
+.lan-login-card{
+  width:100%;
+  background:#ffffff;
+  border:1px solid var(--border,#e9e9ec);
+  border-radius:16px;
+  padding:36px 34px 28px;
+  box-shadow:
+    0 1px 2px rgba(15,23,42,.04),
+    0 12px 32px -8px rgba(15,23,42,.07),
+    0 24px 60px -16px rgba(15,23,42,.05);
+  display:flex;
+  flex-direction:column;
+  gap:22px;
+}
+
+.lan-login-loading{
+  max-width:360px;
+  align-items:center;
+  text-align:center;
+  padding:36px 28px;
+}
+
+.lan-login-spinner{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  font-size:13px;
+  color:var(--text-2,#52525b);
+}
+
+.lan-login-logo{
+  width:156px;
+  margin:0 auto;
+}
+
+.lan-login-head{
+  text-align:center;
+  display:grid;
+  gap:6px;
+}
+
+.lan-login-head h1{
+  margin:0;
+  font-size:21px;
+  line-height:1.3;
+  font-weight:700;
+  letter-spacing:-.02em;
+  color:var(--text,#09090b);
+}
+
+.lan-login-head p{
+  margin:0;
+  font-size:13px;
+  line-height:1.6;
+  color:var(--text-2,#52525b);
+}
+
+.lan-login-form{
+  display:flex;
+  flex-direction:column;
+  gap:16px;
+}
+
+.lan-login-form .field{
+  gap:6px;
+  font-size:13px;
+  font-weight:500;
+  color:var(--text,#09090b);
+}
+
+.lan-login-error{
+  margin:0;
+  padding:10px 12px;
+  font-size:13px;
+}
+
+.lan-input-wrap{
+  position:relative;
+  display:flex;
+  align-items:center;
+}
+
+.lan-input-icon{
+  position:absolute;
+  left:12px;
+  width:15px;
+  height:15px;
+  color:var(--text-3,#8e8e98);
+  pointer-events:none;
+}
+
+.lan-input-wrap input{
+  width:100%;
+  height:42px;
+  padding:0 38px 0 36px;
+  border-radius:var(--r-md,8px);
+  border:1px solid var(--border-strong,#d4d4d8);
+  background:#fff;
+  font-size:14px;
+  color:var(--text,#09090b);
+  transition:border-color .14s,box-shadow .14s;
+}
+
+.lan-input-wrap input:hover{
+  border-color:#a1a1aa;
+}
+
+.lan-input-wrap input:focus{
+  border-color:var(--brand,#18181b);
+  box-shadow:0 0 0 3px rgba(24,24,27,.09);
+  outline:none;
+}
+
+.lan-input-toggle{
+  position:absolute;
+  right:6px;
+  width:30px;
+  height:30px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:var(--text-3,#8e8e98);
+  display:grid;
+  place-items:center;
+  transition:color .12s,background .12s;
+}
+
+.lan-input-toggle:hover{
+  background:var(--brand-50,#f4f4f5);
+  color:var(--text,#09090b);
+}
+
+.lan-login-submit{
+  height:42px!important;
+  margin-top:4px;
+  border-radius:var(--r-md,8px)!important;
+  background:var(--brand,#18181b)!important;
+  color:#ffffff!important;
+  font-size:14px!important;
+  font-weight:500!important;
+  box-shadow:0 1px 2px rgba(0,0,0,.12),inset 0 1px 0 rgba(255,255,255,.12);
+  transition:background .14s,transform .08s,box-shadow .14s;
+}
+
+.lan-login-submit:hover:not(:disabled){
+  background:var(--brand-h,#27272a)!important;
+}
+
+.lan-login-submit:active:not(:disabled){
+  transform:translateY(1px);
+}
+
+.lan-login-footer{
+  padding-top:16px;
+  border-top:1px solid var(--border,#e9e9ec);
+  text-align:center;
+  font-size:12px;
+  color:var(--text-3,#8e8e98);
+}
+
+.lan-login-features{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  flex-wrap:wrap;
+  font-size:12px;
+  color:var(--text-3,#8e8e98);
+}
+
+.lan-login-features i{
+  font-style:normal;
+  opacity:.5;
+}
+
+/* 账号设置页保留样式 */
 .lan-account-actions{position:static;width:fit-content;margin:20px 0 0 auto;background:var(--surface,#fff);border:1px solid var(--border,#e9e9ec);box-shadow:var(--sh-sm);border-radius:var(--r-lg,12px);display:flex;align-items:center;gap:4px;padding:5px 10px;z-index:35;font-size:12px}
 .lan-account-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:20px}
 .lan-span{grid-column:1/-1}
 .lan-span>p{font-size:13px;font-weight:600;margin-bottom:10px}
 .lan-account-actions>span{color:var(--text-2,#52525b);padding-right:6px;font-weight:500}
-@media(max-width:800px){
- .lan-login{grid-template-columns:1fr}
- .lan-login-intro{padding:36px 8%}
- .lan-wordmark{width:240px;margin-bottom:24px;padding:10px}
- .lan-login-intro h1{font-size:28px}
- .lan-login-meta{margin-top:18px}
- .lan-login-form{margin:28px auto 48px;padding:24px}
- .lan-account-grid{grid-template-columns:1fr}
- .lan-account-actions{margin:16px 0 0 auto}
+
+@media(max-width:640px){
+  .lan-login{padding:64px 14px 28px}
+  .lan-login-topbar{padding:0 16px}
+  .lan-login-env-tag{display:none}
+  .lan-login-card{padding:28px 22px 24px}
+  .lan-account-grid{grid-template-columns:1fr}
+  .lan-account-actions{margin:16px 0 0 auto}
 }
