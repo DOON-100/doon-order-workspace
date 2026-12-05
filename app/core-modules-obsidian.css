@@ -2902,9 +2902,28 @@ body .pmc-workbench .pmc-sheet textarea {
 .ar-preview-aging-pill i.dot-orange { background: #EA580C; }
 .ar-preview-aging-pill i.dot-danger { background: var(--pmc-chart-late); }
 
+.ar-preview-shell,
+.ar-preview-stack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ar-preview-shell > *,
+.ar-preview-stack > *,
+.ar-preview-card {
+  min-width: 0;
+}
+
 .ar-preview-table-wrap {
+  width: 100%;
   overflow: auto;
   max-height: 520px;
+}
+
+.ar-preview-table-wrap table {
+  width: 100%;
+  min-width: 960px;
 }
 
 .ar-badge {
