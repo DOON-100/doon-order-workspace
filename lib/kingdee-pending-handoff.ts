@@ -81,7 +81,12 @@ export function classifyPendingHealth(
 
 export function matchesPendingCloseScope(closeStatus: string, rowCloseStatus: string, scope: PendingCloseScope): boolean {
   if (scope === 'all') return true;
-  const closed = closeStatus === '手动关闭' || rowCloseStatus === '手动关闭' || closeStatus.includes('关闭') || rowCloseStatus.includes('关闭');
+  const isClosedValue = (v: string) =>
+    Boolean(v) &&
+    v !== '未关闭' &&
+    !v.startsWith('未') &&
+    (v === '手动关闭' || v === '已关闭' || v === '正常关闭' || v.includes('关闭'));
+  const closed = isClosedValue(closeStatus) || isClosedValue(rowCloseStatus);
   return scope === 'closed' ? closed : !closed;
 }
 
