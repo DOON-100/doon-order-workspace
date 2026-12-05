@@ -3003,6 +3003,9 @@ body .pmc-workbench .pmc-sheet textarea {
 .account-popover .lan-account-actions {
   position: static !important;
   display: grid !important;
+  grid-template-columns: 1fr !important;
+  justify-items: stretch !important;
+  width: 100% !important;
   gap: 4px !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -3018,11 +3021,13 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .account-popover .lan-account-actions button {
-  width: 100%;
-  justify-content: flex-start;
-  height: 32px;
-  padding: 0 8px;
-  font-size: 12.5px;
+  display: flex !important;
+  width: 100% !important;
+  justify-content: flex-start !important;
+  height: 34px !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  font-size: 13px !important;
 }
 
 .ar-badge {
