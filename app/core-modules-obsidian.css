@@ -94,19 +94,7 @@
   border-color: var(--border);
 }
 
-.handoff-shell .cp-table th {
-  background: var(--excel-head);
-  color: var(--text-2);
-  font-size: 12px;
-}
-
-.handoff-shell .cp-table td {
-  border-top-color: var(--border);
-}
-
-.handoff-shell .cp-table tbody tr:hover {
-  background: var(--row-hover);
-}
+/* .cp-table 样式已统一交由 app/excel-table.css 接管 */
 
 .handoff-shell .cp-tabs {
   border-bottom-color: var(--border);
@@ -320,15 +308,7 @@
   box-shadow: 0 0 0 3px rgba(24, 24, 27, 0.1);
 }
 
-.handoff-shell .ed-table th {
-  background: var(--excel-head);
-  color: var(--text-2);
-}
-
-.handoff-shell .ed-table td {
-  border-top-color: var(--border);
-}
-
+/* .ed-table 基础表格样式已统一交由 app/excel-table.css 接管 */
 .handoff-shell .ed-table .ed-grid-edit {
   background: var(--brand-50);
 }
@@ -632,23 +612,7 @@
   background: var(--surface);
 }
 
-.handoff-shell .pmc-workbench .pmc-sheet th {
-  background: var(--excel-head);
-  color: var(--text-2);
-  border-right-color: var(--border);
-  border-bottom-color: var(--border-strong);
-}
-
-.handoff-shell .pmc-workbench .pmc-sheet th.pmc-freeze-one,
-.handoff-shell .pmc-workbench .pmc-sheet th.pmc-freeze-two {
-  background: var(--excel-head);
-}
-
-.handoff-shell .pmc-workbench .pmc-sheet td {
-  border-bottom-color: var(--border);
-  border-right-color: var(--border);
-}
-
+/* .pmc-sheet 基础表格样式已统一交由 app/excel-table.css 接管，仅保留分组线与当前选中行语义 */
 .handoff-shell .pmc-workbench .pmc-sheet .pmc-order-start td {
   border-top-color: var(--border-strong);
 }
@@ -802,20 +766,7 @@
 }
 
 .handoff-shell .ar-currency-card,
-.handoff-shell .ar-table-wrap {
-  border-color: var(--border);
-  border-radius: var(--r-lg);
-  box-shadow: var(--sh-sm);
-}
-
-.handoff-shell .ar-workspace th {
-  background: var(--excel-head);
-  color: var(--text-2);
-}
-
-.handoff-shell .ar-workspace td {
-  border-bottom-color: var(--border);
-}
+/* .ar-table-wrap 与 .ar-workspace 基础表格样式已统一交由 app/excel-table.css 接管 */
 
 .handoff-shell .ar-workspace select,
 .handoff-shell .ar-workspace input,
@@ -873,9 +824,7 @@
   color: var(--text-2);
 }
 
-.handoff-shell .aml-table th:first-child {
-  background: var(--excel-head);
-}
+/* .aml-table 基础表格样式已统一交由 app/excel-table.css 接管 */
 
 .handoff-shell .aml button.aml-primary {
   background: var(--brand);

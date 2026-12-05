@@ -1,13 +1,295 @@
-/* Retain each workspace's table sizing, scrolling, pinned columns and editors.
-   Visual upgrade only: D 极简曜石 palette, standard comfortable row rhythm, zero behavior change. */
-table.excel-table{border-collapse:separate;border-spacing:0;font-variant-numeric:tabular-nums}
-table.excel-table>thead>tr>th{background-color:var(--excel-head);color:var(--text-2);border-top:1px solid var(--border);border-right:1px solid var(--border);border-bottom:1px solid var(--border-strong);font-size:12px;font-weight:600;vertical-align:middle}
-table.excel-table:not(.excel-table-windowed)>thead>tr>th,table.excel-table:not(.excel-table-windowed)>tbody>tr>td{padding:10px 12px}
-table.excel-table>thead>tr>th:first-child,table.excel-table>tbody>tr>td:first-child{border-left:1px solid var(--border)}
-table.excel-table>tbody>tr>td{border-right:1px solid var(--border);border-bottom:1px solid var(--border);vertical-align:middle;transition:background-color .12s}
-table.excel-table>tbody>tr:hover>td{background-color:var(--row-hover)}
-table.excel-table>tbody>tr:focus-within>td{background-color:var(--brand-50)}
-table.excel-table>tfoot>tr>td{border-right:1px solid var(--border);border-bottom:1px solid var(--border)}
+/* ==========================================================================
+   DOON 全站统一表格样式（唯一真源 · 默认 T2 精密网格 Excel 风格）
+   修改此文件即可同步更新全站 53+ 模块的所有业务表格。
+   同时剥离旧模块各自套在表格外的多余壳层（双边框/阴影/底色），保留滚动、虚拟化、语义色与打印。
+   ========================================================================== */
+
+:root{
+  --tbl-head-bg:var(--excel-head,#F5F5F7);
+  --tbl-head-fg:var(--text-2,#515154);
+  --tbl-cell-bg:var(--surface,#FFFFFF);
+  --tbl-border:var(--border,#E5E5EA);
+  --tbl-border-strong:var(--border-strong,#D2D2D7);
+  --tbl-hover:#F7FAFF;
+  --tbl-radius:10px;
+}
+
+/* ========== 1. 剥离各模块套在表格外的旧壳层（保留滚动与高度，去除重复边框/背景/阴影） ========== */
+body .handoff-shell div[class*="scroll"]:has(> table.excel-table),
+body .handoff-shell div[class*="table-wrap"]:has(> table.excel-table),
+body .handoff-shell div[class*="sheet-wrap"]:has(> table.excel-table),
+body .handoff-shell div[class*="grid-wrap"]:has(> table.excel-table),
+body .handoff-shell div[data-slot="table-container"]:has(> table.excel-table){
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+  padding:0;
+}
+
+/* ========== 2. 全站统一 T2 精密网格（默认） ========== */
+body table.excel-table,
+body .handoff-shell table.excel-table,
+body .handoff-shell table{
+  border-collapse:separate;
+  border-spacing:0;
+  font-variant-numeric:tabular-nums;
+  background:var(--tbl-cell-bg);
+  color:var(--text,#1D1D1F);
+}
+
+body table.excel-table>thead>tr>th,
+body .handoff-shell table.excel-table>thead>tr>th,
+body .handoff-shell table>thead>tr>th{
+  background-color:var(--tbl-head-bg);
+  color:var(--tbl-head-fg);
+  border-top:1px solid var(--tbl-border-strong);
+  border-right:1px solid var(--tbl-border);
+  border-bottom:1px solid var(--tbl-border-strong);
+  border-left:0;
+  font-size:12px;
+  font-weight:600;
+  vertical-align:middle;
+  box-shadow:none;
+}
+
+body table.excel-table:not(.excel-table-windowed)>thead>tr>th,
+body .handoff-shell table.excel-table:not(.excel-table-windowed)>thead>tr>th,
+body table.excel-table:not(.excel-table-windowed)>tbody>tr>td,
+body .handoff-shell table.excel-table:not(.excel-table-windowed)>tbody>tr>td{
+  padding:9px 11px;
+}
+
+body table.excel-table>thead>tr>th:first-child,
+body .handoff-shell table.excel-table>thead>tr>th:first-child,
+body table.excel-table>tbody>tr>td:first-child,
+body .handoff-shell table.excel-table>tbody>tr>td:first-child,
+body .handoff-shell table>thead>tr>th:first-child,
+body .handoff-shell table>tbody>tr>td:first-child{
+  border-left:1px solid var(--tbl-border-strong);
+}
+
+body table.excel-table>thead>tr>th:last-child,
+body .handoff-shell table.excel-table>thead>tr>th:last-child,
+body table.excel-table>tbody>tr>td:last-child,
+body .handoff-shell table.excel-table>tbody>tr>td:last-child,
+body .handoff-shell table>thead>tr>th:last-child,
+body .handoff-shell table>tbody>tr>td:last-child{
+  border-right:1px solid var(--tbl-border-strong);
+}
+
+/* T2 精致外圆角（直接做在表格四角单元格上，无需外部套壳） */
+body table.excel-table>thead>tr:first-child>th:first-child{border-top-left-radius:var(--tbl-radius)}
+body table.excel-table>thead>tr:first-child>th:last-child{border-top-right-radius:var(--tbl-radius)}
+body table.excel-table>tbody:last-of-type>tr:last-child>td:first-child{border-bottom-left-radius:var(--tbl-radius)}
+body table.excel-table>tbody:last-of-type>tr:last-child>td:last-child{border-bottom-right-radius:var(--tbl-radius)}
+
+body table.excel-table>tbody>tr>td,
+body .handoff-shell table.excel-table>tbody>tr>td,
+body .handoff-shell table>tbody>tr>td{
+  background-color:var(--tbl-cell-bg);
+  border-top:0;
+  border-right:1px solid var(--tbl-border);
+  border-bottom:1px solid var(--tbl-border);
+  border-left:0;
+  vertical-align:middle;
+  transition:background-color .12s;
+}
+
+body table.excel-table>tbody>tr:last-child>td,
+body .handoff-shell table.excel-table>tbody>tr:last-child>td{
+  border-bottom:1px solid var(--tbl-border-strong);
+}
+
+body table.excel-table>tbody>tr:hover>td,
+body .handoff-shell table.excel-table>tbody>tr:hover>td{
+  background-color:var(--tbl-hover);
+}
+
+body table.excel-table>tbody>tr>td:focus-within,
+body .handoff-shell table.excel-table>tbody>tr>td:focus-within{
+  box-shadow:inset 0 0 0 1.5px var(--brand,#0071E3);
+}
+
+body table.excel-table>tfoot>tr>td{
+  border-right:1px solid var(--tbl-border);
+  border-bottom:1px solid var(--tbl-border-strong);
+}
+
+/* ========== 3. 可选个人风格：T1 清爽横线 / T3 柔和斑马纹 ========== */
+body table.excel-table[data-excel-style="minimal"]>thead>tr>th,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>thead>tr>th,
+body table.excel-table[data-excel-style="minimal"]>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>tbody>tr>td{
+  border-right-color:transparent;
+}
+body table.excel-table[data-excel-style="minimal"]>thead>tr>th:last-child,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>thead>tr>th:last-child,
+body table.excel-table[data-excel-style="minimal"]>tbody>tr>td:last-child,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>tbody>tr>td:last-child{
+  border-right:1px solid var(--tbl-border);
+}
+body table.excel-table[data-excel-style="minimal"]>thead>tr>th:first-child,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>thead>tr>th:first-child,
+body table.excel-table[data-excel-style="minimal"]>tbody>tr>td:first-child,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>tbody>tr>td:first-child{
+  border-left:1px solid var(--tbl-border);
+}
+body table.excel-table[data-excel-style="minimal"]>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-style="minimal"]>tbody>tr>td{
+  border-bottom-color:#EFEFF2;
+}
+
+body table.excel-table[data-excel-style="zebra"]>thead>tr>th,
+body .handoff-shell table.excel-table[data-excel-style="zebra"]>thead>tr>th{
+  background-color:var(--surface,#FFFFFF);
+  border-bottom:2px solid var(--tbl-border-strong);
+  color:var(--text,#1D1D1F);
+}
+body table.excel-table[data-excel-style="zebra"]>thead>tr>th,
+body .handoff-shell table.excel-table[data-excel-style="zebra"]>thead>tr>th,
+body table.excel-table[data-excel-style="zebra"]>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-style="zebra"]>tbody>tr>td{
+  border-right-color:transparent;
+}
+body table.excel-table[data-excel-style="zebra"]>tbody>tr:nth-child(even)>td,
+body .handoff-shell table.excel-table[data-excel-style="zebra"]>tbody>tr:nth-child(even)>td{
+  background-color:#FAFAFC;
+}
+body table.excel-table[data-excel-style="zebra"]>tbody>tr:hover>td,
+body .handoff-shell table.excel-table[data-excel-style="zebra"]>tbody>tr:hover>td{
+  background-color:var(--brand-50,#EBF5FF);
+}
+
+/* ========== 4. 紧凑行高 & 自动换行 ========== */
+body table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>thead>tr>th,
+body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>thead>tr>th{
+  padding:6px 9px;
+}
+body table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>tbody>tr>td{
+  padding:5px 9px;
+  font-size:12px;
+}
+body table.excel-table[data-excel-wrap="1"]>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-wrap="1"]>tbody>tr>td{
+  white-space:normal!important;
+  word-break:break-word;
+  overflow-wrap:anywhere;
+}
+
+/* ========== 5. 列对齐（表头与列内容同步）、隐藏列、冻结列 ========== */
+body table.excel-table [data-excel-align="left"]{text-align:left!important}
+body table.excel-table [data-excel-align="center"]{text-align:center!important}
+body table.excel-table [data-excel-align="right"]{text-align:right!important}
+
+body table.excel-table [data-excel-hidden="1"]{display:none!important}
+
+body table.excel-table [data-excel-sticky="1"]{position:sticky!important;z-index:2}
+body table.excel-table>thead>tr>th[data-excel-sticky="1"]{z-index:4!important;background-color:var(--tbl-head-bg)}
+body table.excel-table>tbody>tr>td[data-excel-sticky="1"]{background-color:var(--tbl-cell-bg)}
+body table.excel-table>tbody>tr:hover>td[data-excel-sticky="1"]{background-color:var(--tbl-hover)}
+body table.excel-table [data-excel-sticky-edge="1"]{box-shadow:3px 0 8px -2px rgba(0,0,0,.10)}
+
+/* ========== 6. 个人条件底色 & 个人手动行标记 & Ctrl+点击多选 ========== */
+body table.excel-table>tbody>tr[data-excel-cond="yellow"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-cond="yellow"]>td{background-color:#FFF9E8}
+body table.excel-table>tbody>tr[data-excel-cond="red"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-cond="red"]>td{background-color:#FFF2F2}
+body table.excel-table>tbody>tr[data-excel-cond="blue"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-cond="blue"]>td{background-color:#EEF6FF}
+body table.excel-table>tbody>tr[data-excel-cond="green"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-cond="green"]>td{background-color:#EFFAF2}
+
+body table.excel-table>tbody>tr[data-excel-mark="yellow"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-mark="yellow"]>td{background-color:#FFF5D6}
+body table.excel-table>tbody>tr[data-excel-mark="red"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-mark="red"]>td{background-color:#FFECEC}
+body table.excel-table>tbody>tr[data-excel-mark="blue"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-mark="blue"]>td{background-color:#E7F2FF}
+body table.excel-table>tbody>tr[data-excel-mark="green"]>td,
+body .handoff-shell table.excel-table>tbody>tr[data-excel-mark="green"]>td{background-color:#E7F7EC}
+
+body table.excel-table>tbody>tr[data-excel-mark="yellow"]>td:first-child{box-shadow:inset 3px 0 0 #E0A100}
+body table.excel-table>tbody>tr[data-excel-mark="red"]>td:first-child{box-shadow:inset 3px 0 0 #D70015}
+body table.excel-table>tbody>tr[data-excel-mark="blue"]>td:first-child{box-shadow:inset 3px 0 0 #0071E3}
+body table.excel-table>tbody>tr[data-excel-mark="green"]>td:first-child{box-shadow:inset 3px 0 0 #1D7432}
+
+body table.excel-table>tbody>tr>td[data-excel-cell-selected="1"],
+body .handoff-shell table.excel-table>tbody>tr>td[data-excel-cell-selected="1"]{
+  background-color:var(--brand-50,#EBF5FF)!important;
+  box-shadow:inset 0 0 0 1.5px var(--brand,#0071E3)!important;
+}
+
+/* ========== 7. 顶部极简个人视图栏 ========== */
+.excel-view-bar{
+  position:sticky;
+  left:0;
+  z-index:5;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  width:max-content;
+  max-width:100%;
+  margin:0 0 8px;
+  padding:5px 8px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:10px;
+  background:var(--surface,#FFFFFF);
+  font-size:12px;
+  color:var(--text-2,#515154);
+}
+.excel-view-segment{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:2px;
+  border-radius:7px;
+  background:var(--subtle,#F5F5F7);
+}
+.excel-view-segment button{
+  height:24px;
+  padding:0 9px;
+  border:0;
+  border-radius:5px;
+  background:transparent;
+  color:var(--text-2,#515154);
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+  transition:background-color .12s,color .12s;
+}
+.excel-view-segment button:hover{color:var(--text,#1D1D1F)}
+.excel-view-segment button.is-active{
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  font-weight:600;
+  box-shadow:0 1px 2px rgba(0,0,0,.08);
+}
+.excel-view-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:26px;
+  padding:0 9px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:7px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text-2,#515154);
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+  white-space:nowrap;
+  transition:border-color .12s,background-color .12s,color .12s;
+}
+.excel-view-btn:hover{border-color:var(--border-strong,#D2D2D7);background:var(--subtle,#F5F5F7);color:var(--text,#1D1D1F)}
+.excel-view-btn.is-active{border-color:var(--brand-100,#CCE5FF);background:var(--brand-50,#EBF5FF);color:var(--brand,#0071E3);font-weight:600}
+.excel-view-reset{color:var(--text-3,#86868B)}
+.excel-view-reset:hover{color:var(--danger-fg,#D70015);border-color:#FFD1D4;background:#FFF2F2}
+.excel-view-tip{margin-left:4px;font-size:11px;color:var(--text-3,#86868B);white-space:nowrap}
+
+/* ========== 8. 表头筛选与单列菜单 ========== */
 .excel-header-filter{display:inline-flex;vertical-align:middle;margin-left:7px;line-height:1}
 table.excel-table .excel-filter-trigger{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;margin:0;padding:0;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--surface);color:var(--text-2);cursor:pointer;line-height:1;transition:border-color .12s,background-color .12s,color .12s}
 table.excel-table .excel-filter-trigger:hover,table.excel-table .excel-filter-trigger:focus-visible{border-color:var(--brand);background:var(--surface);color:var(--brand);outline:2px solid color-mix(in srgb,var(--brand) 22%,transparent);outline-offset:1px}
@@ -17,14 +299,68 @@ table.excel-table>tbody>tr.excel-filtered-row{display:none!important}
 table.excel-table>tbody.excel-filter-status>tr>td{padding:9px 14px;background:var(--subtle);color:var(--text-2);font-size:12px;white-space:normal;text-align:left}
 .excel-filter-status button{margin-left:14px;padding:2px 6px;border:0;background:transparent;color:var(--brand);font-weight:500;text-decoration:underline;cursor:pointer}
 .excel-filter-status button:disabled{opacity:.5;cursor:not-allowed}
-.excel-filter-popover{z-index:1000!important;display:flex;flex-direction:column;gap:10px;width:300px;max-width:calc(100vw - 24px);max-height:min(480px,var(--radix-popover-content-available-height));padding:14px;border:1px solid var(--border);border-radius:var(--r-lg);background:var(--surface);color:var(--text);box-shadow:var(--sh-md);font-size:13px;text-align:left}
-.excel-filter-popover>strong{font-size:13px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+
+.excel-filter-popover{z-index:1000!important;display:flex;flex-direction:column;gap:10px;width:308px;max-width:calc(100vw - 24px);max-height:min(520px,var(--radix-popover-content-available-height));padding:14px;border:1px solid var(--border);border-radius:var(--r-lg,12px);background:var(--surface);color:var(--text);box-shadow:var(--sh-md);font-size:13px;text-align:left}
+.excel-popover-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.excel-popover-head>strong,.excel-filter-popover>strong{font-size:13px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+
+.excel-col-quickbar{
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  padding:6px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:8px;
+  background:var(--subtle,#F5F5F7);
+}
+.excel-align-group{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:1px;
+  border-radius:6px;
+  background:var(--surface,#FFFFFF);
+  border:1px solid var(--border,#E5E5EA);
+}
+.excel-align-group button{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:24px;
+  height:22px;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:var(--text-2,#515154);
+  cursor:pointer;
+}
+.excel-align-group button:hover{background:var(--subtle,#F5F5F7);color:var(--text,#1D1D1F)}
+.excel-align-group button.is-active{background:var(--brand-50,#EBF5FF);color:var(--brand,#0071E3)}
+.excel-col-action{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:24px;
+  padding:0 8px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:6px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text-2,#515154);
+  font-size:11px!important;
+  font-weight:500;
+  cursor:pointer;
+}
+.excel-col-action:hover{border-color:var(--border-strong,#D2D2D7);color:var(--text,#1D1D1F)}
+.excel-col-action.is-active{border-color:var(--brand,#0071E3);background:var(--brand-50,#EBF5FF);color:var(--brand,#0071E3)}
+
 .excel-filter-popover>input{width:100%;min-height:32px;padding:6px 10px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--surface);color:var(--text);font-size:13px}
 .excel-filter-select-actions{display:flex;justify-content:space-between;gap:8px}
 .excel-filter-popover button{font-size:12px;line-height:1.5;cursor:pointer}
 .excel-filter-select-actions button,.excel-filter-clear{padding:3px 0;border:0;background:none;color:var(--brand);font-weight:500;text-align:left}
 .excel-filter-popover button:disabled{opacity:.45;cursor:not-allowed}
-.excel-filter-options{min-height:50px;max-height:240px;overflow:auto;overscroll-behavior:contain;flex:1 1 auto;border:1px solid var(--border);border-radius:var(--r-md);padding:4px}
+.excel-filter-options{min-height:50px;max-height:220px;overflow:auto;overscroll-behavior:contain;flex:1 1 auto;border:1px solid var(--border);border-radius:var(--r-md);padding:4px}
 .excel-filter-options label{display:flex;align-items:flex-start;gap:8px;padding:6px 6px;border-radius:var(--r-sm);line-height:1.45;cursor:pointer;font-size:12px;overflow-wrap:anywhere}
 .excel-filter-options label:hover{background:var(--brand-50)}
 .excel-filter-options label input{flex:none;width:14px;height:14px;margin:2px 0 0;padding:0;accent-color:var(--brand)}
@@ -46,4 +382,189 @@ table.excel-table>tbody.excel-filter-status>tr>td{padding:9px 14px;background:va
 .excel-filter-popover .excel-filter-select-actions{flex-wrap:wrap}
 .excel-filter-summary{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .excel-filter-summary span{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border:1px solid var(--brand-100);border-radius:var(--r-sm);background:var(--brand-50);color:var(--brand);font-size:12px;font-weight:500}
-@media print{.excel-header-filter,.excel-filter-popover,.excel-filter-status{display:none!important}table.excel-table>thead>tr>th{background:#f4f4f6!important;color:#222!important}}
+
+/* ========== 9. 列管理 & 条件底色规则弹层 ========== */
+.excel-view-popover{
+  z-index:1000!important;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  width:270px;
+  max-width:calc(100vw - 24px);
+  padding:12px 14px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:12px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  box-shadow:var(--sh-md);
+  font-size:12px;
+  text-align:left;
+}
+.excel-cond-popover{width:320px}
+.excel-view-popover-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.excel-view-popover-head strong{font-size:13px;font-weight:600}
+.excel-view-popover-head button{border:0;background:none;padding:0;color:var(--brand,#0071E3);font-size:12px;font-weight:500;cursor:pointer}
+.excel-view-col-list{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  max-height:240px;
+  overflow:auto;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:8px;
+  padding:4px;
+}
+.excel-view-col-list label{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:5px 7px;
+  border-radius:6px;
+  cursor:pointer;
+}
+.excel-view-col-list label:hover{background:var(--subtle,#F5F5F7)}
+.excel-view-col-list input{width:14px;height:14px;accent-color:var(--brand,#0071E3)}
+
+.excel-cond-list{display:flex;flex-direction:column;gap:6px}
+.excel-cond-item{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  padding:6px 8px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:8px;
+  background:var(--subtle,#F5F5F7);
+}
+.excel-cond-desc{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text,#1D1D1F)}
+.excel-cond-item button{border:0;background:none;color:var(--text-3,#86868B);padding:2px;border-radius:4px;cursor:pointer;display:inline-flex}
+.excel-cond-item button:hover{color:var(--danger-fg,#D70015);background:#FFF2F2}
+.excel-cond-form{display:flex;flex-direction:column;gap:8px;padding-top:6px;border-top:1px solid var(--border,#E5E5EA)}
+.excel-cond-row{display:grid;grid-template-columns:1.25fr 1fr;gap:6px}
+.excel-cond-form select,.excel-cond-form input{
+  height:30px;
+  padding:0 8px;
+  border:1px solid var(--border-strong,#D2D2D7);
+  border-radius:7px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  font-size:12px;
+}
+.excel-cond-colors{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.excel-swatch-group,.excel-context-swatches{display:inline-flex;align-items:center;gap:6px}
+.excel-swatch{width:12px;height:12px;border-radius:4px;flex:none;border:1px solid rgba(0,0,0,.14)}
+.excel-swatch-btn{
+  width:22px;
+  height:22px;
+  padding:0;
+  border-radius:6px;
+  border:1.5px solid rgba(0,0,0,.12);
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  font-size:13px;
+  line-height:1;
+  color:var(--text-3,#86868B);
+  transition:transform .1s,box-shadow .12s;
+}
+.excel-swatch-btn:hover{transform:scale(1.06)}
+.excel-swatch-btn.is-selected{box-shadow:0 0 0 2px var(--surface,#FFFFFF),0 0 0 3.5px var(--brand,#0071E3)}
+.excel-swatch-none{background:#FFFFFF}
+.excel-swatch-yellow{background:#FFF3C4}
+.excel-swatch-red{background:#FFE2E2}
+.excel-swatch-blue{background:#DCEBFF}
+.excel-swatch-green{background:#D9F3E0}
+.excel-cond-add{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:28px;
+  padding:0 11px;
+  border:1px solid var(--brand,#0071E3);
+  border-radius:7px;
+  background:var(--brand,#0071E3);
+  color:#FFFFFF;
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+}
+.excel-cond-add:hover{background:var(--brand-h,#005BB5)}
+.excel-cond-add:disabled{opacity:.45;cursor:not-allowed}
+
+/* ========== 10. 右键行菜单 ========== */
+.excel-context-menu{
+  position:fixed;
+  z-index:1100;
+  width:228px;
+  padding:8px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:12px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  box-shadow:var(--sh-md);
+  font-size:12px;
+}
+.excel-context-section-label{padding:2px 6px 6px;font-size:11px;color:var(--text-3,#86868B);font-weight:500}
+.excel-context-swatches{padding:2px 6px 6px}
+.excel-context-sep{height:1px;margin:6px 0;background:var(--border,#E5E5EA)}
+.excel-context-item{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  padding:6px 8px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--text,#1D1D1F);
+  font-size:12px;
+  text-align:left;
+  cursor:pointer;
+}
+.excel-context-item:hover{background:var(--subtle,#F5F5F7)}
+
+/* ========== 11. 底部多格汇总浮条 ========== */
+.excel-summary-pill{
+  position:fixed;
+  right:20px;
+  bottom:18px;
+  z-index:1050;
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:7px 12px;
+  border:1px solid var(--border-strong,#D2D2D7);
+  border-radius:999px;
+  background:rgba(255,255,255,.96);
+  backdrop-filter:blur(10px);
+  color:var(--text,#1D1D1F);
+  box-shadow:var(--sh-md);
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+}
+.excel-summary-pill strong{color:var(--brand,#0071E3);font-weight:600}
+.excel-summary-sep{color:var(--border-strong,#D2D2D7)}
+.excel-summary-pill button{
+  height:22px;
+  padding:0 8px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:999px;
+  background:var(--subtle,#F5F5F7);
+  color:var(--text,#1D1D1F);
+  font-size:11px;
+  font-weight:500;
+  cursor:pointer;
+}
+.excel-summary-pill button:hover{border-color:var(--brand,#0071E3);color:var(--brand,#0071E3)}
+.excel-summary-pill .excel-summary-close{
+  width:22px;
+  padding:0;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+}
+
+@media print{
+  .excel-view-bar,.excel-header-filter,.excel-filter-popover,.excel-view-popover,.excel-filter-status,.excel-context-menu,.excel-summary-pill{display:none!important}
+  body table.excel-table>thead>tr>th{background:#f4f4f6!important;color:#222!important}
+}

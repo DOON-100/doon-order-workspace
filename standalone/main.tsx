@@ -17,6 +17,7 @@ import {AppFeedbackRoot} from '../app/ui-feedback';
 import '../app/globals.css';
 import './style.css';
 import '../app/core-modules-obsidian.css';
+import '../app/excel-table.css';
 async function auth(action:string,body?:unknown){const r=await fetch('/api/auth/'+action,{method:body===undefined?'GET':'POST',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}),data:any=await r.json();if(!r.ok)throw new Error(data.error||'操作未完成');return data;}
 function Accounts({data,act,busy,onDirtyChange}:{data:Data;act:Act;busy:boolean;onDirtyChange?:(dirty:boolean)=>void}){
  const [accounts,setAccounts]=useState<any[]>([]),[form,setForm]=useState({username:'',name:'',password:'',role:'clerk',personnelType:'internal' as PersonnelType,orderScope:'all',customers:'',departments:[] as string[]}),[message,setMessage]=useState(''),[error,setError]=useState(''),[working,setWorking]=useState(false),[reset,setReset]=useState<ResetAccount|null>(null),[resetMessage,setResetMessage]=useState(''),[backup,setBackup]=useState<any>(null);
