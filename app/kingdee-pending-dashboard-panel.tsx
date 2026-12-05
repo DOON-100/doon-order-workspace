@@ -165,6 +165,7 @@ export function KingdeePendingDashboardPanel({
   const [metric, setMetric] = useState<MetricMode>('rows');
   const [cardTier, setCardTier] = useState<'all' | CardTier>('all');
   const [wallMode, setWallMode] = useState<'line' | 'po'>('line');
+  const [wallBuyer, setWallBuyer] = useState('');
   const [wallSupplier, setWallSupplier] = useState('');
   const [wallItem, setWallItem] = useState('');
   const [showAllSuppliers, setShowAllSuppliers] = useState(false);
@@ -367,15 +368,26 @@ export function KingdeePendingDashboardPanel({
       .sort((a, b) => b.overdueDays - a.overdueDays || a.po.localeCompare(b.po));
   }, [enriched, cardTier]);
 
-  const wallSupplierPills = useMemo(() => {
+  const wallBuyerPills = useMemo(() => {
     const map = new Map<string, number>();
-    for (const x of alertLines) map.set(x.supplier, (map.get(x.supplier) || 0) + 1);
+    for (const x of alertLines) map.set(x.buyer, (map.get(x.buyer) || 0) + 1);
     return [...map.entries()].sort((a, b) => b[1] - a[1]);
   }, [alertLines]);
 
+  const linesAfterBuyer = useMemo(
+    () => (wallBuyer ? alertLines.filter(x => x.buyer === wallBuyer) : alertLines),
+    [alertLines, wallBuyer],
+  );
+
+  const wallSupplierPills = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const x of linesAfterBuyer) map.set(x.supplier, (map.get(x.supplier) || 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [linesAfterBuyer]);
+
   const linesAfterSupplier = useMemo(
-    () => (wallSupplier ? alertLines.filter(x => x.supplier === wallSupplier) : alertLines),
-    [alertLines, wallSupplier],
+    () => (wallSupplier ? linesAfterBuyer.filter(x => x.supplier === wallSupplier) : linesAfterBuyer),
+    [linesAfterBuyer, wallSupplier],
   );
 
   const wallItemPills = useMemo(() => {
@@ -437,9 +449,10 @@ export function KingdeePendingDashboardPanel({
     () => ({total: poCards.length, items: showAllCards ? poCards : poCards.slice(0, 24)}),
     [poCards, showAllCards],
   );
-  const hasWallFilter = Boolean(wallSupplier || wallItem || cardTier !== 'all');
+  const hasWallFilter = Boolean(wallBuyer || wallSupplier || wallItem || cardTier !== 'all');
   const resetWallFilters = () => {
     setCardTier('all');
+    setWallBuyer('');
     setWallSupplier('');
     setWallItem('');
     setShowAllCards(false);
@@ -718,7 +731,7 @@ export function KingdeePendingDashboardPanel({
         <div className="pmc-dash-wall-controls">
           <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
             {([['all', '全部'], ['severe', '严重超期 (≥30天)'], ['warn', '一般超期 (1~29天)'], ['soon', '7天内安全期']] as Array<['all' | CardTier, string]>).map(([k, lbl]) => (
-              <button key={k} type="button" className={cardTier === k ? 'is-active' : ''} onClick={() => {setCardTier(k); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{lbl}</button>
+              <button key={k} type="button" className={cardTier === k ? 'is-active' : ''} onClick={() => {setCardTier(k); setWallBuyer(''); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{lbl}</button>
             ))}
           </div>
           <div className="pmc-dash-seg" role="group" aria-label="展示粒度">
@@ -736,11 +749,13 @@ export function KingdeePendingDashboardPanel({
                 onClick={() => {
                   const parts = [
                     cardTier !== 'all' ? tierBadgeText(cardTier) : '',
+                    wallBuyer ? `跟单员：${wallBuyer}` : '',
                     wallSupplier ? `供应商：${wallSupplier}` : '',
                     wallItem ? `品名：${wallItem}` : '',
                   ].filter(Boolean);
                   jumpToTable({
                     label: parts.join(' · ') || '在途交期分级筛选',
+                    buyer: wallBuyer || undefined,
                     supplier: wallSupplier || undefined,
                     itemName: wallItem || undefined,
                     preset: cardTier !== 'all' ? {kind: 'health', bucket: cardTier} : undefined,
@@ -756,8 +771,32 @@ export function KingdeePendingDashboardPanel({
           )}
         </div>
 
-        {/* Two-row clickable pill cloud: 供应商 + 品名 */}
+        {/* Three-row clickable pill cloud: 跟单员 + 供应商 + 品名 */}
         <div className="pmc-wall-facets">
+          <div className="pmc-wall-facet-row">
+            <span className="pmc-wall-facet-label">跟单员</span>
+            <div className="pmc-wall-pills">
+              <button
+                type="button"
+                className={`pmc-wall-pill${!wallBuyer ? ' is-active' : ''}`}
+                onClick={() => {setWallBuyer(''); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}
+              >
+                全部<em>{fmt(alertLines.length)}</em>
+              </button>
+              {wallBuyerPills.map(([buyer, cnt]) => (
+                <button
+                  key={buyer}
+                  type="button"
+                  className={`pmc-wall-pill${wallBuyer === buyer ? ' is-active' : ''}`}
+                  title={`${buyer}（${cnt} 行）`}
+                  onClick={() => {setWallBuyer(wallBuyer === buyer ? '' : buyer); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}
+                >
+                  <span>{buyer}</span><em>{fmt(cnt)}</em>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="pmc-wall-facet-row">
             <span className="pmc-wall-facet-label">供应商</span>
             <div className="pmc-wall-pills">
@@ -766,7 +805,7 @@ export function KingdeePendingDashboardPanel({
                 className={`pmc-wall-pill${!wallSupplier ? ' is-active' : ''}`}
                 onClick={() => {setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}
               >
-                全部<em>{fmt(alertLines.length)}</em>
+                全部<em>{fmt(linesAfterBuyer.length)}</em>
               </button>
               {shownSuppliers.map(([sup, cnt]) => (
                 <button
@@ -932,7 +971,7 @@ export function KingdeePendingDashboardPanel({
           </div>
           <div className="pmc-dash-seg" role="group" aria-label="交期时间范围">
             {([['3m', '近3个月'], ['6m', '近6个月'], ['1y', '近一年'], ['all', '全部时间']] as Array<[PendingTimeRange, string]>).map(([k, label]) => (
-              <button key={k} type="button" className={timeRange === k ? 'is-active' : ''} onClick={() => {setTimeRange(k); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{label}</button>
+              <button key={k} type="button" className={timeRange === k ? 'is-active' : ''} onClick={() => {setTimeRange(k); setWallBuyer(''); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{label}</button>
             ))}
           </div>
           <div className="pmc-dash-seg" role="group" aria-label="统计口径">
