@@ -22,6 +22,19 @@ const ENTITY_MAP: Record<string, string> = {
   doon_jp: '日本公司',
 };
 
+const DEFAULT_ENTITY_ACCOUNTS: Record<string, string[]> = {
+  doon_cn: ['深圳度昂 · 招商银行（CNY）', '深圳度昂 · 招商银行离岸（USD）'],
+  moni_cn: ['魔你 · 招商银行（CNY）', '魔你 · 工商银行（CNY）'],
+  doon_hk: ['香港度昂 · 汇丰银行 HSBC（USD）', '香港度昂 · 汇丰银行 HSBC（EUR）', '香港度昂 · 汇丰银行 HSBC（HKD）'],
+  doon_jp: ['日本公司 · 三菱日联 MUFG（JPY）'],
+};
+
+function fmtFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function fmtMoney(cents: unknown, currency = ''): string {
   if (typeof cents !== 'number' || !Number.isFinite(cents)) return '—';
   const num = (cents / 100).toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -111,8 +124,11 @@ export function ArRedesignPreviewPanel({
   const [ivyNetAmount, setIvyNetAmount] = useState('');
   const [ivyBankRef, setIvyBankRef] = useState('');
   const [ivyAccount, setIvyAccount] = useState('');
+  const [ivyCustomAccount, setIvyCustomAccount] = useState(false);
   const [ivyDiffReason, setIvyDiffReason] = useState('');
   const [ivyBankFile, setIvyBankFile] = useState<File | null>(null);
+  const [ivyDragOver, setIvyDragOver] = useState(false);
+  const [claimDragOver, setClaimDragOver] = useState(false);
   const [ivyExceptionReason, setIvyExceptionReason] = useState('');
   const [showExceptionBox, setShowExceptionBox] = useState(false);
 
@@ -131,16 +147,36 @@ export function ArRedesignPreviewPanel({
   const pendingClaims = useMemo(() => claims.filter(c => ['submitted', 'exception'].includes(c.status)), [claims]);
   const activeClaim = claims.find(c => c.id === selectedClaimId) || pendingClaims[0] || claims[0] || null;
 
+  const ivyAccountOptions = useMemo(() => {
+    const entity = activeClaim?.receivingEntity || '';
+    const set = new Set<string>();
+    for (const acc of activeClaim?.bankAccountPrefill?.accounts || []) if (acc) set.add(String(acc).trim());
+    for (const r of receipts) if ((!entity || r.receivingEntity === entity) && r.account) set.add(String(r.account).trim());
+    for (const p of items) if ((!entity || p.receivingEntity === entity) && p.receivingAccount) set.add(String(p.receivingAccount).trim());
+    for (const acc of DEFAULT_ENTITY_ACCOUNTS[entity] || []) set.add(acc);
+    return [...set];
+  }, [activeClaim, receipts, items]);
+
+  const draftAccountOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of receipts) if (r.receivingEntity === draftSeller && r.account) set.add(String(r.account).trim());
+    for (const p of items) if (p.receivingEntity === draftSeller && p.receivingAccount) set.add(String(p.receivingAccount).trim());
+    for (const acc of DEFAULT_ENTITY_ACCOUNTS[draftSeller] || []) set.add(acc);
+    return [...set];
+  }, [draftSeller, receipts, items]);
+
   useEffect(() => {
     if (!activeClaim) return;
     setIvyNetAmount(activeClaim.amountCents ? (activeClaim.amountCents / 100).toFixed(2) : '');
     setIvyBankRef(activeClaim.reference || '');
-    setIvyAccount(activeClaim.bankAccountPrefill?.accounts?.[0] || activeClaim.receivingAccount || '');
+    const preferred = activeClaim.bankAccountPrefill?.account || activeClaim.bankAccountPrefill?.accounts?.[0] || activeClaim.receivingAccount || ivyAccountOptions[0] || '';
+    setIvyAccount(preferred);
+    setIvyCustomAccount(false);
     setIvyDiffReason('');
     setShowExceptionBox(false);
     setIvyExceptionReason('');
     setIvyBankFile(null);
-  }, [activeClaim?.id]);
+  }, [activeClaim?.id, ivyAccountOptions]);
 
   async function refreshAll() {
     await Promise.all([
@@ -749,7 +785,10 @@ export function ArRedesignPreviewPanel({
                         </label>
                         <label>
                           <span>收款账户</span>
-                          <input value={draftAccount} onChange={e => setDraftAccount(e.target.value)} placeholder="如：香港汇丰 USD 账户" />
+                          <select value={draftAccount} onChange={e => setDraftAccount(e.target.value)}>
+                            <option value="">请选择收款账户（选填）</option>
+                            {draftAccountOptions.map(acc => <option key={acc} value={acc}>{acc}</option>)}
+                          </select>
                         </label>
                       </div>
                     )}
@@ -939,13 +978,65 @@ export function ArRedesignPreviewPanel({
                           <label><span>实际净入账（{activeClaim.currency}）</span><input value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
                         </div>
                         <div className="ar-form-grid-2" style={{marginTop: 8}}>
-                          <label><span>收款账户</span><input value={ivyAccount} onChange={e => setIvyAccount(e.target.value)} placeholder="如：香港汇丰账户" /></label>
+                          <label>
+                            <span>收款账户</span>
+                            {ivyCustomAccount ? (
+                              <div style={{display: 'flex', gap: 6}}>
+                                <input value={ivyAccount} onChange={e => setIvyAccount(e.target.value)} placeholder="输入新收款账户名" style={{flex: 1}} />
+                                <Button size="sm" variant="outline" onClick={() => { setIvyCustomAccount(false); setIvyAccount(ivyAccountOptions[0] || ''); }}>选已有</Button>
+                              </div>
+                            ) : (
+                              <select
+                                value={ivyAccountOptions.includes(ivyAccount) ? ivyAccount : ''}
+                                onChange={e => {
+                                  if (e.target.value === '__custom__') { setIvyCustomAccount(true); setIvyAccount(''); }
+                                  else setIvyAccount(e.target.value);
+                                }}
+                              >
+                                <option value="">请选择收款账户</option>
+                                {ivyAccountOptions.map(acc => <option key={acc} value={acc}>{acc}</option>)}
+                                <option value="__custom__">+ 手动输入其他账户…</option>
+                              </select>
+                            )}
+                          </label>
                           <label><span>银行流水号</span><input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} placeholder="用于自动去重" /></label>
                         </div>
-                        <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12}}>
-                          <span>度昂银行收款水单原件（必传）</span>
-                          <input type="file" accept=".pdf,image/*" onChange={e => setIvyBankFile(e.target.files?.[0] || null)} style={{height: 'auto', padding: '6px 8px'}} />
-                        </label>
+                        <div style={{marginTop: 10}}>
+                          <div className="ar-upload-label">度昂银行收款水单原件（必传）</div>
+                          {ivyBankFile ? (
+                            <div className="ar-upload-picked">
+                              <FileText size={16} />
+                              <div className="ar-upload-picked-info">
+                                <b title={ivyBankFile.name}>{ivyBankFile.name}</b>
+                                <span>{fmtFileSize(ivyBankFile.size)}</span>
+                              </div>
+                              <label className="ar-upload-replace">
+                                更换
+                                <input type="file" accept=".pdf,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setIvyBankFile(f); }} />
+                              </label>
+                              <button type="button" className="ar-upload-clear" aria-label="移除水单" onClick={() => setIvyBankFile(null)}><X size={14} /></button>
+                            </div>
+                          ) : (
+                            <label
+                              className={`ar-upload-dropzone${ivyDragOver ? ' is-drag-over' : ''}`}
+                              onDragOver={e => { e.preventDefault(); setIvyDragOver(true); }}
+                              onDragLeave={() => setIvyDragOver(false)}
+                              onDrop={e => {
+                                e.preventDefault();
+                                setIvyDragOver(false);
+                                const f = e.dataTransfer.files?.[0];
+                                if (f) setIvyBankFile(f);
+                              }}
+                            >
+                              <Upload size={18} />
+                              <div>
+                                <b>点击或拖拽上传银行收款水单</b>
+                                <span>支持 PDF、PNG、JPG 原件，10 MB 以内</span>
+                              </div>
+                              <input type="file" accept=".pdf,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setIvyBankFile(f); }} />
+                            </label>
+                          )}
+                        </div>
                         {Math.abs(ivyDiff) >= 1 && (
                           <div className="ar-auto-strip" style={{marginTop: 8, background: '#FFF7EB', borderColor: '#FDE68A', color: '#92400E'}}>
                             差额 <b>{fmtMoney(Math.abs(ivyDiff), activeClaim.currency)}</b>（{ivyDiff < 0 ? '少付/手续费，按净到账计实收' : '多付'}）
@@ -1053,10 +1144,42 @@ export function ArRedesignPreviewPanel({
               <label><span>报汇金额（{reportPi.currency}）</span><input value={claimAmount} onChange={e => setClaimAmount(e.target.value)} /></label>
               <label><span>汇款参考号</span><input value={claimRef} onChange={e => setClaimRef(e.target.value)} placeholder="如 TT 流水号" /></label>
             </div>
-            <label style={{display: 'grid', gap: 4, marginTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
-              <span>上传客户银行水单（PDF / 图片）</span>
-              <input type="file" accept=".pdf,image/*" onChange={e => setClaimFile(e.target.files?.[0] || null)} />
-            </label>
+            <div style={{marginTop: 10}}>
+              <div className="ar-upload-label">客户银行水单（PDF / 图片）</div>
+              {claimFile ? (
+                <div className="ar-upload-picked">
+                  <FileText size={16} />
+                  <div className="ar-upload-picked-info">
+                    <b title={claimFile.name}>{claimFile.name}</b>
+                    <span>{fmtFileSize(claimFile.size)}</span>
+                  </div>
+                  <label className="ar-upload-replace">
+                    更换
+                    <input type="file" accept=".pdf,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setClaimFile(f); }} />
+                  </label>
+                  <button type="button" className="ar-upload-clear" aria-label="移除水单" onClick={() => setClaimFile(null)}><X size={14} /></button>
+                </div>
+              ) : (
+                <label
+                  className={`ar-upload-dropzone${claimDragOver ? ' is-drag-over' : ''}`}
+                  onDragOver={e => { e.preventDefault(); setClaimDragOver(true); }}
+                  onDragLeave={() => setClaimDragOver(false)}
+                  onDrop={e => {
+                    e.preventDefault();
+                    setClaimDragOver(false);
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) setClaimFile(f);
+                  }}
+                >
+                  <Upload size={18} />
+                  <div>
+                    <b>点击或拖拽上传客户汇款水单</b>
+                    <span>支持 PDF、PNG、JPG，10 MB 以内；暂缺可在下方填说明</span>
+                  </div>
+                  <input type="file" accept=".pdf,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setClaimFile(f); }} />
+                </label>
+              )}
+            </div>
             {!claimFile && (
               <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
                 <span>暂缺水单时的待补说明</span>
