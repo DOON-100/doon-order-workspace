@@ -2501,6 +2501,54 @@ body .pmc-workbench .pmc-sheet textarea {
   color: #FFFFFF;
 }
 
+.topbar-team-picker {
+  display: inline-flex;
+  align-items: center;
+}
+
+.topbar-team-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.topbar-team-label select {
+  height: 30px;
+  padding: 0 24px 0 9px;
+  border-radius: var(--r-md, 8px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.topbar-team-label select:hover {
+  border-color: var(--text-3);
+}
+
+.topbar-team-label select:focus {
+  border-color: var(--accent, #0071E3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #0071E3) 18%, transparent);
+}
+
+.topbar-team-retry {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-md, 8px);
+  border: 1px solid var(--danger, #D70015);
+  background: color-mix(in srgb, var(--danger, #D70015) 8%, var(--surface));
+  color: var(--danger, #D70015);
+  font-size: 12px;
+  cursor: pointer;
+}
+
 /* ── 在途订单交期分级：胶囊联动筛选 + 精细在途卡片 ── */
 .pmc-wall-board {
   display: grid;
