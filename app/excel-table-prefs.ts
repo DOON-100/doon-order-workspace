@@ -85,7 +85,7 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
             )
           : {},
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((n): n is number => typeof n === 'number' && n >= 0) : [],
-      frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(8, Math.floor(parsed.frozenCount)) : 0,
+      frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(24, Math.floor(parsed.frozenCount)) : 0,
       condRules: Array.isArray(parsed.condRules)
         ? parsed.condRules
             .filter(

@@ -506,17 +506,21 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
 
-    // 1. Compute sticky left offsets from visible leaf headers.
+    // 1. Compute sticky left offsets from visible leaf headers (supports data-excel-no-filter leading columns too).
     const stickyLeft=new Map<number,number>();
     let lastFrozenCol=-1;
     if(frozenCount>0){
       const headerByCol=new Map<number,HTMLTableCellElement>();
+      if(element.tHead){
+        forEachGridCell(Array.from(element.tHead.rows),(cell,col)=>{
+          if(cell.tagName==='TH'&&cell.colSpan===1)headerByCol.set(col,cell);
+        });
+      }
       for(const h of snapshot.headers)headerByCol.set(h.column,h.cell);
-      const firstRow=element.tHead?.rows[0];
       let offset=0;
       for(let col=0;col<frozenCount;col++){
         if(hiddenSet.has(col))continue;
-        const cell=headerByCol.get(col)||firstRow?.cells[col];
+        const cell=headerByCol.get(col);
         if(!cell||cell.colSpan>1)break;
         stickyLeft.set(col,offset);
         offset+=cell.getBoundingClientRect().width||cell.offsetWidth||0;
@@ -711,7 +715,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }else if(detail.action==='hide'){
         toggleHiddenCol(match.column);
       }else if(detail.action==='freeze'){
-        updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===match.column+1?0:Math.min(8,match.column+1)}));
+        updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===match.column+1?0:Math.min(24,match.column+1)}));
       }
     };
 
@@ -879,6 +883,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         <IconWrap size={13}/><span>换行</span>
       </button>
 
+      <button type="button" className={'excel-view-btn'+(prefs.frozenCount>0?' is-active':'')} title={prefs.frozenCount>0?`当前已冻结前 ${prefs.frozenCount} 列，点击取消冻结`:'快速冻结前 1 列（也可点击任意表头 ▾ 冻结至指定列）'} onClick={()=>updatePrefs(p=>({...p,frozenCount:p.frozenCount>0?0:1}))}>
+        {prefs.frozenCount>0?<IconPinOff size={13}/>:<IconPin size={13}/>}<span>{prefs.frozenCount>0?`已冻结 ${prefs.frozenCount} 列`:'冻结首列'}</span>
+      </button>
+
       {/* Column visibility manager */}
       <Popover>
         <PopoverTrigger asChild>
@@ -997,7 +1005,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         sortDir={sort?.column===header.column?sort.dir:undefined}
         onSortChange={canDomSort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
         isFrozenEdge={prefs.frozenCount===header.column+1}
-        onToggleFreeze={()=>updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===header.column+1?0:Math.min(8,header.column+1)}))}
+        onToggleFreeze={()=>updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===header.column+1?0:Math.min(24,header.column+1)}))}
         onHideColumn={()=>toggleHiddenCol(header.column)}
         canHide={snapshot.headers.length-prefs.hidden.length>1}
       />,

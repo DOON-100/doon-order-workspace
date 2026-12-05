@@ -200,8 +200,8 @@ body table.excel-table [data-excel-hidden="1"]{display:none!important}
 body table.excel-table col[data-excel-hidden="1"]{visibility:collapse;width:0!important}
 body table.excel-table>tbody>tr[aria-hidden="true"]>td{border:0!important;background:transparent!important;padding:0!important}
 
-body table.excel-table [data-excel-sticky="1"]{position:sticky!important;z-index:2}
-body table.excel-table>thead>tr>th[data-excel-sticky="1"]{z-index:4!important;background-color:var(--tbl-head-bg)}
+body table.excel-table [data-excel-sticky="1"]{position:sticky!important;z-index:3!important}
+body table.excel-table>thead>tr>th[data-excel-sticky="1"]{z-index:9!important;background-color:var(--tbl-head-bg)}
 body table.excel-table>tbody>tr>td[data-excel-sticky="1"]{background-color:var(--tbl-cell-bg)}
 body table.excel-table>tbody>tr:hover>td[data-excel-sticky="1"]{background-color:var(--tbl-hover)}
 body table.excel-table [data-excel-sticky-edge="1"]{box-shadow:3px 0 8px -2px rgba(0,0,0,.10)}
