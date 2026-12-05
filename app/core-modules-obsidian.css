@@ -1448,3 +1448,40 @@ body .ed-choice-menu .ed-choice-option svg {
 .handoff-shell .hb-workspace label {
   color: var(--text-2);
 }
+
+/* ---------- 9. 方案一：全站主单号 / 主记录名称统一为深炭黑半粗体，悬停变 Apple 蓝 + 下划线 ---------- */
+.handoff-shell .pmc-order-link,
+.handoff-shell .order-id,
+.handoff-shell .process-record-title,
+.handoff-shell table.excel-table tbody td > button.text-link:first-child,
+.handoff-shell .cp-table .cp-link,
+.handoff-shell .ed-table .ed-link,
+.handoff-shell .cq-table .cq-link {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.12s;
+}
+
+.handoff-shell .pmc-order-link:hover,
+.handoff-shell .text-link:hover .order-id,
+.handoff-shell .process-record-title:hover,
+.handoff-shell table.excel-table tbody td > button.text-link:first-child:hover,
+.handoff-shell .cp-table .cp-link:hover,
+.handoff-shell .ed-table .ed-link:hover,
+.handoff-shell .cq-table .cq-link:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+/* PMC 单号下方的次要操作（选此订单 / 修改图纸编号）降噪为克制灰，悬停变蓝 */
+.handoff-shell .pmc-select-order {
+  color: var(--text-3);
+  font-weight: 500;
+  transition: color 0.12s;
+}
+
+.handoff-shell .pmc-select-order:hover:not(:disabled) {
+  color: var(--brand);
+  text-decoration: underline;
+}
