@@ -311,6 +311,11 @@ body table.excel-table:not(.pmc-sheet)>thead>tr>th:not([data-excel-sticky="1"]){
 table.excel-table .excel-filter-trigger{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;margin:0;padding:0;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--surface);color:var(--text-2);cursor:pointer;line-height:1;transition:border-color .12s,background-color .12s,color .12s}
 table.excel-table .excel-filter-trigger:hover,table.excel-table .excel-filter-trigger:focus-visible{border-color:var(--brand);background:var(--surface);color:var(--brand);outline:2px solid color-mix(in srgb,var(--brand) 22%,transparent);outline-offset:1px}
 table.excel-table .excel-filter-trigger.is-filtered{border-color:var(--brand);background:var(--brand);color:var(--on-brand)}
+table.excel-table .excel-filter-trigger.is-sorted:not(.is-filtered){border-color:var(--brand);background:var(--brand-50);color:var(--brand)}
+.excel-sort-row{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.excel-sort-row button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;padding:0 8px;border:1px solid var(--border-strong,#D2D2D7);border-radius:7px;background:var(--surface,#FFFFFF);color:var(--text-2,#515154);font-size:12px;font-weight:500;cursor:pointer}
+.excel-sort-row button:hover{border-color:var(--brand,#0071E3);color:var(--brand,#0071E3);background:var(--brand-50,#EBF5FF)}
+.excel-sort-row button.is-active{border-color:var(--brand,#0071E3);background:var(--brand-50,#EBF5FF);color:var(--brand,#0071E3);font-weight:600}
 table.excel-table .excel-filter-trigger:disabled{opacity:.45;cursor:not-allowed}
 table.excel-table>tbody>tr.excel-filtered-row{display:none!important}
 table.excel-table>tbody.excel-filter-status>tr>td{padding:9px 14px;background:var(--subtle);color:var(--text-2);font-size:12px;white-space:normal;text-align:left}

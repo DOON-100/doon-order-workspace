@@ -66,3 +66,9 @@ export function IconTrash(p: IconProps) {
 export function IconClose(p: IconProps) {
   return <Svg {...p}><path d="M4 4l8 8M12 4l-8 8" /></Svg>;
 }
+export function IconSortAsc(p: IconProps) {
+  return <Svg {...p}><path d="M5 13V3m0 0L2.5 5.5M5 3l2.5 2.5M10 12h4M10 8h3M10 4h2" /></Svg>;
+}
+export function IconSortDesc(p: IconProps) {
+  return <Svg {...p}><path d="M5 3v10m0 0L2.5 10.5M5 13l2.5-2.5M10 4h4M10 8h3M10 12h2" /></Svg>;
+}

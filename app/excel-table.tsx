@@ -17,6 +17,8 @@ import {
   IconPlus,
   IconReset,
   IconRows,
+  IconSortAsc,
+  IconSortDesc,
   IconTrash,
   IconWrap,
 } from './excel-table-icons';
@@ -24,6 +26,7 @@ import {Popover as PopoverPrimitive} from 'radix-ui';
 import {Popover,PopoverTrigger} from '@/components/ui/popover';
 import {normalizeExcelValue,matchesExcelFilters,excelConditionError,describeExcelFilter,type ExcelColumnFilter,type ExcelCondition,type ExcelFilters} from '@/lib/excel-filters';
 import {
+  compareExcelValues,
   copyPlainText,
   DEFAULT_EXCEL_PREFS,
   EXCEL_COND_OPS,
@@ -207,6 +210,8 @@ type ColumnFilterProps={
   container?:HTMLElement;
   align?:ExcelAlign;
   onAlignChange:(align:ExcelAlign|undefined)=>void;
+  sortDir?:'asc'|'desc';
+  onSortChange?:(dir:'asc'|'desc'|undefined)=>void;
   isFrozenEdge:boolean;
   onToggleFreeze:()=>void;
   onHideColumn:()=>void;
@@ -222,6 +227,8 @@ function ColumnFilter({
   container,
   align,
   onAlignChange,
+  sortDir,
+  onSortChange,
   isFrozenEdge,
   onToggleFreeze,
   onHideColumn,
@@ -236,11 +243,15 @@ function ColumnFilter({
   const begin=(next:boolean)=>{setOpen(next);if(next){setSearch('');setDraft(Array.isArray(selected)?[...selected]:[...options]);setMode(selected&&!Array.isArray(selected)?'condition':'values');setCondition(selected&&!Array.isArray(selected)?{...selected}:initialCondition('text'));}};
   const toggleAlign=(next:ExcelAlign)=>onAlignChange(align===next?undefined:next);
   return <Popover open={open&&!disabled} onOpenChange={begin}>
-    <PopoverTrigger asChild><button type="button" disabled={disabled} className={'excel-filter-trigger'+(selected!==undefined?' is-filtered':'')} aria-label={'筛选'+label} title={label+(selected===undefined?'：列设置与筛选':'：'+describeExcelFilter(selected))} onClick={event=>event.stopPropagation()}>{selected===undefined?<ChevronDown size={12} aria-hidden="true"/>:<Filter size={12} aria-hidden="true"/>}</button></PopoverTrigger>
+    <PopoverTrigger asChild><button type="button" disabled={disabled} className={'excel-filter-trigger'+(selected!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={label+(selected===undefined?'：列设置、排序与筛选':'：'+describeExcelFilter(selected))} onClick={event=>event.stopPropagation()}>{selected!==undefined?<Filter size={12} aria-hidden="true"/>:sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button></PopoverTrigger>
     <PopoverPrimitive.Portal container={container}><PopoverPrimitive.Content data-excel-ui="" className="excel-filter-popover" align="start" sideOffset={6} collisionPadding={12} aria-label={'筛选'+label} onClick={event=>event.stopPropagation()}>
       <div className="excel-popover-head">
         <strong>{label}</strong>
       </div>
+      {onSortChange&&<div className="excel-sort-row" role="group" aria-label="列排序">
+        <button type="button" className={sortDir==='asc'?'is-active':''} onClick={()=>{onSortChange(sortDir==='asc'?undefined:'asc');setOpen(false);}}><IconSortAsc size={13}/><span>升序 (A→Z)</span></button>
+        <button type="button" className={sortDir==='desc'?'is-active':''} onClick={()=>{onSortChange(sortDir==='desc'?undefined:'desc');setOpen(false);}}><IconSortDesc size={13}/><span>降序 (Z→A)</span></button>
+      </div>}
       <div className="excel-col-quickbar" aria-label="列显示设置">
         <div className="excel-align-group" role="group" aria-label="列对齐方式">
           <button type="button" className={align==='left'?'is-active':''} title="左对齐（表头与内容同步）" aria-label="左对齐" onClick={()=>toggleAlign('left')}><IconAlignLeft size={13}/></button>
@@ -296,7 +307,9 @@ function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|nu
 /** A native table with read-only Excel-style filtering & personal view extensions; its business children stay intact. */
 export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
   const table=useRef<HTMLTableElement|null>(null),scan=useRef<()=>void>(()=>{}),schema=useRef('');
+  const sortingDom=useRef(false),origRowOrder=useRef(new WeakMap<HTMLTableRowElement,number>()),origRowSeq=useRef(0);
   const [snapshot,setSnapshot]=useState<Snapshot>(emptySnapshot),[filters,setFilters]=useState<ExcelFilters>({});
+  const [sort,setSort]=useState<{column:number;dir:'asc'|'desc'}|null>(null);
   const [schemaKey,setSchemaKey]=useState('');
   const [prefs,setPrefs]=useState<ExcelTablePrefs>(DEFAULT_EXCEL_PREFS);
   const [copiedState,setCopiedState]=useState<'idle'|'table'|'sel'>('idle');
@@ -354,6 +367,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     scan.current=update;
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;update();});};
     const observer=new MutationObserver(mutations=>{
+      if(sortingDom.current)return;
       if(mutations.some(mutation=>{
         const target=mutation.target instanceof Element?mutation.target:mutation.target.parentElement;
         if(target?.closest('[data-excel-ui]'))return false;
@@ -380,6 +394,52 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       for(const row of group.rows)row.classList.toggle('excel-filtered-row',hidden);
     }
   },[snapshot,activeFilters,filterModel,enhance]);
+
+  // Apply DOM sorting for full-DOM (non-windowed) tables, keeping merged RowGroups atomic.
+  const canDomSort=enhance&&!filterModel&&!className?.includes('excel-table-windowed');
+  useLayoutEffect(()=>{
+    const element=table.current;
+    if(!element||!canDomSort||!snapshot.groups.length)return;
+    // Record first-seen original order for each group's lead row.
+    for(const group of snapshot.groups){
+      const lead=group.rows[0];
+      if(lead&&!origRowOrder.current.has(lead)){
+        origRowOrder.current.set(lead,origRowSeq.current++);
+      }
+    }
+    const byBody=new Map<HTMLTableSectionElement,RowGroup[]>();
+    for(const group of snapshot.groups){
+      const body=group.rows[0]?.parentElement;
+      if(body instanceof HTMLTableSectionElement&&body.tagName==='TBODY'){
+        const list=byBody.get(body)||[];
+        list.push(group);
+        byBody.set(body,list);
+      }
+    }
+    sortingDom.current=true;
+    try{
+      for(const [body,groups] of byBody){
+        if(groups.length<=1)continue;
+        const ordered=[...groups].sort((a,b)=>{
+          if(!sort)return (origRowOrder.current.get(a.rows[0])??0)-(origRowOrder.current.get(b.rows[0])??0);
+          const cmp=compareExcelValues(a.values[0]?.[sort.column]??'',b.values[0]?.[sort.column]??'',sort.dir);
+          if(cmp!==0)return cmp;
+          return (origRowOrder.current.get(a.rows[0])??0)-(origRowOrder.current.get(b.rows[0])??0);
+        });
+        // Only touch DOM if order actually differs.
+        const flatTarget=ordered.flatMap(g=>g.rows);
+        const currentRows=Array.from(body.rows).filter(r=>!r.hasAttribute('data-excel-ui'));
+        const changed=flatTarget.length===currentRows.length&&flatTarget.some((r,i)=>r!==currentRows[i]);
+        if(changed){
+          const frag=document.createDocumentFragment();
+          for(const r of flatTarget)frag.appendChild(r);
+          body.appendChild(frag);
+        }
+      }
+    }finally{
+      sortingDom.current=false;
+    }
+  },[snapshot,sort,canDomSort]);
 
   // Apply personal-view DOM attributes (alignment, hidden columns, frozen columns, conditional & manual row highlights).
   useLayoutEffect(()=>{
@@ -869,9 +929,9 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         <IconCopy size={13}/><span>{copiedState==='table'?'已复制':'复制表'}</span>
       </button>
 
-      {hasCustomPrefs&&<button type="button" className="excel-view-btn excel-view-reset" title="恢复此表默认视图（清除对齐、冻结、隐藏、规则与行标记）" onClick={()=>{updatePrefs(()=>({...DEFAULT_EXCEL_PREFS}));clearSelectedCells();}}>
+      {hasCustomPrefs||sort?<button type="button" className="excel-view-btn excel-view-reset" title="恢复此表默认视图（清除排序、对齐、列宽、冻结、隐藏、规则与行标记）" onClick={()=>{updatePrefs(()=>({...DEFAULT_EXCEL_PREFS}));setSort(null);clearSelectedCells();}}>
         <IconReset size={12}/><span>重置视图</span>
-      </button>}
+      </button>:null}
 
       <span className="excel-view-tip">Shift+滚轮横滑 · Ctrl+点击多格汇总 · 右键行标色</span>
     </div>:null;
@@ -906,6 +966,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           if(!nextAlign)delete next[header.column];else next[header.column]=nextAlign;
           return {...prev,aligns:next};
         })}
+        sortDir={sort?.column===header.column?sort.dir:undefined}
+        onSortChange={canDomSort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
         isFrozenEdge={prefs.frozenCount===header.column+1}
         onToggleFreeze={()=>updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===header.column+1?0:Math.min(8,header.column+1)}))}
         onHideColumn={()=>toggleHiddenCol(header.column)}

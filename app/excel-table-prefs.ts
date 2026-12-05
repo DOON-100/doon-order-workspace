@@ -189,6 +189,24 @@ export function summarizeSelectedTexts(texts: string[]): {
   };
 }
 
+export function compareExcelValues(aRaw: string, bRaw: string, dir: 'asc' | 'desc'): number {
+  const a = (aRaw ?? '').trim();
+  const b = (bRaw ?? '').trim();
+  // Always keep blank values at the bottom regardless of asc/desc (matches Excel).
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const na = parseLooseNumber(a);
+  const nb = parseLooseNumber(b);
+  let cmp = 0;
+  if (na !== null && nb !== null) {
+    cmp = na - nb;
+  } else {
+    cmp = a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
+  }
+  return dir === 'asc' ? cmp : -cmp;
+}
+
 export function makeRowMarkKey(values: string[], fallbackIndex: number): string {
   const nonEmpty = values.map(v => v.trim()).filter(Boolean).slice(0, 3);
   return nonEmpty.length ? nonEmpty.join('|').slice(0, 120) : `row:${fallbackIndex}`;
