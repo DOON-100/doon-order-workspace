@@ -1,5 +1,6 @@
 'use client';
 import {ExcelTable} from './excel-table';
+import {compareExcelValues} from './excel-table-prefs';
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Archive,ArrowLeft,ArrowRight,Check,ChevronDown,ClipboardCheck,CornerDownLeft,Flag,RefreshCw,Search,Settings2,X} from 'lucide-react';
@@ -29,6 +30,7 @@ export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal
  const external=productionScope==='external',mayEditDeliveryMonth=canEditDeliveryMonth(data.me),editColumns:readonly PmcColumn[]=pmcColumns.filter(c=>(!external||c==='T'||c==='U'||c==='AB')&&(c!=='V'||mayEditDeliveryMonth));
  const [factory,setFactory]=useState(''),[stage,setStage]=useState(''),[viewBarSlot,setViewBarSlot]=useState<HTMLDivElement|null>(null);
  const [columnFilters,setColumnFilters]=useState<PmcColumnFilters>({});
+ const [columnSort,setColumnSort]=useState<{key:PmcFilterColumn;dir:'asc'|'desc'}|null>(null);
  const cache=useQueryClient(),editable=broad(data.me),scroller=useRef<HTMLDivElement>(null),queue=useRef(Promise.resolve()),draftRef=useRef<Record<string,Draft>>({});
  const refreshTimer=useRef<ReturnType<typeof setTimeout>|null>(null),refreshEpoch=useRef(0),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;refreshEpoch.current++;if(refreshTimer.current)clearTimeout(refreshTimer.current);};},[]);
@@ -43,7 +45,15 @@ export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal
  const states=useMemo(()=>new Map(allOrders.map(o=>[o.id,reviewState(o,round,reviewMap.get(o.id))])),[allOrders,round,reviewMap]);
  const scopeFilters=useMemo(()=>{const next={...columnFilters};delete next.review;return next;},[columnFilters]);
  const scopeRows=useMemo(()=>allOrders.filter(o=>(!stage||currentStage(o)===stage)&&(!factory||factoryName(o)===factory)&&(!owner||(owner==='mine'?!!data.me.username&&o.ownerUsername===data.me.username:ownerLabel(o)===owner))&&(!q||[o.orderNo,o.customer,o.drawing,o.color,o.lens,productTypeOf(o),o.notes,ownerLabel(o),o.ledger?.sourceRow,factoryName(o)].join(' ').toLowerCase().includes(q.toLowerCase()))&&matchesPmcColumnFilters(o,scopeFilters,data.reports,states.get(o.id)!,productionScope)),[allOrders,owner,q,factory,stage,data.me.username,data.reports,scopeFilters,states,productionScope]);
- const rows=scopeRows.filter(o=>(!filter||(filter==='todo'?['unreviewed','changed','pending'].includes(states.get(o.id)!):states.get(o.id)===filter))&&(columnFilters.review===undefined||reviewLabels[states.get(o.id)!]===columnFilters.review));
+ const filteredRows=scopeRows.filter(o=>(!filter||(filter==='todo'?['unreviewed','changed','pending'].includes(states.get(o.id)!):states.get(o.id)===filter))&&(columnFilters.review===undefined||reviewLabels[states.get(o.id)!]===columnFilters.review));
+ const rows=useMemo(()=>{
+  if(!columnSort)return filteredRows;
+  return [...filteredRows].sort((a,b)=>compareExcelValues(
+   pmcFilterValue(a,columnSort.key,data.reports,states.get(a.id)!,productionScope),
+   pmcFilterValue(b,columnSort.key,data.reports,states.get(b.id)!,productionScope),
+   columnSort.dir,
+  ));
+ },[filteredRows,columnSort,data.reports,states,productionScope]);
  const filterOptions=useMemo(()=>Object.fromEntries(pmcFilterColumns.map(key=>[key,[...new Set(allOrders.map(o=>pmcFilterValue(o,key,data.reports,states.get(o.id)!,productionScope)))].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}))])) as Record<PmcFilterColumn,string[]>,[allOrders,data.reports,states,productionScope]);
  const columnScope=Object.entries(scopeFilters).map(([key,value])=>pmcFilterLabels[key as PmcFilterColumn]+'：'+(value||'（空白）')).join('；');
  const selectedIds=new Set(selection),selectedRowCount=rows.filter(o=>selectedIds.has(o.id)).length,allRowsSelected=rows.length>0&&selectedRowCount===rows.length;
@@ -59,8 +69,8 @@ export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal
  useEffect(()=>{if(scroller.current)scroller.current.scrollTop=0;setScrollTop(0);},[q,owner,filter,factory,stage,columnFilters]);
  useEffect(()=>{try{const saved=JSON.parse(localStorage.getItem(columnPrefsKey)||'[]') as string[],valid=saved.filter((v):v is MovableColumn=>(defaultMovableColumns as readonly string[]).includes(v));if(valid.length&&!valid.includes('V'))valid.splice(valid.includes('U')?valid.indexOf('U'):valid.length,0,'V');const missing=defaultMovableColumns.filter(v=>!valid.includes(v));if(valid.length)setColumnOrder([...valid,...missing]);}catch{}columnPrefsLoaded.current=true;},[columnPrefsKey]);
  useEffect(()=>{if(columnPrefsLoaded.current)localStorage.setItem(columnPrefsKey,JSON.stringify(columnOrder));},[columnOrder,columnPrefsKey]);
- function resetFilters(){setStage('');setFactory('');setQ('');setOwner('');setFilter('');setColumnFilters({});}
- function filterHeading(key:PmcFilterColumn,content:ReactNode=pmcFilterLabels[key]){return <PmcColumnFilter label={pmcFilterLabels[key]} value={columnFilters[key]} options={filterOptions[key]} onChange={value=>setColumnFilters(old=>{const next={...old};if(value===undefined)delete next[key];else next[key]=value;return next;})}>{content}</PmcColumnFilter>;}
+ function resetFilters(){setStage('');setFactory('');setQ('');setOwner('');setFilter('');setColumnFilters({});setColumnSort(null);}
+ function filterHeading(key:PmcFilterColumn,content:ReactNode=pmcFilterLabels[key]){return <PmcColumnFilter label={pmcFilterLabels[key]} value={columnFilters[key]} options={filterOptions[key]} onChange={value=>setColumnFilters(old=>{const next={...old};if(value===undefined)delete next[key];else next[key]=value;return next;})} sortDir={columnSort?.key===key?columnSort.dir:undefined} onSortChange={dir=>setColumnSort(dir?{key,dir}:null)}>{content}</PmcColumnFilter>;}
  function moveColumn(key:MovableColumn,direction:-1|1){setColumnOrder(old=>{const at=old.indexOf(key),to=at+direction;if(at<0||to<0||to>=old.length)return old;const next=[...old];[next[at],next[to]]=[next[to],next[at]];return next;});}
  function jump(id:string,clear=false){
   if(clear)resetFilters();const target=clear?allOrders:rows,index=target.findIndex(o=>o.id===id);if(index<0){setMessage('该行不在当前筛选中，可清除筛选后继续。');return;}

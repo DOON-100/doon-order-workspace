@@ -1,11 +1,11 @@
 'use client';
 import {useMemo,useRef,useState,type ReactNode} from 'react';
 import {Check,ChevronDown} from 'lucide-react';
-import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff} from './excel-table-icons';
+import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff,IconSortAsc,IconSortDesc} from './excel-table-icons';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import type {ExcelAlign} from './excel-table-prefs';
 
-export function PmcColumnFilter({label,value,options,onChange,children}:{label:string;value:string|undefined;options:string[];onChange:(value:string|undefined)=>void;children:ReactNode}){
+export function PmcColumnFilter({label,value,options,onChange,sortDir,onSortChange,children}:{label:string;value:string|undefined;options:string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;children:ReactNode}){
  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[align,setAlign]=useState<ExcelAlign|undefined>(undefined);
  const triggerRef=useRef<HTMLButtonElement>(null);
  const shown=useMemo(()=>options.filter(option=>(option||'（空白）').toLocaleLowerCase().includes(search.toLocaleLowerCase())),[options,search]);
@@ -29,10 +29,14 @@ export function PmcColumnFilter({label,value,options,onChange,children}:{label:s
    setAlign(current==='left'||current==='center'||current==='right'?current:undefined);
   }
  }}>
-  <PopoverTrigger asChild><button ref={triggerRef} type="button" className={'pmc-filter-trigger'+(value!==undefined?' is-filtered':'')} aria-label={'筛选'+label} title={value===undefined?'列设置与筛选：'+label:label+'：'+(value||'（空白）')}><span>{children}</span><ChevronDown size={12} aria-hidden="true"/></button></PopoverTrigger>
+  <PopoverTrigger asChild><button ref={triggerRef} type="button" className={'pmc-filter-trigger'+(value!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={value===undefined?'列设置、排序与筛选：'+label:label+'：'+(value||'（空白）')}><span>{children}</span>{sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button></PopoverTrigger>
   <PopoverContent data-excel-ui="" align="start" className="pmc-filter-popover" aria-label={'筛选'+label}>
    <strong>{label}</strong>
-   <div className="excel-col-quickbar" aria-label="列显示设置">
+   {onSortChange&&<div className="excel-sort-row" role="group" aria-label="列排序" style={{marginBottom:8}}>
+    <button type="button" className={sortDir==='asc'?'is-active':''} onClick={()=>{onSortChange(sortDir==='asc'?undefined:'asc');setOpen(false);}}><IconSortAsc size={13}/><span>升序 (A→Z)</span></button>
+    <button type="button" className={sortDir==='desc'?'is-active':''} onClick={()=>{onSortChange(sortDir==='desc'?undefined:'desc');setOpen(false);}}><IconSortDesc size={13}/><span>降序 (Z→A)</span></button>
+   </div>}
+   <div className="excel-col-quickbar" aria-label="列显示设置" style={{marginBottom:8}}>
     <div className="excel-align-group" role="group" aria-label="列对齐方式">
      <button type="button" className={align==='left'?'is-active':''} title="左对齐（表头与内容同步）" aria-label="左对齐" onClick={()=>toggleAlign('left')}><IconAlignLeft size={13}/></button>
      <button type="button" className={align==='center'?'is-active':''} title="居中对齐（表头与内容同步）" aria-label="居中对齐" onClick={()=>toggleAlign('center')}><IconAlignCenter size={13}/></button>
