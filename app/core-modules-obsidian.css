@@ -2958,6 +2958,73 @@ body .pmc-workbench .pmc-sheet textarea {
   margin-top: auto;
 }
 
+.handoff-shell .account-trigger {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--r-md, 10px);
+  padding: 6px 8px;
+  transition: background 0.14s ease;
+}
+
+.handoff-shell .account-trigger:hover {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.account-popover {
+  width: 210px !important;
+  padding: 8px !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--border) !important;
+  background: var(--surface) !important;
+  box-shadow: var(--sh-md) !important;
+}
+
+.account-popover-head {
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px 8px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 6px;
+}
+
+.account-popover-head b {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.account-popover-head span {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.account-popover .lan-account-actions {
+  position: static !important;
+  display: grid !important;
+  gap: 4px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+.account-popover .lan-account-actions > span {
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 2px 8px 4px;
+}
+
+.account-popover .lan-account-actions button {
+  width: 100%;
+  justify-content: flex-start;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
 .ar-badge {
   display: inline-flex;
   align-items: center;
