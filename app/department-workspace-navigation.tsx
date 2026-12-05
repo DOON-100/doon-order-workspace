@@ -24,7 +24,15 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
  const [openDepartment,setOpenDepartment]=useState<string|null>(null);
  const domPrefix=useId(),navigationRef=useRef<HTMLElement>(null),hoverTimer=useRef<ReturnType<typeof setTimeout>|null>(null),closeTimer=useRef<ReturnType<typeof setTimeout>|null>(null),flyoutRefs=useRef<Record<string,HTMLDivElement|null>>({});
  useEffect(()=>{if(activeDepartment)setExpanded(current=>current[activeDepartment]?current:{...current,[activeDepartment]:true});},[activeDepartment,activeItem]);
- useEffect(()=>{const selected=navigationRef.current?.querySelector<HTMLElement>('[aria-current="page"]');if(selected&&!selected.closest('[hidden]'))selected.scrollIntoView?.({block:'nearest'});},[activeItem,expanded]);
+ const prevActiveItem=useRef(activeItem);
+ useEffect(()=>{
+  if(prevActiveItem.current===activeItem)return;
+  prevActiveItem.current=activeItem;
+  const nav=navigationRef.current,selected=nav?.querySelector<HTMLElement>('[aria-current="page"]');
+  if(!nav||!selected||selected.closest('[hidden]'))return;
+  const navRect=nav.getBoundingClientRect(),itemRect=selected.getBoundingClientRect();
+  if(itemRect.top<navRect.top||itemRect.bottom>navRect.bottom)selected.scrollIntoView?.({block:'nearest'});
+ },[activeItem]);
  useEffect(()=>()=>{if(hoverTimer.current)clearTimeout(hoverTimer.current);if(closeTimer.current)clearTimeout(closeTimer.current);},[]);
  // Escape must close the panel even though the panel never takes focus (hover opens it, and
  // taking focus would steal it from whatever field the user is editing), so listen globally.
