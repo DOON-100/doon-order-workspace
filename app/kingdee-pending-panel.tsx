@@ -10,7 +10,7 @@ import './kingdee-pending-details.css';
 import {BusinessTeamDownloadButton} from './business-team-download';
 import {request} from './ui';
 import {dateValue,today} from '@/lib/ledger';
-import {consumePendingDashboardHandoff,matchesPendingDashboardPreset,type PendingCloseScope,type PendingDashboardPreset} from '@/lib/kingdee-pending-handoff';
+import {consumePendingDashboardHandoff,matchesPendingDashboardPreset,type PendingCloseScope,type PendingDashboardPreset,type PendingTimeRange} from '@/lib/kingdee-pending-handoff';
 import {supplierWorkspaceSpaces} from '@/lib/supplier-workspace';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import './supplier-workspace.css';
@@ -30,7 +30,7 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const snapshot=query.data?.snapshot,headers=snapshot?.headers||[],metadata=snapshot?.metadata;
  const [initialHandoff]=useState(()=>consumePendingDashboardHandoff());
  const [q,setQ]=useState(()=>initialHandoff?.q||''),[supplier,setSupplier]=useState(()=>initialHandoff?.supplier||''),[buyer,setBuyer]=useState(()=>initialHandoff?.buyer||''),[period,setPeriod]=useState<string>(()=>initialHandoff?.period||'all'),[page,setPage]=useState(0),[showSummary,setShowSummary]=useState(false);
- const [dashboardFilter,setDashboardFilter]=useState<{label:string;closeScope?:PendingCloseScope;itemName?:string;preset?:PendingDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,closeScope:initialHandoff.closeScope,itemName:initialHandoff.itemName,preset:initialHandoff.preset}:null);
+ const [dashboardFilter,setDashboardFilter]=useState<{label:string;closeScope?:PendingCloseScope;timeRange?:PendingTimeRange;itemName?:string;preset?:PendingDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,closeScope:initialHandoff.closeScope,timeRange:initialHandoff.timeRange,itemName:initialHandoff.itemName,preset:initialHandoff.preset}:null);
  const sourceRows=useMemo(()=>(snapshot?.rows||[]).filter(row=>row.rowType==='data'),[snapshot]);
  const index=(name:string)=>headers.indexOf(name),cell=(row:SourceRow,name:string)=>String(row.displayValues[index(name)]??'').trim();
  const suppliers=useMemo(()=>[...new Set(sourceRows.map(row=>cell(row,'供应商')).filter(Boolean))].sort(),[sourceRows,headers]);
@@ -38,7 +38,7 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const currentDate=useMemo(()=>today(),[]),weekEnd=useMemo(()=>new Date(new Date(currentDate+'T00:00:00Z').getTime()+7*86400000).toISOString().slice(0,10),[currentDate]);
  const dueDate=(row:SourceRow)=>dateValue(cell(row,'预计交货日期'))||dateValue(row.values[index('预计交货日期')]);
  const late=(row:SourceRow)=>{const due=dueDate(row);return !!due&&due<currentDate;};
- const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName))),[sourceRows,headers,q,supplier,buyer,period,dashboardFilter,currentDate,weekEnd]);
+ const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName,dashboardFilter.timeRange))),[sourceRows,headers,q,supplier,buyer,period,dashboardFilter,currentDate,weekEnd]);
  const columnModel=useExcelColumnFilters(baseRows,row=>[row.sourceRow,...headers.map((_,i)=>row.displayValues[i]||'—')]);
  const filtered=columnModel.rows;
  const selectedRow=!query.isError&&selection?.snapshot===snapshot?.id&&selection?.team===teamScope?sourceRows.find(row=>row.sourceRow===selection.sourceRow&&JSON.stringify(row.values)===selection.values):undefined;

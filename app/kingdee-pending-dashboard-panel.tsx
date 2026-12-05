@@ -11,9 +11,11 @@ import {
   classifyPendingHealth,
   getPendingSoonCutoff,
   matchesPendingCloseScope,
+  matchesPendingTimeRange,
   setPendingDashboardHandoff,
   type PendingCloseScope,
   type PendingDashboardHandoff,
+  type PendingTimeRange,
 } from '@/lib/kingdee-pending-handoff';
 import {getBusinessTeamScope} from './business-team-client';
 import {request} from './ui';
@@ -159,6 +161,7 @@ export function KingdeePendingDashboardPanel({
   });
 
   const [closeScope, setCloseScope] = useState<PendingCloseScope>('open');
+  const [timeRange, setTimeRange] = useState<PendingTimeRange>('1y');
   const [metric, setMetric] = useState<MetricMode>('rows');
   const [cardTier, setCardTier] = useState<'all' | CardTier>('all');
   const [wallMode, setWallMode] = useState<'line' | 'po'>('line');
@@ -202,10 +205,10 @@ export function KingdeePendingDashboardPanel({
 
   const jumpToTable = useCallback(
     (handoff: Omit<PendingDashboardHandoff, 'createdAt'>) => {
-      setPendingDashboardHandoff({closeScope, ...handoff});
+      setPendingDashboardHandoff({closeScope, timeRange, ...handoff});
       onNavigate('supplier-pending');
     },
-    [closeScope, onNavigate],
+    [closeScope, timeRange, onNavigate],
   );
 
   const todayStr = useMemo(() => today(), []);
@@ -240,6 +243,7 @@ export function KingdeePendingDashboardPanel({
 
       const rawDue = get(row, iDue);
       const dueIso = dateValue(rawDue) || (iDue >= 0 ? dateValue(row.values[iDue]) : '');
+      if (!matchesPendingTimeRange(dueIso, timeRange, todayStr)) continue;
       const health = classifyPendingHealth(dueIso, todayStr);
       const overdueDays = ISO_DATE_RE.test(dueIso) ? diffDays(dueIso, todayStr) : 0;
 
@@ -263,7 +267,7 @@ export function KingdeePendingDashboardPanel({
       });
     }
     return list;
-  }, [snapshot, closeScope, todayStr]);
+  }, [snapshot, closeScope, timeRange, todayStr]);
 
   const kpiStats = useMemo(() => {
     const severe = enriched.filter(x => x.health === 'severe');
@@ -924,6 +928,11 @@ export function KingdeePendingDashboardPanel({
           <div className="pmc-dash-seg" role="group" aria-label="关闭状态范围">
             {([['open', '仅未关闭'], ['closed', '手动关闭'], ['all', '全部明细']] as Array<[PendingCloseScope, string]>).map(([k, label]) => (
               <button key={k} type="button" className={closeScope === k ? 'is-active' : ''} onClick={() => setCloseScope(k)}>{label}</button>
+            ))}
+          </div>
+          <div className="pmc-dash-seg" role="group" aria-label="交期时间范围">
+            {([['3m', '近3个月'], ['6m', '近6个月'], ['1y', '近一年'], ['all', '全部时间']] as Array<[PendingTimeRange, string]>).map(([k, label]) => (
+              <button key={k} type="button" className={timeRange === k ? 'is-active' : ''} onClick={() => {setTimeRange(k); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{label}</button>
             ))}
           </div>
           <div className="pmc-dash-seg" role="group" aria-label="统计口径">

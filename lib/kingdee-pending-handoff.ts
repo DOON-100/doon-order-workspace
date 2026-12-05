@@ -1,4 +1,5 @@
 export type PendingCloseScope = 'open' | 'closed' | 'all';
+export type PendingTimeRange = '3m' | '6m' | '1y' | 'all';
 
 export type PendingDashboardPreset =
   | {kind: 'health'; bucket: 'severe' | 'warn' | 'soon' | 'normal' | 'noDate'}
@@ -10,6 +11,7 @@ export type PendingDashboardPreset =
 export type PendingDashboardHandoff = {
   label: string;
   closeScope?: PendingCloseScope;
+  timeRange?: PendingTimeRange;
   q?: string;
   supplier?: string;
   buyer?: string;
@@ -91,6 +93,26 @@ export function matchesPendingCloseScope(closeStatus: string, rowCloseStatus: st
   return scope === 'closed' ? closed : !closed;
 }
 
+const timeCutoffCache = new Map<string, string>();
+export function getPendingTimeCutoff(range: PendingTimeRange, todayStr: string): string {
+  if (range === 'all') return '';
+  const key = `${todayStr}:${range}`;
+  const hit = timeCutoffCache.get(key);
+  if (hit) return hit;
+  const daysBack = range === '3m' ? 90 : range === '6m' ? 180 : 365;
+  const dt = new Date(`${todayStr}T12:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() - daysBack);
+  const iso = dt.toISOString().slice(0, 10);
+  timeCutoffCache.set(key, iso);
+  return iso;
+}
+
+export function matchesPendingTimeRange(dueIso: string, range: PendingTimeRange | undefined, todayStr: string): boolean {
+  if (!range || range === 'all') return true;
+  if (!ISO_DATE_RE.test(dueIso)) return true;
+  return dueIso >= getPendingTimeCutoff(range, todayStr);
+}
+
 export function matchesPendingDashboardPreset(
   fields: {
     po: string;
@@ -105,8 +127,12 @@ export function matchesPendingDashboardPreset(
   closeScope: PendingCloseScope | undefined,
   todayStr: string,
   itemName?: string,
+  timeRange?: PendingTimeRange,
 ): boolean {
   if (closeScope && !matchesPendingCloseScope(fields.closeStatus, fields.rowCloseStatus, closeScope)) {
+    return false;
+  }
+  if (timeRange && !matchesPendingTimeRange(fields.dueIso, timeRange, todayStr)) {
     return false;
   }
   if (itemName && (fields.itemName || '') !== itemName) {
