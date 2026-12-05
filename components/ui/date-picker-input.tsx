@@ -163,32 +163,6 @@ export function DatePickerInput({
 
   return (
     <div className={['doon-datepicker', compact && 'is-compact', className].filter(Boolean).join(' ')}>
-      <input
-        ref={inputRef}
-        type="text"
-        value={value}
-        disabled={disabled}
-        autoFocus={autoFocus}
-        maxLength={maxLength}
-        aria-label={ariaLabel}
-        placeholder={placeholder}
-        onFocus={e => {
-          if (selectOnFocus) e.target.select();
-        }}
-        onChange={e => onChange(e.target.value)}
-        onBlur={() => {
-          if (!open) onBlur?.();
-        }}
-        onKeyDown={e => {
-          if (e.key === 'Escape' && open) {
-            e.preventDefault();
-            e.stopPropagation();
-            setOpen(false);
-            return;
-          }
-          onKeyDown?.(e);
-        }}
-      />
       <Popover open={open && !disabled} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
@@ -299,6 +273,32 @@ export function DatePickerInput({
           </PopoverPrimitive.Content>
         </PopoverPrimitive.Portal>
       </Popover>
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        disabled={disabled}
+        autoFocus={autoFocus}
+        maxLength={maxLength}
+        aria-label={ariaLabel}
+        placeholder={placeholder}
+        onFocus={e => {
+          if (selectOnFocus) e.target.select();
+        }}
+        onChange={e => onChange(e.target.value)}
+        onBlur={() => {
+          if (!open) onBlur?.();
+        }}
+        onKeyDown={e => {
+          if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+            return;
+          }
+          onKeyDown?.(e);
+        }}
+      />
     </div>
   );
 }

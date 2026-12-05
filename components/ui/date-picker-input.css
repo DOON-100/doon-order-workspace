@@ -1,41 +1,48 @@
-/* 全站公共小日历输入框（Apple 极简白） */
+/* 全站公共小日历输入框（Apple 极简白 · Flex 布局永不重叠） */
 .doon-datepicker{
-  position:relative;
   display:flex;
   align-items:center;
-  width:100%;
-  min-width:0;
-}
-.doon-datepicker>input{
+  gap:4px;
   width:100%;
   min-width:0;
   height:36px;
-  padding:0 11px 0 34px;
+  padding:0 8px 0 4px;
   box-sizing:border-box;
   border:1px solid var(--border-strong,#D2D2D7);
   border-radius:8px;
   background:var(--surface,#FFFFFF);
-  color:var(--text,#1D1D1F);
-  font-size:13px;
-  font-variant-numeric:tabular-nums;
   transition:border-color .14s,box-shadow .14s;
 }
-.doon-datepicker>input:focus{
-  outline:none;
+.doon-datepicker:focus-within{
   border-color:var(--brand,#0071E3);
   box-shadow:0 0 0 3px rgba(0,113,227,.12);
 }
-.doon-datepicker.is-compact>input{
+.doon-datepicker.is-compact{
   height:32px;
-  padding:0 8px 0 28px;
+  padding:0 6px 0 2px;
   border-radius:6px;
+}
+.doon-datepicker>input{
+  flex:1 1 auto;
+  width:100%;
+  min-width:0;
+  height:100%!important;
+  padding:0 2px!important;
+  margin:0!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  outline:none!important;
+  color:var(--text,#1D1D1F);
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+.doon-datepicker.is-compact>input{
   font-size:12px;
 }
 .doon-datepicker-btn{
-  position:absolute;
-  left:4px;
-  top:50%;
-  transform:translateY(-50%);
+  flex:none;
   display:inline-flex;
   align-items:center;
   justify-content:center;
@@ -50,7 +57,6 @@
   transition:background-color .12s,color .12s;
 }
 .doon-datepicker.is-compact .doon-datepicker-btn{
-  left:2px;
   width:24px;
   height:24px;
 }
