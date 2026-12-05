@@ -1,0 +1,180 @@
+/* 全站公共小日历输入框（Apple 极简白） */
+.doon-datepicker{
+  position:relative;
+  display:flex;
+  align-items:center;
+  width:100%;
+  min-width:0;
+}
+.doon-datepicker>input{
+  width:100%;
+  min-width:0;
+  height:36px;
+  padding:0 34px 0 11px;
+  box-sizing:border-box;
+  border:1px solid var(--border-strong,#D2D2D7);
+  border-radius:8px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  font-size:13px;
+  font-variant-numeric:tabular-nums;
+  transition:border-color .14s,box-shadow .14s;
+}
+.doon-datepicker>input:focus{
+  outline:none;
+  border-color:var(--brand,#0071E3);
+  box-shadow:0 0 0 3px rgba(0,113,227,.12);
+}
+.doon-datepicker.is-compact>input{
+  height:32px;
+  padding:0 28px 0 8px;
+  border-radius:6px;
+  font-size:12px;
+}
+.doon-datepicker-btn{
+  position:absolute;
+  right:4px;
+  top:50%;
+  transform:translateY(-50%);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:26px;
+  height:26px;
+  padding:0;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:var(--text-3,#86868B);
+  cursor:pointer;
+  transition:background-color .12s,color .12s;
+}
+.doon-datepicker.is-compact .doon-datepicker-btn{
+  right:2px;
+  width:24px;
+  height:24px;
+}
+.doon-datepicker-btn:hover,
+.doon-datepicker-btn.is-open{
+  background:var(--brand-50,#EBF5FF);
+  color:var(--brand,#0071E3);
+}
+.doon-datepicker-btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* 弹层小日历 */
+.doon-datepicker-popover{
+  z-index:1200!important;
+  width:264px;
+  padding:12px;
+  border:1px solid var(--border,#E5E5EA);
+  border-radius:12px;
+  background:var(--surface,#FFFFFF);
+  color:var(--text,#1D1D1F);
+  box-shadow:var(--sh-md,0 10px 30px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.06));
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  user-select:none;
+}
+.doon-dp-head{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:4px;
+  margin-bottom:8px;
+}
+.doon-dp-title{
+  flex:1;
+  text-align:center;
+  font-size:13px;
+  font-weight:600;
+  color:var(--text,#1D1D1F);
+}
+.doon-dp-nav{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:24px;
+  height:24px;
+  padding:0;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:var(--text-2,#515154);
+  font-size:14px;
+  line-height:1;
+  cursor:pointer;
+}
+.doon-dp-nav:hover{background:var(--subtle,#F5F5F7);color:var(--text,#1D1D1F)}
+
+.doon-dp-weekdays{
+  display:grid;
+  grid-template-columns:repeat(7,1fr);
+  margin-bottom:4px;
+  text-align:center;
+  font-size:11px;
+  font-weight:500;
+  color:var(--text-3,#86868B);
+}
+.doon-dp-grid{
+  display:grid;
+  grid-template-columns:repeat(7,1fr);
+  gap:2px;
+}
+.doon-dp-day{
+  height:30px;
+  padding:0;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--text,#1D1D1F);
+  font-size:12px;
+  cursor:pointer;
+  transition:background-color .1s,color .1s;
+}
+.doon-dp-day:hover{background:var(--subtle,#F5F5F7)}
+.doon-dp-day.is-outside{color:var(--text-3,#86868B);opacity:.5}
+.doon-dp-day.is-today{color:var(--brand,#0071E3);font-weight:700;box-shadow:inset 0 0 0 1px var(--brand-100,#CCE5FF)}
+.doon-dp-day.is-selected{background:var(--brand,#0071E3)!important;color:#FFFFFF!important;font-weight:600;box-shadow:none}
+
+.doon-dp-months{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:6px;
+  padding:4px 0;
+}
+.doon-dp-month{
+  height:32px;
+  border:1px solid transparent;
+  border-radius:7px;
+  background:transparent;
+  color:var(--text,#1D1D1F);
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+}
+.doon-dp-month:hover{background:var(--subtle,#F5F5F7)}
+.doon-dp-month.is-today{color:var(--brand,#0071E3);border-color:var(--brand-100,#CCE5FF)}
+.doon-dp-month.is-selected{background:var(--brand,#0071E3)!important;color:#FFFFFF!important;border-color:var(--brand,#0071E3)}
+
+.doon-dp-foot{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  margin-top:8px;
+  padding-top:8px;
+  border-top:1px solid var(--border,#E5E5EA);
+}
+.doon-dp-foot button{
+  padding:3px 8px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:var(--brand,#0071E3);
+  font-size:12px;
+  font-weight:500;
+  cursor:pointer;
+}
+.doon-dp-foot button:hover{background:var(--brand-50,#EBF5FF)}
+.doon-dp-foot .doon-dp-clear{color:var(--text-3,#86868B)}
+.doon-dp-foot .doon-dp-clear:hover{background:var(--subtle,#F5F5F7);color:var(--text,#1D1D1F)}
