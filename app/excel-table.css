@@ -19,6 +19,7 @@ body .handoff-shell div[class*="scroll"]:has(> table.excel-table),
 body .handoff-shell div[class*="table-wrap"]:has(> table.excel-table),
 body .handoff-shell div[class*="sheet-wrap"]:has(> table.excel-table),
 body .handoff-shell div[class*="grid-wrap"]:has(> table.excel-table),
+body .handoff-shell div.order-table,
 body .handoff-shell div[data-slot="table-container"]:has(> table.excel-table){
   border:0;
   border-radius:0;
@@ -26,6 +27,7 @@ body .handoff-shell div[data-slot="table-container"]:has(> table.excel-table){
   box-shadow:none;
   padding:0;
 }
+body .order-table .resizer{display:none!important}
 
 /* ========== 2. 全站统一 T2 精密网格（默认） ========== */
 body table.excel-table,
@@ -53,10 +55,10 @@ body .handoff-shell table>thead>tr>th{
   box-shadow:none;
 }
 
-body table.excel-table:not(.excel-table-windowed)>thead>tr>th,
-body .handoff-shell table.excel-table:not(.excel-table-windowed)>thead>tr>th,
-body table.excel-table:not(.excel-table-windowed)>tbody>tr>td,
-body .handoff-shell table.excel-table:not(.excel-table-windowed)>tbody>tr>td{
+body table.excel-table:not(.pmc-sheet)>thead>tr>th,
+body .handoff-shell table.excel-table:not(.pmc-sheet)>thead>tr>th,
+body table.excel-table:not(.pmc-sheet)>tbody>tr>td,
+body .handoff-shell table.excel-table:not(.pmc-sheet)>tbody>tr>td{
   padding:9px 11px;
 }
 
@@ -162,12 +164,12 @@ body .handoff-shell table.excel-table[data-excel-style="zebra"]>tbody>tr:hover>t
 }
 
 /* ========== 4. 紧凑行高 & 自动换行 ========== */
-body table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>thead>tr>th,
-body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>thead>tr>th{
+body table.excel-table[data-excel-density="compact"]:not(.pmc-sheet)>thead>tr>th,
+body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.pmc-sheet)>thead>tr>th{
   padding:6px 9px;
 }
-body table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>tbody>tr>td,
-body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.excel-table-windowed)>tbody>tr>td{
+body table.excel-table[data-excel-density="compact"]:not(.pmc-sheet)>tbody>tr>td,
+body .handoff-shell table.excel-table[data-excel-density="compact"]:not(.pmc-sheet)>tbody>tr>td{
   padding:5px 9px;
   font-size:12px;
 }
