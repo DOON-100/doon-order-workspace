@@ -76,7 +76,7 @@ const WIDGET_LABELS: Record<WidgetId, string> = {
   buyer: '采购员负荷与逾期',
   inStatus: '入库进度结构',
   unit: '计量单位分布 Top 8',
-  poWall: '采购单快速预警看板',
+  poWall: '在途订单交期分级',
 };
 
 const DEFAULT_LAYOUT: WidgetLayout[] = [
@@ -161,7 +161,11 @@ export function KingdeePendingDashboardPanel({
   const [closeScope, setCloseScope] = useState<PendingCloseScope>('open');
   const [metric, setMetric] = useState<MetricMode>('rows');
   const [cardTier, setCardTier] = useState<'all' | CardTier>('all');
-  const [cardSort, setCardSort] = useState<'days' | 'lines'>('days');
+  const [wallMode, setWallMode] = useState<'line' | 'po'>('line');
+  const [wallSupplier, setWallSupplier] = useState('');
+  const [wallItem, setWallItem] = useState('');
+  const [showAllSuppliers, setShowAllSuppliers] = useState(false);
+  const [showAllItems, setShowAllItems] = useState(false);
   const [showAllCards, setShowAllCards] = useState(false);
 
   const [layout, setLayout] = useState<WidgetLayout[]>(() => loadLayout(storageKey));
@@ -351,11 +355,40 @@ export function KingdeePendingDashboardPanel({
   const inStatusRank = useMemo(() => buildRank(x => x.inStatus, 6), [enriched, metric]);
   const unitRank = useMemo(() => buildRank(x => x.unit, 8), [enriched, metric]);
 
-  // Merged PO alert cards (grouped by 单据编号)
+  // Alert pool (severe + warn + soon, sorted most urgent first)
+  const alertLines = useMemo(() => {
+    return enriched
+      .filter(x => x.health === 'severe' || x.health === 'warn' || x.health === 'soon')
+      .filter(x => cardTier === 'all' || x.health === cardTier)
+      .sort((a, b) => b.overdueDays - a.overdueDays || a.po.localeCompare(b.po));
+  }, [enriched, cardTier]);
+
+  const wallSupplierPills = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const x of alertLines) map.set(x.supplier, (map.get(x.supplier) || 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [alertLines]);
+
+  const linesAfterSupplier = useMemo(
+    () => (wallSupplier ? alertLines.filter(x => x.supplier === wallSupplier) : alertLines),
+    [alertLines, wallSupplier],
+  );
+
+  const wallItemPills = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const x of linesAfterSupplier) map.set(x.itemName, (map.get(x.itemName) || 0) + 1);
+    return [...map.entries()].sort((a, b) => b[1] - a[1]);
+  }, [linesAfterSupplier]);
+
+  const wallFilteredLines = useMemo(
+    () => (wallItem ? linesAfterSupplier.filter(x => x.itemName === wallItem) : linesAfterSupplier),
+    [linesAfterSupplier, wallItem],
+  );
+
+  // Merged PO alert cards (from wallFilteredLines)
   const poCards = useMemo<PoCard[]>(() => {
     const map = new Map<string, EnrichedPending[]>();
-    for (const x of enriched) {
-      if (x.health !== 'severe' && x.health !== 'warn' && x.health !== 'soon') continue;
+    for (const x of wallFilteredLines) {
       let arr = map.get(x.po);
       if (!arr) {
         arr = [];
@@ -389,14 +422,24 @@ export function KingdeePendingDashboardPanel({
         tier,
       });
     }
-    return cards;
-  }, [enriched]);
+    return cards.sort((a, b) => b.urgencyDays - a.urgencyDays || b.lines - a.lines);
+  }, [wallFilteredLines]);
 
-  const visibleCards = useMemo(() => {
-    const filtered = cardTier === 'all' ? poCards : poCards.filter(c => c.tier === cardTier);
-    const sorted = [...filtered].sort((a, b) => (cardSort === 'days' ? b.urgencyDays - a.urgencyDays : b.lines - a.lines));
-    return {total: sorted.length, items: showAllCards ? sorted : sorted.slice(0, 24)};
-  }, [poCards, cardTier, cardSort, showAllCards]);
+  const visibleWallLines = useMemo(
+    () => ({total: wallFilteredLines.length, items: showAllCards ? wallFilteredLines : wallFilteredLines.slice(0, 30)}),
+    [wallFilteredLines, showAllCards],
+  );
+  const visibleCards = useMemo(
+    () => ({total: poCards.length, items: showAllCards ? poCards : poCards.slice(0, 24)}),
+    [poCards, showAllCards],
+  );
+  const hasWallFilter = Boolean(wallSupplier || wallItem || cardTier !== 'all');
+  const resetWallFilters = () => {
+    setCardTier('all');
+    setWallSupplier('');
+    setWallItem('');
+    setShowAllCards(false);
+  };
 
   function onDragStart(id: WidgetId, event: DragEvent) {
     if (!dragAllowedRef.current) {
@@ -661,22 +704,164 @@ export function KingdeePendingDashboardPanel({
       return renderRankList(unitRank, label => jumpToTable({label: `计量单位：${label}`, preset: {kind: 'unit', unit: label}}));
     }
 
-    // poWall (unified whole block)
+    // poWall: 在途订单交期分级（供应商 + 品名胶囊联动 + 交期分级卡片墙）
+    const shownSuppliers = showAllSuppliers ? wallSupplierPills : wallSupplierPills.slice(0, 18);
+    const shownItems = showAllItems ? wallItemPills : wallItemPills.slice(0, 20);
+    const tierBadgeText = (t: CardTier) => (t === 'severe' ? '严重超期' : t === 'warn' ? '一般超期' : '7天安全期');
+
     return (
-      <>
-        <div className="pmc-dash-wall-controls" style={{marginBottom: 4}}>
+      <div className="pmc-wall-board">
+        <div className="pmc-dash-wall-controls">
           <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
-            {([['all', '全部'], ['severe', '严重逾期 (≥30天)'], ['warn', '一般逾期 (1~29天)'], ['soon', '7天内安全期']] as Array<['all' | CardTier, string]>).map(([k, lbl]) => (
-              <button key={k} type="button" className={cardTier === k ? 'is-active' : ''} onClick={() => {setCardTier(k); setShowAllCards(false);}}>{lbl}</button>
+            {([['all', '全部'], ['severe', '严重超期 (≥30天)'], ['warn', '一般超期 (1~29天)'], ['soon', '7天内安全期']] as Array<['all' | CardTier, string]>).map(([k, lbl]) => (
+              <button key={k} type="button" className={cardTier === k ? 'is-active' : ''} onClick={() => {setCardTier(k); setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}>{lbl}</button>
             ))}
           </div>
-          <div className="pmc-dash-seg" role="group" aria-label="卡片排序">
-            <button type="button" className={cardSort === 'days' ? 'is-active' : ''} onClick={() => setCardSort('days')}>按超期天数</button>
-            <button type="button" className={cardSort === 'lines' ? 'is-active' : ''} onClick={() => setCardSort('lines')}>按未上货条数</button>
+          <div className="pmc-dash-seg" role="group" aria-label="展示粒度">
+            <button type="button" className={wallMode === 'line' ? 'is-active' : ''} onClick={() => {setWallMode('line'); setShowAllCards(false);}}>按明细行</button>
+            <button type="button" className={wallMode === 'po' ? 'is-active' : ''} onClick={() => {setWallMode('po'); setShowAllCards(false);}}>按采购单合并</button>
           </div>
-          <span className="pmc-dash-asof">按采购单号合并 · 共 {fmt(visibleCards.total)} 张采购单 · 点击卡片直达明细</span>
+          <span className="pmc-dash-asof">
+            共 <b>{fmt(wallMode === 'line' ? visibleWallLines.total : visibleCards.total)}</b> {wallMode === 'line' ? '行' : '张采购单'} · 最紧急在前 · 点击卡片直达明细
+          </span>
+          {hasWallFilter && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const parts = [
+                    cardTier !== 'all' ? tierBadgeText(cardTier) : '',
+                    wallSupplier ? `供应商：${wallSupplier}` : '',
+                    wallItem ? `品名：${wallItem}` : '',
+                  ].filter(Boolean);
+                  jumpToTable({
+                    label: parts.join(' · ') || '在途交期分级筛选',
+                    supplier: wallSupplier || undefined,
+                    itemName: wallItem || undefined,
+                    preset: cardTier !== 'all' ? {kind: 'health', bucket: cardTier} : undefined,
+                  });
+                }}
+              >
+                去总表查看这 {fmt(visibleWallLines.total)} 行 <ArrowUpRight size={13} />
+              </Button>
+              <Button size="sm" variant="outline" onClick={resetWallFilters}>
+                <RotateCcw size={12} />重置筛选
+              </Button>
+            </>
+          )}
         </div>
-        {visibleCards.items.length ? (
+
+        {/* Two-row clickable pill cloud: 供应商 + 品名 */}
+        <div className="pmc-wall-facets">
+          <div className="pmc-wall-facet-row">
+            <span className="pmc-wall-facet-label">供应商</span>
+            <div className="pmc-wall-pills">
+              <button
+                type="button"
+                className={`pmc-wall-pill${!wallSupplier ? ' is-active' : ''}`}
+                onClick={() => {setWallSupplier(''); setWallItem(''); setShowAllCards(false);}}
+              >
+                全部<em>{fmt(alertLines.length)}</em>
+              </button>
+              {shownSuppliers.map(([sup, cnt]) => (
+                <button
+                  key={sup}
+                  type="button"
+                  className={`pmc-wall-pill${wallSupplier === sup ? ' is-active' : ''}`}
+                  title={`${sup}（${cnt} 行）`}
+                  onClick={() => {setWallSupplier(wallSupplier === sup ? '' : sup); setWallItem(''); setShowAllCards(false);}}
+                >
+                  <span>{sup}</span><em>{fmt(cnt)}</em>
+                </button>
+              ))}
+              {wallSupplierPills.length > 18 && (
+                <button type="button" className="pmc-wall-pill is-more" onClick={() => setShowAllSuppliers(v => !v)}>
+                  {showAllSuppliers ? '收起' : `展开全部 ${wallSupplierPills.length} 家`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="pmc-wall-facet-row">
+            <span className="pmc-wall-facet-label">品名</span>
+            <div className="pmc-wall-pills">
+              <button
+                type="button"
+                className={`pmc-wall-pill${!wallItem ? ' is-active' : ''}`}
+                onClick={() => {setWallItem(''); setShowAllCards(false);}}
+              >
+                全部<em>{fmt(linesAfterSupplier.length)}</em>
+              </button>
+              {shownItems.map(([name, cnt]) => (
+                <button
+                  key={name}
+                  type="button"
+                  className={`pmc-wall-pill${wallItem === name ? ' is-active' : ''}`}
+                  title={`${name}（${cnt} 行）`}
+                  onClick={() => {setWallItem(wallItem === name ? '' : name); setShowAllCards(false);}}
+                >
+                  <span>{name}</span><em>{fmt(cnt)}</em>
+                </button>
+              ))}
+              {wallItemPills.length > 20 && (
+                <button type="button" className="pmc-wall-pill is-more" onClick={() => setShowAllItems(v => !v)}>
+                  {showAllItems ? '收起' : `展开全部 ${wallItemPills.length} 种`}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Card wall: per-line (default) or merged PO */}
+        {wallMode === 'line' ? (
+          visibleWallLines.items.length ? (
+            <>
+              <div className="pmc-dash-card-wall is-transit">
+                {visibleWallLines.items.map(it => {
+                  const tier = it.health as CardTier;
+                  return (
+                    <button
+                      key={`${it.po}-${it.sourceRow}`}
+                      type="button"
+                      className={`pmc-ocard is-line-card tier-${tier}`}
+                      title={`点击跳转查看采购单 ${it.po}（${it.supplier} · ${it.itemName}）`}
+                      onClick={() => jumpToTable({label: `采购单号：${it.po}`, q: it.po, preset: {kind: 'po', po: it.po}})}
+                    >
+                      <div className="pmc-ocard-top">
+                        <span className="pmc-ocard-po">{it.po}</span>
+                        <span className={`pmc-ocard-tier-tag tier-${tier}`}>{tierBadgeText(tier)}</span>
+                      </div>
+                      <div className="pmc-ocard-title" title={`${it.supplier} · ${it.itemName}`}>
+                        {it.supplier} · {it.itemName}
+                      </div>
+                      <div className="pmc-ocard-spec" title={it.spec || it.itemCode || it.inStatus}>
+                        {it.spec || it.itemCode || it.inStatus}
+                      </div>
+                      <div className="pmc-ocard-meta">
+                        <span>数量 <b>{it.qty || '—'}{it.unit !== '未填' ? ` ${it.unit}` : ''}</b></span>
+                        <span>预计交期 <b>{it.dueIso || '—'}</b></span>
+                      </div>
+                      <div className="pmc-ocard-days">
+                        {it.overdueDays > 0 ? <>-{it.overdueDays}<small>天</small></> : <>剩 {Math.abs(it.overdueDays)}<small>天</small></>}
+                        <span className="pmc-ocard-sub">{it.inStatus} · {it.buyer}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              {visibleWallLines.total > 30 && (
+                <div className="pmc-dash-wall-more">
+                  <Button size="sm" variant="outline" onClick={() => setShowAllCards(v => !v)}>
+                    {showAllCards ? '收起至前 30 行' : `展开全部 ${fmt(visibleWallLines.total)} 行在途明细`}
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="pmc-dash-empty">当前筛选条件下暂无逾期或 7 天内到期明细</p>
+          )
+        ) : visibleCards.items.length ? (
           <>
             <div className="pmc-dash-card-wall">
               {visibleCards.items.map(c => (
@@ -697,7 +882,7 @@ export function KingdeePendingDashboardPanel({
                   <div className="pmc-ocard-kv"><span>物料</span><b title={c.items}>{c.items}</b></div>
                   <div className="pmc-ocard-kv"><span>入库状态</span><b>{c.inSummary}</b></div>
                   <div className="pmc-ocard-days">
-                    {c.urgencyDays > 0 ? <>最长逾期 {c.urgencyDays}<small>天</small></> : <>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
+                    {c.urgencyDays > 0 ? <>-{c.urgencyDays}<small>天</small></> : <>剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
                     {c.lateLines > 0 && <span className="pmc-ocard-sub">{c.lateLines} / {c.lines} 条已逾期</span>}
                   </div>
                 </button>
@@ -714,7 +899,7 @@ export function KingdeePendingDashboardPanel({
         ) : (
           <p className="pmc-dash-empty">当前筛选条件下暂无逾期或 7 天内到期采购单</p>
         )}
-      </>
+      </div>
     );
   }
 

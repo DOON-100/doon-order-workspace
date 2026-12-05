@@ -13,6 +13,7 @@ export type PendingDashboardHandoff = {
   q?: string;
   supplier?: string;
   buyer?: string;
+  itemName?: string;
   period?: 'all' | 'late' | 'week';
   preset?: PendingDashboardPreset;
   createdAt: number;
@@ -96,14 +97,19 @@ export function matchesPendingDashboardPreset(
     dueIso: string;
     inStatus: string;
     unit: string;
+    itemName?: string;
     closeStatus: string;
     rowCloseStatus: string;
   },
   preset: PendingDashboardPreset | undefined,
   closeScope: PendingCloseScope | undefined,
   todayStr: string,
+  itemName?: string,
 ): boolean {
   if (closeScope && !matchesPendingCloseScope(fields.closeStatus, fields.rowCloseStatus, closeScope)) {
+    return false;
+  }
+  if (itemName && (fields.itemName || '') !== itemName) {
     return false;
   }
   if (!preset) return true;
