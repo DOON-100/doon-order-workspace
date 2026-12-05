@@ -397,9 +397,12 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
   // Apply DOM sorting for full-DOM (non-windowed) tables, keeping merged RowGroups atomic.
   const canDomSort=enhance&&!filterModel&&!className?.includes('excel-table-windowed');
+  const everSorted=useRef(false);
   useLayoutEffect(()=>{
     const element=table.current;
     if(!element||!canDomSort||!snapshot.groups.length)return;
+    if(!sort&&!everSorted.current)return;
+    everSorted.current=true;
     // Record first-seen original order for each group's lead row.
     for(const group of snapshot.groups){
       const lead=group.rows[0];
@@ -441,10 +444,65 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     }
   },[snapshot,sort,canDomSort]);
 
+  // Track whether personal DOM attributes were ever applied so we can short-circuit default state with O(1) cost.
+  const appliedDomPrefs=useRef(false);
+
   // Apply personal-view DOM attributes (alignment, hidden columns, frozen columns, conditional & manual row highlights).
   useLayoutEffect(()=>{
     const element=table.current;
     if(!element||!enhance)return;
+    const hasAligns=Object.keys(prefs.aligns).length>0;
+    const hasHidden=prefs.hidden.length>0;
+    const hasFrozen=prefs.frozenCount>0;
+    const hasWidths=Object.keys(prefs.widths).length>0;
+    const hasRowHighlights=prefs.condRules.length>0||Object.keys(prefs.rowMarks).length>0;
+    const hasAnyCellOrRowPrefs=hasAligns||hasHidden||hasFrozen||hasRowHighlights;
+
+    const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
+    // Mount lightweight drag-to-resize handles on leaf header cells only (typically 5~20 cells, O(cols)).
+    for(const h of snapshot.headers){
+      let handle=Array.from(h.cell.children).find(child=>child.hasAttribute('data-excel-resizer')) as HTMLSpanElement|undefined;
+      if(!handle){
+        handle=document.createElement('span');
+        handle.setAttribute('data-excel-resizer','');
+        handle.setAttribute('data-excel-ui','');
+        handle.className='excel-col-resizer';
+        handle.title='拖动调整列宽（双击恢复默认）';
+        h.cell.appendChild(handle);
+      }
+      if(hasWidths||appliedDomPrefs.current){
+        const w=prefs.widths[h.column];
+        const colEl=cols[h.column];
+        if(colEl){
+          if(!colEl.hasAttribute('data-excel-orig-width'))colEl.setAttribute('data-excel-orig-width',colEl.style.width||'');
+          if(w){
+            colEl.style.width=`${w}px`;
+            colEl.setAttribute('data-excel-resized','1');
+          }else if(colEl.hasAttribute('data-excel-resized')){
+            colEl.style.width=colEl.getAttribute('data-excel-orig-width')||'';
+            colEl.removeAttribute('data-excel-resized');
+          }
+        }else{
+          if(w){
+            h.cell.style.width=`${w}px`;
+            h.cell.style.minWidth=`${w}px`;
+            h.cell.setAttribute('data-excel-resized','1');
+          }else if(h.cell.hasAttribute('data-excel-resized')){
+            h.cell.style.width='';
+            h.cell.style.minWidth='';
+            h.cell.removeAttribute('data-excel-resized');
+          }
+        }
+      }
+    }
+
+    // Fast path: when user has no alignment/hide/freeze/row-highlight prefs and none were applied before,
+    // skip the O(rows * cols) DOM traversal completely!
+    if(!hasAnyCellOrRowPrefs&&!appliedDomPrefs.current){
+      return;
+    }
+    appliedDomPrefs.current=hasAnyCellOrRowPrefs||hasWidths;
+
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
 
@@ -454,7 +512,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     if(frozenCount>0){
       const headerByCol=new Map<number,HTMLTableCellElement>();
       for(const h of snapshot.headers)headerByCol.set(h.column,h.cell);
-      // Include leading non-filter columns (e.g. checkbox / index) if present in first header row.
       const firstRow=element.tHead?.rows[0];
       let offset=0;
       for(let col=0;col<frozenCount;col++){
@@ -467,68 +524,35 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
     }
 
-    const applyCellPrefs=(cell:HTMLTableCellElement,column:number)=>{
-      const align=cell.colSpan===1?prefs.aligns[column]:undefined;
-      if(align)cell.setAttribute('data-excel-align',align);else cell.removeAttribute('data-excel-align');
+    if(hasAligns||hasHidden||hasFrozen||!hasAnyCellOrRowPrefs){
+      const applyCellPrefs=(cell:HTMLTableCellElement,column:number)=>{
+        const align=cell.colSpan===1?prefs.aligns[column]:undefined;
+        if(align)cell.setAttribute('data-excel-align',align);else if(cell.hasAttribute('data-excel-align'))cell.removeAttribute('data-excel-align');
 
-      const isHidden=cell.colSpan===1&&hiddenSet.has(column);
-      if(isHidden)cell.setAttribute('data-excel-hidden','1');else cell.removeAttribute('data-excel-hidden');
+        const isHidden=cell.colSpan===1&&hiddenSet.has(column);
+        if(isHidden)cell.setAttribute('data-excel-hidden','1');else if(cell.hasAttribute('data-excel-hidden'))cell.removeAttribute('data-excel-hidden');
 
-      const left=cell.colSpan===1&&!isHidden?stickyLeft.get(column):undefined;
-      if(left!==undefined){
-        cell.setAttribute('data-excel-sticky','1');
-        cell.style.left=`${Math.round(left)}px`;
-        if(column===lastFrozenCol)cell.setAttribute('data-excel-sticky-edge','1');else cell.removeAttribute('data-excel-sticky-edge');
-      }else if(cell.hasAttribute('data-excel-sticky')){
-        cell.removeAttribute('data-excel-sticky');
-        cell.removeAttribute('data-excel-sticky-edge');
-        cell.style.left='';
-      }
-    };
-
-    if(element.tHead)forEachGridCell(Array.from(element.tHead.rows),applyCellPrefs);
-    for(const body of Array.from(element.tBodies)){
-      if(body.hasAttribute('data-excel-ui'))continue;
-      forEachGridCell(Array.from(body.rows),applyCellPrefs);
-    }
-    // Mount drag-to-resize handles on leaf header cells.
-    const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
-    for(const h of snapshot.headers){
-      let handle=Array.from(h.cell.children).find(child=>child.hasAttribute('data-excel-resizer')) as HTMLSpanElement|undefined;
-      if(!handle){
-        handle=document.createElement('span');
-        handle.setAttribute('data-excel-resizer','');
-        handle.setAttribute('data-excel-ui','');
-        handle.className='excel-col-resizer';
-        handle.title='拖动调整列宽（双击恢复默认）';
-        h.cell.appendChild(handle);
-      }
-      const w=prefs.widths[h.column];
-      const colEl=cols[h.column];
-      if(colEl){
-        if(!colEl.hasAttribute('data-excel-orig-width'))colEl.setAttribute('data-excel-orig-width',colEl.style.width||'');
-        if(w){
-          colEl.style.width=`${w}px`;
-        }else if(colEl.hasAttribute('data-excel-resized')){
-          colEl.style.width=colEl.getAttribute('data-excel-orig-width')||'';
-          colEl.removeAttribute('data-excel-resized');
+        const left=cell.colSpan===1&&!isHidden?stickyLeft.get(column):undefined;
+        if(left!==undefined){
+          cell.setAttribute('data-excel-sticky','1');
+          cell.style.left=`${Math.round(left)}px`;
+          if(column===lastFrozenCol)cell.setAttribute('data-excel-sticky-edge','1');else if(cell.hasAttribute('data-excel-sticky-edge'))cell.removeAttribute('data-excel-sticky-edge');
+        }else if(cell.hasAttribute('data-excel-sticky')){
+          cell.removeAttribute('data-excel-sticky');
+          cell.removeAttribute('data-excel-sticky-edge');
+          cell.style.left='';
         }
-        if(w)colEl.setAttribute('data-excel-resized','1');
-      }else{
-        if(w){
-          h.cell.style.width=`${w}px`;
-          h.cell.style.minWidth=`${w}px`;
-          h.cell.setAttribute('data-excel-resized','1');
-        }else if(h.cell.hasAttribute('data-excel-resized')){
-          h.cell.style.width='';
-          h.cell.style.minWidth='';
-          h.cell.removeAttribute('data-excel-resized');
-        }
+      };
+
+      if(element.tHead)forEachGridCell(Array.from(element.tHead.rows),applyCellPrefs);
+      for(const body of Array.from(element.tBodies)){
+        if(body.hasAttribute('data-excel-ui'))continue;
+        forEachGridCell(Array.from(body.rows),applyCellPrefs);
       }
     }
     if(cols.length){
       if(!element.hasAttribute('data-excel-orig-table-width'))element.setAttribute('data-excel-orig-table-width',element.style.width||'');
-      if(Object.keys(prefs.widths).length>0){
+      if(hasWidths){
         const totalW=cols.reduce((sum,col,idx)=>{
           if(hiddenSet.has(idx))return sum;
           const parsed=parseFloat(col.style.width||'0');
@@ -538,29 +562,31 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }else if(element.getAttribute('data-excel-orig-table-width')){
         element.style.width=element.getAttribute('data-excel-orig-table-width')||'';
       }
-    }
-    cols.forEach((col,idx)=>{
-      if(hiddenSet.has(idx))col.setAttribute('data-excel-hidden','1');else col.removeAttribute('data-excel-hidden');
-    });
-
-    // 2. Apply conditional formatting rules & personal manual row marks.
-    let rowCounter=0;
-    for(const group of snapshot.groups){
-      group.rows.forEach((row,idx)=>{
-        const values=group.values[idx]||group.values[0]||[];
-        const rowKey=makeRowMarkKey(values,rowCounter++);
-        const manualMark=prefs.rowMarks[rowKey];
-        if(manualMark)row.setAttribute('data-excel-mark',manualMark);else row.removeAttribute('data-excel-mark');
-
-        let condColor:ExcelMarkColor|undefined;
-        for(const rule of prefs.condRules){
-          if(matchExcelCondRule(values[rule.column]??'',rule)){
-            condColor=rule.color;
-            break;
-          }
-        }
-        if(condColor)row.setAttribute('data-excel-cond',condColor);else row.removeAttribute('data-excel-cond');
+      cols.forEach((col,idx)=>{
+        if(hiddenSet.has(idx))col.setAttribute('data-excel-hidden','1');else if(col.hasAttribute('data-excel-hidden'))col.removeAttribute('data-excel-hidden');
       });
+    }
+
+    // 2. Apply conditional formatting rules & personal manual row marks (skip if none & clean).
+    if(hasRowHighlights||!hasAnyCellOrRowPrefs){
+      let rowCounter=0;
+      for(const group of snapshot.groups){
+        group.rows.forEach((row,idx)=>{
+          const values=group.values[idx]||group.values[0]||[];
+          const rowKey=makeRowMarkKey(values,rowCounter++);
+          const manualMark=prefs.rowMarks[rowKey];
+          if(manualMark)row.setAttribute('data-excel-mark',manualMark);else if(row.hasAttribute('data-excel-mark'))row.removeAttribute('data-excel-mark');
+
+          let condColor:ExcelMarkColor|undefined;
+          for(const rule of prefs.condRules){
+            if(matchExcelCondRule(values[rule.column]??'',rule)){
+              condColor=rule.color;
+              break;
+            }
+          }
+          if(condColor)row.setAttribute('data-excel-cond',condColor);else if(row.hasAttribute('data-excel-cond'))row.removeAttribute('data-excel-cond');
+        });
+      }
     }
   },[snapshot,prefs,enhance]);
 

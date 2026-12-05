@@ -14,13 +14,16 @@
   --tbl-radius:10px;
 }
 
-/* ========== 1. 剥离各模块套在表格外的旧壳层（保留滚动与高度，去除重复边框/背景/阴影） ========== */
-body .handoff-shell div[class*="scroll"]:has(> table.excel-table),
-body .handoff-shell div[class*="table-wrap"]:has(> table.excel-table),
-body .handoff-shell div[class*="sheet-wrap"]:has(> table.excel-table),
-body .handoff-shell div[class*="grid-wrap"]:has(> table.excel-table),
-body .handoff-shell div.order-table,
-body .handoff-shell div[data-slot="table-container"]:has(> table.excel-table){
+/* ========== 1. 剥离各模块套在表格外的旧壳层（纯类选择器，避免 :has() 在大表重排时的性能损耗） ========== */
+body .handoff-shell .order-table,
+body .handoff-shell .ar-table-wrap,
+body .handoff-shell .cp-table-wrap,
+body .handoff-shell .ed-table-wrap,
+body .handoff-shell .cq-table-wrap,
+body .handoff-shell .process-table-scroll,
+body .handoff-shell .acbom-scroll,
+body .handoff-shell .hb-table,
+body .handoff-shell div[data-slot="table-container"]{
   border:0;
   border-radius:0;
   background:transparent;
