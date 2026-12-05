@@ -986,8 +986,17 @@
   border-radius: 99px;
 }
 
+.handoff-shell .etb-kind {
+  background: var(--purple-bg);
+  color: var(--purple-fg);
+  border: 1px solid var(--purple-border);
+  border-radius: var(--r-sm);
+  padding: 2px 7px;
+  font-weight: 600;
+}
+
 .handoff-shell .etb-card.etb-attention {
-  border-left: 3px solid var(--warning);
+  border-left: 3px solid var(--danger);
 }
 
 .handoff-shell .etb-attention .etb-card-footer > span:first-child {
