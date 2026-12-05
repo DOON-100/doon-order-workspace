@@ -819,7 +819,6 @@ export function ArRedesignPreviewPanel({
                     <button key={k} type="button" className={piTypeFilter === k ? 'is-active' : ''} onClick={() => setPiTypeFilter(k)}>{lbl}</button>
                   ))}
                 </div>
-                {canWrite && !showCreate && <Button size="sm" onClick={() => setShowCreate(true)}><Plus size={14} />登记 PI</Button>}
               </div>
             </div>
             <div className="ar-preview-table-wrap">
