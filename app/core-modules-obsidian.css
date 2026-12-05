@@ -1123,14 +1123,14 @@
 }
 
 /* 优雅的 Apple 风格姓名胶囊：告别生硬 1px 绿方框 */
-.ed-assignee-tag {
+body .ed-assignee-tag {
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   width: max-content;
   max-width: 100%;
-  padding: 2px 9px;
+  padding: 2px 10px;
   border: 1px solid var(--border-default);
   border-radius: 99px;
   background: var(--subtle);
@@ -1141,19 +1141,19 @@
   transition: background-color 0.14s, border-color 0.14s, color 0.14s;
 }
 
-.ed-assignee-tag:hover {
+body .ed-assignee-tag:hover {
   background: var(--brand-50);
   border-color: var(--brand-100);
   color: var(--brand-h);
 }
 
-.ed-assignee-tag:has(> .ed-tag-remove) {
+body .ed-assignee-tag:has(> .ed-tag-remove) {
   margin-inline-end: 0;
   padding-inline-end: 6px;
 }
 
 /* 内嵌圆形移除按钮，不再突兀伸出胶囊外 */
-.ed-assignee-tag .ed-tag-remove {
+body .ed-assignee-tag .ed-tag-remove {
   position: static;
   transform: none;
   width: 16px;
@@ -1171,25 +1171,25 @@
   transition: background-color 0.12s, color 0.12s, opacity 0.12s;
 }
 
-.ed-assignee-tag:hover .ed-tag-remove,
-.ed-assignee-tag .ed-tag-remove:focus-visible {
+body .ed-assignee-tag:hover .ed-tag-remove,
+body .ed-assignee-tag .ed-tag-remove:focus-visible {
   opacity: 1;
 }
 
-.ed-assignee-tag .ed-tag-remove:hover,
-.ed-assignee-tag .ed-tag-remove:focus-visible {
+body .ed-assignee-tag .ed-tag-remove:hover,
+body .ed-assignee-tag .ed-tag-remove:focus-visible {
   background: var(--danger-bg);
   color: var(--danger);
 }
 
-.ed-assignee-open:focus-visible {
+body .ed-assignee-open:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
   border-radius: var(--r-sm);
 }
 
 /* Portalled 下拉菜单：画图人员选择器 & 通用下拉菜单 */
-.ed-choice-menu {
+body .ed-choice-menu {
   padding: 6px;
   border: 1px solid var(--border-default);
   border-radius: var(--r-lg);
@@ -1198,7 +1198,7 @@
   box-shadow: var(--sh-lg);
 }
 
-.ed-choice-menu .ed-choice-title {
+body .ed-choice-menu .ed-choice-title {
   padding: 6px 10px 6px;
   font-size: 11px;
   font-weight: 600;
@@ -1206,7 +1206,7 @@
   color: var(--text-3);
 }
 
-.ed-choice-menu .ed-choice-option {
+body .ed-choice-menu .ed-choice-option {
   min-height: 34px;
   margin: 2px 0;
   padding: 7px 10px;
@@ -1215,26 +1215,27 @@
   transition: background-color 0.12s, color 0.12s;
 }
 
-.ed-choice-menu .ed-choice-option[data-state="checked"],
-.ed-choice-menu .ed-choice-option[aria-selected="true"] {
+body .ed-choice-menu .ed-choice-option[data-state="checked"],
+body .ed-choice-menu .ed-choice-option[aria-selected="true"] {
   background: var(--brand-50);
   color: var(--brand);
   font-weight: 600;
 }
 
-.ed-choice-menu .ed-choice-option[data-highlighted],
-.ed-choice-menu .ed-choice-option:hover,
-.ed-choice-menu .ed-choice-option:focus-visible {
+body .ed-choice-menu .ed-choice-option[data-highlighted],
+body .ed-choice-menu .ed-choice-option:hover,
+body .ed-choice-menu .ed-choice-option:focus-visible {
   background: var(--subtle);
   color: var(--text);
 }
 
-.ed-choice-menu .ed-choice-option[aria-selected="true"]:hover {
+body .ed-choice-menu .ed-choice-option[aria-selected="true"]:hover,
+body .ed-choice-menu .ed-choice-option[data-state="checked"]:hover {
   background: var(--brand-50);
   color: var(--brand-h);
 }
 
-.ed-choice-menu .ed-choice-option svg {
+body .ed-choice-menu .ed-choice-option svg {
   color: var(--brand);
 }
 
