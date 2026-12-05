@@ -1,0 +1,223 @@
+/* DOON 订单中台 · D 极简曜石（Obsidian Minimal）设计变量与通用动效 */
+
+:root,
+.dark {
+  /* 品牌与强调（曜石黑系） */
+  --brand: #18181b;
+  --brand-h: #27272a;
+  --brand-50: #f4f4f5;
+  --brand-100: #e4e4e7;
+  --on-brand: #ffffff;
+
+  /* 表面与中性文字 */
+  --canvas: #f7f7f8;
+  --surface: #ffffff;
+  --subtle: #fafafb;
+  --text: #09090b;
+  --text-2: #52525b;
+  --text-3: #8e8e98;
+  --border-default: #e9e9ec;
+  --border-strong: #d4d4d8;
+
+  /* 浅色通透侧栏 */
+  --sidebar-bg: #fafafa;
+  --sidebar-text: #52525b;
+  --sidebar-active: #ebebef;
+  --sidebar-active-text: #09090b;
+  --sidebar-bar: #18181b;
+
+  /* 表格 */
+  --excel-head: #f4f4f6;
+  --row-hover: #fafafb;
+
+  /* 语义状态色 */
+  --success: #10b981;
+  --success-bg: #ecfdf5;
+  --success-fg: #047857;
+  --success-border: #a7f3d0;
+  --warning: #f59e0b;
+  --warning-bg: #fffbeb;
+  --warning-fg: #b45309;
+  --warning-border: #fde68a;
+  --danger: #ef4444;
+  --danger-bg: #fef2f2;
+  --danger-fg: #b91c1c;
+  --danger-border: #fecaca;
+  --info: #3b82f6;
+  --info-bg: #eff6ff;
+  --info-fg: #1d4ed8;
+  --info-border: #bfdbfe;
+  --neutral-bg: #f3f4f6;
+  --neutral-fg: #4b5563;
+
+  /* 圆角与阴影刻度 */
+  --r-sm: 5px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --r-xl: 16px;
+  --sh-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --sh-md: 0 6px 20px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --sh-lg: 0 20px 50px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.06);
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  /* 同步映射到 shadcn/ui 标准变量，彻底消除暗色媒体查询漏色 */
+  --background: var(--canvas);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface);
+  --popover-foreground: var(--text);
+  --primary: var(--brand);
+  --primary-foreground: var(--on-brand);
+  --secondary: var(--brand-50);
+  --secondary-foreground: var(--text);
+  --muted: var(--brand-50);
+  --muted-foreground: var(--text-2);
+  --accent: var(--brand-50);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger);
+  --border: var(--border-default);
+  --input: var(--border-strong);
+  --ring: #71717a;
+  --radius: 0.5rem;
+  --sidebar: var(--sidebar-bg);
+  --sidebar-foreground: var(--sidebar-text);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--on-brand);
+  --sidebar-accent: var(--sidebar-active);
+  --sidebar-accent-foreground: var(--sidebar-active-text);
+  --sidebar-border: var(--border-default);
+  --sidebar-ring: #71717a;
+  --chart-1: #18181b;
+  --chart-2: #0d9488;
+  --chart-3: #3b82f6;
+  --chart-4: #f59e0b;
+  --chart-5: #71717a;
+}
+
+/* 通用微交互动效 */
+@keyframes doon-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes doon-save-shake {
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes doon-row-flash {
+  0%,
+  30% {
+    background-color: var(--success-bg);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes doon-skeleton {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.doon-save-check path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: doon-check-draw 0.4s ease-out forwards;
+}
+
+.doon-save-ok {
+  background-color: var(--success) !important;
+  border-color: var(--success) !important;
+  color: #ffffff !important;
+}
+
+.doon-save-shake {
+  animation: doon-save-shake 0.3s ease-in-out;
+}
+
+.doon-row-saved,
+tr.doon-row-saved > td {
+  animation: doon-row-flash 0.9s ease-in-out;
+}
+
+.doon-skeleton {
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--subtle) 25%, var(--border-default) 50%, var(--subtle) 75%);
+  background-size: 200% 100%;
+  animation: doon-skeleton 1.3s infinite;
+}
+
+/* 统一语义状态徽章 */
+.doon-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 8px;
+  border-radius: 99px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.doon-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.doon-badge.neutral {
+  background: var(--neutral-bg);
+  color: var(--neutral-fg);
+}
+
+.doon-badge.info {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.doon-badge.warning {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.doon-badge.success {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.doon-badge.danger {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doon-save-check path,
+  .doon-save-shake,
+  .doon-row-saved,
+  tr.doon-row-saved > td,
+  .doon-skeleton {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

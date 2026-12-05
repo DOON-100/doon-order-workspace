@@ -1,0 +1,389 @@
+'use client';
+
+import * as React from 'react';
+import { Loader2, AlertTriangle } from 'lucide-react';
+import { toast } from 'sonner';
+import { Toaster } from '@/components/ui/sonner';
+import { Button } from '@/components/ui/button';
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+
+export const notify = {
+  success(title: string, description?: string) {
+    return toast.success(title, { description, duration: 3200 });
+  },
+  error(title: string, description?: string) {
+    return toast.error(title, { description, duration: Infinity });
+  },
+  warning(title: string, description?: string) {
+    return toast.warning(title, { description, duration: 4500 });
+  },
+  info(title: string, description?: string) {
+    return toast.info(title, { description, duration: 3200 });
+  },
+};
+
+export interface ConfirmOptions {
+  title: string;
+  description?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  requireKeyword?: string;
+}
+
+export interface PromptOptions {
+  title: string;
+  description?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  minLength?: number;
+  initialValue?: string;
+}
+
+type ActiveModal =
+  | { kind: 'confirm'; options: ConfirmOptions; resolve: (value: boolean) => void }
+  | { kind: 'prompt'; options: PromptOptions; resolve: (value: string | null) => void };
+
+type ModalListener = (modal: ActiveModal) => void;
+let modalListener: ModalListener | null = null;
+
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+  if (!modalListener) {
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      return Promise.resolve(
+        window.confirm(options.description ? `${options.title}\n${options.description}` : options.title),
+      );
+    }
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    modalListener?.({ kind: 'confirm', options, resolve });
+  });
+}
+
+export function promptAction(options: PromptOptions): Promise<string | null> {
+  if (!modalListener) {
+    if (typeof window !== 'undefined' && typeof window.prompt === 'function') {
+      return Promise.resolve(window.prompt(options.title, options.initialValue || ''));
+    }
+    return Promise.resolve(null);
+  }
+  return new Promise<string | null>((resolve) => {
+    modalListener?.({ kind: 'prompt', options, resolve });
+  });
+}
+
+function ConfirmDialogHost() {
+  const [active, setActive] = React.useState<ActiveModal | null>(null);
+  const [keyword, setKeyword] = React.useState('');
+  const [promptText, setPromptText] = React.useState('');
+  const [promptError, setPromptError] = React.useState('');
+
+  React.useEffect(() => {
+    const handler: ModalListener = (modal) => {
+      setKeyword('');
+      setPromptError('');
+      setPromptText(modal.kind === 'prompt' ? modal.options.initialValue || '' : '');
+      setActive(modal);
+    };
+    modalListener = handler;
+    return () => {
+      if (modalListener === handler) modalListener = null;
+    };
+  }, []);
+
+  if (!active) return null;
+
+  if (active.kind === 'confirm') {
+    const { title, description, confirmLabel, cancelLabel, danger, requireKeyword } = active.options;
+    const canConfirm = !requireKeyword || keyword.trim() === requireKeyword;
+    const finish = (ok: boolean) => {
+      const resolver = active.resolve;
+      setActive(null);
+      resolver(ok);
+    };
+
+    return (
+      <AlertDialog
+        open
+        onOpenChange={(open) => {
+          if (!open) finish(false);
+        }}
+      >
+        <AlertDialogContent className="bg-[var(--surface)] border-[var(--border)] rounded-[var(--r-xl)] shadow-[var(--sh-lg)] sm:max-w-[440px]">
+          <AlertDialogHeader>
+            <div className="flex items-start gap-3.5 text-left">
+              <span
+                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  background: danger ? 'var(--danger-bg)' : 'var(--warning-bg)',
+                  color: danger ? 'var(--danger)' : 'var(--warning)',
+                }}
+              >
+                <AlertTriangle className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <AlertDialogTitle className="text-[16px] font-semibold text-[var(--text)]">
+                  {title}
+                </AlertDialogTitle>
+                {description && (
+                  <AlertDialogDescription className="text-[13px] leading-relaxed text-[var(--text-2)] whitespace-pre-line">
+                    {description}
+                  </AlertDialogDescription>
+                )}
+              </div>
+            </div>
+          </AlertDialogHeader>
+
+          {requireKeyword && (
+            <div className="grid gap-1.5 pt-1">
+              <label className="text-[12px] text-[var(--text-2)]">
+                请输入 <strong className="text-[var(--text)]">{requireKeyword}</strong> 以确认操作
+              </label>
+              <input
+                autoFocus
+                className="w-full"
+                value={keyword}
+                placeholder={requireKeyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && canConfirm) {
+                    e.preventDefault();
+                    finish(true);
+                  }
+                }}
+              />
+            </div>
+          )}
+
+          <AlertDialogFooter className="pt-2">
+            <Button type="button" variant="outline" onClick={() => finish(false)}>
+              {cancelLabel || '取消'}
+            </Button>
+            <Button
+              type="button"
+              variant={danger ? 'destructive' : 'default'}
+              disabled={!canConfirm}
+              onClick={() => finish(true)}
+            >
+              {confirmLabel || (danger ? '确认执行' : '确认')}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+
+  const { title, description, placeholder, confirmLabel, cancelLabel, minLength = 1 } = active.options;
+  const finishPrompt = (value: string | null) => {
+    const resolver = active.resolve;
+    setActive(null);
+    resolver(value);
+  };
+
+  const submitPrompt = () => {
+    const trimmed = promptText.trim();
+    if (trimmed.length < minLength) {
+      setPromptError(minLength > 1 ? `请至少填写 ${minLength} 个字` : '请填写内容后再提交');
+      return;
+    }
+    finishPrompt(trimmed);
+  };
+
+  return (
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) finishPrompt(null);
+      }}
+    >
+      <AlertDialogContent className="bg-[var(--surface)] border-[var(--border)] rounded-[var(--r-xl)] shadow-[var(--sh-lg)] sm:max-w-[460px]">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="text-[16px] font-semibold text-[var(--text)]">
+            {title}
+          </AlertDialogTitle>
+          {description && (
+            <AlertDialogDescription className="text-[13px] text-[var(--text-2)]">
+              {description}
+            </AlertDialogDescription>
+          )}
+        </AlertDialogHeader>
+        <div className="grid gap-1.5">
+          <textarea
+            autoFocus
+            rows={3}
+            className="w-full resize-y"
+            placeholder={placeholder || '请输入原因或说明…'}
+            value={promptText}
+            onChange={(e) => {
+              setPromptText(e.target.value);
+              if (promptError) setPromptError('');
+            }}
+          />
+          {promptError && <span className="text-[12px] text-[var(--danger-fg)]">{promptError}</span>}
+        </div>
+        <AlertDialogFooter className="pt-2">
+          <Button type="button" variant="outline" onClick={() => finishPrompt(null)}>
+            {cancelLabel || '取消'}
+          </Button>
+          <Button type="button" onClick={submitPrompt}>
+            {confirmLabel || '确认提交'}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/**
+ * 带三层反馈动效的保存按钮：
+ * 1. 加载中保持宽度不抖动；
+ * 2. 服务端返回成功后播放 SVG 对勾描边 + 短暂成功绿 + 可选顶部居中提醒；
+ * 3. 失败时按钮轻微水平抖动 + 常驻错误提醒。
+ */
+export interface SaveButtonProps extends Omit<React.ComponentProps<typeof Button>, 'onClick'> {
+  onSave: () => Promise<void> | void;
+  savingLabel?: string;
+  savedLabel?: string;
+  successToast?: string;
+  successDetail?: string;
+  onSaved?: () => void;
+}
+
+export function SaveButton({
+  onSave,
+  savingLabel = '保存中…',
+  savedLabel = '已保存',
+  successToast,
+  successDetail,
+  onSaved,
+  children,
+  className = '',
+  disabled,
+  ...rest
+}: SaveButtonProps) {
+  const [phase, setPhase] = React.useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [minWidth, setMinWidth] = React.useState<number | undefined>(undefined);
+  const btnRef = React.useRef<HTMLButtonElement>(null);
+
+  const handleClick = async () => {
+    if (phase === 'saving' || disabled) return;
+    if (btnRef.current) setMinWidth(btnRef.current.offsetWidth);
+    setPhase('saving');
+    try {
+      await onSave();
+      setPhase('saved');
+      if (successToast) notify.success(successToast, successDetail);
+      onSaved?.();
+      window.setTimeout(() => setPhase('idle'), 1300);
+    } catch (err) {
+      setPhase('error');
+      const message = err instanceof Error ? err.message : '操作未完成，请稍后重试';
+      notify.error('保存失败', message);
+      window.setTimeout(() => setPhase('idle'), 380);
+    }
+  };
+
+  return (
+    <Button
+      ref={btnRef}
+      type="button"
+      disabled={disabled || phase === 'saving'}
+      style={minWidth ? { minWidth } : undefined}
+      className={`${className} ${phase === 'saved' ? 'doon-save-ok' : ''} ${phase === 'error' ? 'doon-save-shake' : ''}`.trim()}
+      onClick={() => void handleClick()}
+      {...rest}
+    >
+      {phase === 'saving' ? (
+        <>
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+          {savingLabel}
+        </>
+      ) : phase === 'saved' ? (
+        <>
+          <svg
+            className="doon-save-check size-4"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M5 12l5 5 9-10" />
+          </svg>
+          {savedLabel}
+        </>
+      ) : (
+        children
+      )}
+    </Button>
+  );
+}
+
+/**
+ * 监听各业务面板在用户操作后新渲染的 .success 提示条，自动在顶部居中同步弹出轻提示，
+ * 无需逐个改写 100+ 处既有面板代码，同时完全保留原有内联提示。
+ */
+function LegacyNoticeToastBridge() {
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || typeof MutationObserver === 'undefined') return;
+    let ready = false;
+    const bootTimer = window.setTimeout(() => {
+      ready = true;
+    }, 1200);
+    let lastText = '';
+    let lastAt = 0;
+
+    const inspect = (node: Node) => {
+      if (!ready || !(node instanceof HTMLElement)) return;
+      const targets: HTMLElement[] = [];
+      if (node.matches('.success, .sw-save-toast')) targets.push(node);
+      node.querySelectorAll?.('.success, .sw-save-toast').forEach((el) => {
+        if (el instanceof HTMLElement) targets.push(el);
+      });
+      for (const el of targets) {
+        if (el.tagName === 'ASIDE' || el.closest('.lan-review-banner')) continue;
+        const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!text || text.length > 140) continue;
+        const now = Date.now();
+        if (text === lastText && now - lastAt < 2500) continue;
+        lastText = text;
+        lastAt = now;
+        notify.success(text);
+      }
+    };
+
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        record.addedNodes.forEach(inspect);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => {
+      window.clearTimeout(bootTimer);
+      observer.disconnect();
+    };
+  }, []);
+
+  return null;
+}
+
+export function AppFeedbackRoot() {
+  return (
+    <>
+      <Toaster position="top-center" />
+      <ConfirmDialogHost />
+      <LegacyNoticeToastBridge />
+    </>
+  );
+}

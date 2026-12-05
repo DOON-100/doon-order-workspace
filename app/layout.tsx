@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AppFeedbackRoot } from "./ui-feedback";
 
 export const metadata: Metadata = {
   title: "度昂业务中台",
@@ -20,7 +21,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN">
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        {children}
+        <AppFeedbackRoot />
+      </body>
     </html>
   );
 }
