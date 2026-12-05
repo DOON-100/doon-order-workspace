@@ -1097,3 +1097,233 @@
   background: var(--brand-50);
   color: var(--text-2);
 }
+
+/* ---------- 2c. 画图跟进表「画图人员」名单胶囊、人员选择弹窗与日历弹窗（Apple 极简白） ---------- */
+.handoff-shell .ed-table-wrap {
+  border-right-color: var(--border);
+}
+
+.handoff-shell .ed-customer-cell .ed-detail-link {
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.handoff-shell .ed-assignee-cell,
+.handoff-shell .ed-assignee-tags,
+.ed-assignee-summary .ed-assignee-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.handoff-shell .ed-assignee-cell .ed-assignee-tags {
+  display: contents;
+}
+
+/* 优雅的 Apple 风格姓名胶囊：告别生硬 1px 绿方框 */
+.ed-assignee-tag {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 100%;
+  padding: 2px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 99px;
+  background: var(--subtle);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.ed-assignee-tag:hover {
+  background: var(--brand-50);
+  border-color: var(--brand-100);
+  color: var(--brand-h);
+}
+
+.ed-assignee-tag:has(> .ed-tag-remove) {
+  margin-inline-end: 0;
+  padding-inline-end: 6px;
+}
+
+/* 内嵌圆形移除按钮，不再突兀伸出胶囊外 */
+.ed-assignee-tag .ed-tag-remove {
+  position: static;
+  transform: none;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: 1px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.72;
+  pointer-events: auto;
+  transition: background-color 0.12s, color 0.12s, opacity 0.12s;
+}
+
+.ed-assignee-tag:hover .ed-tag-remove,
+.ed-assignee-tag .ed-tag-remove:focus-visible {
+  opacity: 1;
+}
+
+.ed-assignee-tag .ed-tag-remove:hover,
+.ed-assignee-tag .ed-tag-remove:focus-visible {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ed-assignee-open:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+  border-radius: var(--r-sm);
+}
+
+/* Portalled 下拉菜单：画图人员选择器 & 通用下拉菜单 */
+.ed-choice-menu {
+  padding: 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--sh-lg);
+}
+
+.ed-choice-menu .ed-choice-title {
+  padding: 6px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
+.ed-choice-menu .ed-choice-option {
+  min-height: 34px;
+  margin: 2px 0;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  color: var(--text);
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.ed-choice-menu .ed-choice-option[data-state="checked"],
+.ed-choice-menu .ed-choice-option[aria-selected="true"] {
+  background: var(--brand-50);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.ed-choice-menu .ed-choice-option[data-highlighted],
+.ed-choice-menu .ed-choice-option:hover,
+.ed-choice-menu .ed-choice-option:focus-visible {
+  background: var(--subtle);
+  color: var(--text);
+}
+
+.ed-choice-menu .ed-choice-option[aria-selected="true"]:hover {
+  background: var(--brand-50);
+  color: var(--brand-h);
+}
+
+.ed-choice-menu .ed-choice-option svg {
+  color: var(--brand);
+}
+
+.ed-account-menu {
+  padding: 10px;
+}
+
+.ed-account-menu > input {
+  padding: 8px 11px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--r-md);
+  background: var(--subtle);
+  color: var(--text);
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+
+.ed-account-menu > input:focus {
+  background: var(--surface);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+}
+
+.ed-assignee-menu .ed-calendar-footer {
+  border-top-color: var(--border-default);
+}
+
+.ed-assignee-menu .ed-calendar-footer .ed-assignee-save {
+  background: var(--brand);
+  color: var(--on-brand);
+  border-radius: var(--r-md);
+  padding: 6px 14px;
+  font-weight: 500;
+}
+
+.ed-assignee-menu .ed-calendar-footer .ed-assignee-save:hover {
+  background: var(--brand-h);
+}
+
+.ed-assignee-remove {
+  color: var(--text-3);
+}
+
+.ed-assignee-remove:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.ed-choice-empty {
+  color: var(--text-3);
+}
+
+/* 同步统一日期选择弹窗为 Apple 极简白 */
+.ed-calendar-menu .rdp-caption_label {
+  color: var(--text);
+}
+
+.ed-calendar-menu .rdp-weekday {
+  color: var(--text-3);
+}
+
+.ed-calendar-menu .rdp-day button:hover {
+  background: var(--subtle);
+  color: var(--text);
+}
+
+.ed-calendar-menu .rdp-day button[data-selected-single="true"] {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.ed-calendar-menu .rdp-today button:not([data-selected-single="true"]) {
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand-100);
+}
+
+.ed-calendar-menu .rdp-button_previous,
+.ed-calendar-menu .rdp-button_next {
+  background: var(--subtle);
+  color: var(--text-2);
+}
+
+.ed-calendar-footer {
+  border-top-color: var(--border-default);
+}
+
+.ed-calendar-footer button {
+  color: var(--brand);
+}
+
+.ed-calendar-footer button:hover {
+  background: var(--brand-50);
+}
