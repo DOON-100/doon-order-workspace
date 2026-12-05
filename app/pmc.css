@@ -11,3 +11,15 @@
 .pmc-filter-trigger{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:inherit;cursor:pointer;vertical-align:baseline}.pmc-filter-trigger>svg{flex:none;opacity:.65}.pmc-filter-trigger.is-filtered>svg{opacity:1;color:#16745b;stroke-width:3}.pmc-filter-trigger:focus-visible{outline:2px solid #2b8466;outline-offset:2px;border-radius:2px}.pmc-filter-popover{z-index:90;width:300px;max-width:calc(100vw - 24px);padding:12px;background:#fff;color:#203748;border:1px solid #d8e1e6;font-size:12px}.pmc-filter-popover>strong{display:block;margin-bottom:8px}.pmc-filter-popover>input{width:100%;margin-bottom:8px;padding:7px 9px;border:1px solid #d8e1e6;border-radius:5px;font:inherit}.pmc-filter-options{max-height:min(300px,45vh);overflow:auto;overscroll-behavior:contain;border-top:1px solid #e7ecef}.pmc-filter-option{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:4px;background:none;text-align:left;font:inherit;cursor:pointer}.pmc-filter-option>span{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}.pmc-filter-option>svg{flex:none}.pmc-filter-option:hover,.pmc-filter-option:focus-visible{background:#eef7f0;outline:2px solid #aacbbd;outline-offset:-2px}.pmc-filter-option[aria-pressed=true]{color:#176251;background:#eaf5ee}.pmc-filter-options>p{padding:12px 8px;color:#738490}
 
 .pmc-workbench .pmc-sheet td.pmc-readonly-cell{background:#fff}.pmc-workbench .pmc-sheet tr:nth-child(even) td.pmc-readonly-cell{background:#fafcfc}.pmc-workbench .pmc-sheet tr.pmc-current td.pmc-readonly-cell{background:#f0f9f5}
+.pmc-batch-fields{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:16px 0;font-size:13px}
+.pmc-batch-field{display:flex;align-items:center;gap:10px;white-space:nowrap}
+.pmc-batch-field>span{flex:none;color:var(--text-2,#515154);font-weight:500;white-space:nowrap}
+.pmc-batch-field-grow{flex:1 1 340px;min-width:260px}
+.pmc-batch-fields select,.pmc-batch-fields input[type="text"],.pmc-batch-fields textarea{box-sizing:border-box;border:1px solid var(--border-strong,#D2D2D7);border-radius:8px;background:var(--surface,#FFFFFF);color:var(--text,#1D1D1F);font-size:13px;transition:border-color .14s,box-shadow .14s}
+.pmc-batch-fields select,.pmc-batch-fields input[type="text"]{height:36px;padding:0 12px;line-height:34px}
+.pmc-batch-fields select{min-width:156px;max-width:none}
+.pmc-batch-fields input[type="text"]{flex:1;width:100%;min-width:0}
+.pmc-batch-fields textarea{flex:1;width:100%;min-width:0;min-height:36px;padding:7px 12px;line-height:1.5;resize:vertical}
+.pmc-batch-fields select:focus,.pmc-batch-fields input[type="text"]:focus,.pmc-batch-fields textarea:focus{outline:none;border-color:var(--brand,#0071E3);box-shadow:0 0 0 3px rgba(0,113,227,.12)}
+.pmc-batch-append{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12px;color:var(--text-2,#515154);cursor:pointer}
+.pmc-batch-append input{width:14px;height:14px;accent-color:var(--brand,#0071E3)}
