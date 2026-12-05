@@ -2596,7 +2596,7 @@ body .pmc-workbench .pmc-sheet textarea {
   background: color-mix(in srgb, var(--pmc-chart-safe) 12%, var(--surface));
 }
 
-.pmc-ocard-title {
+.pmc-ocard-supplier {
   font-size: 13.5px;
   font-weight: 650;
   color: var(--text);
@@ -2605,6 +2605,16 @@ body .pmc-workbench .pmc-sheet textarea {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.pmc-ocard-item {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pmc-chart-main);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pmc-ocard-spec {
@@ -2616,6 +2626,14 @@ body .pmc-workbench .pmc-sheet textarea {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.pmc-ocard-kv-group {
+  display: grid;
+  gap: 3px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
 }
 
 .pmc-ocard-meta {

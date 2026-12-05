@@ -829,18 +829,22 @@ export function KingdeePendingDashboardPanel({
                       onClick={() => jumpToTable({label: `采购单号：${it.po}`, q: it.po, preset: {kind: 'po', po: it.po}})}
                     >
                       <div className="pmc-ocard-top">
-                        <span className="pmc-ocard-po">{it.po} · {it.buyer}</span>
+                        <span className="pmc-ocard-po">{it.po}</span>
                         <span className={`pmc-ocard-tier-tag tier-${tier}`}>{tierBadgeText(tier)}</span>
                       </div>
-                      <div className="pmc-ocard-title" title={`${it.supplier} · ${it.itemName}`}>
-                        {it.supplier} · {it.itemName}
+                      <div className="pmc-ocard-supplier" title={it.supplier}>
+                        {it.supplier}
+                      </div>
+                      <div className="pmc-ocard-item" title={it.itemName}>
+                        {it.itemName}
                       </div>
                       <div className="pmc-ocard-spec" title={it.spec || it.itemCode || ''}>
                         {it.spec || it.itemCode || '—'} · {it.inStatus}
                       </div>
-                      <div className="pmc-ocard-meta">
-                        <span>数量 <b>{it.qty || '—'}{it.unit !== '未填' ? ` ${it.unit}` : ''}</b></span>
-                        <span>预计交期 <b>{it.dueIso || '—'}</b></span>
+                      <div className="pmc-ocard-kv-group">
+                        <div className="pmc-ocard-kv"><span>跟单员</span><b>{it.buyer}</b></div>
+                        <div className="pmc-ocard-kv"><span>数量</span><b>{it.qty || '—'}{it.unit !== '未填' ? ` ${it.unit}` : ''}</b></div>
+                        <div className="pmc-ocard-kv"><span>预计交期</span><b>{it.dueIso || '—'}</b></div>
                       </div>
                       <div className="pmc-ocard-days">
                         {it.overdueDays > 0 ? <>-{it.overdueDays}<small>天</small></> : <>剩 {Math.abs(it.overdueDays)}<small>天</small></>}
