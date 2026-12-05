@@ -181,6 +181,8 @@ body .handoff-shell table.excel-table[data-excel-wrap="1"]>tbody>tr>td{
 }
 
 /* ========== 5. 列对齐（表头与列内容同步）、隐藏列、冻结列 ========== */
+body table.excel-table .excel-col-actions{text-align:center!important}
+body table.excel-table .excel-col-actions .row-actions{justify-content:center}
 body table.excel-table [data-excel-align="left"]{text-align:left!important}
 body table.excel-table [data-excel-align="center"]{text-align:center!important}
 body table.excel-table [data-excel-align="right"]{text-align:right!important}
