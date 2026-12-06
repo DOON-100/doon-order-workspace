@@ -2,7 +2,7 @@
 // No running server, database, production files or credentials are used.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-const H={slots:[],effects:[],index:0,changed:false};globalThis.__pctHooks=H;
+const H={slots:[],effects:[],index:0,changed:false,auxiliaryReads:0};globalThis.__pctHooks=H;
 globalThis.__pctInvalidations=[];
 const react=`const H=globalThis.__pctHooks;export function useState(initial){const i=H.index++;if(!H.slots[i])H.slots[i]={value:typeof initial==='function'?initial():initial};return [H.slots[i].value,value=>{const next=typeof value==='function'?value(H.slots[i].value):value;if(!Object.is(next,H.slots[i].value)){H.slots[i].value=next;H.changed=true;}}];}export function useRef(value){const i=H.index++;return H.slots[i]||(H.slots[i]={current:value});}export function useEffect(fn,deps){const i=H.index++,old=H.slots[i];if(!old||deps.some((value,j)=>value!==old.deps[j])){H.slots[i]={deps,cleanup:old?.cleanup};H.effects.push(()=>{old?.cleanup?.();H.slots[i].cleanup=fn();});}}`;
 const bundled=await build({entryPoints:['app/project-collaboration-panel.tsx'],bundle:true,platform:'node',format:'esm',write:false,alias:{'@':process.cwd()},plugins:[{name:'synthetic-task-events',setup(b){
@@ -10,7 +10,11 @@ const bundled=await build({entryPoints:['app/project-collaboration-panel.tsx'],b
  b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'synthetic'}));
  b.onResolve({filter:/business-followup-panel$/},()=>({path:'followup-slot',namespace:'synthetic'}));
  b.onResolve({filter:/excel-table$/},()=>({path:'excel-table',namespace:'synthetic'}));
- b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='react'?react:a.path==='react/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;`:a.path==='followup-slot'?`export function BusinessFollowupSlot(){return null;}`:a.path==='excel-table'?`export const ExcelTable='table';`:a.path==='button'?`export const Button='button';`:a.path==='@tanstack/react-query'?`export const useQuery=options=>globalThis.__pctQuery(options);export const useQueryClient=()=>({invalidateQueries:async options=>{globalThis.__pctInvalidations.push(options);}});`:''}));
+ // Engineering reads are disabled for these collaboration-only actors. Keep the
+ // query helper, but fail unexpected auxiliary reads without loading Radix/DOM.
+ b.onResolve({filter:/^\.\/ui$/},()=>({path:'auxiliary-request',namespace:'synthetic'}));
+ b.onLoad({filter:/^auxiliary-request$/,namespace:'synthetic'},()=>({contents:`export async function request(){globalThis.__pctHooks.auxiliaryReads++;throw Error('Unexpected auxiliary read in collaboration-only fixture');}`}));
+ b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='react'?react:a.path==='react/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;`:a.path==='followup-slot'?`export function BusinessFollowupSlot(){return null;}`:a.path==='excel-table'?`export const ExcelTable='table';export function useExcelColumnFilters(rows){return {rows,total:rows.length,clearFilters(){},filters:{}};}`:a.path==='button'?`export const Button='button';`:a.path==='@tanstack/react-query'?`export const useQuery=options=>globalThis.__pctQuery(options);export const useQueryClient=()=>({invalidateQueries:async options=>{globalThis.__pctInvalidations.push(options);}});`:''}));
  }}]});
 const {PersonalTasksPanel,ProjectStepCollaboration}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'));
 const originalFetch=globalThis.fetch,originalWindow=globalThis.window,listeners=new Map(),queries=new Map();
@@ -109,5 +113,6 @@ try{
  console.log('PASS dirty cancellation, discard-and-open, permission rejection and read failure consume exactly once with retry on a new key');
  const locallyConsumed=[];await mount(false,{simple:true,createRequestKey:'synthetic-local-once',onCreateRequestConsumed:(key,outcome)=>locallyConsumed.push({key,outcome})});await click('放弃本次编辑');await click('放弃未保存输入并继续');props={...props,roundId:'synthetic-another-round',stepKey:'finance'};render();await flush();assert.equal(named('待办编辑'),undefined,'Changing round or step must not retrigger the same key even before the parent clears it');assert.deepEqual(locallyConsumed,[{key:'synthetic-local-once',outcome:'opened'}]);
  console.log('PASS local request identity excludes round and step, preventing replay while parent cleanup settles');
+ assert.equal(H.auxiliaryReads,0,'Collaboration-only actors must not trigger auxiliary engineering reads');
  console.log('PASS project-collaboration UI: 18 synthetic interaction groups');
 }finally{cleanup();globalThis.fetch=originalFetch;if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;delete globalThis.__pctHooks;delete globalThis.__pctQuery;delete globalThis.__pctInvalidations;}
