@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {execFileSync} from 'node:child_process';
 await import('./order-owner-migration.mjs');
+execFileSync(process.execPath,['tests/mes-dashboard.mjs'],{stdio:'inherit',windowsHide:true});
 await fs.mkdir('test-output',{recursive:true});
 const db=new DatabaseSync(':memory:');
 for(const name of (await fs.readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())db.exec(await fs.readFile('drizzle/'+name,'utf8'));

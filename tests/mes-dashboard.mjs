@@ -1,0 +1,77 @@
+// Actual workspace handlers, synthetic in-memory SQLite and a fixed fake MES only.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {build} from 'esbuild';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {createHash} from 'node:crypto';
+const db=new DatabaseSync(':memory:'),identity=new AsyncLocalStorage(),files=new Map();
+for(const name of (await fs.readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())db.exec(await fs.readFile('drizzle/'+name,'utf8'));
+class Statement{constructor(sql,args=[]){this.sql=sql;this.args=args;}bind(...args){return new Statement(this.sql,args);}async first(){return db.prepare(this.sql).get(...this.args)||null;}async all(){return {results:db.prepare(this.sql).all(...this.args)};}async run(){return db.prepare(this.sql).run(...this.args);}}
+const settings={DB:{prepare:sql=>new Statement(sql),batch:async rows=>{db.exec('BEGIN');try{const result=rows.map(r=>db.prepare(r.sql).run(...r.args));db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}},BUCKET:{put:async(key,value)=>files.set(key,value),get:async key=>files.has(key)?{json:async()=>JSON.parse(files.get(key))}:null}};
+globalThis.__mesTestIdentity=identity;globalThis.__mesTestEnv=settings;
+await fs.mkdir('test-output',{recursive:true});
+await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:'test-output/mes-dashboard-api-test.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'synthetic-mes-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'mes-test'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'auth',namespace:'mes-test'}));b.onLoad({filter:/.*/,namespace:'mes-test'},a=>({contents:a.path==='auth'?'export async function getChatGPTUser(){return globalThis.__mesTestIdentity.getStore()||null;}':'export const env=globalThis.__mesTestEnv;'}));}}]});
+const api=await import('../test-output/mes-dashboard-api-test.mjs');
+const admin={userId:'mes-admin'},sales={userId:'mes-sales'},viewer={userId:'mes-viewer'},supplier={userId:'mes-supplier'},production={userId:'mes-production'};
+const insert=r=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)').run(r.id,r.kind,JSON.stringify(r));
+for(const [id,role] of [['mes-admin','admin'],['mes-sales','sales'],['mes-viewer','viewer'],['mes-supplier','supplier'],['mes-production','production']])insert({id,kind:'member',userId:id,name:'Synthetic '+role,email:id+'@test.invalid',role,customers:[],active:true,personnelType:'internal',createdAt:'2026-01-01'});
+insert({id:'mes-customer-a',kind:'customer_account',customer:'Synthetic A',customerCode:'A',active:true,salesMemberIds:['mes-sales']});
+insert({id:'mes-customer-b',kind:'customer_account',customer:'Synthetic B',customerCode:'B',active:true,salesMemberIds:[]});
+insert({id:'mes-team-a',kind:'customer_project_team',name:'Synthetic team A',active:true,customerIds:['mes-customer-a'],leaderIds:[],salesMemberIds:['mes-sales'],serviceMemberIds:[]});
+insert({id:'existing-order',kind:'order',version:7,customer:'Synthetic A',orderNo:'OLD',quantity:23,ledger:{columns:{BF:'4'},sourceHash:'synthetic'}});
+insert({id:'existing-report',kind:'report',version:2,lineId:'existing-order',quantity:9,approval:'已审批'});
+insert({id:'existing-original',kind:'attachment',lineId:'existing-order',hash:'synthetic-original-hash',fileKey:'synthetic-original'});
+files.set('synthetic-original',Buffer.from('Synthetic immutable original attachment bytes.'));
+const originalBytes=Buffer.from(files.get('synthetic-original'));
+const original=()=>db.prepare("SELECT data FROM records WHERE id LIKE 'existing-%' ORDER BY id").all();
+const before=original();let calls=[],mode='',blockedResolve;
+const workorders=Array.from({length:131},(_,i)=>({woid:i===0?'BIG_ID':String(i+100),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i===10?'B':'A',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'Synthetic spec',unit:i===2?'PCS':'副',planQty:i===1?null:100,completedQty:i===1?0:i===2?100:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:'2020-01-01 00:00:00',actualCompleteTime:i===2?'2026-12-01 12:00:00':null,remark:i===130?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
+const fakeFetch=async(url,init)=>{
+ assert.match(String(url),/^https:\/\/mes\.test\/lightmesapi\/open\/workorderController\//);
+ assert.equal(init.method,'POST');assert.equal(init.redirect,'error');assert.equal(init.headers.AccessKeyId,'synthetic-key-id');assert.equal(init.headers.AccessKeySecret,'synthetic-key-secret');
+ const body=JSON.parse(init.body),name=String(url).split('/').at(-1);calls.push({name,body});
+ assert(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics'].includes(name));
+ if(mode==='network')throw Error('synthetic-key-secret must never appear');
+ if(mode==='hold'&&name==='filterWorkorder')await new Promise(resolve=>{blockedResolve=resolve;});
+ let rows=name==='filterWorkorder'?workorders:name==='selectWorkorderProcedure'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}]:name==='selectProductionBackParamsByTime'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid:'S1',workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',planQty:90,workDate:'2026-12-06',estimatedStartTime:'2026-12-06 08:00:00',estimatedEndTime:'2026-12-06 18:00:00'}]}]:[{wtaid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,approveStatus:'1'},{wtaid:2,workorderNo:'SYN-MES-000',procedureNo:'P2',procedureName:'焊接',unit:'PCS',goodQty:20,approveStatus:'0'}];
+ let total=rows.length;if(name==='filterWorkorder'&&mode==='changing'&&body.pageNum>1)total++;
+ rows=rows.slice((body.pageNum-1)*100,body.pageNum*100);
+ if(name==='filterWorkorder'&&mode==='duplicate'&&body.pageNum===2)rows=[workorders[0],...rows.slice(1)];
+ return new Response(JSON.stringify({success:true,code:1000,totalItems:total,data:rows}).replace('"BIG_ID"','9223372036854775806'),{headers:{'Content-Type':'application/json'}});
+};
+const realFetch=globalThis.fetch;globalThis.fetch=fakeFetch;
+const results=[];function pass(message){results.push(message);console.log('PASS '+message);}
+async function call(action,body,user=admin,headers={}){return identity.run(user,()=>api[body===undefined?'GET':'POST'](new Request('https://workspace.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{Origin:'https://workspace.test','Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action})}));}
+async function ok(action,body,user=admin,headers){const response=await call(action,body,user,headers),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;}
+try{
+ assert.equal((await call('mes-dashboard-data',undefined,null)).status,401);
+ for(const user of [viewer,supplier,production,sales])assert.equal((await call('mes-dashboard-data',undefined,user)).status,403);
+ const disconnected=await ok('mes-dashboard-data');assert.equal(disconnected.configured,false);assert.deepEqual(disconnected.workorders,[]);assert.equal(calls.length,0);
+ assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);assert.equal(calls.length,0);pass('Missing credentials expose an honest disconnected state and make no network or business writes.');
+ Object.assign(settings,{DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-key-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-key-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00',DOON_MES_MEMBER_SCOPES:JSON.stringify({'mes-sales':['A']})});
+ assert.equal((await call('mes-dashboard-refresh',{date:'2026-02-30'})).status,400);
+ assert.equal((await call('mes-dashboard-refresh',{date:123})).status,400);
+ assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06',url:'https://evil.test'})).status,400);
+ assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},admin,{Origin:'https://evil.test'})).status,403);
+ let data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
+ assert.equal(data.workorders.length,131);assert.equal(data.workorders[0].woid,'9223372036854775806');assert.equal(data.workorders[1].planQty,null);assert.equal(data.workorders[1].completedQty,0);assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);assert.equal(data.reports.length,2);
+ assert.deepEqual(calls.filter(r=>r.name==='filterWorkorder').map(r=>r.body.pageNum),[1,2]);assert.equal(data.windowEnd,'2026-12-07 00:00:00');assert(!JSON.stringify(data).includes('synthetic-key'));assert(!JSON.stringify(data).includes('rawKey'));pass('Complete paginated snapshots preserve int64 IDs, unknown vs zero, dated tasks, schedules and individual reports.');
+ assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='report'").get().n,1);pass('Orders, original attachments, legacy reports, versions and BF warehouse quantities remain byte-for-byte unchanged.');
+ const batch=JSON.parse(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_batch' LIMIT 1").get().data);assert.equal(createHash('sha256').update(files.get(batch.rawKey)).digest('hex'),batch.rawHash);pass('Private raw response bytes match the immutable batch SHA-256 evidence.');
+ const scoped=await ok('mes-dashboard-data',undefined,sales);assert.equal(scoped.workorders.length,130);assert(scoped.workorders.every(r=>r.customerNo==='A'));assert.equal(scoped.canRefresh,false);assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},sales)).status,403);
+ const team=await ok('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'mes-team-a'});assert.equal(team.workorders.length,130);
+ assert.equal((await call('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'unknown'})).status,403);pass('Server-side customer grants, existing customer responsibility, business-group filters and separate sync authority are enforced.');
+ db.prepare("UPDATE records SET data=json_set(data,'$.active',json('false')) WHERE id='mes-sales'").run();assert.equal((await call('mes-dashboard-data',undefined,sales)).status,403);
+ db.prepare("UPDATE records SET data=json_set(data,'$.active',json('true')) WHERE id='mes-sales'").run();
+ settings.DOON_MES_ACCESS_KEY_SECRET='different-synthetic-secret';assert.equal((await ok('mes-dashboard-data')).workorders.length,0);settings.DOON_MES_ACCESS_KEY_SECRET='synthetic-key-secret';pass('Revoked membership and changed source credentials cannot reveal old snapshots.');
+ const previous=data.lastSuccessAt;
+ for(const failure of ['changing','duplicate','network']){mode=failure;const response=await call('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(response.status,502);assert(!(await response.text()).includes('synthetic-key-secret'));data=await ok('mes-dashboard-data');assert.equal(data.lastSuccessAt,previous);assert.equal(data.workorders.length,131);assert(data.lastError);}
+ pass('Changing/duplicate pagination and network failure never publish partial data or disclose upstream secrets.');
+ mode='hold';const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});while(!blockedResolve)await new Promise(r=>setTimeout(r,10));assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);mode='';blockedResolve();assert.equal((await inFlight).status,200);pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
+ settings.DOON_MES_DEPARTMENT_ID='';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.reports.length,0);assert.match(data.reportMessage,/尚未启用/);pass('Unverified report-line/shift configuration is shown as unavailable, never as verified zero production.');
+ settings.DOON_MES_BASE_URL='http://mes.test/lightmesapi';assert.equal((await ok('mes-dashboard-data')).configured,false);pass('Plain HTTP credentials require an explicit controlled-network setting.');
+ assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);
+ await fs.writeFile('test-output/mes-dashboard-result.json',JSON.stringify({passed:results.length,checks:results,realMesRequests:0,productionTouched:false},null,2));
+ console.log(`${results.length} MES dashboard checks passed.`);
+}finally{globalThis.fetch=realFetch;db.close();delete globalThis.__mesTestEnv;delete globalThis.__mesTestIdentity;}

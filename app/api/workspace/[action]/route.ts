@@ -5,6 +5,7 @@ import {arCliGet,arCliPost} from '@/lib/ar-cli-api';
 import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-api';
 import {quoteRequestGet,quoteRequestPost} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
+import {mesDashboardGet,mesDashboardPost} from '@/lib/mes-dashboard-api';
 import {processChangeGet,processChangePost} from '@/lib/process-change-api';
 import {purchaseChangeGet,purchaseChangePost} from '@/lib/purchase-change-api';
 import {assertHandoffProductionGate,requiresProductionGate} from '@/lib/handoff-production-gate';
@@ -72,6 +73,7 @@ export const dynamic='force-dynamic';
 // and archive rows now make that tens of megabytes, so reads that only inspect
 // their own records declare the kinds they need and skip the rest.
 const scopedReadKinds:Record<string,readonly string[]>={
+ 'mes-dashboard-data':['member','customer_account','customer_project_team','customer_quote_access','order','mes_dashboard_snapshot','mes_dashboard_status'],
  'acetate-materials':['member','acetate_material_catalog'],
  'acetate-material-image':['member','acetate_material_catalog'],
  'acetate-material-original':['member','acetate_material_catalog'],
@@ -210,6 +212,7 @@ export async function GET(req:Request,ctx:Context){try{
  response.headers.set('X-Workspace-Revision',String(s.revision));return response;
 }catch(e){return failure(e);}}
 async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Member){
+ const mesDashboard=await mesDashboardGet(action,req,s,m);if(mesDashboard)return mesDashboard;
  const adminManagement=await adminManagementGet(action,req,s,m);if(adminManagement)return adminManagement;
  const tools=await workspaceToolsGet(action,req,s,m);if(tools)return tools;
  const cliAr=await arCliGet(action,req,s,m);if(cliAr)return cliAr;
@@ -235,6 +238,7 @@ export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}
  const m=await actor(s);
+ const mesDashboard=await mesDashboardPost(action,req,s,m);if(mesDashboard)return mesDashboard;
  const catalog=await outsourcingCatalogPost(action,req,s,m);if(catalog)return catalog;
  const workbook=await outsourcingWorkbookPost(action,req,s,m);if(workbook)return workbook;
  const metal=await metalOutsourcingPost(action,req,s,m);if(metal)return metal;

@@ -37,7 +37,7 @@ const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
  'semifinished-outsourcing':['supplier-semifinished','supplier-semifinished-plastic','process-packaging','outsourcing-catalog','outsourcing-workbooks'],
  'plating-outsourcing':['supplier-plating'],
  warehouse:['receiving','process-warehouse','production-shipments','logistics-waybills','shipment-followups'],
- production:['department','supplier-outsourcing','finished-outsourcing','mes','losses'],
+ production:['department','supplier-outsourcing','finished-outsourcing','mes-dashboard','mes','losses'],
  quality:['process-iqc','process-first-article','process-process-quality','process-outsourcing-quality','process-oqc','process-shipment-release'],
  finance:['payment-terms','supplier-reconciliation','process-supplier-reconciliation','ar-workspace','service-receivables','project-finance','finance-documents'],
  management:['business-rules','imports','settings','members','maintenance','business-tools'],

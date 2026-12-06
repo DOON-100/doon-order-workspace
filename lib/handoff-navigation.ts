@@ -47,6 +47,7 @@ export const directWorkspaceNavigation = [
  {id:'mine',label:'我的订单',icon:'production'},
  {id:'imports',label:'上传与更新',icon:'upload'},
  {id:'mes',label:'MES 核对',icon:'factory'},
+ {id:'mes-dashboard',label:'MES 看板',icon:'chart'},
  {id:'reports',label:'报表中心',icon:'chart'},
  {id:'members',label:'成员与权限',icon:'people'},
  {id:'maintenance',label:'系统维护',icon:'sliders'},
