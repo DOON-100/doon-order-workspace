@@ -9,8 +9,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:net';
 import http from 'node:http';
 
+// CI also runs against an extracted package outside the checkout.
 const base=path.resolve('test-output'),dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/mes-dashboard-build');
-assert(dist.startsWith(base+path.sep));await fs.mkdir(base,{recursive:true});
+await fs.mkdir(base,{recursive:true});
 const dir=await fs.mkdtemp(path.join(base,'mes-scheduler-'));
 const originalEnv={...process.env},originalFetch=globalThis.fetch;
 for(const name of Object.keys(process.env))if(/^DOON_|^IE_MAIL_|^SMTP_/i.test(name))delete process.env[name];
