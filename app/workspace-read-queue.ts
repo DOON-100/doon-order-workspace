@@ -17,7 +17,7 @@ export class WorkspaceReadQueue{
  setPage(page:string){
   if(page===this.page)return;
   this.page=page;this.lastForeground=this.now();
-  for(const job of [...this.waiting,...this.active])if(job.page!==page&&!['data','business-team-data'].some(action=>job.key.endsWith(':'+action)))job.controller.abort();
+  for(const job of [...this.waiting,...this.active])if(job.page!==page&&!['data','business-team-data'].some(action=>job.key.split('?')[0].endsWith(':'+action)))job.controller.abort();
  }
  clear(){
   this.generation++;this.warm.clear();

@@ -6,12 +6,14 @@ import {BusinessTeamBar,BusinessTeamProvider,type BusinessTeamCatalog} from './b
 import {setBusinessTeamScope} from './business-team-client';
 import {workspaceReadQueue,setWorkspaceReadRevision,workspaceFetch} from './workspace-read-queue';
 import {workspaceQueryPolicy,refreshWorkspaceQueries} from './workspace-query-policy';
-import {MetricCards,MetricDetails} from './metric-details';
+const MetricCards=lazy(()=>import('./metric-details').then(module=>({default:module.MetricCards})));
+const MetricDetails=lazy(()=>import('./metric-details').then(module=>({default:module.MetricDetails})));
 import type {MetricKey} from '@/lib/metric-details';
 import {canEditDeliveryMonth,readsAllOrders} from '@/lib/domain';
 import {deliveryMonthLabel,deliveryMonthOf,pmcOrderColumnRestriction} from '@/lib/pmc';
 import {canUseFixedDataTools} from '@/lib/fixed-data-tools-access';
-import {useState,useMemo,useEffect,useRef,useCallback} from 'react';
+import {lazy,Suspense,useState,useMemo,useEffect,useRef,useCallback} from 'react';
+import {WorkspacePageLoading,WorkspaceDialogLoading} from './workspace-panel-loading';
 import {QueryClient,QueryClientProvider,useQuery,useQueryClient} from '@tanstack/react-query';
 import {useReactTable,getCoreRowModel,getSortedRowModel,getPaginationRowModel,flexRender,type CellContext,type ColumnDef,type SortingState,type VisibilityState} from '@tanstack/react-table';
 import {LayoutGrid,ClipboardList,UploadCloud,Factory,FileBarChart2,Users,Search,Plus,ArrowUpRight,RefreshCw,ChevronRight,Download,ShieldCheck,SlidersHorizontal,ArrowDownUp,X,BriefcaseBusiness,Headphones,ContactRound,Languages,FileText,PanelLeftClose,PanelLeftOpen,Check} from 'lucide-react';
@@ -22,54 +24,64 @@ import {SidebarProvider,Sidebar,SidebarMenu,SidebarMenuItem,SidebarMenuButton} f
 import {DropdownMenu,DropdownMenuContent,DropdownMenuCheckboxItem,DropdownMenuTrigger} from '@/components/ui/dropdown-menu';
 import {Progress} from '@/components/ui/progress';
 import {Input,Choice,Empty,request,type Act} from './ui';
-import {Dashboard,ArchivePanel,DepartmentPanel,LedgerImport} from './ledger-panels';
-import {SupplierPanel as ReceivingPanel} from './supplier-panel';
-import {active,warehouse,outstanding,currentStage,issues,ownerLabel,balance} from '@/lib/ledger';
-import {ImportsPanel} from './import-panel';
-import {LossPanel} from './loss-panel';
-import {PmcPanel} from './pmc-panel';
-import {FinishedSupplierPanel} from './finished-supplier-panel';
-import {CollaborationPanel,CustomerMasterPanel} from './collaboration-panel';
-import {ServiceWorkspacePanel} from './service-workspace-panel';
-import {EngineeringDepartmentPanel} from './engineering-department-panel';
-import {CustomerProjectPanel} from './customer-project-panel';
-import {ArWorkspacePanel} from './ar-workspace-panel';
-import {PaymentTermsPanel} from './payment-terms-panel';
-import {PersonalTasksPanel} from './project-collaboration-panel';
+const Dashboard=lazy(()=>import('./ledger-panels').then(module=>({default:module.Dashboard})));
+const ArchivePanel=lazy(()=>import('./ledger-panels').then(module=>({default:module.ArchivePanel})));
+const DepartmentPanel=lazy(()=>import('./ledger-panels').then(module=>({default:module.DepartmentPanel})));
+const LedgerImport=lazy(()=>import('./ledger-panels').then(module=>({default:module.LedgerImport})));
+const ReceivingPanel=lazy(()=>import('./supplier-panel').then(module=>({default:module.SupplierPanel})));
+import {active,warehouse,outstanding,currentStage,ownerLabel,balance} from '@/lib/ledger';
+const ImportsPanel=lazy(()=>import('./import-panel').then(module=>({default:module.ImportsPanel})));
+const LossPanel=lazy(()=>import('./loss-panel').then(module=>({default:module.LossPanel})));
+const PmcPanel=lazy(()=>import('./pmc-panel').then(module=>({default:module.PmcPanel})));
+const FinishedSupplierPanel=lazy(()=>import('./finished-supplier-panel').then(module=>({default:module.FinishedSupplierPanel})));
+const CollaborationPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CollaborationPanel})));
+const CustomerMasterPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CustomerMasterPanel})));
+const ServiceWorkspacePanel=lazy(()=>import('./service-workspace-panel').then(module=>({default:module.ServiceWorkspacePanel})));
+const EngineeringDepartmentPanel=lazy(()=>import('./engineering-department-panel').then(module=>({default:module.EngineeringDepartmentPanel})));
+const CustomerProjectPanel=lazy(()=>import('./customer-project-panel').then(module=>({default:module.CustomerProjectPanel})));
+const ArWorkspacePanel=lazy(()=>import('./ar-workspace-panel').then(module=>({default:module.ArWorkspacePanel})));
+const PaymentTermsPanel=lazy(()=>import('./payment-terms-panel').then(module=>({default:module.PaymentTermsPanel})));
+const PersonalTasksPanel=lazy(()=>import('./project-collaboration-panel').then(module=>({default:module.PersonalTasksPanel})));
 import {clientId} from '@/lib/client-id';
-import {CustomerProjectPersonalPanel} from './customer-project-personal-panel';
-import {FrameworkWorkbench,FrameworkRulesPanel} from './framework-panel';
+const CustomerProjectPersonalPanel=lazy(()=>import('./customer-project-personal-panel').then(module=>({default:module.CustomerProjectPersonalPanel})));
+const FrameworkWorkbench=lazy(()=>import('./framework-panel').then(module=>({default:module.FrameworkWorkbench})));
+const FrameworkRulesPanel=lazy(()=>import('./framework-panel').then(module=>({default:module.FrameworkRulesPanel})));
 import {handoffNavigation,memberWorkspaceNavigation,existingBusinessTools,isHandoffDocumentView,departmentTabs,workspaceDepartment,workspacePrimaryView,readWorkspaceContext,departmentNavigationContext,resolveWorkspaceView,type WorkspaceNavigationContext} from '@/lib/handoff-navigation';
 import {DepartmentFrame} from './department-frame';
-import {ProductionPlanningPanel} from './production-planning-panel';
-import {PlanningControlPanel} from './planning-control-panel';
+const ProductionPlanningPanel=lazy(()=>import('./production-planning-panel').then(module=>({default:module.ProductionPlanningPanel})));
+const PlanningControlPanel=lazy(()=>import('./planning-control-panel').then(module=>({default:module.PlanningControlPanel})));
 import {DepartmentWorkspaceNavigation} from './department-workspace-navigation';
 import {departmentWorkspaceNavigation,departmentWorkspaceBreadcrumb} from '@/lib/department-workspace-navigation';
-import {ProcessWorkspacePanel} from './process-workspace-panel';
-import {RfqWorkspacePanel} from './rfq-workspace-panel';
-import {QuoteRequestTasksPanel} from './quote-request-panel';
-import {BusinessProcessPanel} from './business-process-panel';
+const ProcessWorkspacePanel=lazy(()=>import('./process-workspace-panel').then(module=>({default:module.ProcessWorkspacePanel})));
+const RfqWorkspacePanel=lazy(()=>import('./rfq-workspace-panel').then(module=>({default:module.RfqWorkspacePanel})));
+const QuoteRequestTasksPanel=lazy(()=>import('./quote-request-panel').then(module=>({default:module.QuoteRequestTasksPanel})));
+const BusinessProcessPanel=lazy(()=>import('./business-process-panel').then(module=>({default:module.BusinessProcessPanel})));
 import {PRODUCTION_PLANNING_ID,PRODUCTION_PLANNING_TITLE,isProductionPlanningView} from '@/lib/production-planning';
 import {SUPPLIER_WORKSPACE_ID,SUPPLIER_WORKSPACE_TITLE,isSupplierWorkspaceView,supplierWorkspaceTitle,canSeeSupplierWorkspace} from '@/lib/supplier-workspace';
-import {KingdeePendingPanel} from './kingdee-pending-panel';
-import {SupplierOperationsPanel} from './supplier-operations-panel';
-import {HandoffOrderHub} from './handoff-order-hub';
-import {HandoffBusinessPanel} from './handoff-business-panel';
-import {BusinessToolsPanel} from './business-tools-panel';
-import {HandoffSettingsPanel,HandoffChannelPanel} from './handoff-framework-panel';
+const KingdeePendingPanel=lazy(()=>import('./kingdee-pending-panel').then(module=>({default:module.KingdeePendingPanel})));
+const SupplierOperationsPanel=lazy(()=>import('./supplier-operations-panel').then(module=>({default:module.SupplierOperationsPanel})));
+const HandoffOrderHub=lazy(()=>import('./handoff-order-hub').then(module=>({default:module.HandoffOrderHub})));
+const HandoffBusinessPanel=lazy(()=>import('./handoff-business-panel').then(module=>({default:module.HandoffBusinessPanel})));
+const BusinessToolsPanel=lazy(()=>import('./business-tools-panel').then(module=>({default:module.BusinessToolsPanel})));
+const HandoffSettingsPanel=lazy(()=>import('./handoff-framework-panel').then(module=>({default:module.HandoffSettingsPanel})));
+const HandoffChannelPanel=lazy(()=>import('./handoff-framework-panel').then(module=>({default:module.HandoffChannelPanel})));
 import {Mail,MessageCircle,MessagesSquare,BookOpen,Package,Truck,DraftingCompass,Files,FileCheck2,Settings2,FolderOpen,PackageCheck} from 'lucide-react';
 import './handoff-shell.css';
-import {DocumentCenterPanel,ChannelPendingPanel} from './document-center-panel';
-import {UnifiedCommunicationPanel} from './unified-communication-panel';
-import {AcetateMaterialsPanel} from './acetate-materials-panel';
-import {FactoryOrderPanel} from './factory-order-panel';
-import {KingdeeSalesPanel} from './kingdee-sales-panel';
-import {CustomerQuotePanel} from './customer-quote-panel';
-import {IeQuotePanel,IeQuoteTasksPanel} from './ie-quote-panel';
-import {CustomerPriceArchivePanel} from './customer-price-archive-panel';
+const DocumentCenterPanel=lazy(()=>import('./document-center-panel').then(module=>({default:module.DocumentCenterPanel})));
+const ChannelPendingPanel=lazy(()=>import('./document-center-panel').then(module=>({default:module.ChannelPendingPanel})));
+const UnifiedCommunicationPanel=lazy(()=>import('./unified-communication-panel').then(module=>({default:module.UnifiedCommunicationPanel})));
+const AcetateMaterialsPanel=lazy(()=>import('./acetate-materials-panel').then(module=>({default:module.AcetateMaterialsPanel})));
+const FactoryOrderPanel=lazy(()=>import('./factory-order-panel').then(module=>({default:module.FactoryOrderPanel})));
+const KingdeeSalesPanel=lazy(()=>import('./kingdee-sales-panel').then(module=>({default:module.KingdeeSalesPanel})));
+const CustomerQuotePanel=lazy(()=>import('./customer-quote-panel').then(module=>({default:module.CustomerQuotePanel})));
+const IeQuotePanel=lazy(()=>import('./ie-quote-panel').then(module=>({default:module.IeQuotePanel})));
+const IeQuoteTasksPanel=lazy(()=>import('./ie-quote-panel').then(module=>({default:module.IeQuoteTasksPanel})));
+const CustomerPriceArchivePanel=lazy(()=>import('./customer-price-archive-panel').then(module=>({default:module.CustomerPriceArchivePanel})));
 import {lossBalance,type LossRecord} from '@/lib/losses';
-import {DetailPanel} from './detail-panel';
-import {MesPanel,MembersPanel,ReportsPanel} from './support-panels';
+const DetailPanel=lazy(()=>import('./detail-panel').then(module=>({default:module.DetailPanel})));
+const MesPanel=lazy(()=>import('./support-panels').then(module=>({default:module.MesPanel})));
+const MembersPanel=lazy(()=>import('./support-panels').then(module=>({default:module.MembersPanel})));
+const ReportsPanel=lazy(()=>import('./support-panels').then(module=>({default:module.ReportsPanel})));
 import {packed,productTypeOf,progress,roleLabels,now,type Member,type Order,type Report,type Entity,type CustomerAccount,type Role,type PersonnelType} from '@/lib/domain';
 export type Data={collaborationAssignments?:Array<{customerId:string;orderKeys:string[];sales:boolean;service:boolean;pmc:boolean}>;customerQuoteAccess?:boolean;ieQuoteAccess?:boolean;quoteAuthorizedCustomerIds?:string[];customerAccounts?:CustomerAccount[];collaborationTemplates?:Entity[];losses?:LossRecord[];suppliers?:Entity[];supplierQuotes?:Entity[];supplierFollowups?:Entity[];me:Member;orders:Order[];reports:Report[];members:Member[];comments:Entity[];corrections:Entity[];attachments:Entity[];imports:Entity[];audits:Entity[];exports:Entity[];ledgerImports:Entity[];outsource:Entity[];receipts:Entity[];revision:number;asOf:string};
 type Props={identity:{id:string;name:string;email:string;role?:Role;personnelType?:PersonnelType}|null;signInUrl:string;initialView?:string;accountControls?:React.ReactNode;AccountPanel?:React.ComponentType<{data:Data;act:Act;busy:boolean;onDirtyChange?:(dirty:boolean)=>void}>;MaintenancePanel?:React.ComponentType<{data:Data}>};
@@ -154,8 +166,9 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  const readPage=view+':'+JSON.stringify(navigationContext);
  workspaceReadQueue.setPage(readPage);
  const enrolled=useRef(false);
- const query=useQuery<Data>({queryKey:['workspace'],enabled:!!identity,queryFn:async({signal})=>{if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}return request('data',undefined,{signal});}});
- const teamQuery=useQuery<BusinessTeamCatalog>({queryKey:['business-team-catalog',identity?.id],enabled:!!identity&&!query.isPending,queryFn:({signal})=>request('business-team-data',undefined,{signal})});
+ const dataScope=['personal-tasks','ar-workspace','payment-terms'].includes(view)?'navigation':'full';
+ const query=useQuery<Data>({queryKey:['workspace',dataScope],enabled:!!identity,queryFn:async({signal})=>{if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}return request(dataScope==='navigation'?'data?scope=navigation':'data',undefined,{signal});}});
+ const teamQuery=useQuery<BusinessTeamCatalog>({queryKey:['business-team-catalog',identity?.id],enabled:!!identity&&!query.isPending&&view!=='personal-tasks',queryFn:({signal})=>request('business-team-data',undefined,{signal})});
  const data=query.data,orders=useMemo(()=>(data?.orders||[]).filter(active),[data?.orders]),reports=data?.reports||[],me=data?.me;
  useEffect(()=>{if(data)setWorkspaceReadRevision(data.revision);},[data?.revision]);
  const openedOrderContext=useRef('');
@@ -164,9 +177,9 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  useEffect(()=>{window.scrollTo({top:0,behavior:'instant'});document.querySelector(`[data-nav-id="${view}"]`)?.scrollIntoView({block:'nearest'});},[view,me?.id]);
  const action=useCallback<Act>(async(name,body)=>{setBusy(true);try{const result=await request(name,body);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:name==='commit-import'?`已合并 ${result.count||0} 条记录。`:name==='preview'?'差异预览已生成，请核对后提交。':'已保存。',error:false});return result;}catch(e){setNotice({text:(e as Error).message,error:true});throw e;}finally{setBusy(false);}},[cache]);
  const filters={q,customer,owner,status,mine:view==='mine'?'1':''};
- const baseOrders=useMemo(()=>orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||(o.ownerUsername===owner||ownerLabel(o)===owner))&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))),[orders,reports,me,view,q,customer,owner,status]);
+ const baseOrders=useMemo(()=>['orders','mine','reports'].includes(view)?orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||(o.ownerUsername===owner||ownerLabel(o)===owner))&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))):[],[orders,reports,me,view,q,customer,owner,status]);
  const names=(mail:string)=>data?.members.find(m=>m.username===mail)?.name||mail||'待分配';
- const extraKeys=useMemo(()=>[...new Set(orders.flatMap(o=>Object.keys(o.extra||{})))].filter(key=>key!==deliveryMonthLabel),[orders]);
+ const extraKeys=useMemo(()=>[...new Set((['orders','mine','reports'].includes(view)?orders:[]).flatMap(o=>Object.keys(o.extra||{})))].filter(key=>key!==deliveryMonthLabel),[orders,view]);
  useEffect(()=>{setVisibility(old=>({...Object.fromEntries(extraKeys.map(k=>['extra:'+k,false])),...old}));},[extraKeys.join('|')]);
  const mayEditDeliveryMonth=canEditDeliveryMonth(me);
  const renderDeliveryMonth=useCallback(({row}:CellContext<Order,unknown>)=>{
@@ -219,7 +232,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  async function exportFile(type:string,additional:Record<string,string>={}){setBusy(true);try{const res=await workspaceFetch('/api/workspace/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type,filters:{...filters,...additional,businessTeamId:teamId}})});if(!res.ok)throw new Error(((await res.json()) as any).error);const blob=await res.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=decodeURIComponent(res.headers.get('Content-Disposition')?.split("UTF-8''")[1]||'订单报表.xlsx');a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:'报表已生成，已发起下载。也可在报表中心下载该版本。',error:false});}catch(e){setNotice({text:(e as Error).message,error:true});}finally{setBusy(false);}}
  const toolsRef=useRef({data,filtered,setView,setQ,view});toolsRef.current={data,filtered,setView,setQ,view};
  useEffect(()=>{const ctx=(document as any).modelContext;if(!ctx?.registerTool)return;const lifecycle=new AbortController();const tools=[{name:'read_visible_orders',title:'读取当前筛选订单',description:'读取当前页面授权且筛选后的订单；不修改数据。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:(input:any)=>{if(!input||Object.keys(input).length)throw new Error('不接受参数');if(!['orders','mine','reports'].includes(toolsRef.current.view))throw new Error('请先打开动态订单总表或我的订单，再读取当前筛选明细。');return {orders:toolsRef.current.filtered.map(o=>({id:o.id,orderNo:o.orderNo,customer:o.customer,drawing:o.drawing,quantity:o.quantity})),count:toolsRef.current.filtered.length};}},{name:'filter_order_workspace',title:'筛选订单工作空间',description:'打开订单总表并设置搜索词，仅改变可见筛选，不写入业务数据。',inputSchema:{type:'object',properties:{query:{type:'string',maxLength:100}},required:['query'],additionalProperties:false},annotations:{readOnlyHint:false,untrustedContentHint:false},execute:async(input:any)=>{if(typeof input?.query!=='string'||input.query.length>100||Object.keys(input).some(k=>k!=='query'))throw new Error('query 必须是最多 100 字的字符串');toolsRef.current.setQ(input.query);toolsRef.current.setView('orders');await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));return {view:'orders',query:input.query};}}];for(const tool of tools)Promise.resolve(ctx.registerTool(tool,{signal:lifecycle.signal})).catch(()=>{});return()=>lifecycle.abort();},[]);
- const visibleNavigation=memberWorkspaceNavigation(me).filter(item=>(!['customer-quotes','customer-price-archive'].includes(item.id)||data?.customerQuoteAccess===true)&&(item.id!=='ie-quotes'||data?.ieQuoteAccess===true)&&(item.id!=='maintenance'||!!MaintenancePanel&&!!me&&['admin','programmer'].includes(me.role))),primaryView=workspacePrimaryView(view),activeNavigation=visibleNavigation.some(n=>n.id===view)?view:primaryView,currentNavigation=visibleNavigation.find(n=>n.id===view)||handoffNavigation.find(n=>n.id===primaryView)||navigation.find(n=>n.id===view),departmentNavigation=departmentWorkspaceNavigation(visibleNavigation,me),departmentBreadcrumb=departmentWorkspaceBreadcrumb(departmentNavigation,view,navigationContext,activeNavigation),title=departmentBreadcrumb?.label||supplierWorkspaceTitle(view)||currentNavigation?.label||'工作台',isFrameworkView=['business-process','process-workspace'].includes(view)||isSupplierWorkspaceView(view)||view===PRODUCTION_PLANNING_ID||!isProductionPlanningView(view)&&handoffNavigation.some(n=>n.id===primaryView),exceptions=orders.filter(o=>issues(o).length>0).length+reports.filter(r=>!r.lineId).length+(data?.corrections.filter(c=>!['已驳回','导出回读已核验'].includes(c.status)).length||0),pending=data?.comments.filter(c=>c.dueDate&&!c.done&&orders.find(o=>o.id===c.lineId)?.ownerUsername===me?.username)||[];
+ const visibleNavigation=memberWorkspaceNavigation(me).filter(item=>(!['customer-quotes','customer-price-archive'].includes(item.id)||data?.customerQuoteAccess===true)&&(item.id!=='ie-quotes'||data?.ieQuoteAccess===true)&&(item.id!=='maintenance'||!!MaintenancePanel&&!!me&&['admin','programmer'].includes(me.role))),primaryView=workspacePrimaryView(view),activeNavigation=visibleNavigation.some(n=>n.id===view)?view:primaryView,currentNavigation=visibleNavigation.find(n=>n.id===view)||handoffNavigation.find(n=>n.id===primaryView)||navigation.find(n=>n.id===view),departmentNavigation=departmentWorkspaceNavigation(visibleNavigation,me),departmentBreadcrumb=departmentWorkspaceBreadcrumb(departmentNavigation,view,navigationContext,activeNavigation),title=departmentBreadcrumb?.label||supplierWorkspaceTitle(view)||currentNavigation?.label||'工作台',isFrameworkView=['business-process','process-workspace'].includes(view)||isSupplierWorkspaceView(view)||view===PRODUCTION_PLANNING_ID||!isProductionPlanningView(view)&&handoffNavigation.some(n=>n.id===primaryView),pending=view==='mine'?data?.comments.filter(c=>c.dueDate&&!c.done&&orders.find(o=>o.id===c.lineId)?.ownerUsername===me?.username)||[]:[];
  const [refreshing,setRefreshing]=useState(false);
  const refreshWorkspace=async()=>{
   if(refreshing||busy||pageDirty)return;
@@ -231,7 +244,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  return <BusinessTeamProvider value={{teamId,changeTeam,catalog:teamQuery.data}}><SidebarProvider className="workspace handoff-shell" data-framework-view={isFrameworkView} data-navigation-collapsed={navigationCollapsed} data-navigation-drawer={narrowNavigation&&mobileNavigationOpen}><Sidebar collapsible="none" className="rail" id="workspace-navigation" aria-hidden={navigationHidden} inert={navigationHidden}><div className="brand"><div className="brand-logo"><CompanyLogo/></div><span>度昂业务中台</span></div><DepartmentWorkspaceNavigation items={visibleNavigation} member={me} view={view} activeView={activeNavigation} icons={navIcons} onNavigate={(target,context)=>{setView(target,target==='personal-tasks'?{}:context);if(narrowNavigation)setMobileNavigationOpen(false);}} context={navigationContext} collapsed={navigationCollapsed} agentStudioUrl={agentStudioUrl}/><div className="rail-bottom"><div className="account"><span className="avatar">{me?.name.slice(0,1)||'访'}</span><div><b title={identity?.email}>{me?.name||identity?.name||'尚未登录'}</b><span>{me?roleLabels[me.role]:'登录后协作'}</span></div></div></div></Sidebar>{narrowNavigation&&mobileNavigationOpen&&<button type="button" className="navigation-backdrop" aria-label="关闭导航遮罩" onClick={()=>setMobileNavigationOpen(false)}/>}<div className="main"><header className="topbar"><button id="workspace-navigation-toggle" className="workspace-navigation-toggle" type="button" aria-controls="workspace-navigation" aria-expanded={navigationExpanded} aria-label={navigationExpanded?'收起导航栏':'展开导航栏'} title={navigationExpanded?'收起导航栏':'展开导航栏'} onClick={toggleNavigation}>{navigationExpanded?<PanelLeftClose size={19}/>:<PanelLeftOpen size={19}/>}</button><div className="production-planning-breadcrumb"><span>{departmentBreadcrumb?.departmentLabel||currentNavigation?.group||'工作区'}</span><span>/</span><b>{title}</b></div><div className="topbar-account">{identity&&<Button variant="outline" size="sm" disabled={busy||pageDirty||refreshing} onClick={()=>void refreshWorkspace()}>{refreshing?'正在刷新…':'刷新共享资料'}</Button>}<span className="avatar">{me?.name.slice(0,1)||'访'}</span><b>{me?.name||identity?.name||'尚未登录'}</b><span>· {me?roleLabels[me.role]:'访客'}</span></div></header><main className="content">{identity&&view!=='planning-control'&&<BusinessTeamBar teamId={teamId} changeTeam={changeTeam} catalog={teamQuery.data} loading={teamQuery.isPending} error={teamQuery.isError} onRetry={()=>void teamQuery.refetch()} disabled={busy}/>}<div className="heading"><div><p className="eyebrow">ORDER WORKSPACE</p><h1>{title}</h1><p className="subtitle">{view==='business-process'?'从客户需求到交付、收款与客诉闭环，按部门交接和工序展开。':view==='process-workspace'?'记录责任人、期限、依据和异常，跟进每一道工序的交接。':isSupplierWorkspaceView(view)?'采购、供应商交期、物料与外协，在同一处跟进。':view==='planning-control'?'按生产计划九个场景核对方案、数量、期限与依据。':view==='ar-workspace'?'按组管理应收、回款与客户贡献。':view==='payment-terms'?'指定业务负责人授权后，供客户责任清单和 PI 选择。':view==='personal-tasks'?'我的跨部门待办、跟进回复与项目反馈。':view==='ie-quotes'?'结构分析、逐项核价、生产复核，再由业务定价并交总经理批准。':view==='engineering-drawings'?'需求、画图、审批和交接，在同一张表中跟进。':view==='customer-quotes'?'客户报价共享存档，中英文逐项核对，确认后再对客。':view==='mine'?'我负责的明细与待办，直接更新到总表。':'订单、生产进度和客户交期，在同一处跟进。'}</p></div><div className="actions" style={isSupplierWorkspaceView(view)||['business-process','process-workspace','planning-control','ar-workspace','payment-terms','personal-tasks','customers','ie-quotes','engineering-drawings','workbench','communications','documents','mail','whatsapp','business-rules'].includes(view)?{display:'none'}:undefined}><Button variant="outline" disabled={busy} onClick={()=>['mine','orders'].includes(view)?void exportFile(me&&['viewer','finance','programmer'].includes(me.role)?'summary':'working'):setView('reports')}><Download/>导出报表</Button>{me&&['admin','pmc','clerk','sales'].includes(me.role)&&<Button onClick={()=>setView('imports')}><Plus/>上传订单表</Button>}</div></div>
  {query.isError&&data&&<div className="error notice" role="alert"><span>刷新共享数据失败，当前显示上次读取的内容。未保存编辑仍保留；保存时将重新检查权限和版本。{(query.error as Error).message}</span><Button variant="outline" onClick={()=>query.refetch()}>重试刷新</Button></div>}
  {notice&&<div role={notice.error?'alert':'status'} className={notice.error?'error notice':'success notice'}><span>{notice.text}</span><Button variant="ghost" size="icon" aria-label="关闭提示" onClick={()=>setNotice(null)}><X/></Button></div>}
- {!identity?<section className="panel"><Empty title="登录你的协作工作空间" detail="订单仅向获授权成员开放。"><Button asChild><a href={signInUrl} target="_top">登录并进入</a></Button></Empty></section>:query.isError&&!data?<section className="panel"><Empty title="暂时无法加载工作空间" detail={(query.error as Error).message}><Button onClick={()=>query.refetch()}>重新加载</Button></Empty></section>:!data?<section className="panel"><Empty title="正在读取共享订单…" detail="首次进入会初始化你的工作空间。"/></section>:<PanelBoundary key={view} onBack={()=>setView('workbench')}><BusinessFollowupProvider module={view} identityKey={data.me.id} enabled={!['settings','members','maintenance','workbench','business-rules','business-tools'].includes(view)} onDirtyChange={setEvidenceDirty}><DepartmentFrame view={view} context={navigationContext} data={data} onNavigate={setView}>
+ {!identity?<section className="panel"><Empty title="登录你的协作工作空间" detail="订单仅向获授权成员开放。"><Button asChild><a href={signInUrl} target="_top">登录并进入</a></Button></Empty></section>:query.isError&&!data?<section className="panel"><Empty title="暂时无法加载工作空间" detail={(query.error as Error).message}><Button onClick={()=>query.refetch()}>重新加载</Button></Empty></section>:!data?<section className="panel"><Empty title="正在读取共享订单…" detail="首次进入会初始化你的工作空间。"/></section>:<PanelBoundary key={view} onBack={()=>setView('workbench')}><BusinessFollowupProvider module={view} identityKey={data.me.id} enabled={!['settings','members','maintenance','workbench','business-rules','business-tools'].includes(view)} onDirtyChange={setEvidenceDirty}><DepartmentFrame view={view} context={navigationContext} data={data} onNavigate={setView}><Suspense key={view} fallback={<WorkspacePageLoading/>}>
  {view==='business-process'&&<BusinessProcessPanel data={data} onNavigate={setView} initialContext={navigationContext}/>}
  {view==='process-workspace'&&((navigationContext.tab||'rfq')==='rfq'?<RfqWorkspacePanel data={data} initialContext={navigationContext} onDirtyChange={personalDirtyChanged} onNavigate={setView}/>:<ProcessWorkspacePanel key={navigationContext.tab} data={data} initialContext={navigationContext} onDirtyChange={personalDirtyChanged} onNavigate={setView}/>)}
  {view===PRODUCTION_PLANNING_ID&&<ProductionPlanningPanel data={data} onNavigate={setView}/>}
@@ -288,7 +301,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  {accountControls}
 
 
- {!['customer-projects','project-finance'].includes(view)&&<BusinessFollowupSlot title="本业务记录的附件与沟通"/>}</DepartmentFrame></BusinessFollowupProvider></PanelBoundary>}
+ {!['customer-projects','project-finance'].includes(view)&&<BusinessFollowupSlot title="本业务记录的附件与沟通"/>}</Suspense></DepartmentFrame></BusinessFollowupProvider></PanelBoundary>}
  <footer className="page-footer"><span>DOON 度昂业务中台</span><span>{data?`共享数据版本 ${data.revision} · 刷新于 ${new Date(data.asOf).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}`:'实际进度以已核验来源为准'}</span></footer>
- </main></div>{metric&&data&&<MetricDetails key={metric} kind={metric} data={data} onClose={()=>setMetric(null)} openOrder={setSelected} openMes={()=>setView('mes')} refresh={()=>query.refetch()}/>} {selected&&data&&<DetailPanel order={selected} data={data} onClose={()=>setSelected(null)} onSelect={setSelected} act={action} busy={busy} initialTab={navigationContext.tab==='followups'?'follow':undefined}/>}</SidebarProvider></BusinessTeamProvider>;
+ </main></div>{metric&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开指标详情" onClose={()=>setMetric(null)}/>}><MetricDetails key={metric} kind={metric} data={data} onClose={()=>setMetric(null)} openOrder={setSelected} openMes={()=>setView('mes')} refresh={()=>query.refetch()}/></Suspense>} {selected&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开订单详情" onClose={()=>setSelected(null)}/>}><DetailPanel order={selected} data={data} onClose={()=>setSelected(null)} onSelect={setSelected} act={action} busy={busy} initialTab={navigationContext.tab==='followups'?'follow':undefined}/></Suspense>}</SidebarProvider></BusinessTeamProvider>;
 }

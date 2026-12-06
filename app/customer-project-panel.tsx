@@ -53,6 +53,7 @@ export function CustomerProjectPanel({data,openOrder,onDirtyChange,initialArea='
  const [state,setState]=useState<ProjectData>(emptyData),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [financeCatalog,setFinanceCatalog]=useState<{projects:CPRow[];rounds:CPRow[];customers:CPRow[]}>({projects:[],rounds:[],customers:[]}),[showFinance,setShowFinance]=useState(initialArea==='finance'),[showTaskBoard,setShowTaskBoard]=useState(false);
  const [projectId,setProjectId]=useState(''),[roundId,setRoundId]=useState<string|null>(''),[tab,setTab]=useState('overview'),[query,setQuery]=useState(''),[customerFilter,setCustomerFilter]=useState(''),[localTeamFilter,setTeamFilter]=useState(''),[queue,setQueue]=useState('all');
+ const financeVisible=useRef(false);financeVisible.current=showFinance||initialArea==='finance'||['finance','documents','after-sales'].includes(tab);
  const teamFilter=businessTeam?'':localTeamFilter;
  const [columnFilters,setColumnFilters]=useState(emptyColumnFilters);
  const setColumnFilter=(key:keyof typeof emptyColumnFilters,value:string)=>setColumnFilters(previous=>({...previous,[key]:value}));
@@ -93,7 +94,7 @@ export function CustomerProjectPanel({data,openOrder,onDirtyChange,initialArea='
   const controller=new AbortController();coreController.current=controller;let timedOut=false;
   const timer=setTimeout(()=>{timedOut=true;controller.abort();},20000);coreTimer.current=timer;
   setLoading(true);setError('');
-  const pending=request('customer-project-data',undefined,{signal:controller.signal});if(includeFinance)void loadFinance();
+  const pending=request('customer-project-data',undefined,{signal:controller.signal});if(includeFinance&&financeVisible.current)void loadFinance();
   try{
    const result=await pending;
    if(!mounted.current||seq!==loadSeq.current)throw new DOMException('请求已取消。','AbortError');
@@ -105,10 +106,17 @@ export function CustomerProjectPanel({data,openOrder,onDirtyChange,initialArea='
  },[loadFinance]);
  // Load once on entry. Navigation and window focus keep the current snapshot;
  // the Refresh button and successful mutations explicitly request fresh data.
- useEffect(()=>{void load().catch(()=>{});},[load]);
+ useEffect(()=>{void load(false).catch(()=>{});},[load]);
+ // Finance is read only when its list or a financial detail tab is visible.
+ useEffect(()=>{
+  if(financeVisible.current){if(!financeLoaded)void loadFinance();return;}
+  financeLoadSeq.current++;financeController.current?.abort();
+  if(financeTimer.current)clearTimeout(financeTimer.current);
+  setFinanceCatalog({projects:[],rounds:[],customers:[]});setFinanceLoaded(false);setFinanceLoading(false);setFinanceError('');
+ },[showFinance,tab,initialArea,loadFinance,financeLoaded]);
  const followupDataChanged=useCallback(()=>{void load(false).catch(()=>{});},[load]);
  useEffect(()=>{
-  if(!projectId||dirty||loading||financeLoading||!hasLoaded||!financeLoaded||error||financeError)return;
+  if(!projectId||dirty||loading||!hasLoaded||error||financeVisible.current&&(financeLoading||!financeLoaded||financeError))return;
   if(!state.projects.some(row=>row.id===projectId)&&!financeCatalog.projects.some(row=>row.id===projectId)){setProjectId('');setRoundId('');setForm(null);setError('项目当前不可见，已关闭详情；原记录保留。');}
  },[projectId,dirty,loading,financeLoading,hasLoaded,financeLoaded,error,financeError,state.projects,financeCatalog.projects]);
  const appliedContext=useRef('');

@@ -193,6 +193,7 @@ await import('./customer-project-list-filters-ui.mjs');
 await import('./customer-project-followup-links-ui.mjs');
 await import('./excel-table-filters.mjs');
 await import('./workspace-manual-refresh.mjs');
+await import('./workspace-navigation-scope.mjs');
 await import('./project-collaboration-ui.mjs');
 await import('./service-progress-contract.mjs');
 execFileSync(process.execPath,['tests/supplier-import.mjs'],{stdio:'inherit',windowsHide:true});

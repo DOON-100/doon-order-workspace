@@ -11,7 +11,7 @@ export const workspaceQueryPolicy={
 
 export async function refreshWorkspaceQueries(client:QueryClient,afterSharedRead:()=>Promise<void>){
  await client.invalidateQueries({refetchType:'none'});
- await client.refetchQueries({queryKey:['workspace'],exact:true,type:'active'},{cancelRefetch:false,throwOnError:true});
+ await client.refetchQueries({queryKey:['workspace'],type:'active'},{cancelRefetch:false,throwOnError:true});
  // Give consumers time to select their new revision keys. Join any reads already
  // in flight rather than canceling them and issuing the same request twice.
  await afterSharedRead();

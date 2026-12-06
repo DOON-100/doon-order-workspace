@@ -136,13 +136,16 @@ function filterOrders(orders:Order[],reports:Report[],m:Member,f:Record<string,s
 function validatePatch(input:unknown){if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('字段内容无效。');const patch:Record<string,any>={};for(const [k,v] of Object.entries(input)){if(!fields.some(([key])=>key===k))throw new AppError('不支持的修改字段。');try{patch[k]=normalizeField(k,v);}catch(e){throw new AppError(`${fieldLabels[k]}：${(e as Error).message}`);}}return patch;}
 function fileResponse(bytes:BodyInit,name:string,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
 async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
- const {action}=await ctx.params,url=new URL(req.url),orders=visible(s,m),ids=new Set(orders.map(o=>o.id));
+ const {action}=await ctx.params,url=new URL(req.url);
  const catalog=await outsourcingCatalogGet(action,req,s,m);if(catalog)return catalog;
  const workbook=await outsourcingWorkbookGet(action,req,s,m);if(workbook)return workbook;
  const metal=await metalOutsourcingGet(action,req,s,m);if(metal)return metal;
  const businessFollowup=await businessFollowupGet(action,req,s,m);if(businessFollowup)return businessFollowup;
  const supplier=await finishedSupplierGet(action,req,s,m);if(supplier)return supplier;
  if(m.role==='supplier')throw new AppError('供应商只能访问获分配的成品外发任务。',403);
+ // Navigation and self-contained pages do not need the legacy order ledger.
+ if(action==='data'&&url.searchParams.get('scope')==='navigation')return json({collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],ledgerImports:[],outsource:[],receipts:[],me:m,revision:s.revision,orders:[],reports:[],members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:[],corrections:[],attachments:[],imports:[],audits:[],exports:[],asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ const orders=visible(s,m),ids=new Set(orders.map(o=>o.id));
  const kingdeeSales=await kingdeeSalesGet(action,req,s,m);if(kingdeeSales)return kingdeeSales;
  const kingdeeSync=await kingdeeSyncGet(action,req,s,m);if(kingdeeSync)return kingdeeSync;
  const kingdeeQuery=await kingdeeReadonlyGet(action,req,m);if(kingdeeQuery)return kingdeeQuery;
