@@ -175,8 +175,24 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const inlineChange=(patch:Partial<Draft>)=>setInline(value=>value?{...value,...patch}:value);
  const saveInline=async(patch:Partial<Draft>={})=>{if(!inline||busy||savingNew.current)return;const row={...inline,...patch};setInline(row);if(!['customerCode','drawingType','requestedDate','newCount','revisionCount','requester','modelNo','drawingNotes','assignee','deadline','completedDate'].some(k=>String(row[k as keyof Draft]??'').trim())&&row.sheetStatus!=='❗❗')return;savingNew.current=true;setBusy(true);setError('');setNotice('');try{await request('drawing-save',{...row,tableEntry:true});setInline(null);setInlineBaseline('');setNotice('已自动保存。');try{await refreshAfterSave();}catch(e){setError('保存成功，但刷新失败：'+(e as Error).message);}}catch(e){setError((e as Error).message+'；该行输入已保留。');}finally{savingNew.current=false;setBusy(false);}};
  const openCell=(r:Drawing,key:keyof Draft)=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');cancelCell.current=false;setActiveCell({id:r.id,key,value:String((r as unknown as Record<string,unknown>)[key]??'')});setError('');setNotice('');};
- const saveCell=async(r:Drawing,key:keyof Draft,value:string)=>{if(cancelCell.current)return;const before=String((r as unknown as Record<string,unknown>)[key]??'');if(value===before){setActiveCell(null);return;}const field=key==='newCount'||key==='revisionCount'?(value===''?null:Number(value)):value;setBusy(true);setError('');setNotice('');try{await request('drawing-save',{id:r.id,version:r.version,[key]:field});setActiveCell(null);setNotice('该项已保存。');await refreshAfterSave();}catch(e){setError((e as Error).message+'；输入已保留。');}finally{setBusy(false);}};
- const toggleApproval=async(r:Drawing,checked:boolean,nextSheetStatus?:'⌛️'|'❗❗')=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{await request('drawing-approval-toggle',{id:r.id,version:r.version,checked,...(nextSheetStatus?{sheetStatus:nextSheetStatus}:{})});setNotice(checked?'审批已确认。':'审批确认已取消。');await refreshAfterSave();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
+ const applySavedRecord=(saved?:Drawing,invalidateSop=true)=>{
+  if(!saved?.id)return false;
+  const patch=(value:DrawingData)=>{
+   const idx=value.records.findIndex(item=>item.id===saved.id);
+   const existing=idx>=0?value.records[idx]:undefined;
+   const merged:Drawing=existing
+    ?{...existing,...saved,canEdit:saved.canEdit??existing.canEdit,canManage:saved.canManage??existing.canManage,canApprove:saved.canApprove??existing.canApprove,canDelete:saved.canDelete??existing.canDelete}
+    :{...saved,canEdit:saved.canEdit??value.canManage,canManage:saved.canManage??value.canManage,canApprove:saved.canApprove??value.canApprove,canDelete:saved.canDelete??value.canToggleApproval};
+   const nextRecords=idx>=0?value.records.map((item,i)=>i===idx?merged:item):[merged,...value.records];
+   return {...value,records:nextRecords};
+  };
+  setWork(patch);
+  cache.setQueryData<DrawingData>(engineeringDataQuery(data.me.id,'drawing-data').queryKey,value=>value?patch(value):value);
+  if(invalidateSop)void cache.invalidateQueries({queryKey:engineeringDataQuery(data.me.id,'sop-data').queryKey,exact:true,refetchType:'none'});
+  return true;
+ };
+ const saveCell=async(r:Drawing,key:keyof Draft,value:string)=>{if(cancelCell.current)return;const before=String((r as unknown as Record<string,unknown>)[key]??'');if(value===before){setActiveCell(null);return;}const field=key==='newCount'||key==='revisionCount'?(value===''?null:Number(value)):value;setBusy(true);setError('');setNotice('');try{const res=await request('drawing-save',{id:r.id,version:r.version,[key]:field});setActiveCell(null);setNotice('该项已保存。');if(!applySavedRecord(res.record))await refreshAfterSave();}catch(e){setError((e as Error).message+'；输入已保留。');}finally{setBusy(false);}};
+ const toggleApproval=async(r:Drawing,checked:boolean,nextSheetStatus?:'⌛️'|'❗❗')=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{const res=await request('drawing-approval-toggle',{id:r.id,version:r.version,checked,...(nextSheetStatus?{sheetStatus:nextSheetStatus}:{})});setNotice(checked?'审批已确认。':'审批确认已取消。');if(!applySavedRecord(res.record))await refreshAfterSave();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  const validateBeforeSubmitOrApprove=(r:Drawing,actionLabel:string)=>{
   const missing:string[]=[];
   if(!r.modelNo?.trim())missing.push('款号');
@@ -194,7 +210,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   const issue=validateBeforeSubmitOrApprove(r,'提交审核');
   if(issue){setError(issue);return;}
   setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
-  try{await request('drawing-save',{id:r.id,version:r.version,status:'待审核'});setNotice('已提交审核，等待审批确认。');await refreshAfterSave('提交审核');}
+  try{const res=await request('drawing-save',{id:r.id,version:r.version,status:'待审核'});setNotice('已提交审核，等待审批确认。');if(!applySavedRecord(res.record))await refreshAfterSave('提交审核');}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  };
  const reviewRow=async(r:Drawing,approval:'通过'|'退回',note:string)=>{
@@ -205,10 +221,10 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   }
   setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
   try{
-   await request('drawing-review',{id:r.id,version:r.version,approval,note:note.trim()});
+   const res=await request('drawing-review',{id:r.id,version:r.version,approval,note:note.trim()});
    setRejectTarget(null);setRejectNote('');
    setNotice(approval==='通过'?'审图已通过，任务已完成。':'已退回画图组修改。');
-   await refreshAfterSave(approval==='通过'?'审图通过':'审图退回');
+   if(!applySavedRecord(res.record))await refreshAfterSave(approval==='通过'?'审图通过':'审图退回');
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}
  };
  const mutate=async(action:string,body:unknown,message:string)=>{setBusy(true);setError('');setNotice('');try{await request(action,body);setNotice(message);try{await refreshAfterSave();}catch(e){setError('操作已保存，但刷新失败：'+(e as Error).message);}return true;}catch(e){setError((e as Error).message+'；当前输入已保留。');return false;}finally{setBusy(false);}};
@@ -283,7 +299,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   return [...new Set(names.filter(Boolean))];
  },[work.assignmentMembers]);
  const exportRows=()=>{const cell=(v:unknown)=>{let text=String(v??'');if(/^[=+\-@\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};const values=rows.map(r=>[sheetStatus(r),r.customerCode,r.drawingType,originalDate(r.requestedDate),r.newCount??'',r.revisionCount??'',r.requester,r.modelNo,r.drawingNotes,r.assignee,originalDate(r.deadline),originalDate(r.completedDate),r.approval==='通过'?'✅':'□']);const url=URL.createObjectURL(new Blob(['\uFEFF'+[originalHeaders,...values].map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='工程画图跟进-'+day()+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
- const saveQuick=async(r:Drawing,patch:Partial<Draft>)=>{if(busy||Object.entries(patch).every(([key,value])=>(r as unknown as Record<string,unknown>)[key]===value)||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{await request('drawing-save',{id:r.id,version:r.version,...patch});setNotice('该项已保存。');await refreshAfterSave();}catch(e){setError((e as Error).message+'；未修改该项。');}finally{setBusy(false);}};
+ const saveQuick=async(r:Drawing,patch:Partial<Draft>)=>{if(busy||Object.entries(patch).every(([key,value])=>(r as unknown as Record<string,unknown>)[key]===value)||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{const res=await request('drawing-save',{id:r.id,version:r.version,...patch});setNotice('该项已保存。');if(!applySavedRecord(res.record))await refreshAfterSave();else if(patch.assignees?.some(p=>!p.id))void reload().catch(()=>{});}catch(e){setError((e as Error).message+'；未修改该项。');}finally{setBusy(false);}};
  const quickDate=(r:Drawing,key:'requestedDate'|'deadline'|'completedDate',label:string,allowed:boolean)=>allowed?<DrawingDatePicker label={`${label} ${r.customerCode||r.id}`} value={r[key]} disabled={quickBlocked} onChange={date=>void saveQuick(r,{[key]:date})}/>:originalDate(r[key])||'—';
  const removeAssignee:RemoveAssignee=async person=>{await request('drawing-person-delete',{id:person.id,version:person.version||1});const remove=(value:DrawingData)=>({...value,assignmentMembers:value.assignmentMembers?.filter(p=>p.id!==person.id)});setWork(remove);cache.setQueryData<DrawingData>(engineeringDataQuery(data.me.id,'drawing-data').queryKey,value=>value?remove(value):value);};
  const quickPerson=(r:Drawing)=>r.canManage?<DrawingAssigneePicker label={`画图人员 ${r.customerCode||r.id}`} value={r} members={work.assignmentMembers} onRemove={removeAssignee} disabled={quickBlocked} onChange={patch=>void saveQuick(r,patch)}/>:selectedPeople(r).length?<AssigneeTags people={selectedPeople(r)}/>: '待分配';

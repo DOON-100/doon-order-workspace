@@ -355,9 +355,10 @@ function LegacyNoticeToastBridge() {
         if (el instanceof HTMLElement) targets.push(el);
       });
       for (const el of targets) {
-        if (el.tagName === 'ASIDE' || el.closest('.lan-review-banner')) continue;
+        if (el.tagName === 'ASIDE' || el.closest('.lan-review-banner') || el.querySelector('button, a')) continue;
         const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
         if (!text || text.length > 140) continue;
+        el.setAttribute('data-toast-bridged', '1');
         const now = Date.now();
         if (text === lastText && now - lastAt < 2500) continue;
         lastText = text;
