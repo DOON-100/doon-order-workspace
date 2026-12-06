@@ -72,7 +72,7 @@ export function EngineeringDepartmentPanel({data,onDirtyChange,initialContext={}
 
   {error&&<p role="alert" className="error notice">{error}</p>}
   {failed&&<p className="error" role="alert">工程资料读取失败，对应列表与选定资料已隐藏。<Button variant="outline" onClick={()=>void refetch()}>重新读取工程资料</Button></p>}
-  {!failed&&!ready&&<p>正在核对当前工程资料权限…</p>}
+  {!failed&&!ready&&<div className="workspace-loading-state" role="status" aria-label="正在核对当前工程资料权限"><span className="workspace-spinner"/><span>正在核对当前工程资料权限…</span></div>}
   {ready&&!selectedAllowed&&<p className="error" role="alert">选定工程资料已不在当前授权列表，内容已隐藏。</p>}
 
   {drawingData&&selectedAllowed&&tab==='drawing'&&<EngineeringDrawingPanel key={'drawing:'+selected} data={data} initialRecordId={selected} initialData={drawingData} sopSummary={sopSummary} onOpenSop={()=>move('sop')} onDirtyChange={changed}/>}
