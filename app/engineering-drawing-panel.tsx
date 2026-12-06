@@ -325,7 +325,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   }
   if(r.canManage){
    return <div className="ed-approval-cell">
-    <span className="muted">{selectedPeople(r).length?'制图中':'待分配'}</span>
     <Button type="button" size="sm" variant="outline" disabled={quickBlocked} onClick={()=>void submitForReview(r)}>提交审核</Button>
    </div>;
   }
