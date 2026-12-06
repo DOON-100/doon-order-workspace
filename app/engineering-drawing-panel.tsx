@@ -4,7 +4,7 @@ import {useQueryClient} from '@tanstack/react-query';
 import {engineeringDataQuery} from './engineering-data-query';
 
 import {Children,cloneElement,isValidElement,useCallback,useEffect,useMemo,useRef,useState,type ChangeEvent,type CSSProperties,type KeyboardEvent,type ReactElement,type ReactNode} from 'react';
-import {BarChart3,Check,Download,Plus,RefreshCw,Trash2,X} from 'lucide-react';
+import {Check,Download,Plus,RefreshCw,Trash2,X} from 'lucide-react';
 import {EngineeringDrawingBoards,boardFocusLabel,boardToday,matchesBoardFocus,type BoardFocus,type SopBoardSummary} from './engineering-drawing-boards';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
@@ -127,7 +127,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const [columnWidths,setColumnWidths]=useState(initialColumnWidths);
  const resizeColumn=(index:number,width:number)=>setColumnWidths(previous=>previous.map((value,i)=>i===index?width:value));
  const [work,setWork]=useState<DrawingData>(()=>({...initial,...initialData})),[loading,setLoading]=useState(!initialData),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [search,setSearch]=useState(''),[queue,setQueue]=useState('未完成'),[type,setType]=useState(''),[owner,setOwner]=useState(''),[boardFocus,setBoardFocus]=useState<BoardFocus>(''),[customerFilter,setCustomerFilter]=useState(''),[showBoards,setShowBoards]=useState(true),[page,setPage]=useState(0);
+ const [search,setSearch]=useState(''),[queue,setQueue]=useState('未完成'),[type,setType]=useState(''),[owner,setOwner]=useState(''),[boardFocus,setBoardFocus]=useState<BoardFocus>(''),[customerFilter,setCustomerFilter]=useState(''),[requesterFilter,setRequesterFilter]=useState(''),[page,setPage]=useState(0);
  const [detailSelection,setDetailSelection]=useState<{id:string;actor:string}|null>(null);
  const loadedActor=useRef(data.me.id);
  const detail=loadedActor.current===data.me.id&&detailSelection?.actor===data.me.id?work.records.find(row=>row.id===detailSelection.id):undefined;
@@ -152,8 +152,8 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const navigationDirty=hasUnsavedInput||busy;
  useEffect(()=>{onDirtyChange?.(navigationDirty);return()=>onDirtyChange?.(false);},[navigationDirty,onDirtyChange]);
  useEffect(()=>{if(!hasUnsavedInput)return;const leave=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};addEventListener('beforeunload',leave);return()=>removeEventListener('beforeunload',leave);},[hasUnsavedInput]);
- useEffect(()=>setPage(0),[search,queue,type,owner,boardFocus,customerFilter]);
- useEffect(()=>{if(initialRecordId){setSearch(initialRecordId);setQueue('全部');setBoardFocus('');setCustomerFilter('');}},[initialRecordId]);
+ useEffect(()=>setPage(0),[search,queue,type,owner,boardFocus,customerFilter,requesterFilter]);
+ useEffect(()=>{if(initialRecordId){setSearch(initialRecordId);setQueue('全部');setBoardFocus('');setCustomerFilter('');setRequesterFilter('');}},[initialRecordId]);
  const leave=()=>!hasUnsavedInput||confirm('有尚未保存的修改，是否放弃？');
  const add=()=>{if(busy||!leave())return;setActiveCell(null);const row={...blank(''),drawingType:'',requestedDate:'',requester:''};setInline(row);setInlineBaseline(JSON.stringify(row));setError('');setNotice('');};
  const askDelete=(r:Drawing)=>{if(busy||hasUnsavedInput||!r.canDelete)return;setDeleteTarget(r);setDeleteReason('误建或重复记录');setDeleteError('');};
@@ -176,9 +176,9 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const mutate=async(action:string,body:unknown,message:string)=>{setBusy(true);setError('');setNotice('');try{await request(action,body);setNotice(message);try{await refreshAfterSave();}catch(e){setError('操作已保存，但刷新失败：'+(e as Error).message);}return true;}catch(e){setError((e as Error).message+'；当前输入已保留。');return false;}finally{setBusy(false);}};
  const pendingEvents=work.events.filter(e=>e.status==='pending'||e.status==='待核对');
  const today=boardToday();
- const baseRows=useMemo(()=>work.records.filter(r=>(!search||[r.id,r.customerCode,r.requester,r.modelNo,r.requirement,r.drawingNotes,r.assignee].join(' ').toLowerCase().includes(search.toLowerCase()))&&(!type||r.drawingType===type)&&(!owner||selectedPeople(r).some(p=>p.name===owner))&&(!customerFilter||(r.customerCode||'').trim()===customerFilter)&&matchesBoardFocus(r,boardFocus,today)&&(queue==='全部'||queue==='✅已完成'&&sheetStatus(r)===queue||unfinished(r)&&(queue==='未完成'||sheetStatus(r)===queue))).sort((a,b)=>b.requestedDate.localeCompare(a.requestedDate)||b.updatedAt.localeCompare(a.updatedAt)),[work.records,search,type,owner,customerFilter,boardFocus,today,queue]);
- const hasActiveBoardFilter=Boolean(boardFocus||customerFilter||type||owner||search);
- const clearFilters=()=>{setBoardFocus('');setCustomerFilter('');setType('');setOwner('');setSearch('');setQueue('未完成');};
+ const baseRows=useMemo(()=>work.records.filter(r=>(!search||[r.id,r.customerCode,r.requester,r.modelNo,r.requirement,r.drawingNotes,r.assignee].join(' ').toLowerCase().includes(search.toLowerCase()))&&(!type||r.drawingType===type)&&(!owner||selectedPeople(r).some(p=>p.name===owner))&&(!customerFilter||(r.customerCode||'').trim()===customerFilter)&&(!requesterFilter||(r.requester||'').trim()===requesterFilter)&&matchesBoardFocus(r,boardFocus,today)&&(queue==='全部'||queue==='✅已完成'&&sheetStatus(r)===queue||unfinished(r)&&(queue==='未完成'||sheetStatus(r)===queue))).sort((a,b)=>b.requestedDate.localeCompare(a.requestedDate)||b.updatedAt.localeCompare(a.updatedAt)),[work.records,search,type,owner,customerFilter,requesterFilter,boardFocus,today,queue]);
+ const hasActiveBoardFilter=Boolean(boardFocus||customerFilter||requesterFilter||type||owner||search);
+ const clearFilters=()=>{setBoardFocus('');setCustomerFilter('');setRequesterFilter('');setType('');setOwner('');setSearch('');setQueue('未完成');};
  const columnModel=useExcelColumnFilters(baseRows,r=>[sheetStatus(r),r.customerCode||'',r.drawingType,r.requestedDate||'',r.newCount,r.revisionCount,r.requester||'',r.modelNo||'',r.drawingNotes||'',r.assignee||'',r.deadline||'',r.completedDate||'',r.approval==='通过'?'✅':'□']);
  const rows=columnModel.rows;
  useEffect(()=>setPage(0),[columnModel.filters]);
@@ -201,12 +201,11 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   <Dialog open={!!detail} onOpenChange={open=>{if(!open)setDetailSelection(null);}}><DialogContent className="dialog-scroll sm:max-w-[950px] ed-record-detail"><DialogHeader><DialogTitle>画图记录详情 · {detail?.customerCode||'未填客户编号'} · {detail?.modelNo||'款号待填'}</DialogTitle><DialogDescription>完整查看当前授权画图需求、执行情况、审批和原始来源。</DialogDescription></DialogHeader>{detail&&<DrawingReadOnlyDetails record={detail}/>}<Button type="button" variant="outline" onClick={()=>setDetailSelection(null)}>关闭详情</Button></DialogContent></Dialog>
   <AlertDialog open={!!deleteTarget} onOpenChange={open=>{if(!open&&!busy)setDeleteTarget(null);}}><AlertDialogContent onEscapeKeyDown={e=>{if(busy)e.preventDefault();}}><AlertDialogHeader><AlertDialogTitle>删除这条画图记录？</AlertDialogTitle><AlertDialogDescription>删除后将从跟进表和看板移除，原内容及操作记录保留。请核对以下信息。</AlertDialogDescription></AlertDialogHeader>{deleteTarget&&<dl className="ed-delete-summary">{[['客户编号',deleteTarget.customerCode],['需求发出时间',originalDate(deleteTarget.requestedDate)],['画图类型',deleteTarget.drawingType],['需求者',deleteTarget.requester],['款号',deleteTarget.modelNo],['画图备注',deleteTarget.drawingNotes]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'未填写'}</dd></div>)}</dl>}<label className="ed-delete-reason">删除原因<input aria-label="删除原因" value={deleteReason} maxLength={1000} disabled={busy} onChange={e=>setDeleteReason(e.target.value)}/></label>{deleteError&&<p role="alert" className="error">{deleteError}</p>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>取消</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={busy||!deleteReason.trim()} onClick={e=>{e.preventDefault();void deleteRow();}}>{busy?'正在删除…':'确认删除'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   {error&&<div role="alert" className="error notice">{error}</div>}{notice&&<div role="status" className="success notice">{notice}</div>}
-  <EngineeringDrawingBoards records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} showBoards={showBoards} sopSummary={sopSummary} onSelectQueue={next=>{setQueue(next);if(next!=='未完成')setBoardFocus('');}} onSelectFocus={setBoardFocus} onSelectOwner={setOwner} onSelectType={setType} onSelectCustomer={setCustomerFilter} onOpenSop={onOpenSop}/>
+  <EngineeringDrawingBoards userId={data.me.id} records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} requesterFilter={requesterFilter} sopSummary={sopSummary} onSelectQueue={next=>{setQueue(next);if(next!=='未完成')setBoardFocus('');}} onSelectFocus={setBoardFocus} onSelectOwner={setOwner} onSelectType={setType} onSelectCustomer={setCustomerFilter} onSelectRequester={setRequesterFilter} onOpenSop={onOpenSop}/>
   <section className="panel">
    <div className="ed-table-headbar">
     <div><h2>工程画图跟进表</h2><p>点击上方看板任意维度即可联动筛选下表，单元格点击即改并自动保存。</p></div>
     <div className="ed-actions">
-     <Button variant="outline" size="sm" onClick={()=>setShowBoards(v=>!v)}><BarChart3 size={15}/>{showBoards?'收起分析看板':'展开分析看板'}</Button>
      <Button variant="outline" size="sm" onClick={()=>reload().catch(e=>setError(e.message))} disabled={loading||busy}><RefreshCw size={15}/>刷新</Button>
      <Button variant="outline" size="sm" onClick={exportRows} disabled={!rows.length}><Download size={15}/>导出当前列表</Button>
      <Button size="sm" onClick={add} disabled={!work.canCreate||busy}><Plus size={15}/>新增空行</Button>
@@ -215,9 +214,10 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
    <div className="ed-toolbar">
     <div className="ed-toolbar-row">
      <div className="ed-tabs" role="group" aria-label="工程画图状态">{['未完成','⌛️','❗❗','✅已完成','全部'].map(q=><button key={q} className={queue===q&&!boardFocus?'selected':''} onClick={()=>{setQueue(q);setBoardFocus('');}}>{q}</button>)}</div>
-     {(boardFocus||customerFilter)&&<div className="ed-active-chips" aria-label="当前看板筛选">
+     {(boardFocus||customerFilter||requesterFilter)&&<div className="ed-active-chips" aria-label="当前看板筛选">
       {boardFocus&&<button type="button" className="ed-chip" onClick={()=>setBoardFocus('')}><span>看板：{boardFocusLabel(boardFocus)}</span><X size={13}/></button>}
       {customerFilter&&<button type="button" className="ed-chip" onClick={()=>setCustomerFilter('')}><span>客户：{customerFilter}</span><X size={13}/></button>}
+      {requesterFilter&&<button type="button" className="ed-chip" onClick={()=>setRequesterFilter('')}><span>需求者：{requesterFilter}</span><X size={13}/></button>}
       {hasActiveBoardFilter&&<button type="button" className="ed-chip-clear" onClick={clearFilters}>重置全部筛选</button>}
      </div>}
     </div>
