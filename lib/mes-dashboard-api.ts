@@ -73,9 +73,18 @@ export async function mesDashboardPost(action:string,req:Request,s:State,m:Membe
   if(current.id!==m.id||current.role!=='admin'||!mesConfiguration().config||await mesBinding(mesConfiguration().config!)!==binding)throw new AppError('同步期间权限或连接配置已变化，本批次未发布。',409);
   const raw=JSON.stringify({orders:source.raw,procedures:procedureSource.raw,schedules:scheduleSource.raw,reports:reportRaw}),rawHash=await mesHash(raw),rawKey='mes-dashboard/'+crypto.randomUUID()+'.json';
   await bucket().put(rawKey,raw);const completedAt=now(),id=newId('mes_dashboard_batch');
-  await commit(fresh.revision,[{id:snapshotId,kind:'mes_dashboard_snapshot',binding,workorders,procedures,schedules,reports,completedAt,windowStart:window.startTime,windowEnd:window.endTime,reportMessage,batchId:id},
-   {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,error:''},
-   {id,kind:'mes_dashboard_batch',binding,rawHash,rawKey,actorId:m.id,completedAt,windowStart:window.startTime,windowEnd:window.endTime,counts:{workorders:workorders.length,procedures:procedures.length,schedules:schedules.length,reports:reports.length}}]);
+  try{
+   await commit(fresh.revision,[{id:snapshotId,kind:'mes_dashboard_snapshot',binding,workorders,procedures,schedules,reports,completedAt,windowStart:window.startTime,windowEnd:window.endTime,reportMessage,batchId:id},
+    {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,error:''},
+    {id,kind:'mes_dashboard_batch',binding,rawHash,rawKey,actorId:m.id,completedAt,windowStart:window.startTime,windowEnd:window.endTime,counts:{workorders:workorders.length,procedures:procedures.length,schedules:schedules.length,reports:reports.length}}]);
+  }catch(error){
+   // The revision guard rolls back the whole batch. Other failures can have an unknown commit outcome.
+   if(error instanceof AppError&&error.status===409){
+    try{await bucket().delete(rawKey);}
+    catch{throw new AppError('同步版本冲突，本批次未发布；临时来源文件清理失败，请联系管理员。',503);}
+   }
+   throw error;
+  }
   return json(await data(await snapshot(),current,req));
  }catch(error){
   // Only fixed local messages are stored; upstream text, headers and credentials never enter logs/DTOs.

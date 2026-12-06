@@ -66,6 +66,22 @@ try{
  db.prepare("UPDATE records SET data=json_set(data,'$.active',json('true')) WHERE id='mes-sales'").run();
  settings.DOON_MES_ACCESS_KEY_SECRET='different-synthetic-secret';assert.equal((await ok('mes-dashboard-data')).workorders.length,0);settings.DOON_MES_ACCESS_KEY_SECRET='synthetic-key-secret';pass('Revoked membership and changed source credentials cannot reveal old snapshots.');
  const previous=data.lastSuccessAt;
+ const archiveRows=()=>db.prepare("SELECT data FROM records WHERE kind IN ('mes_dashboard_snapshot','mes_dashboard_batch') ORDER BY id").all();
+ const previousArchive=archiveRows(),previousFiles=new Map(files);
+ const storeRaw=settings.BUCKET.put;
+ settings.BUCKET.delete=async key=>{files.delete(key);};
+ settings.BUCKET.put=async(key,value)=>{
+  await storeRaw(key,value);
+  db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();
+ };
+ try{
+  for(let attempt=0;attempt<2;attempt++){
+   assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);
+   assert.deepEqual(archiveRows(),previousArchive);
+   assert.deepEqual(files,previousFiles);
+  }
+ }finally{settings.BUCKET.put=storeRaw;}
+ pass('Repeated revision conflicts remove only the unpublished raw response and preserve all prior batches, snapshots and originals.');
  for(const failure of ['changing','duplicate','network']){mode=failure;const response=await call('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(response.status,502);assert(!(await response.text()).includes('synthetic-key-secret'));data=await ok('mes-dashboard-data');assert.equal(data.lastSuccessAt,previous);assert.equal(data.workorders.length,131);assert(data.lastError);}
  pass('Changing/duplicate pagination and network failure never publish partial data or disclose upstream secrets.');
  mode='hold';const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});while(!blockedResolve)await new Promise(r=>setTimeout(r,10));assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);mode='';blockedResolve();assert.equal((await inFlight).status,200);pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
