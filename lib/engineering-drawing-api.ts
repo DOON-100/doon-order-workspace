@@ -50,7 +50,8 @@ async function selectedAssignees(s:State,m:Member,r:EngineeringDrawing,before:En
  r.assigneeId=selected.length===1&&all(s,'member').some(a=>a.id===selected[0].id)?selected[0].id:'';
  return added;
 }
-async function canAssignAllDrawingMembers(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return canManageDrawings(m)&&!!identity?.userId&&m.userId===identity.userId&&['dengkai','it_admin'].includes(identity.username||'');}
+async function verifiedLoginUsername(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;if(!identity?.userId||m.userId!==identity.userId)return '';return clean(identity.username||m.username).toLowerCase();}
+async function canAssignAllDrawingMembers(m:Member){return canManageDrawings(m)&&['dengkai','it_admin'].includes(await verifiedLoginUsername(m));}
 function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  if(!r.assigneeId)return;
  const a=all(s,'member').find(a=>a.id===r.assigneeId) as Member|undefined;
@@ -59,7 +60,7 @@ function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  else if(!r.assignee)r.assignee=a.name;
 }
 function pending(s:State,r:EngineeringDrawing){return all(s,'engineering_drawing_event').some(e=>e.recordId===r.id&&e.status==='pending');}
-async function isDrawingOwnerAccount(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return m.active&&!!identity?.userId&&m.userId===identity.userId&&['dengkai','zhengzw','it_admin'].includes(identity.username||'');}
+async function isDrawingOwnerAccount(m:Member){return m.active&&['dengkai','zhengzw','it_admin'].includes(await verifiedLoginUsername(m));}
 function scheduledDeadline(r:Pick<EngineeringDrawing,'drawingType'|'requestedDate'>){return r.requestedDate?drawingDeadline(r.drawingType,r.requestedDate):'';}
 function advance(r:EngineeringDrawing,m:Member){return {...r,version:r.version+1,updatedAt:now(),updatedBy:m.name};}
 function changed(a:unknown,b:unknown){return JSON.stringify(a)!==JSON.stringify(b);}
