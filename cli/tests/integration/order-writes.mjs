@@ -11,10 +11,11 @@ import {main} from '../../dist/program.js';
 import {orderWriteCommands} from '../../dist/catalog.js';
 import {syntheticKingdeeSalesTemplate} from '../../../tests/kingdee-sales-cases.mjs';
 export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32'}){
- const admin=services.admin_test.foundation,candy=services.candy.foundation,a=services.sales_a.foundation,denied=services.unassigned.foundation;
+ const admin=services.admin_test.foundation,arAdmin=services.admin.foundation,candy=services.candy.foundation,a=services.sales_a.foundation,denied=services.unassigned.foundation;
  const inputFile=path.join(dir,'w3-input.json'),input=async value=>{await fs.writeFile(inputFile,JSON.stringify(value));return inputFile;};
- let state,foundation,candyState,candyFoundation;
+ let state,foundation,candyState,candyFoundation,arState,arFoundation;
  if(nativeCommands){state=new StateStore(path.join(dir,'w3-admin-process'),windowsCodec);await state.setup(origin,true);foundation=new FoundationService(state);await foundation.login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));candyState=new StateStore(path.join(dir,'w3-candy-process'),windowsCodec);await candyState.setup(origin,true);candyFoundation=new FoundationService(candyState);await candyFoundation.login(async()=>({username:'candy',password:'Synthetic-Only-2026!'}));}
+ if(nativeCommands){arState=new StateStore(path.join(dir,'w3-ar-admin-process'),windowsCodec);await arState.setup(origin,true);arFoundation=new FoundationService(arState);await arFoundation.login(async()=>({username:'admin',password:'Synthetic-Only-2026!'}));}
  const flag=process.argv.indexOf('--cli-root'),cliRoot=flag<0?path.join(root,'cli'):path.resolve(process.argv[flag+1]),binary=flag<0?process.execPath:path.join(cliRoot,'node.exe'),tested=new Set();
  if(!nativeCommands&&flag>=0)throw Error('Downloaded package acceptance requires native Windows command execution');
  const run=async(args,actor='admin')=>{
@@ -22,13 +23,13 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
   assert(expected,'W3 command must be registered');
   let value;
   if(nativeCommands){
-   try{value=JSON.parse(execFileSync(binary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:(actor==='candy'?candyState:state).directory},windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024}));}
+   try{value=JSON.parse(execFileSync(binary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:(actor==='candy'?candyState:actor==='arAdmin'?arState:state).directory},windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024}));}
    catch(error){if(error.stdout)throw Error('Synthetic W3 command failed: '+expected+' '+error.stdout);throw error;}
   }else{
    // Reuse the synthetic service's in-memory codec. The production CLI still requires DPAPI.
    let output='';const write=process.stdout.write;
    process.stdout.write=(chunk,encoding,callback)=>{output+=chunk.toString();if(typeof encoding==='function')encoding();else callback?.();return true;};
-   try{assert.equal(await main([...args,'--json'],actor==='candy'?candy:admin),0,output);value=JSON.parse(output);}
+   try{assert.equal(await main([...args,'--json'],actor==='candy'?candy:actor==='arAdmin'?arAdmin:admin),0,output);value=JSON.parse(output);}
    finally{process.stdout.write=write;}
   }
   assert.equal(value.ok,true);assert.equal(value.command,expected);tested.add(value.command);return value.data;
@@ -69,10 +70,13 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
   await assert.rejects(docs.save('source','po',await input({id:poId,fields:{unknown:'denied'}}),'1',randomUUID()),{code:'INVALID_INPUT'});
   const updateToken=randomUUID(),updateFile=await input({id:poId,fields:{notes:'Synthetic partial update'}}),updated=await docs.save('source','po',updateFile,'1',updateToken);assert.equal(updated.record.fields.buyer,sourceFields.buyer);assert.equal(updated.record.version,2);const again=await docs.save('source','po',updateFile,'1',updateToken);assert.equal(again.record.version,2);
   await assert.rejects(docs.save('source','po',updateFile,'1',randomUUID()),{code:'CONFLICT'});pass();
-  const pi=await run(['service','documents','generate','--type','pi','--input',await input({sourceId:poId,number:'SYN-W3-PI'}),'--version','2','--request-id',randomUUID()]),piId=pi.record.id;assert.equal(pi.record.type,'pi');
-  await run(['service','documents','form',piId]);await run(['service','documents','references','--customer','c1','--limit','20']);
-  const submitted=await run(['service','documents','action','--type','submit','--input',await input({id:piId,note:'Synthetic check'}),'--version','1','--request-id',randomUUID()]);assert.equal(submitted.record.status,'pending_check');
-  await assert.rejects(docs.action('confirm',inputFile,'2',randomUUID()),{code:'FORBIDDEN'});
+  const piCount=(await arAdmin.documentsWrite().references({type:'pi',customer:'c1'})).page.total;
+  await assert.rejects(docs.generate('pi',await input({sourceId:poId,number:'SYN-W3-DENIED-PI'}),'2',randomUUID()),{code:'FORBIDDEN'});
+  assert.equal((await arAdmin.documentsWrite().references({type:'pi',customer:'c1'})).page.total,piCount);
+  const pi=await run(['service','documents','generate','--type','pi','--input',await input({sourceId:poId,number:'SYN-W3-PI'}),'--version','2','--request-id',randomUUID()],'arAdmin'),piId=pi.record.id;assert.equal(pi.record.type,'pi');
+  await run(['service','documents','form',piId],'arAdmin');await run(['service','documents','references','--customer','c1','--limit','20'],'arAdmin');
+  const submitted=await run(['service','documents','action','--type','submit','--input',await input({id:piId,note:'Synthetic check'}),'--version','1','--request-id',randomUUID()],'arAdmin');assert.equal(submitted.record.status,'pending_check');
+  await assert.rejects(docs.action('confirm',inputFile,'2',randomUUID()),{code:'NOT_IN_SCOPE'});
   const checked=await a.documentsWrite().action('confirm',await input({id:piId,note:'Synthetic responsible employee check'}),'2',randomUUID());assert.equal(checked.record.status,'checked');pass();
   const pdf=path.join(dir,'w3-original.pdf');await fs.writeFile(pdf,'%PDF-1.4\nSYNTHETIC W3 ORIGINAL ONLY\n%%EOF');const upload=await run(['service','documents','file-upload','--input',await input({id:poId,note:'Synthetic original'}),'--file',pdf,'--version','2','--request-id',randomUUID()]);await run(['service','documents','files',poId]);const download=path.join(dir,'w3-copy.pdf');await run(['service','documents','file-download',poId,upload.file.id,'--output',download]);assert.deepEqual(await fs.readFile(download),await fs.readFile(pdf));await assert.rejects(docs.download(poId,upload.file.id,download),{code:'OUTPUT_EXISTS'});pass();
   const sourceEvidence={schemaVersion:1,orderNo:'SYN-W3-EVIDENCE',customer:'C1',productType:'TI',customerPO:'SYN-PO',documentType:'Sales Order Confirmation',source:{filename:'synthetic.xlsx',sha256:createHash('sha256').update('synthetic').digest('hex'),sheet:'Synthetic',detailRange:'A2:N2'},warnings:[],lines:[{id:'synthetic-source-line',sourceRow:2,drawing:'DN1001',model:'MODEL1001',color:'C01',sku:'',quantity:12,unit:'PCS',sampleQuantity:null,unitPrice:'3.50',deliveryText:'2026-12-01',colorFields:[],rawFields:[],notes:[]}]};
@@ -86,5 +90,5 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
   await run(['sales','kingdee','export',draftId,'--version','4','--output',path.join(dir,'w3-kingdee-export.xlsx')]);await assert.rejects(admin.kingdeeSales().action('upload',await input({id:draftId}),'4'),{code:'SERVER_UNAVAILABLE'});await assert.rejects(admin.kingdeeSales().action('reconcile',inputFile,'4'));assert.equal((await admin.kingdeeSales().form(draftId)).record.status,'confirmed');pass();
   assert.deepEqual([...tested].sort(),orderWriteCommands.map(row=>row.name).sort(),'Every W3 command must execute the CLI parser and real business handler');
   return [...tested];
- }finally{if(foundation)await foundation.logout();if(candyFoundation)await candyFoundation.logout();}
+ }finally{if(foundation)await foundation.logout();if(candyFoundation)await candyFoundation.logout();if(arFoundation)await arFoundation.logout();}
 }

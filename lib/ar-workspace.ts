@@ -22,9 +22,10 @@ export function arReadOnly(s:State,m:Member){return all(s,'ar_access_grant').som
 /** Export grants remain scoped independently from read grants. Reading another team never extends export rights. */
 export function arExportAccess(s:State,m:Member){
  const roster=arModuleAccess(s,m),valid=roster.allowed,teams=all(s,'customer_project_team').filter(t=>roster.teamIds.includes(t.id));
- const grants=valid?all(s,'ar_access_grant').filter(g=>g.active===true&&g.memberId===m.id&&list(g.capabilities).includes('read')&&list(g.capabilities).includes('export')):[];
+ const grants=valid?all(s,'ar_access_grant').filter(g=>g.active===true&&g.memberId===m.id):[];
  const company=roster.admin;
- const teamIds=valid?[...new Set([...teams.filter(t=>['leaderIds','salesMemberIds','serviceMemberIds'].some(k=>list(t[k]).includes(m.id))).map(t=>t.id),...grants.filter(g=>g.scopeType==='team').flatMap(g=>list(g.teamIds))])].filter(id=>teams.some(t=>t.id===id)):[];
+ const exportGrants=grants.filter(g=>list(g.capabilities).includes('read')&&list(g.capabilities).includes('export'));
+ const teamIds=valid?(grants.length?teams.filter(t=>exportGrants.some(g=>g.scopeType==='company'||g.scopeType==='team'&&list(g.teamIds).includes(t.id))):teams).map(t=>t.id):[];
  return {company,teamIds};
 }
 export function arExportRowsAllowed(s:State,m:Member,rows:Record<string,any>[]){

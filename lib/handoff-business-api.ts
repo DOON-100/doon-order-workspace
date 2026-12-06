@@ -168,7 +168,7 @@ export async function handoffBusinessPost(action:string,req:Request,s:State,m:Me
    const fields=businessFields('paymentrequest','document',{...source.fields,date:now().slice(0,10),reference:source.number+' / '+basis.pi.number,notes:'This is a payment request, not a commercial or tax invoice. Based only on the explicitly linked receivable and posted receipts; unposted vouchers and sales declarations are not receipts.'});
    const item=createRow(m,{kind:'handoff_business_document',type:'paymentrequest',customerId:source.customerId,projectId:source.projectId,orderId:source.orderId,number:input.number,fields,lines:[{orderLineId:'',description:'Outstanding balance on '+source.number,quantity:1,unitPrice:(basis.summary.balanceCents/100).toFixed(2)}],sourceRefs:basis.sources.map(r=>({id:r.id,version:r.version})),sourceSnapshots:structuredClone(basis.sources)},before);
    item.billingSummary=basis.summary;item.originRefs=[{id:basis.receivable.id,kind:'service_record',version:basis.receivable.version}];item.originSnapshots=item.originRefs.map((ref:Entity)=>businessOrigin(s,m,item,ref as never));
-   return persist(s,m,action,input,item,before);
+   access(s,m,item,true);return persist(s,m,action,input,item,before);
   }
   if(input.type==='pi'&&source.type!=='po'||['packing','waybill','invoice'].includes(input.type)&&source.type!=='production_shipment')throw new AppError('PI须引用客户PO；物流单据须引用生产出货批次');
   let fields:Record<string,string>=businessFields(input.type,'document',{currency:source.fields.currency||'',...Object.fromEntries(Object.entries(source.fields).filter(([k])=>['date','currency','buyer','seller','billingAddress','shippingAddress','paymentTerms','depositPercent','tradeTerms','paymentDueDate','delivery','shippingContact','shippingPhone','courierAccount','cartonCount','netWeight','grossWeight','cartonDimensions','cartonDetails'].includes(k))),reference:source.number}),lines=structuredClone(source.lines),sources=[source];
@@ -178,7 +178,7 @@ export async function handoffBusinessPost(action:string,req:Request,s:State,m:Me
    lines=lines.map(l=>{const matches=pi.lines.filter(p=>!!l.orderLineId&&p.orderLineId===l.orderLineId);if(matches.length!==1||!matches[0].unitPrice)throw new AppError('每条出货明细须唯一对应PI订单明细且单价已填写');if(l.quantity>matches[0].quantity)throw new AppError('本批数量超过PI数量');return {...l,unitPrice:matches[0].unitPrice};});sources.push(pi);
   }
   if(['packing','waybill'].includes(input.type))lines=lines.map(l=>({...l,unitPrice:''}));
-  const item=createRow(m,{kind:'handoff_business_document',type:input.type,customerId:source.customerId,projectId:source.projectId,orderId:source.orderId,number:input.number,fields,lines,sourceRefs:sources.map(r=>({id:r.id,version:r.version})),sourceSnapshots:structuredClone(sources)});businessTotal(item);return persist(s,m,action,input,item);
+  const item=createRow(m,{kind:'handoff_business_document',type:input.type,customerId:source.customerId,projectId:source.projectId,orderId:source.orderId,number:input.number,fields,lines,sourceRefs:sources.map(r=>({id:r.id,version:r.version})),sourceSnapshots:structuredClone(sources)});businessTotal(item);access(s,m,item,true);return persist(s,m,action,input,item);
  }
  const input=parse(businessActionSchema,body),before=record(s,m,input.id,true);
  if(action===prefix+'confirm'&&!canCheckBusiness(s,m,before))throw new AppError('只有当前指定负责销售可核对或重放内容核对操作。',403);

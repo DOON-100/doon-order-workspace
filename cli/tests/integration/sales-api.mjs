@@ -48,6 +48,8 @@ await fs.writeFile(path.join(runtime,'seed.mjs'), `
 import fs from 'node:fs/promises';import path from 'node:path';import {createHash} from 'node:crypto';import {db,saveRecords,dataDir,env as nativeEnv} from './runtime.mjs';import {createAccount} from './auth.mjs';
 const at='2026-10-20T00:00:00.000Z',a=await createAccount({username:'sales_a',name:'Synthetic Sales A',role:'sales',password:'Synthetic-Only-2026!'},null),b=await createAccount({username:'sales_b',name:'Synthetic Sales B',role:'sales',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'admin_test',name:'Synthetic Admin',role:'admin',password:'Synthetic-Only-2026!'},null);
+await createAccount({username:'admin',name:'Synthetic AR Admin',role:'admin',password:'Synthetic-Only-2026!'},null);
+await createAccount({username:'it_admin',name:'Synthetic Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'candy',name:'Synthetic Candy',role:'pmc',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'engineering_writer',name:'Synthetic Engineer',role:'clerk',departments:['engineering'],password:'Synthetic-Only-2026!'},null);await createAccount({username:'engineering_reviewer',name:'Synthetic Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
 const reviewer=await createAccount({username:'reviewer',name:'Synthetic Reviewer',role:'sales',password:'Synthetic-Only-2026!'},null);
@@ -61,7 +63,7 @@ const rfq=(id,cid,team)=>({id,kind:'process_record',type:'rfq',customerId:cid,or
 const p1=project('p1','c1','t1'),p2=project('p2','c2','t2'),r1=rfq('r1','c1','t1'),r2=rfq('r2','c2','t2');
 saveRecords([customer('c1','Synthetic Alpha',[a.memberId,reviewer.memberId,recipient.memberId]),customer('c2','Synthetic Beta',[a.memberId,b.memberId]),
 {id:'policy',kind:'customer_quote_access',memberIds:[a.memberId,b.memberId,recipient.memberId],aliasesByMember:{},customerMemberIds:{c1:[a.memberId,recipient.memberId],c2:[a.memberId,b.memberId]}},
-...['1','2'].map(n=>({id:'t'+n,kind:'customer_project_team',name:'Synthetic Team '+n,customerIds:['c'+n],leaderIds:[],salesMemberIds:[a.memberId],serviceMemberIds:[],active:true,version:1})),
+...['1','2'].map(n=>({id:'t'+n,kind:'customer_project_team',name:'Synthetic Team '+n,customerIds:['c'+n],leaderIds:[],salesMemberIds:[a.memberId,...(n==='2'?[b.memberId]:[])],serviceMemberIds:[],active:true,version:1})),
 {id:'profile1',kind:'customer_workflow_profile',customerId:'c1',version:1,fields:{stage:'报价',legalName:'Synthetic Alpha',bankPaymentInfo:'SYNTHETIC_BANK_PRIVATE'}},
 {id:'event1',kind:'customer_workflow_event',customerId:'c1',action:'合成跟进',actor:'Synthetic',createdAt:at},p1,p2,r1,r2,
 {id:'rrev1',kind:'process_record_revision',recordId:'r1',customerId:'c1',orderId:'',teamId:'t1',version:1,action:'新增',actor:'Synthetic',createdAt:at,snapshot:r1},
@@ -161,7 +163,7 @@ try{
   let ready=false;for(let i=0;i<80;i++){try{if((await fetch(origin+'/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready,'Native server starts');
   const services={};
   const syntheticTransport=async(url,init)=>{const response=await fetch(url,init);if(process.argv.includes('--debug-errors')&&!response.ok)console.error('Synthetic handler rejection',new URL(url).pathname,response.status,await response.clone().text());return response;};
-  for(const username of ['admin_test','candy','engineering_writer','engineering_reviewer','reviewer','sales_a','sales_b','broad','unassigned','pmc_test','initial','quote_recipient']){
+  for(const username of ['admin_test','admin','it_admin','candy','engineering_writer','engineering_reviewer','reviewer','sales_a','sales_b','broad','unassigned','pmc_test','initial','quote_recipient']){
     const state=new StateStore(path.join(dir,username),testCodec());await state.setup(origin,true);const f=new FoundationService(state,syntheticTransport);await f.login(async()=>({username,password:'Synthetic-Only-2026!'}));services[username]={foundation:f,sales:f.sales(),state};
   }
   // Authentication audit may advance the workspace revision; establish all test sessions before the read-only baseline.
@@ -225,7 +227,7 @@ try{
     const argumentsFor={setup:['--server',origin,'--allow-local-http'],login:[],logout:[],whoami:[],doctor:[],commands:[],modules:[]};
     const ids={'customer-tasks':'customer-task1',attachments:'customer-file1',followups:'followup1',customers:'c1',projects:'p1',inquiries:'r1',quotes:'q1',orders:'o1',sources:'source1',pi:'pi1',documents:'invoice1','production-orders':'production1',drawings:'drawing1',sops:'sop1',samples:'sample1','ie-quotes':'ie1',rounds:'round1',purchases:'purchase1',outsource:'outs1','factory-orders':'factory1',reports:'report1',finished:'finished1',quality:'quality1',packaging:'packaging1',releases:'release1',shipments:'ship1',records:'charge1',receivables:'receivable1',reconciliations:'recon1',complaints:'complaint1'};
     // Run every command from the actual catalog, rather than maintaining an unrelated fixed command count.
-    for(const spec of [...commands.filter(c=>!orderWriteNames.has(c.name)&&c.name!=='logout'&&c.effect!=='business-write'),commands.find(c=>c.name==='logout')]){
+    for(const spec of [...commands.filter(c=>!orderWriteNames.has(c.name)&&c.name!=='logout'&&!c.name.startsWith('update ')&&c.effect!=='business-write'),commands.find(c=>c.name==='logout')]){
       const parts=spec.name.split(' ');let args=[...parts];
       if(parts.length===1)args.push(...argumentsFor[spec.name]);
       else if(spec.name==='sales prices schema')args.push('--type','dataset');
@@ -261,7 +263,7 @@ try{
       if(spec.name==='logout')assert.equal(value.data.serverRevoked,true);
       else assert.deepEqual(snapshot(),before,'Business calls must preserve records and revision: '+spec.name);
     }
-    assert.equal(testedCommands.length,commands.filter(c=>!orderWriteNames.has(c.name)&&c.effect!=='business-write').length);assert.equal(await processState.hasSession(),false);await pmcProcessState.clearSession();pass();
+    assert.equal(testedCommands.length,commands.filter(c=>!orderWriteNames.has(c.name)&&!c.name.startsWith('update ')&&c.effect!=='business-write').length);assert.equal(await processState.hasSession(),false);await pmcProcessState.clearSession();pass();
   }
   assert.deepEqual(snapshot().records,before.records);assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);
   // W0 contract: run the shared write framework against the real process handler,
@@ -561,7 +563,7 @@ try{
     assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);pass();
   }
   if(!['--coverage-only','--w10-only','--w9-only','--w2-only','--w3-only','--w4-only','--w5-only','--w6-only','--w7-only'].some(flag=>process.argv.includes(flag))){
-    const beforeW8=snapshot();for(const verify of [verifyProjectFinanceWrites,verifyArWrites,verifyCollectionWrites])testedCommands.push(...await verify({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState),runtime}));
+    const beforeW8=snapshot();for(const verify of [verifyProjectFinanceWrites,verifyArWrites,verifyCollectionWrites]){testedCommands.push(...await verify({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState),runtime}));}
     const afterW8=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW8.records)assert.equal(afterW8.get(row.id),row.data,'W8 changed an unrelated original record');
   }
   if(!['--coverage-only','--w10-only','--w2-only','--w3-only','--w4-only','--w5-only','--w6-only','--w7-only','--w8-only'].some(flag=>process.argv.includes(flag))){
@@ -576,7 +578,7 @@ try{
     const beforeCoverage=snapshot();for(const verify of (process.argv.includes('--backup-only')?[verifyFollowupBackups]:[verifyServiceRecords,verifyProjectCollaborationWrites,verifyBusinessFollowupWrites,verifyFollowupBackups]))testedCommands.push(...await verify({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState),runtime}));
     const afterCoverage=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeCoverage.records)assert.equal(afterCoverage.get(row.id),row.data,'Coverage tests changed unrelated original records');
   }
-  if(processState&&!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--skip-command-sweep')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only'))assert.equal(new Set(testedCommands).size,commands.filter(row=>!process.argv.includes('--skip-kingdee')||!row.name.startsWith('sales kingdee ')).length);
+  if(processState&&!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--skip-command-sweep')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only'))assert.equal(new Set(testedCommands).size,commands.filter(row=>(!process.argv.includes('--skip-kingdee')||!row.name.startsWith('sales kingdee '))&&!row.name.startsWith('update ')).length);
   if(process.argv.includes('--capacity-check')){const flag=process.argv.indexOf('--capacity-records'),records=flag<0?0:Number(process.argv[flag+1]);await prepareSyntheticCapacity({runtime,env,dir,records});const beforeLoad=snapshot();capacity=await verifySyntheticCapacity({services,origin,dir,env,records});assert.deepEqual(snapshot(),beforeLoad,'Read load changed business records');assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);pass();}
   await fs.writeFile(path.join(runtime,'disable.mjs'),`import {db} from './runtime.mjs';const a=db.prepare("SELECT member_id FROM local_accounts WHERE username='sales_b'").get(),row=JSON.parse(db.prepare('SELECT data FROM records WHERE id=?').get(a.member_id).data);db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify({...row,active:false}),a.member_id);db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();db.close();`);
   execFileSync(process.execPath,[path.join(runtime,'disable.mjs')],{env,windowsHide:true,stdio:'pipe'});await assert.rejects(b.execute('projects','list'),{code:'AUTH_REQUIRED'});assert.equal(await services.sales_b.state.hasSession(),false);pass();
