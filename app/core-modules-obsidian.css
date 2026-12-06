@@ -2928,17 +2928,24 @@ body .pmc-workbench .pmc-sheet textarea {
 
 .workspace-loading-state {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: center;
-  min-height: 52vh;
+  gap: 10px;
+  min-height: calc(100vh - 180px);
+  width: 100%;
+  color: var(--text-2);
+  font-size: 13px;
 }
 
 .workspace-spinner {
+  display: inline-block;
+  flex: none;
   width: 28px;
   height: 28px;
   border-radius: 999px;
   border: 2.5px solid var(--border-strong, #D2D2D7);
-  border-top-color: var(--accent, #0071E3);
+  border-top-color: var(--brand, #0071E3);
   animation: doon-spin 0.72s linear infinite;
 }
 
