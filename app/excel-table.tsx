@@ -50,6 +50,7 @@ import './excel-table.css';
 
 export {normalizeExcelValue,matchesExcelFilters} from '@/lib/excel-filters';
 export type {ExcelColumnFilter,ExcelCondition,ExcelFilters} from '@/lib/excel-filters';
+export type ExcelSortState={column:number;dir:'asc'|'desc'}|null;
 export type ExcelFilterModel<T=unknown>={
   rows:T[];
   total:number;
@@ -57,6 +58,7 @@ export type ExcelFilterModel<T=unknown>={
   setFilter:(column:number,values:ExcelColumnFilter|null)=>void;
   clearFilters:()=>void;
   values:(column:number)=>string[];
+  sort?:{value:ExcelSortState;set:(value:ExcelSortState)=>void};
 };
 const unique=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
 
@@ -388,7 +390,9 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
   const appliedColOrder=useRef(false);
   const dragBlockedRef=useRef(false);
   const [snapshot,setSnapshot]=useState<Snapshot>(emptySnapshot),[filters,setFilters]=useState<ExcelFilters>({});
-  const [sort,setSort]=useState<{column:number;dir:'asc'|'desc'}|null>(null);
+  const [localSort,setLocalSort]=useState<ExcelSortState>(null);
+  const sort=filterModel?.sort?filterModel.sort.value:localSort;
+  const setSort=filterModel?.sort?.set||setLocalSort;
   const [schemaKey,setSchemaKey]=useState('');
   const [prefs,setPrefs]=useState<ExcelTablePrefs>(DEFAULT_EXCEL_PREFS);
   const [copiedState,setCopiedState]=useState<'idle'|'table'|'sel'>('idle');
@@ -1263,7 +1267,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           return {...prev,aligns:next};
         })}
         sortDir={sort?.column===header.column?sort.dir:undefined}
-        onSortChange={canDomSort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
+        onSortChange={canDomSort||filterModel?.sort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
         isFrozenEdge={prefs.frozenCount===((header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1)}
         onToggleFreeze={()=>{const visualPos=(header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1;updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===visualPos?0:Math.min(24,visualPos)}));}}
         onHideColumn={()=>toggleHiddenCol(header.column)}

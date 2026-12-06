@@ -10,7 +10,7 @@ const picker = await fs.readFile('app/service-search-select.tsx', 'utf8');
 
 assert.match(route, /'service-history':\['member','service_record','service_revision','customer_account','customer_quote_access','customer_project_team','ar_access_grant'\]/,
   '跟进进度只读取本页及应收准入校验所需种类，不再整库快照');
-assert.match(route, /snapshot\(scopedReadKinds\[action\]\)/, '读取入口必须使用按动作限定的种类');
+assert.match(route, /snapshot\(scopedReadKinds\[readAction\]\)/, '读取入口必须使用按动作限定的种类');
 
 assert.doesNotMatch(panel, /window\.confirm/, '客服工作台不得使用浏览器原生确认框');
 assert.match(panel, /setSavedDraft\(JSON\.stringify\(next\)\)/, '新建记录以初始内容为基线，未修改时不提示');

@@ -2,6 +2,7 @@ import {env} from 'cloudflare:workers';
 import {getChatGPTUser} from '@/app/chatgpt-auth';
 import type {Entity,State,Member} from './domain';
 import {newId,now,email,all} from './domain';
+import {markRevisionRollback} from './workspace-object-publication';
 export class AppError extends Error{constructor(message:string,public status=400){super(message);}}
 export function database(){if(!env.DB)throw new AppError('共享数据库暂不可用，请稍后重试。',503);return env.DB;}
 export function bucket(){if(!env.BUCKET)throw new AppError('文件存储暂不可用，请稍后重试。',503);return env.BUCKET;}
@@ -37,32 +38,33 @@ export async function readVersion(){
  }
  throw new AppError('其他成员正在更新，请刷新后重试。',409);
 }
-export async function snapshot(kinds?:readonly string[]):Promise<State>{
+export async function snapshot(kinds?:readonly string[],options?:{excludeAudit:boolean}):Promise<State>{
  const db=database();await db.prepare("INSERT OR IGNORE INTO workspace_revision (id,revision) VALUES ('main',0)").run();
+ const excludeAudit=!!options?.excludeAudit,selectedKinds=excludeAudit?kinds?.filter(kind=>kind!=='audit'):kinds;
  // The cache only serves the native standalone reader, whose whole-database read
  // is the dominant cost (the audit trail alone is most of the DB). The D1 path and
  // test harnesses have no readSnapshot and keep their original always-fresh reads.
- const native=db as typeof db&{readSnapshot?:(kinds?:readonly string[])=>Promise<Entity[]>};
+ const native=db as typeof db&{readSnapshot?:(kinds?:readonly string[],excludeAudit?:boolean)=>Promise<Entity[]>};
  for(let retry=0;retry<3;retry++){
   const start=await db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").first<{revision:number}>();
   // Cache hit: the single revision read above is the only database round-trip.
   // Frozen cached rows are filtered by kind without copying.
   if(native.readSnapshot&&cache&&cache.revision===start!.revision){
-   const records=kinds?(kinds.length?cache.records.filter(r=>kinds.includes(r.kind)):[]):cache.records.slice();
+   const records=selectedKinds?cache.records.filter(r=>selectedKinds.includes(r.kind)):excludeAudit?cache.records.filter(r=>r.kind!=='audit'):cache.records.slice();
    return {revision:start!.revision,records};
   }
   // Native SQLite yields between bounded batches, including JSON parsing. D1
   // keeps its existing read path. Revision guards cover the complete read in both.
   let records:Entity[];
-  if(native.readSnapshot)records=await native.readSnapshot(kinds);
+  if(native.readSnapshot)records=await native.readSnapshot(selectedKinds,excludeAudit);
   else{
-   const sql='SELECT data FROM records'+(kinds?(kinds.length?' WHERE kind IN ('+kinds.map(()=>'?').join(',')+')':' WHERE 0'):'')+' ORDER BY rowid';
-   const statement=db.prepare(sql),result=await (kinds?.length?statement.bind(...kinds):statement).all<{data:string}>();
+   const where=selectedKinds?(selectedKinds.length?' WHERE kind IN ('+selectedKinds.map(()=>'?').join(',')+')':' WHERE 0'):excludeAudit?" WHERE kind!='audit'":'';
+   const statement=db.prepare('SELECT data FROM records'+where+' ORDER BY rowid'),result=await (selectedKinds?.length?statement.bind(...selectedKinds):statement).all<{data:string}>();
    records=result.results.map(r=>JSON.parse(r.data));
   }
   const end=await db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").first<{revision:number}>();
   if(start!.revision===end!.revision){
-   if(native.readSnapshot&&!kinds)cache={revision:start!.revision,records:freezeEntities(records)};
+   if(native.readSnapshot&&!selectedKinds&&!excludeAudit)cache={revision:start!.revision,records:freezeEntities(records)};
    return {revision:start!.revision,records};
   }
  }
@@ -73,7 +75,10 @@ export async function commit(revision:number,records:Entity[]){
  const statements=[db.prepare("INSERT INTO transaction_guards (id,valid) VALUES (?,CASE WHEN (SELECT revision FROM workspace_revision WHERE id='main')=? THEN 1 ELSE 0 END)").bind(guard,revision),
  ...records.map(r=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').bind(r.id,r.kind,JSON.stringify(r))),
  db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'"),db.prepare('DELETE FROM transaction_guards WHERE id=?').bind(guard)];
- try{await db.batch(statements);}catch(e){if(String(e).includes('revision_must_match'))throw new AppError('数据刚被其他成员更新，本次未写入。请刷新并重新核对。',409);throw e;}
+ try{await db.batch(statements);}catch(error){
+  if(/\bCHECK constraint failed: revision_must_match\b/.test(String(error)))throw markRevisionRollback(new AppError('数据刚被其他成员更新，本次未写入。请刷新并重新核对。',409));
+  throw error;
+ }
  // Keep the cache warm on the writer's own process: fold the committed rows into
  // the frozen snapshot at the next revision. On a mismatch we just drop the cache.
  if(cache&&cache.revision===revision){

@@ -89,7 +89,10 @@ export function ServiceWorkspacePanel({data,openOrder,children,onDirtyChange,ini
  const selected=draft?.id?service.records.find(r=>r.id===draft.id):undefined;
  const selectedAmountKnown=Number.isSafeInteger(selected?.details.amountCents);
  const selectedCustomer=draft?customerMap.get(draft.customerId):undefined;
- const visibleOrders=useMemo(()=>data.orders.filter(o=>service.customers.some(c=>customerOrderKeys(c).some(name=>name.trim().toLowerCase()===o.customer.trim().toLowerCase()))),[data.orders,service.customers]);
+ const visibleOrders=useMemo(()=>{
+  const keys=new Set(service.customers.flatMap(customer=>customerOrderKeys(customer).map(name=>name.trim().toLowerCase())));
+  return data.orders.filter(order=>keys.has(order.customer.trim().toLowerCase()));
+ },[data.orders,service.customers]);
  const orderMap=useMemo(()=>new Map(visibleOrders.map(o=>[o.id,o])),[visibleOrders]);
  const currentOrder=draft?.orderId?orderMap.get(draft.orderId):undefined;
  const editorOrders=visibleOrders.filter(o=>selectedCustomer&&customerOrderKeys(selectedCustomer).some(s=>s.toLowerCase()===o.customer.toLowerCase()));

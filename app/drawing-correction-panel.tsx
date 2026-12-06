@@ -22,7 +22,7 @@ export function DrawingCorrectionPanel({order:o,data,act,busy,onSelect,onEditing
  }
  async function reload(){
   if(waiting)return;setRunning(true);setError('');
-  try{const next=await request('data') as Data;cache.setQueryData<Data>(['workspace'],next);const row=next.orders.find(item=>item.id===o.id);if(!row)throw new Error('此明细已不在你的授权范围内，未提交任何修改。');setEditing(false);onEditingChange(false);setReloadConfirm(false);onSelect(row);}
+  try{const next=await request('order-detail?id='+encodeURIComponent(o.id)) as Pick<Data,'orders'>;const row=next.orders.find(item=>item.id===o.id);if(!row)throw new Error('此明细已不在你的授权范围内，未提交任何修改。');await cache.invalidateQueries({queryKey:['workspace']});setEditing(false);onEditingChange(false);setReloadConfirm(false);onSelect(row);}
   catch(e){setError((e as Error).message);}finally{setRunning(false);}
  }
  if(!o.ledger)return null;

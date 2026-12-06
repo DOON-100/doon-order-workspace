@@ -1,24 +1,12 @@
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
 import {mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns} from './mes-dashboard';
+import {mesConfigurationFor,type MesConfig} from './mes-dashboard-config';
+export type {MesConfig} from './mes-dashboard-config';
 
 type Settings=Record<string,unknown>;
-export type MesConfig={baseUrl:string;keyId:string;secret:string;statuses:number[];departmentId:number|null;shiftStart:string;shiftEnd:string};
 export function mesSettings(){return env as unknown as Settings;}
-export function mesConfiguration():{config:MesConfig|null;message:string}{
- const e=mesSettings();
- if(e.DOON_MES_READONLY_ENABLED!=='1'||!mesText(e.DOON_MES_ACCESS_KEY_ID)||!mesText(e.DOON_MES_ACCESS_KEY_SECRET))return {config:null,message:'尚未配置 MES 只读凭证。请由管理员在服务端私有配置中设置 AccessKeyId、AccessKeySecret。'};
- try{
-  const url=new URL(mesText(e.DOON_MES_BASE_URL));
-  if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname.replace(/\/$/,'')!=='/lightmesapi')throw Error();
-  if(url.protocol==='http:'&&e.DOON_MES_ALLOW_HTTP!=='1')return {config:null,message:'MES 地址使用 HTTP，须先确认 HTTPS 或明确配置受控网络通道。'};
-  const statuses=JSON.parse(mesText(e.DOON_MES_WORKORDER_STATUSES)||'null');
-  if(!Array.isArray(statuses)||!statuses.length||statuses.length>20||!statuses.every(n=>Number.isSafeInteger(n)&&n>=0))return {config:null,message:'请先配置已核实的 MES 工单查询状态范围。'};
-  const did=mesNumber(e.DOON_MES_DEPARTMENT_ID),departmentId=did!==null&&Number.isSafeInteger(did)&&did>0?did:null;
-  const shiftStart=mesText(e.DOON_MES_SHIFT_START),shiftEnd=mesText(e.DOON_MES_SHIFT_END);
-  return {config:{baseUrl:url.toString().replace(/\/$/,''),keyId:mesText(e.DOON_MES_ACCESS_KEY_ID),secret:mesText(e.DOON_MES_ACCESS_KEY_SECRET),statuses:[...new Set(statuses)],departmentId,shiftStart,shiftEnd},message:''};
- }catch{return {config:null,message:'MES 服务端连接配置无效，请检查地址及查询状态配置。'};}
-}
+export function mesConfiguration(){return mesConfigurationFor(mesSettings());}
 export async function mesHash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(typeof value==='string'?value:JSON.stringify(value)))),n=>n.toString(16).padStart(2,'0')).join('');}
 export function mesBinding(config:MesConfig){return mesHash(config);}
 /** Preserve int64 identifiers before JSON.parse can round them; do not alter string tokens. */
@@ -37,17 +25,18 @@ export async function mesQuery(c:MesConfig,collection:MesCollection,body:Record<
  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>8*1024*1024){await reader.cancel();throw Error();}chunks.push(part.value);}const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.length;}raw=new TextDecoder().decode(bytes);}catch{throw new AppError('MES 响应读取失败或超过限制，上次数据仍保留。',502);}
  let result:any;try{result=parseMesJson(raw);}catch{throw new AppError('MES 响应不是有效 JSON。',502);}
  if(result?.success!==true||!Array.isArray(result.data)||!Number.isSafeInteger(result.totalItems)||result.totalItems<0)throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
- return {rows:result.data as Record<string,unknown>[],total:result.totalItems as number,raw};
+ return {rows:result.data as Record<string,unknown>[],total:result.totalItems as number,bytes:size};
 }
-export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>){
- const rows:Record<string,unknown>[]=[],raw:string[]=[];let total:number|undefined,bytes=0;
+export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,beforePage?:()=>Promise<void>){
+ const rows:Record<string,unknown>[]= [];let total:number|undefined,bytes=0;
  for(let page=1;page<=200;page++){
+  await beforePage?.();
   const result=await mesQuery(c,collection,{...body,pageNum:page,pageSize:100});
   if(total===undefined)total=result.total;
   if(total!==result.total||total>20000)throw new AppError('MES 查询范围过大或分页期间记录数变化，请重新同步。',502);
-  bytes+=new TextEncoder().encode(result.raw).byteLength;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
-  raw.push(result.raw);rows.push(...result.rows);
-  if(rows.length===total)return {rows,raw};
+  bytes+=result.bytes;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
+  rows.push(...result.rows);
+  if(rows.length===total)return {rows};
   if(rows.length>total||!result.rows.length)throw new AppError('MES 分页未完整返回，保留上次成功数据。',502);
  }
  throw new AppError('MES 分页超过限制，保留上次成功数据。',502);

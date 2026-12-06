@@ -23,8 +23,9 @@ import {syncFollowColumns} from '@/lib/ledger-edit';
 import {orderExportExtras} from '@/lib/order-export';
 import {z} from 'zod';
 import {personnelTypeOf} from '@/lib/domain';
-import {actor,audit,AppError,bucket,commit,enroll,failure,json,sameOrigin,snapshot,readVersion} from '@/lib/store';
-import {all,indexReadState,recordById,latestVisibleRecords,allowedFields,broad,readsAllOrders,roles,businessKey,canRead,clean,email,fields,fieldLabels,mergeFields,newId,normalizeField,now,packed,productTypeOf,progress,validApproval,type Entity,type Member,type Order,type Report,type State,type PreviewRow} from '@/lib/domain';
+import {actor,audit,AppError,bucket,commit,database,enroll,failure,json,sameOrigin,snapshot,readVersion} from '@/lib/store';
+import {publishWithNewObjects} from '@/lib/workspace-object-publication';
+import {all,indexReadState,recordById,allowedFields,broad,readsAllOrders,roles,businessKey,canRead,clean,email,fields,fieldLabels,mergeFields,newId,normalizeField,now,packed,productTypeOf,progress,validApproval,type Entity,type Member,type Order,type Report,type State,type PreviewRow} from '@/lib/domain';
 import {makeWorkbook,openWorkbook,previewOrders,previewReports,sha,sheetRows,suggestMapping,isOriginalLedger,detectHeader} from '@/lib/workbooks';
 import {canSeeSupplierPrice} from '@/lib/suppliers';
 import {customerQuoteGet,customerQuotePost} from '@/lib/customer-quote-api';
@@ -52,7 +53,7 @@ import {customerProjectFinanceGet,customerProjectFinancePost,projectFinanceSchem
 import {canReadServiceRecord} from '@/lib/service-workspace';
 import {collaborationAssignments} from '@/lib/collaboration-api';
 import {canUseCustomerQuotes,canReadCustomerQuote,type CustomerQuote} from '@/lib/customer-quotes';
-import {businessTeamData,scopeBusinessTeamResponse,filterBusinessTeamRows} from '@/lib/business-team-scope';
+import {businessTeamAuditPredicate,businessTeamData,businessTeamHeader,requireBusinessTeamScope,scopeBusinessTeamPayload,scopeBusinessTeamResponse,filterBusinessTeamRows} from '@/lib/business-team-scope';
 import {arWorkspaceGet,arWorkspacePost} from '@/lib/ar-workspace-api';
 import {arOrderPiGet,arOrderPiPost} from '@/lib/ar-order-pi-api';
 import {arOrderPiFileGet,arOrderPiFilePost} from '@/lib/ar-order-pi-files';
@@ -77,7 +78,37 @@ export const dynamic='force-dynamic';
 // Every action used to read the whole workspace on each request. The audit trail
 // and archive rows now make that tens of megabytes, so reads that only inspect
 // their own records declare the kinds they need and skip the rest.
+const navigationReadKinds=['member','customer_account','customer_project_team','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
+const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
+const quoteRequestReadKinds=['member','customer_account','customer_quote_access','ar_access_grant','ie_quote_policy','quote_request','quote_request_attachment','ie_quote'] as const;
+const drawingReadKinds=['engineering_drawing','engineering_drawing_event','engineering_drawing_detail','engineering_drawing_person'] as const;
+const sopReadKinds=['engineering_drawing','engineering_drawing_deleted','engineering_sop','engineering_sop_attachment','engineering_sop_upload'] as const;
+const knowledgeReadKinds=['member','customer_quote_access','framework_knowledge_document'] as const;
+const priceArchiveReadKinds=['customer_price_archive','customer_price_selection'] as const;
 const scopedReadKinds:Record<string,readonly string[]>={
+ 'data-navigation':navigationReadKinds,
+ 'data-navigation-team':teamDirectoryReadKinds,
+ 'business-team-data':teamDirectoryReadKinds,
+ 'project-collaboration-data':['member','customer_account','customer_project_team','customer_quote_access','ar_access_grant','customer_project','customer_project_round','customer_project_task','customer_project_followup','customer_project_collaboration_task','customer_project_assignment_roster','ar_order_pi','ar_order_pi_claim','ar_order_pi_claim_event','ar_order_pi_todo_open','ar_order_pi_receipt','ar_order_pi_receipt_cancel','ar_order_pi_claim_match'],
+ 'quote-request-data':quoteRequestReadKinds,
+ 'quote-request-data-team':[...new Set([...teamDirectoryReadKinds,...quoteRequestReadKinds])],
+ 'drawing-data':['member','customer_account',...drawingReadKinds],
+ 'drawing-data-team':[...teamDirectoryReadKinds,...drawingReadKinds],
+ 'sop-data':['member','customer_account',...sopReadKinds],
+ 'sop-data-team':[...teamDirectoryReadKinds,...sopReadKinds],
+ 'pmc-data':['member','pmc_round','pmc_review'],
+ 'pmc-data-team':[...teamDirectoryReadKinds,'pmc_round','pmc_review'],
+ 'factory-orders':['member','order','factory_order'],
+ 'factory-orders-team':[...teamDirectoryReadKinds,'factory_order'],
+ 'factory-order-templates':['member','collaboration_template'],
+ 'factory-order-templates-team':[...teamDirectoryReadKinds,'collaboration_template'],
+ 'planning-control-data':['member','order','report','framework_planning_record','framework_planning_calculation','framework_planning_window','framework_planning_allocation'],
+ 'payment-terms-data':['member','customer_project_team','ar_access_grant','payment_term','payment_term_authority'],
+ 'framework-knowledge':knowledgeReadKinds,
+ 'framework-knowledge-document':knowledgeReadKinds,
+ 'customer-price-archive':['member','customer_account','customer_quote_access',...priceArchiveReadKinds],
+ 'customer-price-archive-team':[...teamDirectoryReadKinds,...priceArchiveReadKinds],
+ 'customer-project-data':[...teamDirectoryReadKinds,'customer_project','customer_project_team','customer_project_assignment_roster','customer_project_item','customer_project_round','customer_project_communication','customer_project_task','customer_project_collaboration_task','customer_project_followup','customer_project_drawing','customer_project_confirmation','customer_project_quote_link','customer_project_sample','customer_project_dispatch','customer_project_feedback','customer_project_handover','customer_project_attachment','customer_quote','customer_quote_revision'],
  'mes-dashboard-data':['member','customer_account','customer_project_team','customer_quote_access','order','mes_dashboard_snapshot','mes_dashboard_status'],
  'acetate-materials':['member','acetate_material_catalog'],
  'acetate-material-image':['member','acetate_material_catalog'],
@@ -88,12 +119,98 @@ const scopedReadKinds:Record<string,readonly string[]>={
  'outsourcing-workbook-sheet':['member','outsourcing_workbook_archive'],
  'outsourcing-workbook-file':['member','outsourcing_workbook_archive'],
 };
+// These current views need several linked record kinds for authorization and workgroup
+// association. None reads the generic audit trail; histories keep their own routes.
+const currentReadActions=new Set([
+ 'customer-quotes','customer-quote-completed','ie-quotes',
+ 'unified-communication-data','handoff-business-data','framework-channels','service-data',
+ 'ar-order-pi-data','ar-order-pi-payments-data','ar-pi-statements',
+ 'kingdee-sales-data','sales-order-sources-data',
+ 'purchase-data','customer-master-capabilities','customer-workflow-data','customer-project-followup-data',
+]);
+
+function scopedReadAction(action:string,params:URLSearchParams,team:boolean){
+ if(action==='data'&&params.get('scope')==='navigation')return team?'data-navigation-team':'data-navigation';
+ if(action==='quote-request-data'&&team&&params.get('mine')!=='1')return 'quote-request-data-team';
+ if(team&&['drawing-data','sop-data','pmc-data','factory-orders','factory-order-templates','customer-price-archive'].includes(action))return action+'-team';
+ return action;
+}
+// A working snapshot can serve current records and audit access rules without loading audit entries.
+const workspaceDataSnapshot=()=>snapshot(undefined,{excludeAudit:true});
+async function workspaceDataAudits(s:State,m:Member,orderIds:Set<string>,orderId?:string,teamId=''):Promise<Entity[]>{
+ const db=database(),result:Entity[]=[];let cursor:string|undefined;
+ const inTeam=businessTeamAuditPredicate(s,teamId),batchSize=orderId===undefined?512:64;
+ while(result.length<250){
+  const sql="SELECT CAST(rowid AS TEXT) AS cursor,data FROM records WHERE kind='audit'"+
+   (orderId===undefined?'':" AND json_extract(data,'$.lineId')=?")+(cursor===undefined?'':' AND rowid<?')+' ORDER BY rowid DESC LIMIT '+batchSize;
+  const params=[orderId,cursor].filter((value):value is string=>value!==undefined),statement=db.prepare(sql);
+  const rows=await (params.length?statement.bind(...params):statement).all<{cursor:string;data:string}>();
+  if(!rows.results.length)break;
+  for(const row of rows.results){
+   const entry=JSON.parse(row.data) as Entity;
+   if(!visibleWorkspaceAudit(s,m,entry,orderIds))continue;
+   const visibleEntry=publicCustomerPriceAudit(s,m,entry);
+   if(inTeam(visibleEntry))result.push(visibleEntry);
+   if(result.length===250)break;
+  }
+  if(rows.results.length<batchSize)break;
+  cursor=rows.results[rows.results.length-1].cursor;
+ }
+ return result;
+}
+
+// An order history or a legacy audit feed reads data after its initial snapshot.
+// Rebuild the response from a fresh authorization snapshot if a write intervenes.
+async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:State,m:Member)=>Promise<Response>){
+ for(let attempt=0;attempt<3;attempt++){
+  const s=indexReadState(await readState()),m=await actor(s),response=await read(s,m);
+  if(!response.ok)return response;
+  const end=await database().prepare("SELECT revision FROM workspace_revision WHERE id='main'").first<{revision:number}>();
+  if(end?.revision===s.revision){
+   response.headers.set('X-Workspace-Revision',String(s.revision));
+   return response;
+  }
+ }
+ throw new AppError('其他成员正在更新，请刷新后重试。',409);
+}
 function requireArAction(s:State,m:Member,action:string){if((/^(ar-|payment-terms-|payment-proof-|receipt-ledger-|collection-)/.test(action)||['project-finance-data','project-finance-history','project-document-print'].includes(action)||Object.prototype.hasOwnProperty.call(projectFinanceSchemas,action))&&!arModuleAccess(s,m).allowed)throw new AppError(arPendingMessage,403);}
 type Context={params:Promise<{action:string}>};
 function requireAdmin(m:Member){if(m.role!=='admin')throw new AppError('此操作需要管理员权限。',403);}
 function requirePMC(m:Member){if(!broad(m))throw new AppError('此操作需要 PMC 或管理员权限。',403);}
 function line(s:State,m:Member,id:string){const o=s.records.find(r=>r.id===id&&r.kind==='order') as Order|undefined;if(!o||!canRead(m,o))throw new AppError('没有此订单明细的访问权限。',403);return o;}
 function visible(s:State,m:Member){return (all(s,'order') as Order[]).filter(o=>canRead(m,o));}
+function orderReadId(req:Request){
+ const id=new URL(req.url).searchParams.get('id')||'';
+ if(!id.trim()||id.length>160)throw new AppError('订单明细编号无效。');
+ return id;
+}
+
+function assertOrderTeam(s:State,order:Order,teamId:string){
+ if(!filterBusinessTeamRows(s,[order],teamId).length)throw new AppError('没有此订单明细的访问权限。',403);
+}
+
+async function orderDetail(req:Request,s:State,m:Member,id:string){
+ const db=database(),teamId=requireBusinessTeamScope(req,s,m);
+ const row=teamId?null:await db.prepare("SELECT data FROM records WHERE kind='order' AND id=?").bind(id).first<{data:string}>();
+ const order=teamId?line(s,m,id):row?JSON.parse(row.data) as Order:null;
+ if(!order||!canRead(m,order))throw new AppError('没有此订单明细的访问权限。',403);
+ assertOrderTeam(s,order,teamId);
+ const orderRows=!teamId&&order.orderNo
+  ?await db.prepare("SELECT data FROM records WHERE kind='order' AND json_extract(data,'$.orderNo')=? ORDER BY rowid").bind(order.orderNo).all<{data:string}>()
+  :null;
+ const siblings=teamId&&order.orderNo?(all(s,'order') as Order[]).filter(row=>row.orderNo===order.orderNo):orderRows?.results.map(row=>JSON.parse(row.data) as Order)||[order];
+ const records=await db.prepare("SELECT data FROM records WHERE kind IN ('report','comment','correction','attachment','loss') AND json_extract(data,'$.lineId')=? ORDER BY rowid").bind(id).all<{data:string}>();
+ const detail=indexReadState({revision:s.revision,records:records.results.map(row=>JSON.parse(row.data) as Entity)});
+ const payload={me:m,orders:siblings.filter(row=>canRead(m,row)),reports:all(detail,'report'),comments:all(detail,'comment'),corrections:all(detail,'correction'),attachments:all(detail,'attachment'),losses:all(detail,'loss'),revision:s.revision};
+ return json(teamId?scopeBusinessTeamPayload('order-detail',payload,s,teamId,req):payload);
+}
+
+async function orderHistory(req:Request,s:State,m:Member,id:string){
+ const teamId=requireBusinessTeamScope(req,s,m),order=line(s,m,id);
+ assertOrderTeam(s,order,teamId);
+ return json({audits:await workspaceDataAudits(s,m,new Set([id]),id,teamId)});
+}
+
 function visibleWorkspaceAudit(s:State,m:Member,record:Entity,orderIds:Set<string>){
  const target=recordById(s,record.targetId),parts=[target,record.before,record.after].filter(Boolean);
  // Followup records keep exact source permissions.
@@ -177,7 +294,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const quotation=await customerQuoteGet(action,req,s,m);if(quotation)return quotation;
  const service=await serviceWorkspaceGet(action,req,s,m);if(service)return service;
  const operation=await operationGet(action,req,s,m);if(operation)return operation;
- if(action==='data')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),ledgerImports:all(s,'ledger_import').filter(r=>broad(m)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),me:m,revision:s.revision,orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),imports:all(s,'import').filter(r=>broad(m)||r.actorId===m.id).map(({rows,...r})=>({...r,counts:Object.fromEntries(['new','update','conflict','skip','error'].map(k=>[k,rows.filter((r:PreviewRow)=>r.status===k).length]))})).reverse(),audits:latestVisibleRecords(all(s,'audit'),r=>visibleWorkspaceAudit(s,m,r,ids),250).map(r=>publicCustomerPriceAudit(s,m,r)),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ if(action==='data')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),ledgerImports:all(s,'ledger_import').filter(r=>broad(m)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),me:m,revision:s.revision,orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),imports:all(s,'import').filter(r=>broad(m)||r.actorId===m.id).map(({rows,...r})=>({...r,counts:Object.fromEntries(['new','update','conflict','skip','error'].map(k=>[k,rows.filter((r:PreviewRow)=>r.status===k).length]))})).reverse(),audits:url.searchParams.get('includeAudit')==='0'?[]:await workspaceDataAudits(s,m,ids),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
  if(action==='job'){const job=s.records.find(r=>r.id===url.searchParams.get('id')&&r.kind==='import');if(!job||(job.actorId!==m.id&&!broad(m)))throw new AppError('无权访问导入批次。',403);return json(job);}
  if(action==='file'){
   const file=s.records.find(r=>r.id===url.searchParams.get('id')&&['attachment','import','export'].includes(r.kind));if(!file)throw new AppError('文件不存在。',404);
@@ -195,6 +312,15 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
  if(action==='read-version')return json(await readVersion());
+ const team=!!req.headers.get(businessTeamHeader)?.trim();
+ if(action==='order-detail'){
+  const id=orderReadId(req);
+  return await readAtWorkspaceRevision(()=>snapshot(team?teamDirectoryReadKinds:['member']),(s,m)=>orderDetail(req,s,m,id));
+ }
+ if(action==='order-history'){
+  const id=orderReadId(req);
+  return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>orderHistory(req,s,m,id));
+ }
  if(action==='kingdee-supplier-catalog'||action==='kingdee-supplier-catalog-result'){
   const s=await kingdeeSupplierCatalogState(),m=await actor(s),response=(await kingdeeSupplierCatalogGet(action,req,s,m))!;
   response.headers.set('X-Workspace-Revision',String(s.revision));return response;
@@ -213,7 +339,10 @@ export async function GET(req:Request,ctx:Context){try{
  }
  // Reads that only inspect their own records load those kinds instead of the
  // whole workspace; the audit trail alone is most of the database by now.
- const s=indexReadState(await snapshot(scopedReadKinds[action])),m=await actor(s);requireArAction(s,m,action);
+ const params=new URL(req.url).searchParams;
+ const readAction=scopedReadAction(action,params,team);
+ if(readAction==='data'&&params.get('includeAudit')!=='0')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>workspaceRead(req,ctx,action,s,m));
+ const s=indexReadState(readAction==='data'||currentReadActions.has(readAction)?await workspaceDataSnapshot():await snapshot(scopedReadKinds[readAction])),m=await actor(s);requireArAction(s,m,action);
  const response=await workspaceRead(req,ctx,action,s,m);
  response.headers.set('X-Workspace-Revision',String(s.revision));return response;
 }catch(e){return failure(e);}}
@@ -304,7 +433,7 @@ export async function POST(req:Request,ctx:Context){try{
    const o=line(s,m,clean(form.get('lineId')));if(!allowedFields(m,o).length)throw new AppError('没有添加附件权限。',403);
    if(!/\.(pdf|xlsx|xls|csv|png|jpg|jpeg|webp|docx)$/i.test(filename))throw new AppError('附件支持 PDF、Excel、图片和 DOCX。');
    const item={id:newId('file'),kind:'attachment',lineId:o.id,filename,fileKey:newId('attachment'),actorId:m.id,actor:m.name,size:file.size,createdAt:now(),contentType:'application/octet-stream'};
-   await bucket().put(item.fileKey,bytes);await commit(s.revision,[item,audit(m,item,null,'添加附件')]);return json({ok:true});
+   await publishWithNewObjects(bucket(),[{key:item.fileKey,bytes}],()=>commit(s.revision,[item,audit(m,item,null,'添加附件')]));return json({ok:true});
   }
   if(!['admin','pmc','clerk','sales'].includes(m.role))throw new AppError('权限受限：业务、客服、PMC 或管理员可上传订单表。',403);
   if(!/\.(xlsx|xls|csv)$/i.test(filename))throw new AppError('请上传 XLSX、XLS 或 CSV 工作表。');
@@ -315,7 +444,7 @@ export async function POST(req:Request,ctx:Context){try{
   const kind=form.get('type')==='mes'?'mes':'orders';
   const rows=kind==='mes'?await previewReports(s,m,book,sheetName,header,lensMap,filename):await previewOrders(s,m,book,sheetName,header,map,filename);
   const job={id:newId('import'),kind:'import',importType:kind,...(kind==='orders'?{writeContract:'workspace-orders-v1'}:{}),filename,hash:await sha(bytes),sheet:sheetName,header,mapping:map,lensMapping:lensMap,rows,actorId:m.id,actor:m.name,createdAt:now(),status:'待确认',fileKey:newId('source'),contentType:'application/octet-stream'};
-  await bucket().put(job.fileKey,bytes);await commit(s.revision,[job]);return json(job);
+  await publishWithNewObjects(bucket(),[{key:job.fileKey,bytes}],()=>commit(s.revision,[job]));return json(job);
  }
  const body=await req.json();
  if(action==='commit-import')return await commitImport(body,s,m);
@@ -384,7 +513,8 @@ export async function POST(req:Request,ctx:Context){try{
    title='订单工作表';rows=orders.map(o=>({...Object.fromEntries(fields.map(([k,l])=>[l,k==='promiseConfirmed'?(o[k]?'是':'否'):k==='productType'?productTypeOf(o):o[k]])),...orderExportExtras(o),'_明细编号':o.id,'_版本':o.version,'_导出批次':exportId}));
   }else{title='订单进度汇总';rows=orders.map(o=>({'订单号':o.orderNo,'客户':o.customer,'产品类型':productTypeOf(o),'图纸编号':o.drawing,'色号':o.color,'镜片类型':o.lens,'交货批次':o.batch,'负责人登录名':o.ownerUsername,'订单数量':o.quantity,'包装完成数量':packed(o,allReports),'包装入仓数量':warehouse(o)??'未记录','剩余数量':Math.max(0,balance(o,allReports)??o.quantity),'状态':o.ledger?currentStage(o):progress(o,allReports),'客户要求交期':o.requestedDate,'数据截止时间':createdAt}));}
   const bytes=makeWorkbook(rows,title,rows.length?undefined:['当前筛选无数据']),filename=`${title}_${createdAt.slice(0,10)}.xlsx`,fileKey=newId('exportfile');
-  await bucket().put(fileKey,bytes);await commit(s.revision,[{id:exportId,kind:'export',reportType:input.type,filename,fileKey,actorId:m.id,actor:m.name,createdAt,filters:input.filters,count:rows.length,hash:await sha(bytes),size:bytes.byteLength,orderIds:orders.map(o=>o.id),lines:input.type==='working'?orders:[],revision:s.revision}]);
+  const record={id:exportId,kind:'export',reportType:input.type,filename,fileKey,actorId:m.id,actor:m.name,createdAt,filters:input.filters,count:rows.length,hash:await sha(bytes),size:bytes.byteLength,orderIds:orders.map(o=>o.id),lines:input.type==='working'?orders:[],revision:s.revision};
+  await publishWithNewObjects(bucket(),[{key:fileKey,bytes}],()=>commit(s.revision,[record]));
   const exported=fileResponse(bytes,filename);exported.headers.set('X-Workspace-Export-Id',exportId);exported.headers.set('X-Workspace-Export-Sha256',await sha(bytes));return exported;
  }
  throw new AppError('接口不存在。',404);

@@ -1,0 +1,84 @@
+// Built native code, a disposable SQLite database and an in-memory fake MES.
+// No real credentials, employee account, business server or production path.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {spawn,spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {createServer} from 'node:net';
+import http from 'node:http';
+
+const base=path.resolve('test-output'),dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/mes-dashboard-build');
+assert(dist.startsWith(base+path.sep));await fs.mkdir(base,{recursive:true});
+const dir=await fs.mkdtemp(path.join(base,'mes-scheduler-'));
+const originalEnv={...process.env},originalFetch=globalThis.fetch;
+for(const name of Object.keys(process.env))if(/^DOON_|^IE_MAIL_|^SMTP_/i.test(name))delete process.env[name];
+Object.assign(process.env,{DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-scheduler-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-scheduler-secret',DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60'});
+const {mesConfigurationFor,mesConfigurationReadiness}=await import(pathToFileURL(path.join(dist,'mes-configuration.mjs')));
+const {mesDashboardScheduleConfig,createMesDashboardScheduler}=await import(pathToFileURL(path.join(dist,'mes-dashboard-job.mjs')));
+const runtime=await import(pathToFileURL(path.join(dist,'runtime.mjs'))),api=await import(pathToFileURL(path.join(dist,'workspace-api.mjs')));
+const {db}=runtime;
+let scheduler,calls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
+const jobs=new Map(),messages=[];
+const timers={setTimeout(fn,delay){const timer={id:++timerId,at:clock+delay,fn,unref(){}};jobs.set(timer.id,timer);return timer;},clearTimeout(timer){jobs.delete(timer.id);}};
+const logger={info:message=>messages.push(message),error:message=>messages.push(message)};
+const cache=()=>db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_snapshot'").get()?.data;
+const bounded=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records").get().n,2);for(const table of ['mes_dashboard_lease','mes_dashboard_schedule_status','mes_dashboard_schedule_status_registration'])assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n,1);};
+const advance=async ms=>{clock+=ms;const due=[...jobs.values()].filter(job=>job.at<=clock).sort((a,b)=>a.at-b.at);for(const job of due){jobs.delete(job.id);await job.fn();}};
+globalThis.fetch=async(url,init)=>{
+ assert.match(String(url),/^https:\/\/mes\.scheduler\.test\/lightmesapi\/open\/workorderController\//);assert.equal(init.method,'POST');assert.equal(init.headers.AccessKeySecret,'synthetic-scheduler-secret');calls++;
+ if(fail)throw Error('synthetic-scheduler-secret');
+ const name=String(url).split('/').at(-1);assert(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime'].includes(name));
+ const rows=name==='filterWorkorder'?[{woid:'1',workorderNo:'SYN-SCHEDULED',customerNo:'SYN',planQty:qty,completedQty:0,status:3}]:[];
+ return Response.json({success:true,code:1000,totalItems:rows.length,data:rows});
+};
+try{
+ assert.equal(mesDashboardScheduleConfig({}),null);
+ assert.throws(()=>mesDashboardScheduleConfig({...process.env,DOON_MES_ACCESS_KEY_SECRET:''}));
+ assert.throws(()=>mesDashboardScheduleConfig({...process.env,DOON_MES_SYNC_INTERVAL_SECONDS:'59'}));
+ for(const interval of ['1e2',' 60 ','86401']){assert.equal(mesConfigurationReadiness({...process.env,DOON_MES_SYNC_INTERVAL_SECONDS:interval}).intervalValid,false);assert.throws(()=>mesDashboardScheduleConfig({...process.env,DOON_MES_SYNC_INTERVAL_SECONDS:interval}));}
+ const prepared=mesConfigurationReadiness({...process.env,DOON_MES_ACCESS_KEY_ID:'',DOON_MES_ACCESS_KEY_SECRET:''});assert.equal(prepared.parametersReady,true);assert.equal(prepared.configured,false);assert(!JSON.stringify(prepared).includes('synthetic-scheduler-secret'));
+ assert.equal(mesConfigurationFor({...process.env,DOON_MES_SHIFT_START:'25:00:00',DOON_MES_SHIFT_END:'08:00:00'}).config,null);
+ const check=spawnSync(process.execPath,[path.join(dist,'mes-config-check.mjs')],{env:{...process.env,DOON_DATA_DIR:path.join(dir,'must-not-create')},encoding:'utf8',windowsHide:true});assert.equal(check.status,0,check.stderr);assert(!check.stdout.includes('synthetic-scheduler-secret'));assert.equal(JSON.parse(check.stdout).configured,true);assert.equal(await fs.stat(path.join(dir,'must-not-create')).then(()=>true,()=>false),false);
+ console.log('PASS MES readiness validates non-secret parameters before keys, never logs credentials or opens a database, and rejects invalid intervals/shifts.');
+ const config=mesDashboardScheduleConfig(process.env);
+ scheduler=createMesDashboardScheduler({db,config,runWorker:api.runMesDashboardWorker,clock:()=>clock,timers,logger});scheduler.start();
+ assert.equal(calls,0);await advance(59999);assert.equal(calls,0);await advance(1);assert.equal(calls,3);bounded();
+ const first=cache();await advance(60000);assert.equal(cache(),first);bounded();qty=11;await advance(60000);assert.notEqual(cache(),first);bounded();
+ assert.deepEqual(await fs.readdir(path.join(dir,'files')),[]);
+ console.log('PASS MES minute scheduler waits until due, writes only one current cache/status, reuses unchanged data and creates no archive files or batches.');
+ const stable=cache(),beforeCalls=calls;
+ await assert.rejects(()=>api.runMesDashboardWorker({lease:{workerId:'invalid-worker',fence:1}}),error=>error.status===409);assert.equal(calls,beforeCalls);assert.equal(cache(),stable);
+ const originalBatch=runtime.env.DB.batch;let invalidate=true;
+ runtime.env.DB.batch=async statements=>{if(invalidate){invalidate=false;db.prepare("UPDATE mes_dashboard_lease SET fence=fence+1 WHERE id='scheduler'").run();}return originalBatch(statements);};
+ qty=12;try{await advance(60000);}finally{runtime.env.DB.batch=originalBatch;}
+ assert.equal(cache(),stable);bounded();
+ console.log('PASS expired and superseded scheduler leases cannot issue fresh source reads or publish data after the final lease check.');
+ fail=true;await advance(60000);const firstDelay=Math.min(...[...jobs.values()].map(job=>job.at-clock));assert(firstDelay>=60000);await advance(firstDelay);const secondDelay=Math.min(...[...jobs.values()].map(job=>job.at-clock));assert(secondDelay>=120000);
+ assert.equal(cache(),stable);bounded();assert(!messages.join('\n').includes('synthetic-scheduler-secret'));
+ fail=false;await advance(secondDelay);bounded();assert.equal(JSON.parse(cache()).workorders[0].planQty,12);
+ runtime.env.DOON_MES_SYNC_ENABLED='0';const beforeDisabled=calls;await advance(60000);assert.equal(calls,beforeDisabled);bounded();scheduler.stop();assert.equal(jobs.size,0);
+ console.log('PASS MES failures back off, keep the last successful data, conceal secrets, recover without growing history and honor a disabled task.');
+}finally{scheduler?.stop();globalThis.fetch=originalFetch;db.close();for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name];Object.assign(process.env,originalEnv);}
+
+// Actual server startup guards, using fresh synthetic databases and random ports.
+const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_|^IE_MAIL_|^SMTP_/i.test(key)));
+for(const mode of ['disabled','missing-keys','review','supplier','ready']){
+ const dataDir=await fs.mkdtemp(path.join(base,'mes-mode-'+mode+'-'));
+ const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
+ const env={...safeEnv,DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1',DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_MES_SYNC_ENABLED:mode==='disabled'?'0':'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-id',DOON_MES_ACCESS_KEY_SECRET:mode==='missing-keys'?'':'synthetic-secret',DOON_MES_WORKORDER_STATUSES:'[3]'};
+ const init=spawnSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});assert.equal(init.status,0);
+ if(mode==='review')env.DOON_REVIEW_MODE='1';
+ if(mode==='supplier'){env.DOON_SERVER_MODE='supplier';env.DOON_SUPPLIER_PUBLIC_ORIGIN='https://synthetic.test';}
+ const headers=mode==='supplier'?{Host:'synthetic.test','X-Forwarded-Proto':'https'}:{};
+ const child=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);const done=new Promise(resolve=>child.once('exit',resolve));
+ try{
+  let ready=false;for(let i=0;i<100;i++){if(child.exitCode!==null)throw Error('Synthetic mode startup failed');try{const status=await new Promise((resolve,reject)=>http.get({hostname:'127.0.0.1',port,path:'/health',headers},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));if(status===200){ready=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}assert(ready);
+  const check=new DatabaseSync(path.join(dataDir,'workspace.sqlite'),{readOnly:true});
+  try{assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mes_dashboard_lease'").get().n,mode==='ready'?1:0);assert.equal(check.prepare("SELECT count(*) AS n FROM records WHERE kind LIKE 'mes_dashboard_%'").get().n,0);}finally{check.close();}
+  assert(!logs.includes('synthetic-secret'));
+ }finally{child.kill();await done;}
+}
+console.log('PASS MES actual server: disabled/missing-key/review/supplier modes never start the task; ready startup waits until the first minute.');
+await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({checks:5,syntheticOnly:true,productionTouched:false,cacheRows:2,newSourceFiles:0,newBatchRecords:0},null,2));

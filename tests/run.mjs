@@ -35,6 +35,16 @@ const initialVersion=await ok('read-version'),initialRead=await call('data');ass
 pass('预取版本检查只向当前有效成员开放，读取响应携带同一快照修订号');
 await ok('member',{name:'测试文员',email:clerk.email,role:'clerk',customers:[],active:true});await ok('enroll',{},clerk);
 await ok('member',{name:'测试客服',email:sales.email,role:'sales',customers:['测试客户甲'],active:true});await ok('enroll',{},sales);
+const originalPrepare=globalThis.__testEnv.DB.prepare,initialReadSql=[];
+globalThis.__testEnv.DB.prepare=sql=>{if(sql.includes('FROM records'))initialReadSql.push(sql);return originalPrepare(sql);};
+let navigationData;
+try{navigationData=await ok('data?scope=navigation',undefined,clerk);}finally{globalThis.__testEnv.DB.prepare=originalPrepare;}
+assert(initialReadSql.some(sql=>sql.includes('WHERE kind IN')),'默认待办必须按记录类型读取');
+assert(!initialReadSql.some(sql=>/SELECT data FROM records ORDER BY rowid/.test(sql)),'默认待办不得读取全库');
+assert.deepEqual(navigationData.orders,[]);assert.deepEqual(navigationData.audits,[]);
+assert.equal(navigationData.me.email,clerk.email);pass('首次待办只读取权限目录，不拉取订单与审计历史');
+const {testWorkspaceFirstScreen}=await import('./workspace-first-screen-cases.mjs');
+await testWorkspaceFirstScreen({api,db,identity,pass});
 const {testMemberPersonnel}=await import('./member-personnel-cases.mjs');await testMemberPersonnel({ok,call,state,clerk,pass});
 const {testMemberNotificationMailboxes}=await import('./member-notification-mailbox-cases.mjs');await testMemberNotificationMailboxes({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const initial=[{'订单号':'TEST-001','客户':'测试客户甲','客户 PO':'PO-A','图纸编号':'DN-TEST-A','圈色':'C1','镜片类型':'白片','交货批次':'A','订单数量':100,'负责人登录名':clerk.username,'客户要求交期':'2026-10-10','内部跟进备注':'内部信息不得对客导出'},{'订单号':'TEST-002','客户':'测试客户乙','图纸编号':'DN-TEST-B','圈色':'C2','镜片类型':'太阳片','订单数量':50,'客户要求交期':'2026-10-12'}];
@@ -188,6 +198,7 @@ await import('./fixed-data-tools.mjs');
 await import('./workspace-loading.mjs');
 execFileSync(process.execPath,['tests/native-snapshot.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/snapshot-cache.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/workspace-object-publication.mjs'],{stdio:'inherit',windowsHide:true});
 await import('./process-change.mjs');
 await import('./purchase-change.mjs');
 await import('./sales-color-fields.mjs');

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {personnelTypeOf,all,canRead,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
+import {publishWithNewObjects} from './workspace-object-publication';
 import {sha} from './workbooks';
 import {serviceOrderCustomerKeys} from './service-workspace';
 import {canReadCustomerQuote,customerQuoteVersion,type CustomerQuote} from './customer-quotes';
@@ -373,7 +374,8 @@ async function upload(req:Request,s:State,m:Member){
  const ext=file.name.split('.').at(-1)?.toLowerCase()||'';if(!original&&!Object.prototype.hasOwnProperty.call(allowed,ext))throw new AppError('不支持此附件格式；支持工程图纸、图片、PDF、办公文件及邮件EML。');
  const note=parse(text(3000),String(form.get('note')||'')),safeName=Array.from(file.name.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,'_')).slice(0,240).join('').replace(/[. ]+$/g,''),filename=(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(safeName)?'_'+safeName:safeName)||(original?'未命名原始文档':'未命名资料'),bytes=await file.arrayBuffer(),hash=await sha(bytes);
  const prior=all(s,'customer_project_attachment').find(a=>a.projectId===project.id&&a.customerId===project.customerId&&a.roundId===roundId&&(a.category||'general')===category&&a.hash===hash&&a.filename===filename&&a.note===note);if(prior)return json({ok:true,item:safeRecord(prior),idempotent:true});
- const item={...newRecord('customer_project_attachment',project,m,{roundId,category,filename,note}),contentType:original?'application/octet-stream':allowed[ext],size:file.size,hash,fileKey:newId('customer_project_file')};await bucket().put(item.fileKey,bytes);return persist(s,m,'attachment',{},item);
+ const item={...newRecord('customer_project_attachment',project,m,{roundId,category,filename,note}),contentType:original?'application/octet-stream':allowed[ext],size:file.size,hash,fileKey:newId('customer_project_file')};
+ return publishWithNewObjects(bucket(),[{key:item.fileKey,bytes}],()=>persist(s,m,'attachment',{},item));
 }
 
 function checkScope(s:State,p:CustomerProject,r:CustomerProjectRound,lines:ProjectScope[]){checkItems(s,p,lines.map(l=>l.itemId),r);const remaining=new Map(remainingRoundScope(s,r).map(l=>[l.itemId,l.quantity]));for(const l of lines)if(l.quantity>(remaining.get(l.itemId)||0))throw new AppError('本次下单超过该轮款色尚未转单数量。',409);}

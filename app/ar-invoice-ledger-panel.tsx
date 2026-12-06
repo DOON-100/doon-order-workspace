@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExcelTable, useExcelColumnFilters } from './excel-table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, Download, FileText, Paperclip, RefreshCw, Upload, X } from 'lucide-react';
+import type { ExcelFilterValue } from '@/lib/excel-filters';
 import type { WorkspaceNavigate } from '@/lib/handoff-navigation';
 import { request, dateTime } from './ui';
 import { downloadBusinessTeamFile } from './business-team-client';
@@ -108,6 +109,11 @@ const pageSize = 20;
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const money = (value: unknown, currency = '') => typeof value === 'number' && Number.isFinite(value)
     ? `${currency ? currency + ' ' : ''}${(value / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '待核对';
+function moneyFilterValue(cents: number | null, currency: string): ExcelFilterValue {
+    const raw = cents != null && Number.isFinite(cents) ? cents / 100 : null;
+    return { excelFilterValue: true, display: money(cents, currency), raw, type: raw === null ? 'unknown' : 'number' };
+}
+const invoiceDateLabel = (value: string) => value || '日期待核对';
 const textValue = (value: unknown): string => value == null || value === '' ? '—' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 const sourceCells = (value: unknown) => Array.isArray(value) ? value.map(textValue).join('、') : value && typeof value === 'object' ? Object.entries(value).map(([key, cell]) => `${key}: ${textValue(cell)}`).join('；') : textValue(value);
 function decimalCents(value: string): number | null {
@@ -123,16 +129,18 @@ function Status({ invoice }: {
     const state = invoice.status === 'pending' ? 'pending' : invoice.paymentStatus;
     return <SharedBadge variant="secondary">{paymentLabels[state] || '未核对'}</SharedBadge>;
 }
-export function ArInvoiceLedgerPanel({ data, onNavigate, initialCustomerId = '', initialInvoiceId = '' }: {
+export function ArInvoiceLedgerPanel({ data, onNavigate, initialCustomerId = '', initialInvoiceId = '', readOnly = false }: {
     data: {
         me?: {
             id?: string;
         };
+        arModuleAccess?: { scopeKey?: string };
         revision?: unknown;
     };
     onNavigate?: WorkspaceNavigate;
     initialCustomerId?: string;
     initialInvoiceId?: string;
+    readOnly?: boolean;
 }) {
     const client = useQueryClient(), scope = useBusinessTeamScope(), teamId = scope?.teamId || '';
     const [customerId, setCustomerId] = useState(initialCustomerId), [currency, setCurrency] = useState(''), [status, setStatus] = useState(''), [search, setSearch] = useState(''), [page, setPage] = useState(0);
@@ -145,15 +153,19 @@ export function ArInvoiceLedgerPanel({ data, onNavigate, initialCustomerId = '',
         token: string;
     } | null>(null), importRead = useRef(0);
     const params = new URLSearchParams({ customerId, teamId });
-    const query = useQuery<Feed>({ queryKey: ['ar-invoice-ledger', data.me?.id, teamId, customerId], queryFn: ({ signal }) => request('ar-invoice-data?' + params, undefined, { signal }) });
-    const feed = query.data, canWrite = !!feed?.canWrite, invoices = feed?.invoices || [];
+    const scopeKey = data.arModuleAccess?.scopeKey || '';
+    const query = useQuery<Feed>({ queryKey: ['ar-invoice-ledger', data.me?.id, scopeKey, teamId, customerId], queryFn: ({ signal }) => request('ar-invoice-data?' + params, undefined, { signal }) });
+    const feed = query.data, canWrite = !readOnly && !!feed?.canWrite, invoices = feed?.invoices || [];
     const selectedCustomer = feed?.customers.find(customer => customer.id === customerId);
     const baseRows = useMemo(() => invoices.filter(invoice => (!currency || invoice.currency === currency) && (!status || (invoice.status === 'pending' ? 'pending' : invoice.paymentStatus) === status) && (!search || [invoice.invoiceNo, invoice.sourceSheet, invoice.remarks, invoice.note, invoice.paymentRemark].join(' ').toLowerCase().includes(search.toLowerCase()))), [invoices, currency, status, search]);
     const currencies = Array.from(new Set(invoices.map(invoice => invoice.currency).filter(Boolean))).sort();
     const customerLabel = (id: string) => { const customer = feed?.customers.find(item => item.id === id); return customer ? [customer.customerCode, customer.customer].filter(Boolean).join(' · ') : '客户待核对'; };
     const columnModel = useExcelColumnFilters(baseRows, invoice => [
-        [invoice.invoiceNo, !customerId ? customerLabel(invoice.customerId) : '', invoice.documentType || '类型待核对', `源版本 ${invoice.sourceVersion || 1}`, invoice.invoiceDate || '日期待核对', invoice.sourceSheet].join(' · '),
-        money(invoice.amountCents, invoice.currency), money(invoice.status === 'pending' ? null : invoice.receivedCents, invoice.currency), money(invoice.status === 'pending' ? null : invoice.balanceCents, invoice.currency),
+        [invoice.invoiceNo, !customerId ? customerLabel(invoice.customerId) : '', invoice.documentType || '类型待核对', `源版本 ${invoice.sourceVersion || 1}`, invoice.sourceSheet].filter(Boolean).join(' · '),
+        { excelFilterValue: true, display: invoiceDateLabel(invoice.invoiceDate), raw: invoice.invoiceDate, type: invoice.invoiceDate ? 'date' : 'blank' } satisfies ExcelFilterValue,
+        moneyFilterValue(invoice.amountCents, invoice.currency),
+        moneyFilterValue(invoice.status === 'pending' ? null : invoice.receivedCents, invoice.currency),
+        moneyFilterValue(invoice.status === 'pending' ? null : invoice.balanceCents, invoice.currency),
         [paymentLabels[invoice.status === 'pending' ? 'pending' : invoice.paymentStatus], invoice.paymentRemark || '等待历史实收核对', invoice.note, invoice.issues?.length ? `${invoice.issues.length} 项待核查` : ''].filter(Boolean).join(' '),
         `${invoice.proofCount || 0} 份付款凭证`,
     ]);
@@ -321,7 +333,27 @@ export function ArInvoiceLedgerPanel({ data, onNavigate, initialCustomerId = '',
       <div className="form-grid"><div><strong>{invoices.length}</strong><span>发票版本</span></div><div><strong>{invoices.filter(invoice => invoice.status === 'pending').length}</strong><span>尚未核对</span></div><div><strong>{invoices.filter(invoice => invoice.status === 'confirmed' && invoice.paymentStatus === 'paid').length}</strong><span>已收款版本</span></div><div><strong>{feed.statements.length}</strong><span>对账单快照</span></div></div>
       <div className="muted">历史净应收按本次对账范围列示；已收款仅表示该范围的应收已收，整张 PI / 订单的其余款项仍须核查。同号版本分别保留，未核对的实收与余额显示“待核对”，原表逐行余额不能直接作本票未收。</div>
       <div className="form-grid"><FormField label={"\u5E01\u79CD"}><select aria-label="历史发票币种" value={currency} onChange={event => setCurrency(event.target.value)}><option value="">全部币种</option>{currencies.map(item => <option key={item}>{item}</option>)}</select></FormField><FormField label={"\u6536\u6B3E\u72B6\u6001"}><select aria-label="历史发票收款状态" value={status} onChange={event => setStatus(event.target.value)}><option value="">全部状态</option>{Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></FormField><FormField label={"\u67E5\u627E\u53D1\u7968"}><SharedInput aria-label="查找历史发票" placeholder="发票号、工作表或备注" value={search} onChange={event => setSearch(event.target.value)}/></FormField></div>
-      <div><div className="relative w-full min-w-0 overflow-x-auto"><ExcelTable className="w-full min-w-full" filterModel={columnModel}><thead><tr><th>发票 / 来源</th><th>历史净应收</th><th>已核对历史实收</th><th>历史未收</th><th>收款状态与备注</th><th>凭证 / 操作</th></tr></thead><tbody>{filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(invoice => <tr key={invoice.id}><td><b>{invoice.invoiceNo}</b><small>{!customerId && customerLabel(invoice.customerId) + ' · '}{invoice.documentType || '类型待核对'} · 源版本 {invoice.sourceVersion || 1}</small><small>{invoice.invoiceDate || '日期待核对'} · {invoice.sourceSheet}</small></td><td>{money(invoice.amountCents, invoice.currency)}</td><td>{money(invoice.status === 'pending' ? null : invoice.receivedCents, invoice.currency)}</td><td><b>{money(invoice.status === 'pending' ? null : invoice.balanceCents, invoice.currency)}</b></td><td><Status invoice={invoice}/><small>{invoice.paymentRemark || '等待历史实收核对'}</small>{invoice.note && <small className="muted">{invoice.note}</small>}{invoice.issues?.length > 0 && <small className="error">{invoice.issues.length} 项待核查</small>}</td><td><div className="row-actions"><SharedButton type="button" onClick={() => openInvoice(invoice)} variant="outline">详情与来源</SharedButton>{canWrite && <SharedButton type="button" onClick={() => openInvoice(invoice, 'proof')} variant="outline"><Paperclip size={13}/>上传付款凭证</SharedButton>}</div><small>{invoice.proofCount || 0} 份付款凭证</small></td></tr>)}{!filtered.length && <tr><td colSpan={6}><div>当前范围暂无发票。选择客户后，可上传已核对导入清单及原始工作簿。</div></td></tr>}</tbody></ExcelTable></div></div>
+      <div className="relative w-full min-w-0 overflow-x-auto">
+        <ExcelTable className="w-full min-w-full" filterModel={columnModel}>
+          <thead><tr><th>发票 / 来源</th><th>发票日期</th><th>历史净应收</th><th>已核对历史实收</th><th>历史未收</th><th>收款状态与备注</th><th>凭证 / 操作</th></tr></thead>
+          <tbody>
+            {filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(invoice => <tr key={invoice.id}>
+              <td>
+                <SharedButton type="button" className="text-link" onClick={() => openInvoice(invoice)} variant="link">{invoice.invoiceNo}</SharedButton>
+                <small>{!customerId && customerLabel(invoice.customerId) + ' · '}{invoice.documentType || '类型待核对'} · 源版本 {invoice.sourceVersion || 1}</small>
+                <small>{invoice.sourceSheet}</small>
+              </td>
+              <td>{invoiceDateLabel(invoice.invoiceDate)}</td>
+              <td>{money(invoice.amountCents, invoice.currency)}</td>
+              <td>{money(invoice.status === 'pending' ? null : invoice.receivedCents, invoice.currency)}</td>
+              <td><b>{money(invoice.status === 'pending' ? null : invoice.balanceCents, invoice.currency)}</b></td>
+              <td><Status invoice={invoice}/><small>{invoice.paymentRemark || '等待历史实收核对'}</small>{invoice.note && <small className="muted">{invoice.note}</small>}{invoice.issues?.length > 0 && <small className="error">{invoice.issues.length} 项待核查</small>}</td>
+              <td><div className="row-actions"><SharedButton type="button" onClick={() => openInvoice(invoice)} variant="outline">详情与来源</SharedButton>{canWrite && <SharedButton type="button" onClick={() => openInvoice(invoice, 'proof')} variant="outline"><Paperclip size={13}/>上传付款凭证</SharedButton>}</div><small>{invoice.proofCount || 0} 份付款凭证</small></td>
+            </tr>)}
+            {!filtered.length && <tr><td colSpan={7}><div>当前范围暂无发票。{canWrite && '选择客户后，可上传已核对导入清单及原始工作簿。'}</div></td></tr>}
+          </tbody>
+        </ExcelTable>
+      </div>
       <div className="row-actions"><span>第 {currentPage + 1} / {pages} 页 · {filtered.length} 个版本</span><SharedButton disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} variant="outline">上一页</SharedButton><SharedButton disabled={currentPage + 1 >= pages} onClick={() => setPage(currentPage + 1)} variant="outline">下一页</SharedButton></div>
       {!!feed.batches?.length && <details><summary>历史导入批次与原表依据 · {feed.batches.length} 批</summary><div>{feed.batches.map(batch => <SharedCard key={batch.id}><SharedCardContent><b>{batch.filename}</b><p>发票截止号：{textValue(batch.sourceCutoff)} · 原表截止日：{batch.sourceAsOf || '未注明'} · 对账原始行：{batch.statementRows?.length || 0}</p>{batch.issues?.map((issue, index) => <p key={index} className="error">{issue}</p>)}{feed.attachments.filter(attachment => attachment.category === 'source-workbook' && attachment.batchId === batch.id).map(attachmentButton)}</SharedCardContent></SharedCard>)}</div></details>}
       <SharedCard><SharedCardContent><div className="panel-title"><div><h3>STATEMENT 客户对账单</h3><p>按客户、币种及截止日留存快照。含未核对或同号冲突的快照保留草稿提示，供核查后使用。</p></div></div><div className="form-grid"><FormField label={"\u5E01\u79CD"}><select aria-label="对账单币种" value={statementCurrency} disabled={busy} onChange={event => setStatementCurrency(event.target.value)}>{Array.from(new Set(['USD', 'EUR', 'CNY', 'GBP', 'HKD', ...currencies])).map(item => <option key={item}>{item}</option>)}</select></FormField><FormField label={"\u5BF9\u8D26\u622A\u6B62\u65E5"}><SharedInput aria-label="对账截止日" type="date" value={asOf} disabled={busy} onChange={event => setAsOf(event.target.value)}/></FormField>{canWrite && <SharedButton type="button" disabled={busy || !customerId || !asOf} onClick={() => void createStatement()} variant="outline"><FileText size={15}/>生成 STATEMENT 草稿</SharedButton>}{!customerId && <span className="muted">请先选择一个客户</span>}</div><div>{feed.statements.length ? [...feed.statements].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).map(statement => <SharedCard key={statement.id}><SharedCardContent><div><b>{customerLabel(statement.customerId)}</b><p>{statement.currency} · 截至 {statement.asOf} · 核对草稿</p>{statement.accountSummary&&<p><b>统一净余额：</b>{money(statement.accountSummary.totalsByCurrency[statement.currency]?.netBalanceCents,statement.currency)} · 已知部分 {money(statement.accountSummary.totalsByCurrency[statement.currency]?.knownNetBalanceCents,statement.currency)} · 未分配预收 {money(statement.accountSummary.totalsByCurrency[statement.currency]?.knownAdvanceCents,statement.currency)}</p>}<p>生成时间：{statement.createdAt ? dateTime(statement.createdAt) : '未记录'} · {statement.customerProfileSnapshot?.version ? `客户模板第 ${statement.customerProfileSnapshot.version} 版` : '历史默认模板'}</p>{statement.totals?.confirmedAmountCents === 0 && statement.totals.pendingCount > 0 ? <p className="error">暂无可按截至日汇总的已核对金额，请查看快照核对事项。</p> : <p><b>已核对部分：</b>历史净应收 {money(statement.totals?.confirmedAmountCents, statement.currency)} · 历史实收 {money(statement.totals?.confirmedReceivedCents, statement.currency)} · 历史未收 {money(statement.totals?.confirmedBalanceCents, statement.currency)}</p>}<p className="error">{statement.totals?.pendingCount || 0} 个版本待核对 · {statement.totals?.duplicateCount || 0} 项同号冲突</p>{statement.issues?.length > 0 && <details><summary>查看快照核对事项</summary>{statement.issues.map((issue, index) => <p key={index} className="error">{issue}</p>)}</details>}</div><SharedButton disabled={downloading} onClick={() => void download('ar-invoice-statement-file', statement.id, `STATEMENT_${statement.currency}_${statement.asOf}.html`)} variant="outline"><Download size={14}/>下载对账单 HTML</SharedButton></SharedCardContent></SharedCard>) : <p className="muted">尚未生成对账单快照。</p>}</div></SharedCardContent></SharedCard>

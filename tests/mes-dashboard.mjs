@@ -5,10 +5,10 @@ import {DatabaseSync} from 'node:sqlite';
 import {build} from 'esbuild';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {createHash} from 'node:crypto';
-const db=new DatabaseSync(':memory:'),identity=new AsyncLocalStorage(),files=new Map();
+const db=new DatabaseSync(':memory:'),identity=new AsyncLocalStorage(),files=new Map(),persisted=[];
 for(const name of (await fs.readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())db.exec(await fs.readFile('drizzle/'+name,'utf8'));
 class Statement{constructor(sql,args=[]){this.sql=sql;this.args=args;}bind(...args){return new Statement(this.sql,args);}async first(){return db.prepare(this.sql).get(...this.args)||null;}async all(){return {results:db.prepare(this.sql).all(...this.args)};}async run(){return db.prepare(this.sql).run(...this.args);}}
-const settings={DB:{prepare:sql=>new Statement(sql),batch:async rows=>{db.exec('BEGIN');try{const result=rows.map(r=>db.prepare(r.sql).run(...r.args));db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}}},BUCKET:{put:async(key,value)=>files.set(key,value),get:async key=>files.has(key)?{json:async()=>JSON.parse(files.get(key))}:null}};
+const settings={DB:{prepare:sql=>new Statement(sql),batch:async rows=>{db.exec('BEGIN');try{const result=rows.map(r=>db.prepare(r.sql).run(...r.args));db.exec('COMMIT');persisted.push(...rows.filter(r=>r.sql.startsWith('INSERT INTO records')).map(r=>JSON.parse(r.args[2])));return result;}catch(e){db.exec('ROLLBACK');throw e;}}},BUCKET:{put:async()=>{throw Error('MES cache must not create source files');},get:async key=>files.has(key)?{json:async()=>JSON.parse(files.get(key))}:null}};
 globalThis.__mesTestIdentity=identity;globalThis.__mesTestEnv=settings;
 await fs.mkdir('test-output',{recursive:true});
 await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:'test-output/mes-dashboard-api-test.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'synthetic-mes-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'mes-test'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'auth',namespace:'mes-test'}));b.onLoad({filter:/.*/,namespace:'mes-test'},a=>({contents:a.path==='auth'?'export async function getChatGPTUser(){return globalThis.__mesTestIdentity.getStore()||null;}':'export const env=globalThis.__mesTestEnv;'}));}}]});
@@ -23,6 +23,10 @@ insert({id:'existing-order',kind:'order',version:7,customer:'Synthetic A',orderN
 insert({id:'existing-report',kind:'report',version:2,lineId:'existing-order',quantity:9,approval:'已审批'});
 insert({id:'existing-original',kind:'attachment',lineId:'existing-order',hash:'synthetic-original-hash',fileKey:'synthetic-original'});
 files.set('synthetic-original',Buffer.from('Synthetic immutable original attachment bytes.'));
+const legacyRaw=JSON.stringify({synthetic:'Historical MES source retained without new archives'});
+files.set('mes-dashboard/legacy.json',legacyRaw);
+const legacyBatch={id:'legacy-mes-batch',kind:'mes_dashboard_batch',rawKey:'mes-dashboard/legacy.json',rawHash:createHash('sha256').update(legacyRaw).digest('hex')};insert(legacyBatch);
+const originalFiles=new Map(files);
 const originalBytes=Buffer.from(files.get('synthetic-original'));
 const original=()=>db.prepare("SELECT data FROM records WHERE id LIKE 'existing-%' ORDER BY id").all();
 const before=original();let calls=[],mode='',blockedResolve;
@@ -58,7 +62,14 @@ try{
  assert.equal(data.workorders.length,131);assert.equal(data.workorders[0].woid,'9223372036854775806');assert.equal(data.workorders[1].planQty,null);assert.equal(data.workorders[1].completedQty,0);assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);assert.equal(data.reports.length,2);
  assert.deepEqual(calls.filter(r=>r.name==='filterWorkorder').map(r=>r.body.pageNum),[1,2]);assert.equal(data.windowEnd,'2026-12-07 00:00:00');assert(!JSON.stringify(data).includes('synthetic-key'));assert(!JSON.stringify(data).includes('rawKey'));pass('Complete paginated snapshots preserve int64 IDs, unknown vs zero, dated tasks, schedules and individual reports.');
  assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='report'").get().n,1);pass('Orders, original attachments, legacy reports, versions and BF warehouse quantities remain byte-for-byte unchanged.');
- const batch=JSON.parse(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_batch' LIMIT 1").get().data);assert.equal(createHash('sha256').update(files.get(batch.rawKey)).digest('hex'),batch.rawHash);pass('Private raw response bytes match the immutable batch SHA-256 evidence.');
+ const cacheBytes=()=>db.prepare("SELECT data FROM records WHERE id='mes_dashboard_snapshot_current'").get().data;
+ const assertBoundedStorage=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_snapshot'").get().n,1);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_status'").get().n,1);assert.deepEqual(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_batch'").all().map(row=>row.data),[JSON.stringify(legacyBatch)]);assert.deepEqual(files,originalFiles);};
+ assertBoundedStorage();assert(!cacheBytes().includes('batchId'));pass('Sync stores one current cache and one status, creates no source file or batch, and preserves historical MES evidence.');
+ const unchangedCache=cacheBytes(),initialSuccess=data.lastSuccessAt,cacheWrites=persisted.filter(r=>r.kind==='mes_dashboard_snapshot').length;
+ for(let repeat=0;repeat<3;repeat++){data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(cacheBytes(),unchangedCache);assertBoundedStorage();}
+ assert(data.lastSuccessAt>initialSuccess);assert.equal(persisted.filter(r=>r.kind==='mes_dashboard_snapshot').length,cacheWrites);pass('Repeated identical syncs update the last successful check without rewriting the large cache or growing records/files.');
+ workorders[0].remark='Synthetic updated MES note';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.workorders[0].remark,workorders[0].remark);assert.notEqual(cacheBytes(),unchangedCache);assertBoundedStorage();pass('Changed MES facts replace the same cache atomically without appending full snapshots or raw-response archives.');
+ data=await ok('mes-dashboard-refresh',{date:'2026-12-05'});assert.equal(data.windowStart,'2026-12-05 00:00:00');assertBoundedStorage();data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.windowStart,'2026-12-06 00:00:00');assertBoundedStorage();pass('Switching query windows replaces the current cache rather than keeping daily snapshot copies.');
  const scoped=await ok('mes-dashboard-data',undefined,sales);assert.equal(scoped.workorders.length,130);assert(scoped.workorders.every(r=>r.customerNo==='A'));assert.equal(scoped.canRefresh,false);assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},sales)).status,403);
  const team=await ok('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'mes-team-a'});assert.equal(team.workorders.length,130);
  assert.equal((await call('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'unknown'})).status,403);pass('Server-side customer grants, existing customer responsibility, business-group filters and separate sync authority are enforced.');
@@ -68,26 +79,24 @@ try{
  const previous=data.lastSuccessAt;
  const archiveRows=()=>db.prepare("SELECT data FROM records WHERE kind IN ('mes_dashboard_snapshot','mes_dashboard_batch') ORDER BY id").all();
  const previousArchive=archiveRows(),previousFiles=new Map(files);
- const storeRaw=settings.BUCKET.put;
- settings.BUCKET.delete=async key=>{files.delete(key);};
- settings.BUCKET.put=async(key,value)=>{
-  await storeRaw(key,value);
-  db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();
- };
+ const commitBatch=settings.DB.batch;let conflict=false;
+ settings.DB.batch=async rows=>{if(conflict){conflict=false;db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();}return commitBatch(rows);};
  try{
   for(let attempt=0;attempt<2;attempt++){
+   conflict=true;
    assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);
    assert.deepEqual(archiveRows(),previousArchive);
    assert.deepEqual(files,previousFiles);
   }
- }finally{settings.BUCKET.put=storeRaw;}
- pass('Repeated revision conflicts remove only the unpublished raw response and preserve all prior batches, snapshots and originals.');
+ }finally{settings.DB.batch=commitBatch;}
+ pass('Repeated revision conflicts preserve the previous complete cache, historical batches and original files without creating orphan source files.');
  for(const failure of ['changing','duplicate','network']){mode=failure;const response=await call('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(response.status,502);assert(!(await response.text()).includes('synthetic-key-secret'));data=await ok('mes-dashboard-data');assert.equal(data.lastSuccessAt,previous);assert.equal(data.workorders.length,131);assert(data.lastError);}
  pass('Changing/duplicate pagination and network failure never publish partial data or disclose upstream secrets.');
  mode='hold';const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});while(!blockedResolve)await new Promise(r=>setTimeout(r,10));assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);mode='';blockedResolve();assert.equal((await inFlight).status,200);pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
  settings.DOON_MES_DEPARTMENT_ID='';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.reports.length,0);assert.match(data.reportMessage,/尚未启用/);pass('Unverified report-line/shift configuration is shown as unavailable, never as verified zero production.');
  settings.DOON_MES_BASE_URL='http://mes.test/lightmesapi';assert.equal((await ok('mes-dashboard-data')).configured,false);pass('Plain HTTP credentials require an explicit controlled-network setting.');
- assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);
- await fs.writeFile('test-output/mes-dashboard-result.json',JSON.stringify({passed:results.length,checks:results,realMesRequests:0,productionTouched:false},null,2));
+ assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assertBoundedStorage();
+ const storage={cacheRecords:1,statusRecords:1,currentCacheBytes:Buffer.byteLength(cacheBytes()),statusBytes:Buffer.byteLength(db.prepare("SELECT data FROM records WHERE id='mes_dashboard_status_current'").get().data),newSourceFiles:files.size-originalFiles.size,newBatchRecords:db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_batch'").get().n-1};
+ await fs.writeFile('test-output/mes-dashboard-result.json',JSON.stringify({passed:results.length,checks:results,storage,realMesRequests:0,productionTouched:false},null,2));
  console.log(`${results.length} MES dashboard checks passed.`);
 }finally{globalThis.fetch=realFetch;db.close();delete globalThis.__mesTestEnv;delete globalThis.__mesTestIdentity;}

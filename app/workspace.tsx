@@ -158,24 +158,44 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  const [metric,setMetric]=useState<MetricKey|null>(null);
  const [navigationContext,setNavigationContext]=useState<WorkspaceNavigationContext>(()=>typeof location==='undefined'?{}:readWorkspaceContext(location.search));
  const navigationContextRef=useRef(navigationContext);navigationContextRef.current=navigationContext;
- const cache=useQueryClient(),[view,changeView]=useState(()=>resolveWorkspaceView(initialView,navigationContext)),[q,setQ]=useState(''),[customer,setCustomer]=useState(''),[owner,setOwner]=useState(''),[status,setStatus]=useState(''),[notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[selected,setSelected]=useState<Order|null>(null),[sorting,setSorting]=useState<SortingState>([]),[visibility,setVisibility]=useState<VisibilityState>({[deliveryMonthColumnId]:false}),[busy,setBusy]=useState(false),[reportType,setReportType]=useState('customer');
+ const cache=useQueryClient(),[view,changeView]=useState(()=>resolveWorkspaceView(identity&&identity.role!=='supplier'&&['workbench','login'].includes(initialView)?'personal-tasks':initialView,navigationContext)),[q,setQ]=useState(''),[customer,setCustomer]=useState(''),[owner,setOwner]=useState(''),[status,setStatus]=useState(''),[notice,setNotice]=useState<{text:string;error:boolean}|null>(null),[selected,setSelected]=useState<Order|null>(null),[sorting,setSorting]=useState<SortingState>([]),[visibility,setVisibility]=useState<VisibilityState>({[deliveryMonthColumnId]:false}),[busy,setBusy]=useState(false),[reportType,setReportType]=useState('customer');
+ const [linkedOrder,setLinkedOrder]=useState<{id:string;page:string}|null>(null);
+ const linkedOrderTrigger=useRef<HTMLButtonElement|null>(null);
  const [evidenceDirty,setEvidenceDirty]=useState(false);
  const [pmcDirty,setPmcDirty]=useState(false),[supplierDirty,setSupplierDirty]=useState(false),[supplierScheduleDirty,setSupplierScheduleDirty]=useState(false),pageDirty=pmcDirty||supplierDirty||supplierScheduleDirty||evidenceDirty,pmcDirtyRef=useRef(false),landingApplied=useRef(false),currentViewRef=useRef(view);pmcDirtyRef.current=pageDirty;currentViewRef.current=view;
  const personalDirtyChanged=useCallback((value:boolean)=>{pmcDirtyRef.current=value;setPmcDirty(value);},[]);
  useEffect(()=>{if(!pageDirty)setNotice(n=>n?.text.startsWith('当前页面还有')?null:n);},[pageDirty]);
  const setView=(requested:string,context:WorkspaceNavigationContext={})=>{const v=resolveWorkspaceView(requested,context);if(pmcDirtyRef.current&&(v!==view||JSON.stringify(context)!==JSON.stringify(navigationContextRef.current))){setNotice({text:'当前页面还有未保存内容，请先保存或处理冲突，再离开。',error:true});return;}setProjectAssignmentIntent(null);setNavigationContext(context);changeView(v);const params=new URLSearchParams();for(const [k,value] of Object.entries(context))if(value&&value.length<=160)params.set(k,value);history.pushState({},'',(v==='workbench'?'/':'/'+v)+(params.size?'?'+params.toString():''));};
  useEffect(()=>{const pop=()=>{if(pmcDirtyRef.current){const params=new URLSearchParams(navigationContextRef.current as Record<string,string>);history.pushState({},'','/'+currentViewRef.current+(params.size?'?'+params.toString():''));setNotice({text:'当前页面还有未保存内容，请先处理后再离开。',error:true});return;}setProjectAssignmentIntent(null);setNavigationContext(readWorkspaceContext(location.search));changeView(resolveWorkspaceView(location.pathname.slice(1)||'workbench',readWorkspaceContext(location.search)));};addEventListener('popstate',pop);return()=>removeEventListener('popstate',pop);},[]);
- const changeTeam=(id:string)=>{if(id===teamId)return;if(selected||metric){setNotice({text:'请先完成或关闭当前详情，再切换工作组。',error:true});return;}if(pmcDirtyRef.current||busy){setNotice({text:'当前页面还有未保存内容或正在处理的操作，请完成后再切换工作组。',error:true});return;}setProjectAssignmentIntent(null);history.replaceState({},'',location.pathname);onTeamChange(id);};
+ const changeTeam=(id:string)=>{if(id===teamId)return;if(selected||linkedOrder||metric){setNotice({text:'请先完成或关闭当前详情，再切换工作组。',error:true});return;}if(pmcDirtyRef.current||busy){setNotice({text:'当前页面还有未保存内容或正在处理的操作，请完成后再切换工作组。',error:true});return;}setProjectAssignmentIntent(null);history.replaceState({},'',location.pathname);onTeamChange(id);};
  // Called after a project save succeeds: preserve its deep link across the scope remount.
  const openProjectInTeam=(projectId:string,targetTeamId:string,arrangeNext=false)=>{pmcDirtyRef.current=false;setPmcDirty(false);const context:WorkspaceNavigationContext={projectId,tab:'directory'};setProjectAssignmentIntent(arrangeNext?{projectId,key:clientId()}:null);setNavigationContext(context);changeView('customer-projects');history.replaceState({},'','/customer-projects?'+new URLSearchParams(context as Record<string,string>));onTeamChange(targetTeamId);};
  const clearProjectContext=()=>{const {projectId:_projectId,recordId:_recordId,tab:_tab,customerId:_customerId,...context}=navigationContext;setProjectAssignmentIntent(null);setNavigationContext(context);const params=new URLSearchParams(context as Record<string,string>);history.replaceState({},'',location.pathname+(params.size?'?'+params.toString():''));};
  const readPage=view+':'+JSON.stringify(navigationContext);
  workspaceReadQueue.setPage(readPage);
  const enrolled=useRef(false);
- const dataScope=['personal-tasks','ar-workspace','payment-terms','mes-dashboard'].includes(view)?'navigation':'full';
- const query=useQuery<Data>({queryKey:['workspace',dataScope],enabled:!!identity,queryFn:async({signal})=>{if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}return request(dataScope==='navigation'?'data?scope=navigation':'data',undefined,{signal});}});
+ const dataScope=isHandoffDocumentView(view)||['planning-control','personal-tasks','ar-workspace','payment-terms','mes-dashboard','business-tools','ie-quotes','customer-quotes','customer-price-archive','kingdee-sales','communications','documents','mail','whatsapp','business-rules','engineering-drawings','acetate-materials','customer-projects'].includes(view)?'navigation':'full';
+ const query=useQuery<Data>({queryKey:['workspace',dataScope],enabled:!!identity,queryFn:async({signal})=>{if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}return request(dataScope==='navigation'?'data?scope=navigation':'data?includeAudit=0',undefined,{signal});}});
+ const linkedOrderId=linkedOrder?.page===readPage?linkedOrder.id:undefined;
+ useEffect(()=>{setLinkedOrder(null);linkedOrderTrigger.current=null;},[readPage]);
+ const closeLinkedOrder=()=>{
+  setLinkedOrder(null);
+  const trigger=linkedOrderTrigger.current;linkedOrderTrigger.current=null;
+  if(trigger)requestAnimationFrame(()=>{if(trigger.isConnected)trigger.focus();});
+ };
+ const openLinkedOrder=(id:string,trigger?:HTMLButtonElement)=>{
+  if(trigger)linkedOrderTrigger.current=trigger;
+  setLinkedOrder({id,page:readPage});
+ };
+ const orderDetailQuery=useQuery<Pick<Data,'orders'|'reports'|'comments'|'corrections'|'attachments'|'losses'|'revision'>&Partial<Pick<Data,'me'|'members'>>>({
+  queryKey:['workspace','order-detail',identity?.id,linkedOrderId],enabled:!!identity&&!!linkedOrderId,
+  queryFn:({signal})=>request('order-detail?id='+encodeURIComponent(linkedOrderId!),undefined,{signal}),gcTime:0,refetchOnMount:'always',
+ });
  const teamQuery=useQuery<BusinessTeamCatalog>({queryKey:['business-team-catalog',identity?.id],enabled:!!identity&&!query.isPending&&view!=='personal-tasks',queryFn:({signal})=>request('business-team-data',undefined,{signal})});
  const data=query.data,orders=useMemo(()=>(data?.orders||[]).filter(active),[data?.orders]),reports=data?.reports||[],me=data?.me;
+ const orderDetail=orderDetailQuery.isError?undefined:orderDetailQuery.data;
+ const linkedDetailOrder=orderDetail?.orders.find(order=>order.id===linkedOrderId);
+ const linkedDetailData=data&&orderDetail?{...data,...orderDetail}:undefined;
  useEffect(()=>{if(data)setWorkspaceReadRevision(data.revision);},[data?.revision]);
  const isArView=['ar-workspace','payment-terms','project-finance','service-receivables','finance-documents'].includes(view);
  const arCatalog=isArView&&!data?.arModuleAccess?.admin&&teamQuery.data?{...teamQuery.data,teams:teamQuery.data.teams.filter(t=>data?.arModuleAccess?.teamIds.includes(t.id))}:teamQuery.data;
@@ -277,7 +297,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  {view==='communications'&&<UnifiedCommunicationPanel data={data} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
  {view==='documents'&&<HandoffBusinessPanel data={data} onNavigate={setView} onDirtyChange={setPmcDirty} initialSection="documents" initialContext={navigationContext}/>}
  {isHandoffDocumentView(view)&&<ArAuthorizationBoundary enabled={view==='finance-documents'} access={data.arModuleAccess}><HandoffBusinessPanel data={data} onNavigate={setView} onDirtyChange={setPmcDirty} initialContext={navigationContext} initialSection={({"order-confirmations":'customer-invoices',"engineering-materials":'engineering',"production-orders":'production',"production-shipments":'shipments',"logistics-waybills":'logistics',"finance-documents":'finance'} as Record<string,string>)[view]}/></ArAuthorizationBoundary>}
- {view==='project-finance'&&<ArAuthorizationBoundary access={data.arModuleAccess}><CustomerProjectPanel onClearProjectContext={clearProjectContext} data={data} openOrder={setSelected} onOpenProjectInTeam={openProjectInTeam} onDirtyChange={setPmcDirty} initialArea="finance" initialContext={navigationContext}/></ArAuthorizationBoundary>}
+ {view==='project-finance'&&<ArAuthorizationBoundary access={data.arModuleAccess}><CustomerProjectPanel onClearProjectContext={clearProjectContext} data={data} openOrder={openLinkedOrder} onOpenProjectInTeam={openProjectInTeam} onDirtyChange={setPmcDirty} initialArea="finance" initialContext={navigationContext}/></ArAuthorizationBoundary>}
  {view==='ar-workspace'&&<ArAuthorizationBoundary access={data.arModuleAccess}><ArRedesignPreviewPanel data={data} onNavigate={setView} onDirtyChange={setPmcDirty}/></ArAuthorizationBoundary>}
  {view==='payment-terms'&&<ArAuthorizationBoundary access={data.arModuleAccess}><PaymentTermsPanel data={data} onDirtyChange={setPmcDirty}/></ArAuthorizationBoundary>}
  {view==='mail'&&<HandoffChannelPanel data={data} channel="email" onNavigate={setView} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
@@ -289,9 +309,9 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  {view==='shipment-followups'&&<ServiceWorkspacePanel data={data} openOrder={setSelected} onDirtyChange={setPmcDirty} initialContext={navigationContext} embedded initialQueue="shipment" allowedQueues={['shipment']} allowedTypes={['shipment']}/>}
  {view==='service-receivables'&&<ArAuthorizationBoundary access={data.arModuleAccess}><ServiceWorkspacePanel data={data} openOrder={setSelected} onDirtyChange={setPmcDirty} initialContext={navigationContext} embedded initialQueue="receivable" allowedQueues={['receivable']} allowedTypes={['receivable']}/></ArAuthorizationBoundary>}
  {view==='engineering-drawings'&&<EngineeringDepartmentPanel data={data} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
- {view==='customer-projects'&&<CustomerProjectPanel onClearProjectContext={clearProjectContext} assignmentIntent={projectAssignmentIntent} onAssignmentIntentConsumed={key=>setProjectAssignmentIntent(previous=>previous?.key===key?null:previous)} data={data} openOrder={setSelected} onOpenProjectInTeam={openProjectInTeam} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
+ {view==='customer-projects'&&<CustomerProjectPanel onClearProjectContext={clearProjectContext} assignmentIntent={projectAssignmentIntent} onAssignmentIntentConsumed={key=>setProjectAssignmentIntent(previous=>previous?.key===key?null:previous)} data={data} openOrder={openLinkedOrder} onOpenProjectInTeam={openProjectInTeam} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
  {view==='acetate-materials'&&<AcetateMaterialsPanel key={data.me.id+':'+data.me.role+':'+data.revision}/>}
- {view==='factory-orders'&&<FactoryOrderPanel data={data} act={action} busy={busy} onDirtyChange={setPmcDirty} initialContext={navigationContext} onNavigate={setView}/>}
+ {view==='factory-orders'&&<FactoryOrderPanel data={data} act={action} busy={busy} onOpenOrder={setSelected} onDirtyChange={setPmcDirty} initialContext={navigationContext} onNavigate={setView}/>}
  {view==='kingdee-sales'&&<KingdeeSalesPanel data={data} onDirtyChange={setPmcDirty} initialSourceId={navigationContext.recordId}/>}
  {view==='customers'&&<CustomerMasterPanel data={data} act={action} busy={busy} onNavigate={setView} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
  {view==='pmc-handoff'&&<CollaborationPanel side="pmc" data={data} act={action} busy={busy} openOrder={setSelected}/>}
@@ -305,12 +325,14 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  {view==='imports'&&<ImportsPanel data={data} act={action} busy={busy}/>}
  {view==='mes'&&<MesPanel data={data} act={action} busy={busy} onImport={()=>setView('imports')} openOrder={setSelected}/>}
  {view==='mes-dashboard'&&<MesDashboardPanel actorId={data.me.id}/>}
- {view==='reports'&&<><section className="panel section-pad mb-5"><h2 className="section-title">部门损耗月报</h2><p className="subtitle">按确认月份查看各部门损耗新增、冲减与逐笔凭证，导出月度汇总及明细。</p><Button variant="outline" className="mt-4" onClick={()=>setView('losses')}><Download size={16}/>选择月份并导出损耗报表</Button></section><ReportsPanel data={data} orders={filtered} type={reportType} setType={setReportType} exportFile={exportFile} busy={busy}/></>}
+ {view==='reports'&&<><section className="panel section-pad mb-5"><h2 className="section-title">部门损耗月报</h2><p className="subtitle">按确认月份查看各部门损耗新增、冲减与逐笔凭证，导出月度汇总及明细。</p><Button variant="outline" className="mt-4" onClick={()=>setView('losses')}><Download size={16}/>选择月份并导出损耗报表</Button></section><ReportsPanel data={data} orders={filtered} type={reportType} setType={setReportType} exportFile={exportFile} busy={busy} onOpenOrder={setSelected}/></>}
 
  {['settings','members','maintenance'].includes(view)&&<HandoffSettingsPanel data={data} onNavigate={setView} onDirtyChange={setPmcDirty} initialTab={view==='maintenance'?'runs':'members'} membersPanel={onMembersDirty=>AccountPanel?<AccountPanel data={data} act={action} busy={busy} onDirtyChange={onMembersDirty}/>:<MembersPanel data={data} act={action} busy={busy} onDirtyChange={onMembersDirty}/>} maintenancePanel={MaintenancePanel&&['admin','programmer'].includes(data.me.role)?<MaintenancePanel data={data}/>:undefined}/>}
 
 
  {!['customer-projects','project-finance','ar-workspace','payment-terms','pmc-dashboard','supplier-pending-dashboard'].includes(view)&&(!isArView||data.arModuleAccess?.allowed)&&<BusinessFollowupSlot title="本业务记录的附件与沟通"/>}</Suspense></DepartmentFrame></BusinessFollowupProvider></PanelBoundary>}
  {data&&<footer className="page-footer"><span>DOON 度昂业务中台</span><span>{`共享数据版本 ${data.revision} · 刷新于 ${new Date(data.asOf).toLocaleTimeString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})}`}</span></footer>}
- </main></div>{metric&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开指标详情" onClose={()=>setMetric(null)}/>}><MetricDetails key={metric} kind={metric} data={data} onClose={()=>setMetric(null)} openOrder={setSelected} openMes={()=>setView('mes')} refresh={()=>query.refetch()}/></Suspense>} {selected&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开订单详情" onClose={()=>setSelected(null)}/>}><DetailPanel order={selected} data={data} onClose={()=>setSelected(null)} onSelect={setSelected} act={action} busy={busy} initialTab={navigationContext.tab==='followups'?'follow':undefined}/></Suspense>}</SidebarProvider></BusinessTeamProvider>;
+ </main></div>{metric&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开指标详情" onClose={()=>setMetric(null)}/>}><MetricDetails key={metric} kind={metric} data={data} onClose={()=>setMetric(null)} openOrder={setSelected} openMes={()=>setView('mes')} refresh={()=>query.refetch()}/></Suspense>} {selected&&data&&<Suspense fallback={<WorkspaceDialogLoading title="正在打开订单详情" onClose={()=>setSelected(null)}/>}><DetailPanel order={selected} data={data} onClose={()=>setSelected(null)} onSelect={setSelected} act={action} busy={busy} initialTab={navigationContext.tab==='followups'?'follow':undefined}/></Suspense>}
+ {linkedOrderId&&(linkedDetailOrder&&linkedDetailData?<Suspense fallback={<WorkspaceDialogLoading title="正在打开订单详情" onClose={closeLinkedOrder}/>}><DetailPanel order={linkedDetailOrder} data={linkedDetailData} onClose={closeLinkedOrder} onSelect={order=>openLinkedOrder(order.id)} act={action} busy={busy}/></Suspense>:<WorkspaceDialogLoading title="订单进度" description="读取当前明细的订单资料。" error={orderDetailQuery.isError?orderDetailQuery.error.message:orderDetail?'指定订单当前不可见。':undefined} onRetry={()=>void orderDetailQuery.refetch()} onClose={closeLinkedOrder}/>)}
+ </SidebarProvider></BusinessTeamProvider>;
 }

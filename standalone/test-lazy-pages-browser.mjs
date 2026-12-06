@@ -5,6 +5,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
+import {createHash} from 'node:crypto';
 
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/loading-after');
 const root=path.resolve('test-output');
@@ -22,7 +23,7 @@ async function auth(action,body,cookie=''){
  assert.equal(response.status,200,action);
  return response.headers.get('set-cookie')?.split(';')[0]||cookie;
 }
-function records(){const db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});try{return db.prepare("SELECT id,kind,data FROM records WHERE kind NOT IN ('auth_event') ORDER BY id").all();}finally{db.close();}}
+function records(){const db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});try{const digest=createHash('sha256');for(const row of db.prepare("SELECT id,kind,data FROM records WHERE kind NOT IN ('auth_event') ORDER BY id").iterate()){digest.update(row.id);digest.update('\0');digest.update(row.kind);digest.update('\0');digest.update(row.data);digest.update('\n');}return digest.digest('hex');}finally{db.close();}}
 try{
  for(let i=0;i<100;i++){try{if((await fetch(origin+'/health')).ok)break;}catch{}await new Promise(resolve=>setTimeout(resolve,100));}
  const signed=await auth('login',{username:'admin',password});
@@ -43,6 +44,15 @@ try{
    const project={id:'synthetic-lazy-project-'+i,kind:'customer_project',version:1,customerId:customer.id,code:'SYN-PROJECT-'+i,title:'合成首屏项目 '+i,description:'仅用于隔离性能回归',teamId:'',salesMemberId:member.id,serviceMemberId:member.id,serviceMemberIds:[member.id],dueDate:'',status:'active',createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z'};
    insert.run(project.id,project.kind,JSON.stringify(project));
   }
+  const auditCount=Number(process.env.DOON_LAZY_AUDIT_ROWS||0);
+  assert(Number.isInteger(auditCount)&&auditCount>=0&&auditCount<=30000);
+  const note='x'.repeat(2300);
+  for(let i=0;i<auditCount;i++){
+   const audit={id:'synthetic-lazy-audit-'+i,kind:'audit',lineId:'synthetic-lazy-order-'+i%1000,targetId:'synthetic-lazy-order-'+i%1000,action:'合成性能记录',before:{kind:'order',note},after:{kind:'order',note},createdAt:'2026-12-01T00:00:00Z'};
+   insert.run(audit.id,audit.kind,JSON.stringify(audit));
+  }
+  const orderAudit={id:'synthetic-lazy-order-audit',kind:'audit',lineId:'synthetic-lazy-order-0',targetId:'synthetic-lazy-order-0',action:'合成订单修改凭证',before:{kind:'order',notes:'旧值'},after:{kind:'order',notes:'新值'}};
+  insert.run(orderAudit.id,orderAudit.kind,JSON.stringify(orderAudit));
   db.exec("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'; COMMIT");
  }finally{db.close();}
  const pw=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
@@ -61,6 +71,14 @@ try{
  context=await browser.newContext({viewport:{width:1500,height:1000}});
  const at=cookie.indexOf('=');
  await context.addCookies([{name:cookie.slice(0,at),value:cookie.slice(at+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
+ const coldOrderPage=await context.newPage();
+ const coldOrderStarted=performance.now();
+ await coldOrderPage.goto(origin+'/orders');
+ await coldOrderPage.getByRole('button',{name:/^SYN-LAZY-0\s/}).first().waitFor();
+ const coldOrderReadyMs=Math.round(performance.now()-coldOrderStarted);
+ await context.close();
+ context=await browser.newContext({viewport:{width:1500,height:1000}});
+ await context.addCookies([{name:cookie.slice(0,at),value:cookie.slice(at+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
  page=await context.newPage();page.setDefaultTimeout(20000);
  page.on('pageerror',error=>errors.push(error.message));
  page.on('request',request=>requests.push(new URL(request.url()).pathname));
@@ -68,6 +86,7 @@ try{
  const started=performance.now();
  await page.goto(origin+'/customer-projects');
  await page.getByRole('heading',{name:'项目清单',exact:true}).waitFor();
+ await page.getByText('合成首屏项目 0',{exact:true}).first().waitFor();
  const firstPageReadyMs=Math.round(performance.now()-started);
  await page.waitForLoadState('networkidle');
  const firstRequests=[...requests];
@@ -88,19 +107,29 @@ try{
  const orderLink=page.getByRole('button',{name:/^SYN-LAZY-0\s/}).first();
  await orderLink.click();
  await page.getByRole('dialog').getByRole('heading',{name:/SYN-LAZY-0/}).waitFor();
+ if(!process.env.DOON_LAZY_BASELINE){
+  assert(!requests.includes('/api/workspace/order-history'),'The order list and default detail tab must not read history');
+  await page.getByRole('dialog').getByRole('tab',{name:'修改历史',exact:true}).click();
+  await page.getByRole('dialog').getByText('合成订单修改凭证',{exact:true}).waitFor();
+  assert(requests.includes('/api/workspace/order-history'),'The visible history tab must request only the authorized order history');
+ }
  await page.keyboard.press('Escape');
  await page.getByRole('dialog').waitFor({state:'hidden'});
  assert.deepEqual(records(),before,'Page navigation must preserve all business records');
- const timings=[{page:'customer-projects',readyMs:firstPageReadyMs}];
- for(const route of ['personal-tasks','customer-projects','personal-tasks']){
+ const timings=[{page:'orders-cold',readyMs:coldOrderReadyMs},{page:'customer-projects',readyMs:firstPageReadyMs}];
+ for(const route of ['root','personal-tasks','customer-projects','orders','personal-tasks']){
   const cold=await browser.newContext({viewport:{width:1500,height:1000}});
   await cold.addCookies([{name:cookie.slice(0,at),value:cookie.slice(at+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
   const tab=await cold.newPage();tab.on('pageerror',error=>errors.push(error.message));
   const apiReads=[];tab.on('request',request=>{if(request.url().includes('/api/workspace/'))apiReads.push(new URL(request.url()).pathname+new URL(request.url()).search);});
-  const start=performance.now();await tab.goto(origin+'/'+route);
-  await tab.getByRole('heading',{name:route==='customer-projects'?'项目清单':'我的项目跟进与审核',exact:true}).waitFor();
-  if(route==='personal-tasks')await tab.getByText('当前筛选没有轮到我处理的项目行动或客户跟进。',{exact:true}).waitFor();
-  if(route==='personal-tasks'&&!process.env.DOON_LAZY_BASELINE){
+  const start=performance.now();await tab.goto(origin+(route==='root'?'/':'/'+route));
+  if(route==='orders')await tab.getByRole('button',{name:/^SYN-LAZY-0\s/}).first().waitFor();
+  else if(route==='customer-projects')await tab.getByText('合成首屏项目 0',{exact:true}).first().waitFor();
+  else {
+   await tab.getByRole('heading',{name:'我的项目跟进与审核',exact:true}).waitFor();
+   await tab.getByText('当前筛选没有轮到我处理的项目行动或客户跟进。',{exact:true}).waitFor();
+  }
+  if(['root','personal-tasks'].includes(route)&&!process.env.DOON_LAZY_BASELINE){
    assert(apiReads.includes('/api/workspace/data?scope=navigation'),'Default page must use the lightweight navigation response');
    assert(!apiReads.includes('/api/workspace/data'),'Default page must not read the full order ledger');
   }
@@ -111,9 +140,11 @@ try{
   for(const timing of timings)assert(timing.readyMs<2000,JSON.stringify(timing)+' exceeded the 2s first-screen budget (local isolated synthetic test)');
   const headers={Cookie:cookie};
   const full=await fetch(origin+'/api/workspace/data',{headers}).then(r=>r.json());
+  const list=await fetch(origin+'/api/workspace/data?includeAudit=0',{headers}).then(r=>r.json());
   const small=await fetch(origin+'/api/workspace/data?scope=navigation',{headers}).then(r=>r.json());
   assert.deepEqual(small.me,full.me);assert.deepEqual(small.arModuleAccess,full.arModuleAccess);assert.equal(small.revision,full.revision);
   assert.equal(full.orders.length,1000,'The original full-data endpoint must retain the complete authorized ledger');
+  assert.deepEqual(list.orders,full.orders);assert.deepEqual(list.audits,[]);
   for(const key of ['orders','reports','comments','attachments','imports','audits','exports','receipts'])assert.deepEqual(small[key],[],'Navigation response must omit hidden '+key);
  }
  assert.deepEqual(errors,[],'Lazy panels must not throw browser errors');

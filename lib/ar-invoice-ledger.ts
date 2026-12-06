@@ -1,14 +1,15 @@
 import {all,clean,type Entity,type Member,type State} from './domain';
-import {arAccess,arAttribution,arDay,arToday,arWorkspaceData} from './ar-workspace';
+import {arAccess,arAttribution,arDay,arToday,arUngrouped,arWorkspaceData} from './ar-workspace';
 import {arAccountSummary} from './ar-account-summary';
 import {AppError} from './store';
 import {arCustomerProfile,arInvoiceExtra,arInvoiceTraceLinks,type ArCustomerProfile} from './ar-customer-profiles';
 
 /** Historical invoice archives and cumulative reconciliations are not cash events. */
 export const arInvoiceKey=(value:unknown)=>clean(value).normalize('NFKC').replace(/\s+/g,'').toUpperCase().replace(/\d+$/,digits=>digits.replace(/^0+(?=\d)/,''));
-export function arInvoiceReadable(s:State,m:Member,row:Entity){
+export function arInvoiceReadable(s:State,m:Member,row:Entity,selectedTeam=''){
  const scope=arAccess(s,m);if(!scope.allowed)return false;
  const teamId=arAttribution(s,row).teamId;
+ if(selectedTeam&&(selectedTeam===arUngrouped?!!teamId:teamId!==selectedTeam))return false;
  return scope.company||!!teamId&&scope.teamIds.includes(teamId);
 }
 export function arInvoiceRequire(s:State,m:Member,kind:string,id:string){
@@ -26,13 +27,14 @@ export function arInvoiceDto(s:State,row:Entity):Entity&{receivedCents:number|nu
  return {...row,receivedCents,balanceCents,paymentStatus,paymentRemark,proofCount};
 }
 export function arInvoiceAttachmentDto(row:Entity){const {fileKey,...safe}=row;return safe;}
-export function arInvoiceData(s:State,m:Member,customerId=''){
+export function arInvoiceData(s:State,m:Member,customerId='',teamId=''){
  const scope=arAccess(s,m);if(!scope.allowed)throw new AppError('没有历史发票工作空间访问权限。',403);
- const visible=(kind:string)=>all(s,kind).filter(r=>(!customerId||r.customerId===customerId)&&arInvoiceReadable(s,m,r));
+ if(teamId&&!scope.company&&!scope.teamIds.includes(teamId))throw new AppError('没有该组历史发票读取权限。',403);
+ const visible=(kind:string)=>all(s,kind).filter(r=>(!customerId||r.customerId===customerId)&&arInvoiceReadable(s,m,r,teamId));
  const invoices=visible('ar_invoice').map(r=>arInvoiceDto(s,r)),batches=visible('ar_invoice_import');
  const customerIds=new Set([...invoices,...batches].map(r=>r.customerId));
  // Import selection is company-scoped; current customer membership never grants historical access.
- const customers=all(s,'customer_account').filter(c=>scope.company||customerIds.has(c.id)).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active}));
+ const customers=all(s,'customer_account').filter(c=>(scope.company&&!teamId)||customerIds.has(c.id)).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active}));
  return {customers,invoices,batches,receipts:visible('ar_invoice_reconciliation'),statements:visible('ar_invoice_statement'),attachments:visible('ar_invoice_attachment').map(arInvoiceAttachmentDto),canWrite:scope.canConfigure,scope,basis:'历史累计核销不是实际到账；原表未核对数字不计正式余额或现金业绩。'};
 }
 export function arInvoiceDuplicateReason(s:State,row:Entity){

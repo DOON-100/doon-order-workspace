@@ -3,7 +3,8 @@ import {AssignmentPanel} from './assignment-panel';
 import {useMemberNotificationMailboxes} from './member-notification-mailbox';
 import {warehouse,balance,currentStage} from '@/lib/ledger';
 import {departments} from '@/lib/departments';
-import {useState} from 'react';
+import {isValidElement,useEffect,useMemo,useState,type ReactNode} from 'react';
+import {flushSync} from 'react-dom';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
@@ -11,6 +12,8 @@ import {Textarea} from '@/components/ui/textarea';
 import {Checkbox} from '@/components/ui/checkbox';
 import {FileBarChart2,Download,Printer,Plus,Factory,Link2,AlertCircle,UserPlus,ShieldCheck} from 'lucide-react';
 import {Grid,Field,Input,Choice,dateTime,type Act} from './ui';
+import {useExcelColumnFilters,type ExcelSortState} from './excel-table';
+import {compareExcelValues} from './excel-table-prefs';
 import {personnelTypeOf,personnelTypeLabels,type PersonnelType,roleLabels,roleDescriptions,managesProduction,readsAllOrders,packed,productTypeOf,progress,broad,allowedFields,validApproval,type Order,type Member,type Report} from '@/lib/domain';
 import type {Data} from './workspace';
 export function MesPanel({data,act,busy,onImport,openOrder}:{data:Data;act:Act;busy:boolean;onImport:()=>void;openOrder:(o:Order)=>void}){
@@ -25,12 +28,75 @@ export function MesPanel({data,act,busy,onImport,openOrder}:{data:Data;act:Act;b
  </div>;
 }
 const reportChoices=[{id:'customer',title:'客户交期回复表',description:'客户 PO、款色、订购数量与已确认回复交期。'},{id:'completion',title:'包装完工明细',description:'逐笔查看已审批、已关联的包装良品报工。'},{id:'summary',title:'订单进度汇总',description:'对比订单数量、包装完成量和剩余数量。'},{id:'progress',title:'客户订单进度表',description:'按客户汇总包装进度、剩余数与回复交期。'}];
-export function ReportsPanel({data,orders,type,setType,exportFile,busy}:{data:Data;orders:Order[];type:string;setType:(v:string)=>void;exportFile:(t:string,f?:Record<string,string>)=>void;busy:boolean}){
- const [from,setFrom]=useState(''),[to,setTo]=useState('');let headers:string[],rows:React.ReactNode[][];const title=reportChoices.find(r=>r.id===type)?.title||'报表';
- if(type==='completion'){headers=['客户 / 订单','产品类型','图纸 · 圈色 · 镜片','工单号','报工时间','包装良品数','审批状态'];rows=data.reports.filter(r=>orders.some(o=>o.id===r.lineId)&&validApproval(r)&&(!from||r.reportedAt.slice(0,10)>=from)&&(!to||r.reportedAt.slice(0,10)<=to)).map(r=>{const o=orders.find(o=>o.id===r.lineId)!;return [<>{o.customer}<span className="subline">{o.orderNo}</span></>,productTypeOf(o)||'未填写',`${o.drawing} / ${o.color} / ${o.lens}`,r.workOrder,r.reportedAt,r.quantity,r.approval];});}
- else if(type==='summary'){headers=['订单 / 客户','产品类型','图纸 · 圈色 · 镜片','订单数量','包装入仓','剩余数量','进度'];rows=orders.map(o=>[<>{o.orderNo}<span className="subline">{o.customer}</span></>,productTypeOf(o)||'未填写',`${o.drawing} / ${o.color} / ${o.lens}`,o.quantity,warehouse(o)??'未记录',Math.max(0,balance(o,data.reports)??o.quantity),o.ledger?currentStage(o):progress(o,data.reports)]);}
- else {headers=['客户 / 客户 PO','订单号','产品类型','图纸 · 圈色 · 镜片','订单 / 已入仓','客户要求交期','已确认回复交期','对客备注 / 分批安排'];rows=orders.map(o=>[<>{o.customer}<span className="subline">{o.customerPO||'—'}</span></>,o.orderNo,productTypeOf(o)||'未填写',`${o.drawing} / ${o.color} / ${o.lens}`,`${o.quantity} / ${warehouse(o)??'未记录'}`,o.requestedDate||'待确认',o.promiseConfirmed?o.promisedDate:<span className="pill amber">待确认</span>,<span className="wrap">{[o.customerNote,o.arrangement].filter(Boolean).join('；')||'—'}</span>]);}
- return <div className="space-y-5"><div className="report-grid no-print">{reportChoices.map(r=><button key={r.id} className={'report-card text-left '+(type===r.id?'selected':'')} onClick={()=>setType(r.id)}><FileBarChart2 size={23}/><h3>{r.title}</h3><p>{r.description}</p></button>)}</div><section className="panel"><div className="section-pad"><div className="flex justify-between flex-wrap gap-4"><div><h2 className="section-title">{title}</h2><p className="subtitle">{rows.length} 条 · 数据截止 {dateTime(data.asOf)}</p></div><div className="flex gap-2 no-print"><Button variant="outline" disabled={!rows.length} onClick={()=>window.print()}><Printer/>打印 / 存为 PDF</Button><Button disabled={busy||!rows.length||(!!from&&!!to&&from>to)} onClick={()=>exportFile(type,{from,to})}><Download/>导出 Excel</Button></div></div>{type==='completion'&&<div className="toolbar no-print"><Field label="报工开始日期"><Input type="date" aria-label="报工开始日期" value={from} onInput={e=>setFrom(e.currentTarget.value)} onChange={e=>setFrom(e.target.value)}/></Field><Field label="报工结束日期"><Input type="date" aria-label="报工结束日期" value={to} onInput={e=>setTo(e.currentTarget.value)} onChange={e=>setTo(e.target.value)}/></Field></div>}{['customer','progress'].includes(type)&&<p className="note mt-4 no-print">对客文件只含允许对外展示的字段。未确认的回复日期显示“待确认”，不带内部备注；导出不自动发送给客户。</p>}</div><Grid headers={headers} rows={rows}/></section><section className="panel no-print"><div className="section-pad"><h2 className="section-title">已生成的报表版本</h2><p className="subtitle">重新下载当时生成的文件，后续数据修改不会改变历史文件。</p></div><Grid headers={['报表文件','生成时间','操作人','条数','下载']} rows={data.exports.map(e=>[e.filename,dateTime(e.createdAt),e.actor,e.count,<Button variant="outline" size="sm" asChild><a href={'/api/workspace/file?id='+e.id}><Download/>下载该版本</a></Button>])}/></section></div>;
+const reportPageSize=50;
+function reportCellText(value:ReactNode):string{
+ if(typeof value==='number'||typeof value==='string')return String(value);
+ if(Array.isArray(value))return value.map(reportCellText).filter(Boolean).join(' ');
+ if(isValidElement<{children?:ReactNode}>(value))return reportCellText(value.props.children);
+ return '';
+}
+const reportValues=(row:ReactNode[])=>row.map(cell=>reportCellText(cell??'—'));
+
+type ReportsProps={data:Data;orders:Order[];type:string;setType:(v:string)=>void;exportFile:(t:string,f?:Record<string,string>)=>void;busy:boolean;onOpenOrder?:(o:Order)=>void};
+export function ReportsPanel(props:ReportsProps){
+ const [from,setFrom]=useState(''),[to,setTo]=useState('');
+ return <ReportWorkspace key={props.type} {...props} from={from} to={to} setFrom={setFrom} setTo={setTo}/>;
+}
+function ReportWorkspace({data,orders,type,setType,exportFile,busy,onOpenOrder,from,to,setFrom,setTo}:ReportsProps&{from:string;to:string;setFrom:(value:string)=>void;setTo:(value:string)=>void}){
+ const [page,setPage]=useState(0),[printing,setPrinting]=useState(false),[sort,setSort]=useState<ExcelSortState>(null);
+ const title=reportChoices.find(r=>r.id===type)?.title||'报表';
+ const {headers,rows}=useMemo(()=>{
+  const orderNo=(o:Order)=>onOpenOrder?<button type="button" className="text-link" onClick={()=>onOpenOrder(o)}>{o.orderNo}</button>:o.orderNo;
+  const style=(o:Order)=>[o.drawing,o.color,o.lens].join(' / ');
+  if(type==='completion'){
+   const byId=new Map(orders.map(o=>[o.id,o]));
+   return {
+    headers:['客户 / 订单','产品类型','图纸 · 圈色 · 镜片','工单号','报工时间','包装良品数','审批状态'],
+    rows:data.reports.flatMap(r=>{
+     const o=r.lineId?byId.get(r.lineId):undefined;
+     if(!o||!validApproval(r)||(from&&r.reportedAt.slice(0,10)<from)||(to&&r.reportedAt.slice(0,10)>to))return [];
+     return [[<>{o.customer}<span className="subline">{orderNo(o)}</span></>,productTypeOf(o)||'未填写',style(o),r.workOrder,r.reportedAt,r.quantity,r.approval]];
+    }),
+   };
+  }
+  if(type==='summary')return {
+   headers:['订单 / 客户','产品类型','图纸 · 圈色 · 镜片','订单数量','包装入仓','剩余数量','进度'],
+   rows:orders.map(o=>[<>{orderNo(o)}<span className="subline">{o.customer}</span></>,productTypeOf(o)||'未填写',style(o),o.quantity,warehouse(o)??'未记录',Math.max(0,balance(o,data.reports)??o.quantity),o.ledger?currentStage(o):progress(o,data.reports)]),
+  };
+  return {
+   headers:['客户 / 客户 PO','订单号','产品类型','图纸 · 圈色 · 镜片','订单 / 已入仓','客户要求交期','已确认回复交期','对客备注 / 分批安排'],
+   rows:orders.map(o=>[<>{o.customer}<span className="subline">{o.customerPO||'—'}</span></>,orderNo(o),productTypeOf(o)||'未填写',style(o),o.quantity+' / '+(warehouse(o)??'未记录'),o.requestedDate||'待确认',o.promiseConfirmed?o.promisedDate:<span className="pill amber">待确认</span>,<span className="wrap">{[o.customerNote,o.arrangement].filter(Boolean).join('；')||'—'}</span>]),
+  };
+ },[data.reports,from,onOpenOrder,orders,to,type]);
+ const model=useExcelColumnFilters<ReactNode[]>(rows,reportValues);
+ const matches=useMemo(()=>sort?model.rows.slice().sort((a,b)=>compareExcelValues(reportCellText(a[sort.column]),reportCellText(b[sort.column]),sort.dir)):model.rows,[model.rows,sort]);
+ const pageCount=Math.max(1,Math.ceil(matches.length/reportPageSize));
+ const currentPage=Math.min(page,pageCount-1);
+ const displayed=printing?matches:matches.slice(currentPage*reportPageSize,(currentPage+1)*reportPageSize);
+ const filterModel={...model,sort:{value:sort,set:(value:ExcelSortState)=>{setSort(value);setPage(0);}},setFilter:(...args:Parameters<typeof model.setFilter>)=>{model.setFilter(...args);setPage(0);}};
+ useEffect(()=>{
+  const before=()=>flushSync(()=>setPrinting(true));
+  const after=()=>setPrinting(false);
+  window.addEventListener('beforeprint',before);
+  window.addEventListener('afterprint',after);
+  return()=>{window.removeEventListener('beforeprint',before);window.removeEventListener('afterprint',after);};
+ },[]);
+ return <div className="space-y-5">
+  <div className="report-grid no-print">{reportChoices.map(r=><button key={r.id} className={'report-card text-left '+(type===r.id?'selected':'')} onClick={()=>setType(r.id)}><FileBarChart2 size={23}/><h3>{r.title}</h3><p>{r.description}</p></button>)}</div>
+  <section className="panel">
+   <div className="section-pad">
+    <div className="flex justify-between flex-wrap gap-4">
+     <div><h2 className="section-title">{title}</h2><p className="subtitle">{rows.length} 条 · 数据截止 {dateTime(data.asOf)}</p></div>
+     <div className="flex gap-2 no-print"><Button variant="outline" disabled={!matches.length} onClick={()=>window.print()}><Printer/>打印 / 存为 PDF</Button><Button disabled={busy||!rows.length||(!!from&&!!to&&from>to)} onClick={()=>exportFile(type,{from,to})}><Download/>导出 Excel</Button></div>
+    </div>
+    {type==='completion'&&<div className="toolbar no-print"><Field label="报工开始日期"><Input type="date" aria-label="报工开始日期" value={from} onChange={e=>{setFrom(e.currentTarget.value);setPage(0);}}/></Field><Field label="报工结束日期"><Input type="date" aria-label="报工结束日期" value={to} onChange={e=>{setTo(e.currentTarget.value);setPage(0);}}/></Field></div>}
+    {['customer','progress'].includes(type)&&<p className="note mt-4 no-print">对客文件只含允许对外展示的字段。未确认的回复日期显示“待确认”，不带内部备注；导出不自动发送给客户。</p>}
+   </div>
+   <Grid headers={headers} rows={displayed} filterModel={filterModel}/>
+   <div className="row-actions section-pad no-print"><span>{matches.length} 条 · 第 {currentPage+1} / {pageCount} 页</span><Button size="sm" variant="outline" disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>上一页</Button><Button size="sm" variant="outline" disabled={currentPage+1===pageCount} onClick={()=>setPage(currentPage+1)}>下一页</Button></div>
+  </section>
+  <section className="panel no-print"><div className="section-pad"><h2 className="section-title">已生成的报表版本</h2><p className="subtitle">重新下载当时生成的文件，后续数据修改不会改变历史文件。</p></div><Grid headers={['报表文件','生成时间','操作人','条数','下载']} rows={data.exports.map(e=>[e.filename,dateTime(e.createdAt),e.actor,e.count,<Button variant="outline" size="sm" asChild><a href={'/api/workspace/file?id='+e.id}><Download/>下载该版本</a></Button>])}/></section>
+ </div>;
 }
 export function MembersPanel({data,act,busy,localAccounts=false,onDirtyChange}:{data:Data;act:Act;busy:boolean;localAccounts?:boolean;onDirtyChange?:(dirty:boolean)=>void}){
  const [editing,setEditing]=useState<any>(null),[error,setError]=useState('');

@@ -13,6 +13,7 @@ const distFiles = new Set(['workspace-api.mjs', 'agent-schedules.mjs', 'runtime.
   'personnel.mjs', 'server.mjs', 'manage.mjs', 'supplier-gateway.mjs', 'employee-gateway.mjs',
   'supplier-catalog-worker.mjs', 'supplier-catalog-job.mjs', 'fixed-scheduler.mjs', 'fixed-schedule.mjs',
   'kingdee-pending-worker.mjs', 'kingdee-pending-job.mjs',
+  'mes-configuration.mjs', 'mes-dashboard-job.mjs', 'mes-config-check.mjs',
   'customer-price-build-evidence.json']);
 
 export async function sha256(filename) {

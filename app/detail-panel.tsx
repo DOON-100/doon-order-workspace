@@ -6,19 +6,20 @@ import {lossBalance} from '@/lib/losses';
 import {departmentColumns} from '@/lib/departments';
 import {warehouse,outstanding,currentStage,colLabels} from '@/lib/ledger';
 import {useState} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {Checkbox} from '@/components/ui/checkbox';
 import {Paperclip,Save,Plus} from 'lucide-react';
-import {Choice,Field,Input,Grid,dateTime,type Act} from './ui';
+import {Choice,Field,Input,Grid,dateTime,request,type Act} from './ui';
 import type {Data} from './workspace';
-import {allowedFields,fields,fieldLabels,packed,productTypeOf,progress,stages,type Order} from '@/lib/domain';
+import {allowedFields,fields,fieldLabels,packed,productTypeOf,progress,stages,type Entity,type Order} from '@/lib/domain';
 export type OrderDetailTab='follow'|'history'|'production'|'extra'|'ledger';
 export function DetailPanel({order,data,onClose,onSelect,act,busy,initialTab}:{order:Order;data:Data;onClose:()=>void;onSelect:(o:Order)=>void;act:Act;busy:boolean;initialTab?:OrderDetailTab}){const [drawingEditing,setDrawingEditing]=useState(false),[evidenceDirty,setEvidenceDirty]=useState(false);const close=()=>{if(!drawingEditing&&!evidenceDirty&&!busy)onClose();};return <Dialog open onOpenChange={v=>{if(!v)close();}}><DialogContent className="dialog-scroll sm:max-w-[1000px]"><BusinessFollowupProvider module="orders" collection="orders" recordId={order.id} sectionKey="record" identityKey={data.me.id} onDirtyChange={setEvidenceDirty}><Detail key={order.id+':'+order.version} order={order} data={data} onClose={close} onSelect={onSelect} act={act} busy={busy} initialTab={initialTab} drawingEditing={drawingEditing||evidenceDirty} onDrawingEditingChange={setDrawingEditing}/><BusinessFollowupSlot title="本条订单的附件与沟通"/></BusinessFollowupProvider></DialogContent></Dialog>;}
 function Detail({order:o,data,onClose,onSelect,act,busy,initialTab,drawingEditing,onDrawingEditingChange}:any){
- const [draft,setDraft]=useState<Order>({...o}),[error,setError]=useState(''),[text,setText]=useState(''),[due,setDue]=useState('');const permitted=allowedFields(data.me,o),canFollow=permitted.length>0||departmentColumns(data.me,o).length>0,reports=data.reports.filter((r:any)=>r.lineId===o.id),comments=data.comments.filter((c:any)=>c.lineId===o.id),audits=data.audits.filter((c:any)=>c.lineId===o.id),siblings=data.orders.filter((s:Order)=>s.orderNo===o.orderNo);
+ const [draft,setDraft]=useState<Order>({...o}),[error,setError]=useState(''),[text,setText]=useState(''),[due,setDue]=useState('');const permitted=allowedFields(data.me,o),canFollow=permitted.length>0||departmentColumns(data.me,o).length>0,reports=data.reports.filter((r:any)=>r.lineId===o.id),comments=data.comments.filter((c:any)=>c.lineId===o.id),siblings=data.orders.filter((s:Order)=>s.orderNo===o.orderNo);
  async function save(){try{await act('edit-order',{id:o.id,version:o.version,patch:Object.fromEntries(permitted.filter(k=>JSON.stringify((draft as any)[k])!==JSON.stringify(o[k])).map(k=>[k,(draft as any)[k]]))});onClose();}catch(e){setError((e as Error).message);}}
  async function comment(){try{await act('comment',{lineId:o.id,text,dueDate:due});setText('');setDue('');setError('');}catch(e){setError((e as Error).message);}}
  return <><DialogHeader><DialogTitle>{o.orderNo} <span className="font-normal text-slate-500">/ {o.customer}</span></DialogTitle><DialogDescription>{productTypeOf(o)||'产品类型未填写'} · {o.drawing} · {o.color} · {o.lens} · {o.batch||'未分批'}　明细版本 {o.version}</DialogDescription></DialogHeader>
@@ -33,6 +34,37 @@ function Detail({order:o,data,onClose,onSelect,act,busy,initialTab,drawingEditin
  {canFollow&&<div className="mt-4"><Textarea aria-label="新增跟进记录" placeholder="记录进度核对、问题和下一步安排…" value={text} onChange={e=>setText(e.target.value)}/><div className="toolbar"><Field label="下次跟进日期（选填）"><Input type="date" aria-label="下次跟进日期" value={due} onInput={e=>setDue(e.currentTarget.value)} onChange={e=>setDue(e.target.value)}/></Field><Button disabled={busy||!text.trim()} onClick={comment}><Plus/>添加跟进</Button></div></div>}
  <h3 className="section-title mt-7">附件</h3>{data.attachments.filter((f:any)=>f.lineId===o.id).map((f:any)=><div className="source-line" key={f.id}><a className="text-link flex gap-2 items-center" href={'/api/workspace/file?id='+f.id}><Paperclip size={15}/>{f.filename}</a><span className="muted">{f.actor} · {dateTime(f.createdAt)}</span></div>)}{permitted.length>0&&<Input className="mt-3" type="file" aria-label="添加订单附件" accept=".pdf,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp,.docx" disabled={busy} onChange={async e=>{const file=e.target.files?.[0];if(!file)return;const form=new FormData();form.set('file',file);form.set('lineId',o.id);try{await act('attachment',form);e.target.value='';}catch(err){setError((err as Error).message);}}}/>}</TabsContent>
  <TabsContent value="production"><p className="note mt-4">包装良品数只读。错误请在“MES 核对”提交更正申请。包装足量仍须验收，不自动代表入仓或出货。</p><Grid headers={['报工时间','工单号','良品数','审批状态','来源']} rows={reports.map((r:any)=>[r.reportedAt,r.workOrder,r.quantity,<span className="pill">{r.approval}</span>,r.source])}/></TabsContent>
- <TabsContent value="history"><p className="note mt-4">最近 250 条可见变更中的本明细记录。原始版本保存在后台，导入文件可从导入记录下载。</p>{audits.map((a:any)=><div className="history-item" key={a.id}><div><b>{a.action}</b> · {a.actor} <span className="muted">{dateTime(a.createdAt)}</span></div><p className="muted wrap">{a.source}</p>{a.before?.ledger&&a.after?.ledger&&Object.keys(colLabels).filter(k=>a.before.ledger.columns[k]!==a.after.ledger.columns[k]&&!(k==='J'&&a.before?.kind==='order'&&a.after?.kind==='order'&&a.before.drawing!==a.after.drawing&&a.before.ledger.columns.J===a.before.drawing&&a.after.ledger.columns.J===a.after.drawing)).map(k=><div className="wrap" key={k}>{colLabels[k]}：{a.before.ledger.columns[k]||'空'} → {a.after.ledger.columns[k]||'空'}</div>)}{a.before?.kind==='order'&&a.after?.kind==='order'&&fields.filter(([k])=>a.before[k]!==a.after[k]).map(([k,l])=><div key={k} className="wrap">{l}：<del>{String(a.before[k]||'空')}</del> → {String(a.after[k]||'空')}</div>)}</div>)}</TabsContent>
+ <TabsContent value="history"><OrderHistory orderId={o.id} memberId={data.me.id}/></TabsContent>
  <TabsContent value="extra"><Grid headers={['原表字段','内容']} rows={Object.entries(o.extra||{}).map(([k,v])=>[k,<span className="wrap">{String(v)}</span>])}/><p className="note mt-4">原表内容与导入时的计算缓存保留供追溯；当前工序和重算欠数以“部门工序”页为准。</p></TabsContent></Tabs></>;
+}
+
+function OrderHistory({orderId,memberId}:{orderId:string;memberId:string}){
+ const history=useQuery<{audits:Entity[]}>({
+  queryKey:['workspace-order-history',memberId,orderId],
+  queryFn:({signal})=>request('order-history?id='+encodeURIComponent(orderId),undefined,{signal}),
+  gcTime:0,refetchOnMount:'always',
+ });
+ if(history.isFetching)return <p role="status">正在读取修改历史…</p>;
+ if(history.isError)return <div role="alert"><p>{history.error.message}</p><Button variant="outline" onClick={()=>void history.refetch()}>重试读取历史</Button></div>;
+ const audits=history.data?.audits||[];
+ return <>
+  <p className="note mt-4">此明细最近 250 条获授权查看的变更。</p>
+  {!audits.length&&<p>此明细暂无修改历史。</p>}
+  {audits.map(entry=>{
+   const {before,after}=entry;
+   const beforeColumns=before?.ledger?.columns,afterColumns=after?.ledger?.columns;
+   const bothOrders=before?.kind==='order'&&after?.kind==='order';
+   const drawingChangeShownInFields=bothOrders&&before.drawing!==after.drawing&&
+    beforeColumns?.J===before.drawing&&afterColumns?.J===after.drawing;
+   return <div className="history-item" key={entry.id}>
+    <div><b>{entry.action}</b> · {entry.actor} <span className="muted">{dateTime(entry.createdAt)}</span></div>
+    <p className="muted wrap">{entry.source}</p>
+    {beforeColumns&&afterColumns&&Object.keys(colLabels)
+     .filter(key=>beforeColumns[key]!==afterColumns[key]&&!(key==='J'&&drawingChangeShownInFields))
+     .map(key=><div className="wrap" key={key}>{colLabels[key]}：{beforeColumns[key]||'空'} → {afterColumns[key]||'空'}</div>)}
+    {bothOrders&&fields.filter(([key])=>before[key]!==after[key])
+     .map(([key,label])=><div className="wrap" key={key}>{label}：<del>{String(before[key]||'空')}</del> → {String(after[key]||'空')}</div>)}
+   </div>;
+  })}
+ </>;
 }

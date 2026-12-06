@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {lazy,Suspense,useEffect,useMemo,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {AlertCircle,ChevronDown,Download,FileText,Plus,RefreshCw,Search,Upload,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -28,6 +28,7 @@ import {LocalFilePickedCard,RemoteArFilePreviewDialog,renameFileToDocNumber,type
 type Row = Record<string, any>;
 type ArTab = 'board' | 'pi' | 'ivy' | 'recon';
 type AgingKey = 'all' | 'pending_start' | 'due_soon' | 'late_1_7' | 'late_8_30' | 'late_31';
+const ArInvoiceLedgerPanel = lazy(() => import('./ar-invoice-ledger-panel').then(module => ({default:module.ArInvoiceLedgerPanel})));
 
 const ENTITY_MAP: Record<string, string> = {
   doon_cn: '深圳度昂',
@@ -140,6 +141,7 @@ export function ArRedesignPreviewPanel({
   });
 
   const [tab, setTab] = useState<ArTab>(() => (isAdmin && !data.arModuleAccess?.readOnly ? 'ivy' : 'board'));
+  const [invoiceHistoryOpen, setInvoiceHistoryOpen] = useState(false);
   const [aging, setAging] = useState<AgingKey>('all');
   const [search, setSearch] = useState('');
   const [statementPiIds,setStatementPiIds]=useState<string[]>([]);
@@ -2417,7 +2419,20 @@ export function ArRedesignPreviewPanel({
 
       {/* TAB: 客户对账与核销 */}
       {tab === 'recon' && (
-        <><ArLedgerPanel data={data} onDirtyChange={onDirtyChange}/>
+        <>
+        <section className="ar-preview-card">
+          <div className="ar-preview-card-head">
+            <Button type="button" variant="outline" aria-expanded={invoiceHistoryOpen} aria-controls="ar-historical-invoice-ledger" onClick={() => setInvoiceHistoryOpen(open => !open)}>
+              历史发票与对账单
+            </Button>
+          </div>
+          <div id="ar-historical-invoice-ledger" hidden={!invoiceHistoryOpen}>
+            {invoiceHistoryOpen && <Suspense fallback={<p role="status">正在加载历史发票…</p>}>
+              <ArInvoiceLedgerPanel key={scopeKey} data={data} readOnly/>
+            </Suspense>}
+          </div>
+        </section>
+        <ArLedgerPanel data={data} onDirtyChange={onDirtyChange}/>
         <section className="ar-preview-card">
           <div className="ar-preview-card-head">
             <h3>新 PI 汇总（历史快照与未分配款见上方统一余额）</h3>

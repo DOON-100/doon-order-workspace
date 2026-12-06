@@ -34,6 +34,27 @@ assert.equal((await post('ar-invoice-import',importForm(manifest(),importToken))
 const changed=manifest();changed.invoices[0].amountCents=123;await denied('ar-invoice-import',importForm(changed),409);await denied('ar-invoice-import',importForm(manifest(),importToken,workbook('different original with reused token')),409);const bad=manifest();bad.invoices[0].invoiceNo='DOON-INV0080';await denied('ar-invoice-import',importForm(bad,token(),workbook('new')),400);pass('same original with changed interpretation, reused token with another file and out-of-cutoff invoice are rejected');
 for(const action of ['ar-invoice-import','ar-invoice-note','ar-invoice-proof','ar-invoice-reconcile','ar-invoice-statement'])await denied(action,{},403,reader);
 await denied('ar-invoice-import',importForm(),403,sales);assert.equal((await (await get('ar-invoice-data','',sales)).json()).invoices.length,0);assert.equal((await (await get('ar-invoice-data','',reader)).json()).canWrite,false);await assert.rejects(()=>get('ar-invoice-data','',outsider),e=>e.status===403);await assert.rejects(()=>get('ar-invoice-file','?id='+first.attachment.id,sales),e=>e.status===403);pass('read-only overrides admin; team cannot view ungrouped imports, originals or write');
+const groupedState=state();
+groupedState.records.push(
+ {id:'other-team',kind:'customer_project_team',name:'Other synthetic group',active:true,customerIds:['other'],salesMemberIds:[],leaderIds:[],serviceMemberIds:[]},
+ {...first.invoices[0],id:'invoice-in-team',attributionTeamIdSnapshot:'team'},
+ {...first.invoices[0],id:'invoice-in-other-team',customerId:'other',attributionTeamIdSnapshot:'other-team'},
+ {...first.batch,id:'batch-in-team',attributionTeamIdSnapshot:'team'},
+ {...first.attachment,id:'attachment-in-team',attributionTeamIdSnapshot:'team'},
+);
+const groupedRead=async(teamId,m=admin)=>{
+ const request=new Request('https://test.invalid/api/workspace/ar-invoice-data',{headers:{'X-Workspace-Team':teamId}});
+ return (await api.arInvoiceLedgerGet('ar-invoice-data',request,groupedState,m)).json();
+};
+const grouped=await groupedRead('team');
+assert.deepEqual(grouped.invoices.map(r=>r.id),['invoice-in-team']);
+assert.deepEqual(grouped.batches.map(r=>r.id),['batch-in-team']);
+assert.deepEqual(grouped.attachments.map(r=>r.id),['attachment-in-team']);
+assert.deepEqual(grouped.customers.map(r=>r.id),['customer']);
+assert.deepEqual((await groupedRead('__ungrouped')).invoices.map(r=>r.id),first.invoices.map(r=>r.id));
+assert.equal((await groupedRead('team',sales)).canWrite,false);
+await assert.rejects(()=>groupedRead('other-team',sales),e=>e.status===403);
+pass('selected group limits invoice rows, batches, originals and customer dropdown to authorized historical attribution');
 const [a,b,unknown]=first.invoices;await denied('ar-invoice-reconcile',{id:unknown.id,version:1,receivedCents:0,reason:'Synthetic check',token:token()},400);await denied('ar-invoice-reconcile',{id:a.id,version:1,receivedCents:10001,reason:'Synthetic overpayment',token:token()},400);
 const recon={id:a.id,version:1,receivedCents:6000,reason:'Synthetic explicit historical matching',token:token()},paid=await post('ar-invoice-reconcile',recon);assert.equal(paid.item.paymentStatus,'partial');assert.equal(paid.item.balanceCents,4000);assert.equal(paid.receipt.contributesToCash,false);assert.deepEqual(paid.item.issues,a.issues);assert.equal((await post('ar-invoice-reconcile',recon)).idempotent,true);await denied('ar-invoice-reconcile',{id:b.id,version:1,receivedCents:6000,reason:'Synthetic duplicate version',token:token()},409);pass('manual historical reconciliation preserves evidence; overpayment, missing amounts and duplicate confirmation rejected');
 const beforeCash=api.arWorkspaceData(state(),admin,{period:'2026-10'}).performance;
@@ -91,3 +112,4 @@ assert(localDownloadHtml.includes('href="http://127.0.0.1:8787/api/workspace/ar-
 const secureDownloadHtml=await (await originRequest('https://another-workspace.invalid')).text();assert(secureDownloadHtml.includes('href="https://another-workspace.invalid/api/workspace/ar-invoice-file?id='));const legacyOtherOrigin=await api.arInvoiceLedgerGet('ar-invoice-statement-file',new Request('http://127.0.0.1:8787/api/workspace/ar-invoice-statement-file?id='+legacy.id),state(),admin);assert.equal(await legacyOtherOrigin.text(),legacyHtml);
 pass('downloaded statements use only the request HTTP origin for original links, show business source names and preserve legacy HTML bytes');
 console.log(`AR invoice ledger checks passed: ${checks}`);
+await import('./ar-invoice-ledger-filter-ui.mjs');

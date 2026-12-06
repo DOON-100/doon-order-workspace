@@ -5,6 +5,7 @@ import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
 import {z} from 'zod';
 import {AppError,audit,bucket,commit,json} from './store';
+import {publishWithNewObjects} from './workspace-object-publication';
 import {all,allowedFields,broad,canRead,clean,newId,now,productTypeOf,strictDate,type State,type Member,type Order,type Entity,type Report} from './domain';
 import {parseLedger} from './ledger-import';
 import {active,automaticDates,countValue,colLabels,currentStage,dateCols,dateValue,editableCols,numeric,outstanding,stageDefs,stageNumbers,issues,today} from './ledger';
@@ -67,7 +68,7 @@ export async function operationPost(action:string,req:Request,s:State,m:Member):
   const oldKeys=new Set(existing.flatMap(o=>orderIdentities(o).map(key))),conflicts=parsed.rows.filter(o=>oldKeys.has(key(o))),rows=parsed.rows.filter(o=>!oldKeys.has(key(o)));
   const job={id:newId('ledger_import'),kind:'ledger_import',writeContract:'workspace-ledger-import-v1',mode,filename:file.name.replace(/[\\/]/g,'_'),hash:parsed.hash,fileKey:newId('ledger_source'),rowsKey:newId('ledger_rows'),rowsHash:await sha(JSON.stringify(rows)),summary:{...parsed.summary,newRows:rows.length,heldRows:conflicts.length},sample:rows.slice(0,5).map(o=>({row:o.ledger!.sourceRow,orderNo:o.orderNo,productType:o.productType||o.ledger?.columns.W||'',drawing:o.drawing,quantity:o.quantity})),heldSample:conflicts.slice(0,10).map(o=>({row:o.ledger!.sourceRow,orderNo:o.orderNo})),offset:0,total:rows.length,status:'待确认',actorId:m.id,actor:m.name,createdAt:now()};
   Object.assign(job,{ownerContract:'login-v1'});
-  await bucket().put(job.fileKey,bytes);await bucket().put(job.rowsKey,JSON.stringify(rows));await commit(s.revision,[job]);return json(job);
+  await publishWithNewObjects(bucket(),[{key:job.fileKey,bytes},{key:job.rowsKey,bytes:JSON.stringify(rows)}],()=>commit(s.revision,[job]));return json(job);
  }
  if(action==='ledger-commit'){
   pmc(m);const input=z.object({id:z.string(),offset:z.number().int().min(0),contract:z.literal('workspace-ledger-import-v1').optional(),sourceHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),rowsHash:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict().parse(await req.json()),job=all(s,'ledger_import').find(r=>r.id===input.id);if(!job)throw new AppError('导入批次不存在。');
@@ -115,7 +116,8 @@ export async function operationPost(action:string,req:Request,s:State,m:Member):
   if(!['admin','pmc','production','clerk'].includes(m.role))throw new AppError('没有登记收货权限。',403);const form=await req.formData(),file=form.get('file');if(!(file instanceof File)||!file.size||file.size>10*1024*1024)throw new AppError('请上传不超过 10 MB 的送货单照片或 PDF。');
   const bytes=await file.arrayBuffer(),u=new Uint8Array(bytes);const type=u[0]===0xff&&u[1]===0xd8?'image/jpeg':u[0]===0x89&&u[1]===0x50?'image/png':u[0]===0x25&&u[1]===0x50&&u[2]===0x44&&u[3]===0x46?'application/pdf':String.fromCharCode(...u.slice(0,4))==='RIFF'&&String.fromCharCode(...u.slice(8,12))==='WEBP'?'image/webp':'';if(!type)throw new AppError('支持 JPG、PNG、WebP 图片及 PDF，请将 HEIC 转为 JPG。');
   const hash=await sha(bytes),prior=all(s,'receipt_photo').find(r=>r.hash===hash);if(prior){if(!broad(m)&&prior.actorId!==m.id)throw new AppError('这张送货单照片已由其他同事上传，请核对。');return json(prior);}
-  const item={id:newId('photo'),kind:'receipt_photo',filename:file.name.replace(/[\\/]/g,'_'),fileKey:newId('receipt'),hash,contentType:type,actorId:m.id,actor:m.name,createdAt:now()};await bucket().put(item.fileKey,bytes);await commit(s.revision,[item]);return json(item);
+  const item={id:newId('photo'),kind:'receipt_photo',filename:file.name.replace(/[\\/]/g,'_'),fileKey:newId('receipt'),hash,contentType:type,actorId:m.id,actor:m.name,createdAt:now()};
+  await publishWithNewObjects(bucket(),[{key:item.fileKey,bytes}],()=>commit(s.revision,[item]));return json(item);
  }
  if(action==='receipt-confirm'){
   const schema=z.object({photoId:z.string(),supplier:z.string().trim().min(1).max(100),deliveryNo:z.string().trim().min(1).max(100),receivedDate:z.string(),note:z.string().max(2000),token:z.string().uuid(),contract:z.literal('production-receipt-v1').optional(),lines:z.array(z.object({outsourceId:z.string(),accepted:z.number().int().min(0).max(10000000),rejected:z.number().int().min(0).max(10000000),version:z.number().int().positive().optional(),orderVersion:z.number().int().positive().optional()})).min(1).max(20)}),p=schema.parse(await req.json());

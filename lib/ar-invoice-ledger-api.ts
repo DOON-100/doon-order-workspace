@@ -2,6 +2,7 @@ import {z} from 'zod';
 import * as XLSX from 'xlsx';
 import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
+import {publishWithNewObjects} from './workspace-object-publication';
 import {arAccess,arAttribution,arExportRowsAllowed,arCurrencies,arDay} from './ar-workspace';
 import {arInvoiceAttachmentDto,arInvoiceData,arInvoiceDto,arInvoiceDuplicateReason,arInvoiceKey,arInvoiceRequire,arInvoiceStatementSnapshot} from './ar-invoice-ledger';
 import {arProfileCoreColumns,arProfileOptionalColumns,type ArProfileField} from './ar-customer-profiles';
@@ -113,7 +114,11 @@ function statementExportable(s:State,m:Member,statement:Record<string,any>){
 }
 export async function arInvoiceLedgerGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['ar-invoice-data','ar-invoice-file','ar-invoice-statement-file'].includes(action))return null;
- const p=new URL(req.url).searchParams;if(action==='ar-invoice-data')return json(arInvoiceData(s,m,parse(text(160),p.get('customerId')||'')));
+ const p=new URL(req.url).searchParams;
+ if(action==='ar-invoice-data'){
+  const customerId=parse(text(160),p.get('customerId')||''),teamId=parse(text(160),p.get('teamId')||req.headers.get('X-Workspace-Team')||'');
+  return json(arInvoiceData(s,m,customerId,teamId));
+ }
  if(action==='ar-invoice-statement-file'){const d=arInvoiceRequire(s,m,'ar_invoice_statement',p.get('id')||'');statementExportable(s,m,d);return new Response(statementHtml(d,new URL(req.url).origin),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; sandbox allow-modals",'X-Content-Type-Options':'nosniff'}});}
  const a=arInvoiceRequire(s,m,'ar_invoice_attachment',p.get('id')||''),object=await bucket().get(a.fileKey);if(!object)throw new AppError('附件原件暂不可用，原附件记录保留。',404);
  return new Response(object.body,{headers:{'Content-Type':a.contentType,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(a.filename)}`,'Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'}});
@@ -129,12 +134,14 @@ export async function arInvoiceLedgerPost(action:string,req:Request,s:State,m:Me
   const at=now(),batch:Entity={...input,id:newId('ar_invoice_import'),kind:'ar_invoice_import',filename:file.name,hash:file.hash,manifestHash:await hash(JSON.stringify(input)),teamId:'',status:'archived',version:1,invoiceCount:input.invoices.length,createdAt:at,createdById:m.id};delete batch.invoices;
   const original:Entity={id:newId('ar_invoice_attachment'),kind:'ar_invoice_attachment',customerId:input.customerId,teamId:'',batchId:batch.id,invoiceId:'',category:'source-workbook',filename:file.name,hash:file.hash,size:file.size,contentType:file.contentType,fileKey:newId('ar_invoice_file'),note:'历史原工作簿；保留原文件',createdAt:at,createdById:m.id,version:1};batch.attachmentId=original.id;
   const invoices:Entity[]=input.invoices.map(r=>({...r,id:newId('ar_invoice'),kind:'ar_invoice',customerId:input.customerId,batchId:batch.id,teamId:'',sourceVersion:all(s,'ar_invoice').filter(x=>x.customerId===input.customerId&&arInvoiceKey(x.invoiceNo)===arInvoiceKey(r.invoiceNo)).length+input.invoices.slice(0,input.invoices.indexOf(r)).filter(x=>arInvoiceKey(x.invoiceNo)===arInvoiceKey(r.invoiceNo)).length+1,status:'pending',version:1,note:'',receivedCents:null,createdAt:at,updatedAt:at,createdById:m.id,sourceAttachmentId:original.id,amountBasis:'historical-statement-net',contributesToCash:false}));
-  await bucket().put(original.fileKey,file.bytes);return save(s,m,action,value,fp,[batch,original,...invoices],{batch,invoices:invoices.map(r=>arInvoiceDto(s,r)),attachment:arInvoiceAttachmentDto(original)});
+   return publishWithNewObjects(bucket(),[{key:original.fileKey,bytes:file.bytes}],()=>save(s,m,action,value,fp,[batch,original,...invoices],{batch,invoices:invoices.map(r=>arInvoiceDto(s,r)),attachment:arInvoiceAttachmentDto(original)}));
  }
  if(action==='ar-invoice-proof'){
   const form=await req.formData(),invoiceId=parse(id,form.get('invoiceId')),version=parse(z.coerce.number().int().positive(),form.get('version')),value=parse(token,form.get('token')),note=parse(text(10000),form.get('note')||''),before=arInvoiceRequire(s,m,'ar_invoice',invoiceId),file=await uploadFile(form),fp=await hash(JSON.stringify({invoiceId,version,note,hash:file.hash,filename:file.name}));const repeated=replay(s,m,action,value,fp);if(repeated)return repeated;current(before,version);
   const prior=all(s,'ar_invoice_attachment').find(a=>a.invoiceId===invoiceId&&a.category==='payment-proof'&&a.hash===file.hash&&a.note===note);if(prior)return rememberDeduplicated(s,m,action,value,fp,before.customerId,{item:arInvoiceDto(s,before),attachment:arInvoiceAttachmentDto(prior)});
-  const at=now(),item={...before,version:before.version+1,updatedAt:at,updatedById:m.id},a:Entity={id:newId('ar_invoice_attachment'),kind:'ar_invoice_attachment',customerId:before.customerId,teamId:before.teamId,batchId:before.batchId,invoiceId,category:'payment-proof',filename:file.name,hash:file.hash,size:file.size,contentType:file.contentType,fileKey:newId('ar_invoice_file'),note,createdAt:at,createdById:m.id,version:1,evidenceOnly:true};await bucket().put(a.fileKey,file.bytes);const next={...s,records:[...s.records,a]};return save(s,m,action,value,fp,[item,a],{item:arInvoiceDto(next,item),attachment:arInvoiceAttachmentDto(a)},before);
+   const at=now(),item={...before,version:before.version+1,updatedAt:at,updatedById:m.id},a:Entity={id:newId('ar_invoice_attachment'),kind:'ar_invoice_attachment',customerId:before.customerId,teamId:before.teamId,batchId:before.batchId,invoiceId,category:'payment-proof',filename:file.name,hash:file.hash,size:file.size,contentType:file.contentType,fileKey:newId('ar_invoice_file'),note,createdAt:at,createdById:m.id,version:1,evidenceOnly:true};
+   const next={...s,records:[...s.records,a]};
+   return publishWithNewObjects(bucket(),[{key:a.fileKey,bytes:file.bytes}],()=>save(s,m,action,value,fp,[item,a],{item:arInvoiceDto(next,item),attachment:arInvoiceAttachmentDto(a)},before));
  }
  const raw=await req.json();
  if(action==='ar-invoice-statement'){

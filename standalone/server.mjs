@@ -57,6 +57,12 @@ if(process.env.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1'){
  else try{const {kingdeePendingScheduleConfig,createKingdeePendingScheduler}=await import('./kingdee-pending-job.mjs');kingdeePendingScheduler=createKingdeePendingScheduler({db,config:kingdeePendingScheduleConfig(),runWorker:(await import('./kingdee-pending-worker.mjs')).runKingdeePendingWorker});}
  catch{runtime.env.DOON_KINGDEE_PENDING_SYNC_ENABLED='0';console.error('金蝶采购未上货定时同步未启动，请检查服务端配置。');}
 }
+let mesDashboardScheduler=null;
+if(process.env.DOON_MES_SYNC_ENABLED==='1'){
+ if(supplierOnly||reviewMode){runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('当前入口未启动 MES 定时同步。');}
+ else try{const {mesDashboardScheduleConfig,createMesDashboardScheduler}=await import('./mes-dashboard-job.mjs');mesDashboardScheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(),runWorker:api.runMesDashboardWorker});}
+ catch{runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('MES 定时同步未启动，请检查服务端配置。');}
+}
 const scheduleConfig=await scheduleBridgeConfig();
 if(scheduleConfig&&(supplierOnly||reviewMode))throw Error('此入口不允许启用后台只读调度');
 const scheduleBridge=scheduleConfig?createScheduleBridge({db,config:scheduleConfig,currentForOwner:async ownerId=>{
@@ -225,7 +231,8 @@ server.listen(port,host,async()=>{
  await fs.writeFile(path.join(dataDir,reviewMode?'review-server-status.json':supplierOnly?'supplier-server-status.json':'server-status.json'),JSON.stringify(status,null,2));console.log(JSON.stringify(status));
  supplierCatalogScheduler?.start();
  kingdeePendingScheduler?.start();
+ mesDashboardScheduler?.start();
  if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1')makeBackup().catch(e=>console.error('启动备份失败',e.message));
 });
 if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1'){const timer=setInterval(()=>makeBackup().catch(e=>console.error('自动备份失败',e.message)),24*3600000);timer.unref();}
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{supplierCatalogScheduler?.stop();kingdeePendingScheduler?.stop();server.close(()=>{db.close();process.exit(0);});});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{supplierCatalogScheduler?.stop();kingdeePendingScheduler?.stop();mesDashboardScheduler?.stop();server.close(()=>{db.close();process.exit(0);});});

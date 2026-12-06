@@ -1,6 +1,6 @@
 'use client';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
-import {useEffect,useMemo,useState} from 'react';
+import {useCallback,useEffect,useMemo,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Search,ArrowRight,FolderOpen} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -23,22 +23,26 @@ export function HandoffOrderHub({data,onNavigate,openOrder,initialContext={}}:{d
  const source=query.isError?undefined:query.data;
  const groupingReady=!!source&&!groupQuery.isError&&Array.isArray(groupQuery.data?.teams)&&Array.isArray(groupQuery.data?.customers);
  const teams=businessTeam?.catalog?.teams||(groupingReady?groupQuery.data!.teams:[]);
- const groupCustomers=new Set(groupingReady?groupQuery.data!.customers.map(c=>c.id):[]);
+ const groupCustomers=useMemo(()=>new Set(groupQuery.data?.customers?.map(customer=>customer.id)),[groupQuery.data?.customers]);
+ const ordersById=useMemo(()=>new Map(source?.orders.map(order=>[order.id,order])),[source?.orders]);
+ const customersById=useMemo(()=>new Map(source?.customers.map(customer=>[customer.id,customer])),[source?.customers]);
+ const memberNames=useMemo(()=>new Map(data.members.filter(member=>member.username).map(member=>[member.username,member.name])),[data.members]);
  const orders=useMemo(()=>data.orders.filter(o=>o.lifecycle!=='archived'),[data.orders]);
- const names=(email:string)=>data.members.find(m=>m.username===email)?.name||email||'待分配';
- const grouping=(orderId:string)=>{
+ const names=useCallback((username:string)=>memberNames.get(username)||username||'待分配',[memberNames]);
+ const grouping=useCallback((orderId:string)=>{
   if(!groupingReady)return {known:false,teams:[] as ServiceTeam[],label:query.isPending||groupQuery.isPending?'正在读取分组…':'分组暂不可用'};
-  const customerId=source!.orders.find(o=>o.id===orderId)?.customerId;
+  const customerId=ordersById.get(orderId)?.customerId;
   if(!customerId)return {known:false,teams:[] as ServiceTeam[],label:'客户待关联'};
   if(!groupCustomers.has(customerId))return {known:false,teams:[] as ServiceTeam[],label:'暂无分组权限'};
   const assigned=teams.filter(t=>t.customerIds.includes(customerId));
   return {known:true,teams:assigned,label:assigned.length?assigned.map(t=>t.name+(t.active?'':'（停用）')).join('、'):'未分组'};
- };
- const baseRows=orders.filter(o=>{const group=grouping(o.id);return (!teamId||group.known&&(teamId==='__ungrouped__'?!group.teams.length:group.teams.some(t=>t.id===teamId)))&&(!owner||o.ownerUsername===owner)&&(!search||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,names(o.ownerUsername)].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));});
- const columnModel=useExcelColumnFilters(baseRows,o=>[`${o.orderNo} ${o.customerPO||'PO 待补充'}`,source?.customers.find(c=>c.id===source.orders.find(r=>r.id===o.id)?.customerId)?.customer||o.customer,grouping(o.id).label,[o.drawing,o.color,o.lens,o.batch].filter(Boolean).join(' / '),o.quantity.toLocaleString(),`${o.salesName||names(o.ownerUsername)} ${o.serviceName||'客服待分配'}`,o.workflowStatus||o.stage||'待核查',`${o.requestedDate||'待确认'} ${o.promiseConfirmed?o.promisedDate:'回复交期待确认'}`,'订单档案']);
+ },[groupingReady,query.isPending,groupQuery.isPending,ordersById,groupCustomers,teams]);
+ const baseRows=useMemo(()=>orders.filter(o=>{const group=grouping(o.id);return (!teamId||group.known&&(teamId==='__ungrouped__'?!group.teams.length:group.teams.some(t=>t.id===teamId)))&&(!owner||o.ownerUsername===owner)&&(!search||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,names(o.ownerUsername)].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));}),[orders,grouping,teamId,owner,search,names]);
+ const columns=useCallback((o:Order)=>[`${o.orderNo} ${o.customerPO||'PO 待补充'}`,customersById.get(ordersById.get(o.id)?.customerId)?.customer||o.customer,grouping(o.id).label,[o.drawing,o.color,o.lens,o.batch].filter(Boolean).join(' / '),o.quantity.toLocaleString(),`${o.salesName||names(o.ownerUsername)} ${o.serviceName||'客服待分配'}`,o.workflowStatus||o.stage||'待核查',`${o.requestedDate||'待确认'} ${o.promiseConfirmed?o.promisedDate:'回复交期待确认'}`,'订单档案'],[customersById,ordersById,grouping,names]);
+ const columnModel=useExcelColumnFilters(baseRows,columns);
  const rows=columnModel.rows;
  useEffect(()=>setPage(0),[columnModel.filters]);
- const order=orders.find(o=>o.id===selected),binding=source?.orders.find(o=>o.id===selected),customer=source?.customers.find(c=>c.id===binding?.customerId);
+ const order=orders.find(o=>o.id===selected),binding=ordersById.get(selected),customer=customersById.get(binding?.customerId);
  const documents=order?(source?.items||[]).filter(r=>r.orderId===order.id||(r.lines||[]).some((line:Entity)=>line.orderLineId===order.id)):[];
  const attachments=order?data.attachments.filter(a=>a.lineId===order.id):[];
  useEffect(()=>{if(selected&&!data.orders.some(o=>o.id===selected))setSelected('');},[selected,data.orders]);

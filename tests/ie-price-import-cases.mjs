@@ -42,6 +42,9 @@ export async function testIePriceImports({ok,call,pass,rawRecords,rawInsert}){
  const oldClient={category:manual.category,name:manual.name,specification:manual.specification,unit:manual.unit,basePrice:changed.basePrice,standardSeconds:null,priceSource:manual.priceSource,effectiveDate:manual.effectiveDate,active:true};
  const retained=(await ok('ie-quote-catalog-save',{...oldClient,id,version:changed.version})).catalog;assert.equal(retained.supplier,manual.supplier);assert.equal(retained.frameType,manual.frameType);
  const off=(await ok('ie-quote-catalog-save',{...oldClient,id,version:retained.version,active:false})).catalog;assert.equal((await ok('ie-quotes')).catalog.some(c=>c.id===id),false);assert.equal((await ok('ie-quotes?includeInactive=1')).catalog.some(c=>c.id===off.id),true);assert.equal((await call('ie-quotes?includeInactive=1',undefined,strangerUser)).status,403);
+ assert.equal((await ok('ie-quotes?includeInactive=if-authorized')).catalog.some(c=>c.id===off.id),true);
+ const strangerIndex=await call('ie-quotes?includeInactive=if-authorized',undefined,strangerUser);
+ if(strangerIndex.ok)assert.equal((await strangerIndex.json()).catalog.some(c=>c.id===off.id),false);
  const preset=await ok('ie-quote-process-preset-save',{name:'合成秒工时选填预设',description:'标准秒用于分析不参与单价计算',active:true,processes:[{id:'synthetic-null-seconds',name:'合成工序',parentId:'',sequence:1,standardSeconds:null,basePrice:2,difficulty:1,usage:1,notApplicable:false,notes:'',catalogId:'',catalogVersion:null,priceSource:'合成基础价'}]});assert.equal(preset.preset.processes[0].standardSeconds,null);
  pass('价格维护版本冲突阻止覆盖，原版本冻结；旧客户端保存保留供应商信息，不允许关联不存在的原件');
 }

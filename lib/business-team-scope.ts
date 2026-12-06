@@ -75,6 +75,17 @@ export function filterBusinessTeamRows<T extends Row>(s:State,rows:T[],teamId:st
  return teamId?rows.filter(teamPredicate(teamIndex(s),teamId)):rows;
 }
 
+function auditPredicate(belongs:(row:Row)=>boolean){
+ return (entry:Row)=>{
+  const snapshots=[entry.before,entry.after].filter(Boolean);
+  return snapshots.length?snapshots.every(belongs):belongs(entry);
+ };
+}
+
+export function businessTeamAuditPredicate(s:State,teamId:string){
+ return teamId?auditPredicate(teamPredicate(teamIndex(s),teamId)):()=>true;
+}
+
 /** Safe directory for switching views; group membership itself never grants customer access. */
 export function businessTeamData(s:State,m:Member){
  if(!m.active||m.role==='supplier')throw new AppError('没有业务分组目录访问权限。',403);
@@ -129,9 +140,7 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
   // Import/export batches and their cached counts can span groups. They are available in the full view.
   for(const field of ['imports','ledgerImports'])data[field]=[];
   data.exports=(payload.exports||[]).filter((row:Row)=>ids(row.orderIds).length&&ids(row.orderIds).every(id=>{const order=index.byId.get(id);return !!order&&belongs(order);}));
-  data.audits=(payload.audits||[]).filter((entry:Row)=>{
-   const snapshots=[entry.before,entry.after].filter(Boolean);return snapshots.length?snapshots.every(belongs):belongs(entry);
-  }).map(nested);
+  data.audits=(payload.audits||[]).filter(auditPredicate(belongs)).map(nested);
   const suppliers=new Set((data.outsource||[]).map((row:Row)=>row.supplier));
   data.suppliers=(payload.suppliers||[]).filter((row:Row)=>suppliers.has(row.name));
   data.supplierQuotes=(payload.supplierQuotes||[]).filter((row:Row)=>suppliers.has(row.supplier));
@@ -164,12 +173,17 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
  return {...data,businessTeamScope:{teamId,mode:teamId===ungroupedBusinessTeam?'ungrouped':'team'}};
 }
 
-export async function scopeBusinessTeamResponse(action:string,req:Request,s:State,m:Member,response:Response){
+export function requireBusinessTeamScope(req:Request,s:State,m:Member){
  const teamId=(req.headers.get(businessTeamHeader)||'').trim();
- if(!teamId||m.role==='supplier'||!scopedActions.has(action)||!response.ok||!response.headers.get('Content-Type')?.includes('application/json'))return response;
- if(action==='customer-workflow-data'&&new URL(req.url).searchParams.has('customerId'))return response;
  if(teamId.length>160)throw new AppError('业务小组筛选编号无效。');
- if(teamId!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(team=>team.id===teamId))throw new AppError('业务小组不存在或不在可见客户范围内。',403);
+ if(teamId&&teamId!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(team=>team.id===teamId))throw new AppError('业务小组不存在或不在可见客户范围内。',403);
+ return teamId;
+}
+
+export async function scopeBusinessTeamResponse(action:string,req:Request,s:State,m:Member,response:Response){
+ if(!req.headers.get(businessTeamHeader)?.trim()||m.role==='supplier'||!scopedActions.has(action)||!response.ok||!response.headers.get('Content-Type')?.includes('application/json'))return response;
+ if(action==='customer-workflow-data'&&new URL(req.url).searchParams.has('customerId'))return response;
+ const teamId=requireBusinessTeamScope(req,s,m);
  const payload=await response.json(),headers=new Headers(response.headers);headers.delete('Content-Length');headers.set('Vary',businessTeamHeader);headers.set('Cache-Control','no-store');
  return new Response(JSON.stringify(scopeBusinessTeamPayload(action,payload as Row,s,teamId,req)),{status:response.status,headers});
 }
