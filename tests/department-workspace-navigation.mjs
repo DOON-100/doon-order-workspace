@@ -85,17 +85,22 @@ pass('Unknown supplied routes remain available, and legacy grouped navigation gi
 
 const Icon=()=>createElement('svg',{'aria-hidden':true}),icons=Object.fromEntries([...groups.map(group=>group.icon),...result.map(item=>item.icon)].map(key=>[key,Icon]));
 const markup=(view,context={})=>renderToStaticMarkup(createElement(nav.SidebarProvider,null,createElement(nav.DepartmentWorkspaceNavigation,{items:all,member:user,view,activeView:nav.workspacePrimaryView(view),context,icons,onNavigate:()=>{}})));
-for(const item of result.filter(item=>!['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','dashboard','reports'].includes(item.id))){
+const hiddenNonAdmin=new Set(['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','dashboard','reports','business-rules','imports','settings','members','maintenance','business-tools']);
+for(const item of result.filter(item=>!hiddenNonAdmin.has(item.id))){
  const html=markup(item.view,item.context),match=nav.matchDepartmentWorkspaceNavigation(groups,item.view,item.context),domIds=[...html.matchAll(/\sid="([^"]+)"/g)].map(entry=>entry[1]);
  assert.equal(new Set(domIds).size,domIds.length,'No duplicate DOM IDs');
  const toggles=[...html.matchAll(/<button\b[^>]*class="department-navigation-toggle"[^>]*>/g)].map(entry=>entry[0]);
- assert.equal(toggles.length,12);
+ assert.equal(toggles.length,11);
+ assert(!html.includes('系统管理'),'Non-admin sidebar hides 系统管理');
  for(const toggle of toggles){const control=/aria-controls="([^"]+)"/.exec(toggle)?.[1];assert(domIds.includes(control),'Every toggle controls an existing child container');assert(toggle.includes('type="button"'));}
  if(match.department.id!=='overview')assert(toggles.find(toggle=>toggle.includes(`aria-label="收起${match.department.label}"`))?.includes('aria-expanded="true"'),'Current department opens on direct entry');
  assert.equal((html.match(/aria-current="page"/g)||[]).length,1,'Exactly one page is active');
  assert(html.includes(`aria-current="page" data-nav-id="${item.id}"`));
- for(const original of flatten(grouped).filter(item=>!['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','dashboard','reports'].includes(item.id)))assert.equal((html.match(new RegExp(`data-nav-id="${original.id}"`,'g'))||[]).length,1);
+ for(const original of flatten(grouped).filter(item=>!hiddenNonAdmin.has(item.id)))assert.equal((html.match(new RegExp(`data-nav-id="${original.id}"`,'g'))||[]).length,1);
 }
+const adminMarkup=renderToStaticMarkup(createElement(nav.SidebarProvider,null,createElement(nav.DepartmentWorkspaceNavigation,{items:nav.memberWorkspaceNavigation(administrator),member:administrator,view:'settings',activeView:'settings',context:{},icons,onNavigate:()=>{}})));
+assert.equal([...adminMarkup.matchAll(/<button\b[^>]*class="department-navigation-toggle"[^>]*>/g)].length,12,'Admin sidebar keeps 系统管理');
+assert(adminMarkup.includes('系统管理'));
 const blank=markup('process-workspace',{tab:'unknown'});assert(!blank.includes('aria-current="page"'),'Unknown process tabs do not mark a false current page');
 const defaultProcess=markup('process-workspace');assert(!defaultProcess.includes('data-nav-id="process-rfq"'));assert(!defaultProcess.includes('data-nav-id="sales"'));assert(defaultProcess.includes('微信'));
 pass('All direct entries render unique accessible expand controls, one active leaf and an expanded current department.');

@@ -183,24 +183,12 @@ function metricValue(r:BoardDrawing,mode:MetricMode):number{
 export function EngineeringDrawingBoards({
  userId,
  records,
- queue,
- boardFocus,
- owner,
- type,
- customerFilter,
- requesterFilter,
  sopSummary,
  onApplyFilter,
  onOpenSop,
 }:{
  userId:string;
  records:BoardDrawing[];
- queue:string;
- boardFocus:BoardFocus;
- owner:string;
- type:string;
- customerFilter:string;
- requesterFilter:string;
  sopSummary?:SopBoardSummary;
  onApplyFilter:(filter:BoardFilterJump)=>void;
  onOpenSop?:()=>void;
@@ -384,8 +372,8 @@ export function EngineeringDrawingBoards({
   onApplyFilter(filter);
  },[onApplyFilter]);
 
- const toggleFocus=(next:BoardFocus)=>{
-  jumpToTable({queue:'未完成',boardFocus:boardFocus===next?'':next});
+ const focusTable=(next:BoardFocus)=>{
+  jumpToTable({queue:'未完成',boardFocus:next});
  };
 
  // Drag-and-drop reorder handlers (same contract as PMC dashboard)
@@ -456,7 +444,6 @@ export function EngineeringDrawingBoards({
 
  function renderRankList(
   rank:Array<{key:string;label:string;total:number;late:number;rows:number}>,
-  activeKey:string,
   onSelect:(key:string)=>void,
   disabledKey?:string,
  ){
@@ -467,12 +454,11 @@ export function EngineeringDrawingBoards({
     const okW=((item.total-item.late)/max)*100;
     const lateW=(item.late/max)*100;
     const disabled=item.key===disabledKey;
-    const active=activeKey===item.key;
     return <button
      key={item.key}
      type="button"
      disabled={disabled}
-     className={'pmc-dash-hbar'+(active?' is-active':'')}
+     className="pmc-dash-hbar"
      title={`点击筛选「${item.label}」对应的 ${fmt(item.rows)} 单`}
      onClick={()=>onSelect(item.key)}
     >
@@ -496,27 +482,27 @@ export function EngineeringDrawingBoards({
  function renderWidgetBody(id:WidgetId):ReactNode{
   if(id==='kpis'){
    return <div className="pmc-dash-kpis">
-    <button type="button" className={'pmc-dash-kpi'+(queue==='未完成'&&!boardFocus?' is-brand':'')} onClick={()=>jumpToTable({queue:'未完成',boardFocus:''})}>
+    <button type="button" className="pmc-dash-kpi is-brand" onClick={()=>jumpToTable({queue:'未完成',boardFocus:''})}>
      <span className="pmc-dash-kpi-label">⌛️ 未完成任务</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.openVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.openRows)} 单 · 新款 {fmt(stats.newTotal)} / 改图 {fmt(stats.revTotal)} 款</span>
     </button>
-    <button type="button" className="pmc-dash-kpi is-warn" onClick={()=>jumpToTable({queue:queue==='❗❗'?'未完成':'❗❗',boardFocus:''})}>
+    <button type="button" className="pmc-dash-kpi is-warn" onClick={()=>jumpToTable({queue:'❗❗',boardFocus:''})}>
      <span className="pmc-dash-kpi-label">❗❗ 需处理</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.urgentVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.urgentRows)} 单 · 加急或异常标记</span>
     </button>
-    <button type="button" className="pmc-dash-kpi is-danger" onClick={()=>toggleFocus('overdue')}>
+    <button type="button" className="pmc-dash-kpi is-danger" onClick={()=>focusTable('overdue')}>
      <span className="pmc-dash-kpi-label">已逾期</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.overdueVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.overdueRows)} 单 · 3天内到期 {fmt(stats.dueSoonRows)} 单</span>
     </button>
-    <button type="button" className="pmc-dash-kpi is-safe" onClick={()=>toggleFocus('pending-approval')}>
+    <button type="button" className="pmc-dash-kpi is-safe" onClick={()=>focusTable('pending-approval')}>
      <span className="pmc-dash-kpi-label">待审批确认</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.pendingApprovalVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.pendingApprovalRows)} 单 · 已填完成日期待勾选</span>
     </button>
-    <button type="button" className="pmc-dash-kpi" onClick={()=>toggleFocus('unassigned')}>
+    <button type="button" className="pmc-dash-kpi" onClick={()=>focusTable('unassigned')}>
      <span className="pmc-dash-kpi-label">待分配</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.unassignedVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.unassignedRows)} 单 · 尚未指定画图人员</span>
@@ -549,7 +535,7 @@ export function EngineeringDrawingBoards({
          strokeDashoffset={-offset}
          transform="rotate(-90 78 78)"
          className="pmc-dash-donut-seg"
-         onClick={()=>toggleFocus(h.key)}
+         onClick={()=>focusTable(h.key)}
         />;
         offset+=len;
         return el;
@@ -564,7 +550,7 @@ export function EngineeringDrawingBoards({
     <div className="pmc-dash-donut-list">
      {stats.healthBuckets.map(h=>{
       const pct=((h.value/healthTotal)*100).toFixed(1);
-      return <button key={h.key} type="button" className="pmc-dash-donut-item" title={`点击查看「${h.label}」明细`} onClick={()=>toggleFocus(h.key)}>
+      return <button key={h.key} type="button" className="pmc-dash-donut-item" title={`点击查看「${h.label}」明细`} onClick={()=>focusTable(h.key)}>
        <span className="pmc-dash-donut-left"><i style={{background:h.color}}/>{h.label}</span>
        <span className="pmc-dash-donut-right">{fmt(h.value)} {unit}<em>{pct}%</em></span>
       </button>;
@@ -574,183 +560,27 @@ export function EngineeringDrawingBoards({
   }
 
   if(id==='assignee'){
-   if(id==='deadlineWall'){
-   return <>
-    <div className="pmc-dash-wall-controls" style={{marginBottom:4}}>
-     <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
-      {([['all','全部'],['severe','严重逾期 (≥7天)'],['warn','一般逾期 (1~6天)'],['soon','7天内到期']] as Array<['all'|CardTier,string]>).map(([k,lbl])=>(
-       <button key={k} type="button" className={cardTier===k?'is-active':''} onClick={()=>{setCardTier(k);setShowAllCards(false);}}>{lbl}</button>
-      ))}
-     </div>
-     <div className="pmc-dash-seg" role="group" aria-label="卡片排序">
-      <button type="button" className={cardSort==='days'?'is-active':''} onClick={()=>setCardSort('days')}>按超期/剩余天数</button>
-      <button type="button" className={cardSort==='models'?'is-active':''} onClick={()=>setCardSort('models')}>按新款+改图数</button>
-     </div>
-     <span className="pmc-dash-asof">共 {fmt(visibleCards.total)} 条预警任务 · 点击卡片定位下方跟进表</span>
-    </div>
-    {visibleCards.items.length?<>
-     <div className="pmc-dash-card-wall">
-      {visibleCards.items.map(c=>(
-       <button
-        key={c.id}
-        type="button"
-        className={`pmc-ocard tier-${c.tier}`}
-        title={`点击定位查看 ${c.customerCode} · ${c.modelNo} 的画图跟进记录`}
-        onClick={()=>jumpToTable({queue:'未完成',search:c.modelNo!=='—'?c.modelNo:(c.customerCode!=='未填客户编号'?c.customerCode:c.id)})}
-       >
-        <div className="pmc-ocard-top">
-         <span className="pmc-ocard-k">客户编号</span>
-         <span className="pmc-ocard-badge">{c.drawingType}</span>
-        </div>
-        <div className="pmc-ocard-no">{c.customerCode}</div>
-        <div className="pmc-ocard-kv"><span>款号</span><b title={c.modelNo}>{c.modelNo}</b></div>
-        <div className="pmc-ocard-kv"><span>画图人员</span><b title={c.assignee}>{c.assignee}</b></div>
-        <div className="pmc-ocard-kv"><span>截止日期</span><b>{c.deadline}</b></div>
-        <div className="pmc-ocard-kv"><span>新款 / 改图</span><b className={c.tier!=='soon'?'is-qty-late':''}>{c.models>0?`${c.newCount} / ${c.revisionCount} 款`:'—'}</b></div>
-        <div className="pmc-ocard-days">
-         {c.urgencyDays>0?<>已逾期 {c.urgencyDays}<small>天</small></>:c.urgencyDays===0?<>今日到期 · 剩 0<small>天</small></>:<>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
-         {c.urgent&&<span className="pmc-ocard-sub">❗❗ 需处理</span>}
-        </div>
-       </button>
-      ))}
-     </div>
-     {visibleCards.total>24&&(
-      <div className="pmc-dash-wall-more">
-       <Button size="sm" variant="outline" onClick={()=>setShowAllCards(v=>!v)}>
-        {showAllCards?'收起至前 24 条任务':`展开全部 ${fmt(visibleCards.total)} 条预警任务`}
-       </Button>
-      </div>
-     )}
-    </>:<p className="pmc-dash-empty">当前筛选条件下暂无已逾期或 7 天内到期的画图任务</p>}
-   </>;
-  }
-
-  return renderRankList(
+   return renderRankList(
     stats.owners,
-    boardFocus==='unassigned'?UNASSIGNED:owner,
     key=>{
-     if(key===UNASSIGNED)jumpToTable({queue:'未完成',boardFocus:boardFocus==='unassigned'?'':'unassigned',owner:''});
-     else jumpToTable({queue:'未完成',boardFocus:'',owner:owner===key?'':key});
+     if(key===UNASSIGNED)jumpToTable({queue:'未完成',boardFocus:'unassigned',owner:''});
+     else jumpToTable({queue:'未完成',boardFocus:'',owner:key});
     },
    );
   }
 
   if(id==='drawingType'){
-   if(id==='deadlineWall'){
-   return <>
-    <div className="pmc-dash-wall-controls" style={{marginBottom:4}}>
-     <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
-      {([['all','全部'],['severe','严重逾期 (≥7天)'],['warn','一般逾期 (1~6天)'],['soon','7天内到期']] as Array<['all'|CardTier,string]>).map(([k,lbl])=>(
-       <button key={k} type="button" className={cardTier===k?'is-active':''} onClick={()=>{setCardTier(k);setShowAllCards(false);}}>{lbl}</button>
-      ))}
-     </div>
-     <div className="pmc-dash-seg" role="group" aria-label="卡片排序">
-      <button type="button" className={cardSort==='days'?'is-active':''} onClick={()=>setCardSort('days')}>按超期/剩余天数</button>
-      <button type="button" className={cardSort==='models'?'is-active':''} onClick={()=>setCardSort('models')}>按新款+改图数</button>
-     </div>
-     <span className="pmc-dash-asof">共 {fmt(visibleCards.total)} 条预警任务 · 点击卡片定位下方跟进表</span>
-    </div>
-    {visibleCards.items.length?<>
-     <div className="pmc-dash-card-wall">
-      {visibleCards.items.map(c=>(
-       <button
-        key={c.id}
-        type="button"
-        className={`pmc-ocard tier-${c.tier}`}
-        title={`点击定位查看 ${c.customerCode} · ${c.modelNo} 的画图跟进记录`}
-        onClick={()=>jumpToTable({queue:'未完成',search:c.modelNo!=='—'?c.modelNo:(c.customerCode!=='未填客户编号'?c.customerCode:c.id)})}
-       >
-        <div className="pmc-ocard-top">
-         <span className="pmc-ocard-k">客户编号</span>
-         <span className="pmc-ocard-badge">{c.drawingType}</span>
-        </div>
-        <div className="pmc-ocard-no">{c.customerCode}</div>
-        <div className="pmc-ocard-kv"><span>款号</span><b title={c.modelNo}>{c.modelNo}</b></div>
-        <div className="pmc-ocard-kv"><span>画图人员</span><b title={c.assignee}>{c.assignee}</b></div>
-        <div className="pmc-ocard-kv"><span>截止日期</span><b>{c.deadline}</b></div>
-        <div className="pmc-ocard-kv"><span>新款 / 改图</span><b className={c.tier!=='soon'?'is-qty-late':''}>{c.models>0?`${c.newCount} / ${c.revisionCount} 款`:'—'}</b></div>
-        <div className="pmc-ocard-days">
-         {c.urgencyDays>0?<>已逾期 {c.urgencyDays}<small>天</small></>:c.urgencyDays===0?<>今日到期 · 剩 0<small>天</small></>:<>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
-         {c.urgent&&<span className="pmc-ocard-sub">❗❗ 需处理</span>}
-        </div>
-       </button>
-      ))}
-     </div>
-     {visibleCards.total>24&&(
-      <div className="pmc-dash-wall-more">
-       <Button size="sm" variant="outline" onClick={()=>setShowAllCards(v=>!v)}>
-        {showAllCards?'收起至前 24 条任务':`展开全部 ${fmt(visibleCards.total)} 条预警任务`}
-       </Button>
-      </div>
-     )}
-    </>:<p className="pmc-dash-empty">当前筛选条件下暂无已逾期或 7 天内到期的画图任务</p>}
-   </>;
-  }
-
-  return renderRankList(
+   return renderRankList(
     stats.types,
-    type,
-    key=>jumpToTable({queue:'未完成',type:type===key?'':key}),
+    key=>jumpToTable({queue:'未完成',type:key}),
     UNNAMED_TYPE,
    );
   }
 
   if(id==='customer'){
-   if(id==='deadlineWall'){
-   return <>
-    <div className="pmc-dash-wall-controls" style={{marginBottom:4}}>
-     <div className="pmc-dash-seg" role="group" aria-label="预警分级筛选">
-      {([['all','全部'],['severe','严重逾期 (≥7天)'],['warn','一般逾期 (1~6天)'],['soon','7天内到期']] as Array<['all'|CardTier,string]>).map(([k,lbl])=>(
-       <button key={k} type="button" className={cardTier===k?'is-active':''} onClick={()=>{setCardTier(k);setShowAllCards(false);}}>{lbl}</button>
-      ))}
-     </div>
-     <div className="pmc-dash-seg" role="group" aria-label="卡片排序">
-      <button type="button" className={cardSort==='days'?'is-active':''} onClick={()=>setCardSort('days')}>按超期/剩余天数</button>
-      <button type="button" className={cardSort==='models'?'is-active':''} onClick={()=>setCardSort('models')}>按新款+改图数</button>
-     </div>
-     <span className="pmc-dash-asof">共 {fmt(visibleCards.total)} 条预警任务 · 点击卡片定位下方跟进表</span>
-    </div>
-    {visibleCards.items.length?<>
-     <div className="pmc-dash-card-wall">
-      {visibleCards.items.map(c=>(
-       <button
-        key={c.id}
-        type="button"
-        className={`pmc-ocard tier-${c.tier}`}
-        title={`点击定位查看 ${c.customerCode} · ${c.modelNo} 的画图跟进记录`}
-        onClick={()=>jumpToTable({queue:'未完成',search:c.modelNo!=='—'?c.modelNo:(c.customerCode!=='未填客户编号'?c.customerCode:c.id)})}
-       >
-        <div className="pmc-ocard-top">
-         <span className="pmc-ocard-k">客户编号</span>
-         <span className="pmc-ocard-badge">{c.drawingType}</span>
-        </div>
-        <div className="pmc-ocard-no">{c.customerCode}</div>
-        <div className="pmc-ocard-kv"><span>款号</span><b title={c.modelNo}>{c.modelNo}</b></div>
-        <div className="pmc-ocard-kv"><span>画图人员</span><b title={c.assignee}>{c.assignee}</b></div>
-        <div className="pmc-ocard-kv"><span>截止日期</span><b>{c.deadline}</b></div>
-        <div className="pmc-ocard-kv"><span>新款 / 改图</span><b className={c.tier!=='soon'?'is-qty-late':''}>{c.models>0?`${c.newCount} / ${c.revisionCount} 款`:'—'}</b></div>
-        <div className="pmc-ocard-days">
-         {c.urgencyDays>0?<>已逾期 {c.urgencyDays}<small>天</small></>:c.urgencyDays===0?<>今日到期 · 剩 0<small>天</small></>:<>安全期内 · 剩 {Math.abs(c.urgencyDays)}<small>天</small></>}
-         {c.urgent&&<span className="pmc-ocard-sub">❗❗ 需处理</span>}
-        </div>
-       </button>
-      ))}
-     </div>
-     {visibleCards.total>24&&(
-      <div className="pmc-dash-wall-more">
-       <Button size="sm" variant="outline" onClick={()=>setShowAllCards(v=>!v)}>
-        {showAllCards?'收起至前 24 条任务':`展开全部 ${fmt(visibleCards.total)} 条预警任务`}
-       </Button>
-      </div>
-     )}
-    </>:<p className="pmc-dash-empty">当前筛选条件下暂无已逾期或 7 天内到期的画图任务</p>}
-   </>;
-  }
-
-  return renderRankList(
+   return renderRankList(
     stats.customers,
-    customerFilter,
-    key=>jumpToTable({queue:'未完成',customerFilter:customerFilter===key?'':key}),
+    key=>jumpToTable({queue:'未完成',customerFilter:key}),
     UNNAMED_CUSTOMER,
    );
   }
@@ -808,8 +638,7 @@ export function EngineeringDrawingBoards({
 
   return renderRankList(
    stats.requesters,
-   requesterFilter,
-   key=>jumpToTable({queue:'未完成',requesterFilter:requesterFilter===key?'':key}),
+   key=>jumpToTable({queue:'未完成',requesterFilter:key}),
    UNNAMED_REQUESTER,
   );
  }

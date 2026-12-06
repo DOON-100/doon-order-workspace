@@ -39,7 +39,7 @@ body .handoff-shell table{
   border-collapse:separate;
   border-spacing:0;
   font-variant-numeric:tabular-nums;
-  background:var(--tbl-cell-bg);
+  background:transparent;
   color:var(--text,#1D1D1F);
 }
 
@@ -88,10 +88,10 @@ body .handoff-shell table>tbody>tr>td:last-child{
   border-right:1px solid var(--tbl-border-strong);
 }
 
-/* T2 精致外圆角（直接做在表格四角单元格上，无需外部套壳） */
-body table.excel-table>thead>tr:first-child>th:first-child{border-top-left-radius:var(--tbl-radius)}
+/* T2 精致外圆角（直接做在表格四角单元格上，无需外部套壳；首列粘性固定时用外遮罩挡住横滚穿过圆角外侧的底层方角线） */
+body table.excel-table>thead>tr:first-child>th:first-child{border-top-left-radius:var(--tbl-radius);box-shadow:-3px -3px 0 3px var(--surface,#FFFFFF)}
 body table.excel-table>thead>tr:first-child>th:last-child{border-top-right-radius:var(--tbl-radius)}
-body table.excel-table>tbody:last-of-type>tr:last-child>td:first-child{border-bottom-left-radius:var(--tbl-radius)}
+body table.excel-table>tbody:last-of-type>tr:last-child>td:first-child{border-bottom-left-radius:var(--tbl-radius);box-shadow:-3px 3px 0 3px var(--surface,#FFFFFF)}
 body table.excel-table>tbody:last-of-type>tr:last-child>td:last-child{border-bottom-right-radius:var(--tbl-radius)}
 
 body table.excel-table>tbody>tr>td,
@@ -210,6 +210,8 @@ body table.excel-table>thead>tr>th[data-excel-sticky="1"]{top:0;z-index:10!impor
 body table.excel-table>tbody>tr>td[data-excel-sticky="1"]{background-color:var(--tbl-cell-bg)}
 body table.excel-table>tbody>tr:hover>td[data-excel-sticky="1"]{background-color:var(--tbl-hover)}
 body table.excel-table [data-excel-sticky-edge="1"]{box-shadow:3px 0 8px -2px rgba(0,0,0,.10)}
+body table.excel-table>thead>tr:first-child>th:first-child[data-excel-sticky-edge="1"]{box-shadow:-3px -3px 0 3px var(--surface,#FFFFFF),3px 0 8px -2px rgba(0,0,0,.10)}
+body table.excel-table>tbody:last-of-type>tr:last-child>td:first-child[data-excel-sticky-edge="1"]{box-shadow:-3px 3px 0 3px var(--surface,#FFFFFF),3px 0 8px -2px rgba(0,0,0,.10)}
 
 /* ========== 6. 个人条件底色 & 个人手动行标记 & Ctrl+点击多选 ========== */
 body table.excel-table>tbody>tr[data-excel-cond="yellow"]>td,

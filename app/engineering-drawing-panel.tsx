@@ -380,7 +380,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
     </AlertDialogFooter>
    </AlertDialogContent>
   </AlertDialog>
-  <EngineeringDrawingBoards userId={data.me.id} records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} requesterFilter={requesterFilter} sopSummary={sopSummary} onApplyFilter={applyBoardFilter} onOpenSop={onOpenSop}/>
+  <EngineeringDrawingBoards userId={data.me.id} records={work.records} sopSummary={sopSummary} onApplyFilter={applyBoardFilter} onOpenSop={onOpenSop}/>
   <section ref={tableSectionRef} className="panel">
    <div className="ed-table-headbar">
     <div><h2>工程画图跟进表</h2><p>点击上方看板任意维度即可联动筛选并定位到下方跟进表，单元格点击即改并自动保存。</p></div>

@@ -26,6 +26,13 @@
   -webkit-mask-image:radial-gradient(ellipse 72% 64% at 50% 42%,#000 35%,transparent 100%);
 }
 
+.lan-login-particles{
+  position:fixed;
+  inset:0;
+  z-index:1;
+  pointer-events:none;
+}
+
 /* 顶部极简状态栏 */
 .lan-login-topbar{
   position:fixed;
@@ -81,8 +88,12 @@
 
 /* 居中纯白卡片：白底 Logo 自然融入，无生硬贴片感 */
 .lan-login-card{
+  position:relative;
+  z-index:2;
   width:100%;
-  background:#ffffff;
+  background:rgba(255,255,255,.92);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
   border:1px solid var(--border,#e9e9ec);
   border-radius:16px;
   padding:36px 34px 28px;

@@ -50,7 +50,7 @@ async function selectedAssignees(s:State,m:Member,r:EngineeringDrawing,before:En
  r.assigneeId=selected.length===1&&all(s,'member').some(a=>a.id===selected[0].id)?selected[0].id:'';
  return added;
 }
-async function verifiedLoginUsername(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;if(!identity?.userId||m.userId!==identity.userId)return '';return clean(identity.username||m.username).toLowerCase();}
+async function verifiedLoginUsername(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;if(!identity?.userId||m.userId!==identity.userId)return '';const raw=identity.username!==undefined?identity.username:(m.username??'');return typeof raw==='string'?raw.trim():'';}
 async function canAssignAllDrawingMembers(m:Member){return canManageDrawings(m)&&['dengkai','it_admin'].includes(await verifiedLoginUsername(m));}
 function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  if(!r.assigneeId)return;
@@ -211,7 +211,6 @@ async function save(s:State,m:Member,body:unknown){
  // changed nonempty values must match the current internal login directory.
  if(!before||fields.requester!==before.requester)await validateDrawingRequester(fields.requester);
  if(before&&fields.status==='历史待核对'&&before.status!=='历史待核对')throw new AppError('历史待核对仅用于原表迁移。');
- if(before&&fields.status==='待审核'&&before.status!=='待审核'&&pending(s,before))throw new AppError('存在未核对的邮件变更，请先核对后再提交审核。',409);
  const r:EngineeringDrawing=before?{...advance(before,m),...fields}:createDrawing(fields,m);
  if(r.status==='待审核'&&before?.status!=='待审核'){r.submittedAt=now();r.submittedBy=m.name;}
  // A deadline explicitly changed in this request wins, including a deliberate clear.
