@@ -38,6 +38,20 @@ export type BoardDrawing={
 
 export type SopBoardSummary={pending:number;loaded:boolean;failed:boolean};
 
+export type BoardDrilldown={
+ title:string;
+ subtitle?:string;
+ recordIds:string[];
+ applyFilter:{
+  queue?:string;
+  boardFocus?:BoardFocus;
+  owner?:string;
+  type?:string;
+  customerFilter?:string;
+  requesterFilter?:string;
+ };
+};
+
 const ISO_DATE=/^\d{4}-\d{2}-\d{2}$/;
 const UNASSIGNED='__unassigned__';
 const UNNAMED_TYPE='__unnamed_type__';
@@ -175,6 +189,7 @@ export function EngineeringDrawingBoards({
  onSelectType,
  onSelectCustomer,
  onSelectRequester,
+ onDrilldown,
  onOpenSop,
 }:{
  userId:string;
@@ -192,6 +207,7 @@ export function EngineeringDrawingBoards({
  onSelectType:(name:string)=>void;
  onSelectCustomer:(code:string)=>void;
  onSelectRequester:(name:string)=>void;
+ onDrilldown:(payload:BoardDrilldown)=>void;
  onOpenSop?:()=>void;
 }){
  const storageKey=`${LAYOUT_STORAGE_PREFIX}${userId}`;
@@ -301,6 +317,7 @@ export function EngineeringDrawingBoards({
   ].filter(b=>b.rows>0);
 
   return {
+   open,
    openRows:open.length,
    openVal,
    urgentRows,urgentVal,
@@ -317,9 +334,13 @@ export function EngineeringDrawingBoards({
   };
  },[records,timeRange,metric,today,dueSoonLimit]);
 
+ const openDrilldown=useCallback((title:string,subtitle:string,list:BoardDrawing[],applyFilter:BoardDrilldown['applyFilter'])=>{
+  onDrilldown({title,subtitle,recordIds:list.map(r=>r.id),applyFilter});
+ },[onDrilldown]);
+
  const toggleFocus=(next:BoardFocus)=>{
-  if(boardFocus===next)onSelectFocus('');
-  else{onSelectQueue('未完成');onSelectFocus(next);}
+  const list=stats.open.filter(r=>matchesBoardFocus(r,next,today));
+  openDrilldown(`筛选明细 · ${boardFocusLabel(next)}`,`共 ${list.length} 单未完成记录`,list,{queue:'未完成',boardFocus:next});
  };
 
  // Drag-and-drop reorder handlers (same contract as PMC dashboard)
@@ -430,12 +451,12 @@ export function EngineeringDrawingBoards({
  function renderWidgetBody(id:WidgetId):ReactNode{
   if(id==='kpis'){
    return <div className="pmc-dash-kpis">
-    <button type="button" className={'pmc-dash-kpi'+(queue==='未完成'&&!boardFocus?' is-brand':'')} onClick={()=>{onSelectQueue('未完成');onSelectFocus('');}}>
-     <span className="pmc-dash-kpi-label">未完成任务</span>
+    <button type="button" className={'pmc-dash-kpi'+(queue==='未完成'&&!boardFocus?' is-brand':'')} onClick={()=>openDrilldown('⌛️ 未完成任务明细',`共 ${stats.openRows} 单 · 新款 ${stats.newTotal} / 改图 ${stats.revTotal} 款`,stats.open,{queue:'未完成',boardFocus:''})}>
+     <span className="pmc-dash-kpi-label">⌛️ 未完成任务</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.openVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.openRows)} 单 · 新款 {fmt(stats.newTotal)} / 改图 {fmt(stats.revTotal)} 款</span>
     </button>
-    <button type="button" className="pmc-dash-kpi is-warn" onClick={()=>{onSelectQueue(queue==='❗❗'?'未完成':'❗❗');onSelectFocus('');}}>
+    <button type="button" className="pmc-dash-kpi is-warn" onClick={()=>{const list=stats.open.filter(r=>drawingSheetStatus(r)==='❗❗');openDrilldown('❗❗ 需处理任务明细',`共 ${list.length} 单加急或异常任务`,list,{queue:'❗❗',boardFocus:''});}}>
      <span className="pmc-dash-kpi-label">❗❗ 需处理</span>
      <strong className="pmc-dash-kpi-val">{fmt(stats.urgentVal)}<small>{unit}</small></strong>
      <span className="pmc-dash-kpi-sub">{fmt(stats.urgentRows)} 单 · 加急或异常标记</span>
@@ -514,8 +535,13 @@ export function EngineeringDrawingBoards({
     stats.owners,
     boardFocus==='unassigned'?UNASSIGNED:owner,
     key=>{
-     if(key===UNASSIGNED){onSelectOwner('');toggleFocus('unassigned');}
-     else{if(boardFocus==='unassigned')onSelectFocus('');onSelectQueue('未完成');onSelectOwner(owner===key?'':key);}
+     if(key===UNASSIGNED){
+      const list=stats.open.filter(r=>drawingPeopleList(r).length===0);
+      openDrilldown('画图人员 · 待分配',`共 ${list.length} 单尚未指派画图人员`,list,{queue:'未完成',boardFocus:'unassigned',owner:''});
+     }else{
+      const list=stats.open.filter(r=>drawingPeopleList(r).some(p=>p.name.trim()===key));
+      openDrilldown(`画图人员 · ${key}`,`共 ${list.length} 单未完成任务`,list,{queue:'未完成',boardFocus:'',owner:key});
+     }
     },
    );
   }
@@ -524,7 +550,10 @@ export function EngineeringDrawingBoards({
    return renderRankList(
     stats.types,
     type,
-    key=>{onSelectQueue('未完成');onSelectType(type===key?'':key);},
+    key=>{
+     const list=stats.open.filter(r=>(r.drawingType||'').trim()===key);
+     openDrilldown(`画图类型 · ${key}`,`共 ${list.length} 单未完成任务`,list,{queue:'未完成',type:key});
+    },
     UNNAMED_TYPE,
    );
   }
@@ -533,7 +562,10 @@ export function EngineeringDrawingBoards({
    return renderRankList(
     stats.customers,
     customerFilter,
-    key=>{onSelectQueue('未完成');onSelectCustomer(customerFilter===key?'':key);},
+    key=>{
+     const list=stats.open.filter(r=>(r.customerCode||'').trim()===key);
+     openDrilldown(`客户 · ${key}`,`共 ${list.length} 单未完成任务`,list,{queue:'未完成',customerFilter:key});
+    },
     UNNAMED_CUSTOMER,
    );
   }
@@ -541,7 +573,10 @@ export function EngineeringDrawingBoards({
   return renderRankList(
    stats.requesters,
    requesterFilter,
-   key=>{onSelectQueue('未完成');onSelectRequester(requesterFilter===key?'':key);},
+   key=>{
+    const list=stats.open.filter(r=>(r.requester||'').trim()===key);
+    openDrilldown(`需求者 · ${key}`,`共 ${list.length} 单未完成任务`,list,{queue:'未完成',requesterFilter:key});
+   },
    UNNAMED_REQUESTER,
   );
  }
