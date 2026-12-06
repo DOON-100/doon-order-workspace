@@ -189,7 +189,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   setType(f.type??'');
   setCustomerFilter(f.customerFilter??'');
   setRequesterFilter(f.requesterFilter??'');
-  setSearch('');
+  setSearch(f.search??'');
   setTimeout(()=>tableSectionRef.current?.scrollIntoView({behavior:'smooth',block:'start'}),0);
  };
  const columnModel=useExcelColumnFilters(baseRows,r=>['',sheetStatus(r),r.customerCode||'',r.drawingType,r.requestedDate||'',r.newCount,r.revisionCount,r.requester||'',r.modelNo||'',r.drawingNotes||'',r.assignee||'',r.deadline||'',r.completedDate||'',r.approval==='通过'?'✅':'□']);
