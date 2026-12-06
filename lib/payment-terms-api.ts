@@ -1,3 +1,4 @@
+import {arModuleAccess,arPendingMessage} from './ar-module-access';
 import {z} from 'zod';
 import {all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -13,16 +14,16 @@ const schemas={
 };
 type Action=keyof typeof schemas;
 const requestKind='payment_term_request';
-function requireRead(m:Member){if(!m.active||m.role==='supplier')throw new AppError('没有公司付款条件读取权限。',403);}
+function requireRead(s:State,m:Member){if(!arModuleAccess(s,m).allowed)throw new AppError(arPendingMessage,403);}
 function requireWrite(s:State,m:Member,name:Action,before?:PaymentTerm){
- requireRead(m);const can=paymentTermsCapabilities(s,m);
+ requireRead(s,m);const can=paymentTermsCapabilities(s,m);
  if(can.readOnly)throw new AppError('当前账号仅有取数与总览权限，不能修改付款条件或授权。',403);
  if(name==='authorizers-save'){if(!can.configure)throw new AppError('仅管理员可指定付款条件授权负责人。',403);}
  else if(name==='save'){if(!can.create||before&&before.createdById!==m.id&&!can.authorize)throw new AppError('仅草稿创建人或指定授权负责人可维护草稿。',403);}
  else if(!can.authorize)throw new AppError('仅管理员明确指定的业务负责人可授权或停用付款条件。',403);
 }
 export function paymentTermsGet(action:string,_req:Request,s:State,m:Member):Response|null{
- if(!['payment-terms-data','payment-terms-history'].includes(action))return null;requireRead(m);
+ if(!['payment-terms-data','payment-terms-history'].includes(action))return null;requireRead(s,m);
  const capabilities=paymentTermsCapabilities(s,m),authority=paymentTermAuthority(s);
  const visible=(term:any)=>term?.kind===paymentTermKind&&(term.status!=='draft'||term.createdById===m.id||capabilities.authorize||capabilities.configure);
  if(action==='payment-terms-history'){const id=new URL(_req.url).searchParams.get('id')||'',term=paymentTermById(s,id);if(!term||!visible(term))throw new AppError('付款条件不在当前可见范围。',403);return json({item:term,history:all(s,'audit').filter(row=>row.targetId===id&&visible(row.after)).map(row=>({id:row.id,action:row.action,actor:row.actor,createdAt:row.createdAt,before:visible(row.before)?row.before:null,after:row.after}))});}

@@ -1,4 +1,5 @@
 import {all,canRead,clean,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {arModuleRecordAllowed} from './ar-module-access';
 import {arAccess,arAttribution} from './ar-workspace';
 import {canReadServiceRecord,serviceOrderCustomerKeys} from './service-workspace';
 import {canReadProject,projectAccess} from './customer-projects';
@@ -41,7 +42,7 @@ function matchingOrder(s:State,m:Member,customerId:string,order:Entity){
 /** Candidate permissions belong to their original modules, independently of the AR display grant. */
 export function arProfileTarget(s:State,m:Member,customerId:string,kind:string,id:string):Entity|null{
  if(!m.active||!arProfileTargetKinds.includes(kind as never))return null;
- const row=s.records.find(r=>r.kind===kind&&r.id===id);if(!row)return null;
+ const row=s.records.find(r=>r.kind===kind&&r.id===id);if(!row||!arProfileCustomerReadable(s,m,customerId)||!arModuleRecordAllowed(s,m,{...row,customerId}))return null;
  if(kind==='order'){if(!matchingOrder(s,m,customerId,row))return null;}
  else{
   if(row.customerId!==customerId)return null;

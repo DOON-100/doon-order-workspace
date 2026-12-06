@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 await fs.mkdir('test-output',{recursive:true});
 const store=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status}}
 export function json(value,status=200){return Response.json(value,{status})}
+export const bucket=()=>({get:async()=>null});
 export function audit(m,target,before,action,source='test'){return {id:'audit_'+crypto.randomUUID(),kind:'audit',targetId:target.id,actorId:m.id,before,after:target,action,source}}
 export async function commit(revision,records){if(globalThis.__arState.revision!==revision)throw new AppError('revision conflict',409);for(const r of records){const i=globalThis.__arState.records.findIndex(x=>x.id===r.id);if(i<0)globalThis.__arState.records.push(r);else globalThis.__arState.records[i]=r;}globalThis.__arState.revision++}`;
 await build({entryPoints:{'ar-core':'lib/ar-workspace.ts','ar-api':'lib/ar-workspace-api.ts','ar-doc':'lib/ar-document-issue.ts'},outdir:'test-output/ar-tests',bundle:true,platform:'node',format:'esm',packages:'external',outExtension:{'.js':'.mjs'},plugins:[{name:'ar-test-store',setup(b){b.onResolve({filter:/^\.\/store$/},()=>({path:'ar-test-store',namespace:'ar'}));b.onLoad({filter:/.*/,namespace:'ar'},()=>({contents:store}));}}]});
@@ -12,8 +13,8 @@ const {arWorkspaceData,arAccess,arChargeSchedule}=await import('../test-output/a
 const {arWorkspaceGet,arWorkspacePost}=await import('../test-output/ar-tests/ar-api.mjs');
 const {arDocumentCandidates}=await import('../test-output/ar-tests/ar-doc.mjs');
 const at='2026-10-01T00:00:00.000Z';
-const member=(id,role='sales')=>({id,kind:'member',name:id,email:id+'@test.invalid',role,active:true,userId:id,customers:[],createdAt:at});
-const admin=member('admin','admin'),sales=member('sales-a'),other=member('sales-b'),clerk=member('clerk-a','clerk'),reader=member('read-only','admin'),outsider=member('outsider');
+const member=(id,role='sales')=>({id,username:id,kind:'member',name:id,email:id+'@test.invalid',role,active:true,userId:id,customers:[],createdAt:at});
+const admin=member('admin','admin'),sales=member('sales-a'),other=member('sales-b'),clerk=member('clerk-a','clerk'),reader={...member('read-only','admin'),username:'it_admin'},outsider=member('outsider');
 const customer={id:'customer',kind:'customer_account',customer:'Synthetic shared customer',customerCode:'SYN',active:true,version:1,salesMemberIds:[sales.id],serviceMemberIds:[clerk.id],directory:{defaultPaymentTermId:'term'}};
 const team=(id,members)=>({id,kind:'customer_project_team',name:'Synthetic '+id,active:true,customerIds:[customer.id],leaderIds:[],salesMemberIds:members,serviceMemberIds:id==='a'?[clerk.id]:[]});
 const project=(id,teamId,salesMemberId)=>({id,kind:'customer_project',customerId:customer.id,teamId,salesMemberId,serviceMemberIds:[clerk.id],status:'active',createdAt:at,updatedAt:at});
@@ -83,7 +84,7 @@ globalThis.__arState=put(base(),pi);let r=await post('ar-document-review',input(
 globalThis.__arState=put(base(),pi);globalThis.__arState.records.find(x=>x.id==='a').salesMemberIds=[];assert.equal((await post('ar-document-review',input())).status,403);
 pass('term change invalidates review; direct POST cannot bypass effective team scope');
 
-globalThis.__arState=base();const grant={token:crypto.randomUUID(),memberId:outsider.id,scopeType:'company',teamIds:[],capabilities:['read','export'],readOnly:true,active:true,reason:'Synthetic overview grant'};assert.equal((await post('ar-access-grant-save',grant,reader)).status,403);assert.equal((await post('ar-access-grant-save',grant,sales)).status,403);let saved=await post('ar-access-grant-save',grant,admin);assert.equal(saved.status,200);assert.equal((await post('ar-access-grant-save',grant,admin)).body.idempotent,true);assert.equal((await post('ar-access-grant-save',{...grant,token:crypto.randomUUID()},admin)).status,409);assert.equal(arAccess(globalThis.__arState,outsider).company,true);
+globalThis.__arState=base();const grant={token:crypto.randomUUID(),memberId:outsider.id,scopeType:'company',teamIds:[],capabilities:['read','export'],readOnly:true,active:true,reason:'Synthetic overview grant'};assert.equal((await post('ar-access-grant-save',grant,reader)).status,403);assert.equal((await post('ar-access-grant-save',grant,sales)).status,403);let saved=await post('ar-access-grant-save',grant,admin);assert.equal(saved.status,200);assert.equal((await post('ar-access-grant-save',grant,admin)).body.idempotent,true);assert.equal((await post('ar-access-grant-save',{...grant,token:crypto.randomUUID()},admin)).status,409);assert.equal(arAccess(globalThis.__arState,outsider).allowed,false);
 const getRequest=new Request('https://test.invalid/api/workspace/ar-workspace-data?period=2026-10',{headers:{'X-Workspace-Team':'b'}});try{await arWorkspaceGet('ar-workspace-data',getRequest,globalThis.__arState,sales);assert.fail('cross team query accepted');}catch(e){assert.equal(e.status,403);}
-pass('admin-only ID scope grants are versioned/idempotent and GET applies the same backend scope');
+pass('legacy scope grants remain versioned but cannot admit off-roster staff; GET enforces team scope');
 console.log(`AR backend checks passed: ${checks}`);

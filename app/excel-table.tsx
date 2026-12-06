@@ -617,10 +617,12 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           if(w){
             h.cell.style.width=`${w}px`;
             h.cell.style.minWidth=`${w}px`;
+            h.cell.style.maxWidth=`${w}px`;
             h.cell.setAttribute('data-excel-resized','1');
           }else if(h.cell.hasAttribute('data-excel-resized')){
             h.cell.style.width='';
             h.cell.style.minWidth='';
+            h.cell.style.maxWidth='';
             h.cell.removeAttribute('data-excel-resized');
           }
         }

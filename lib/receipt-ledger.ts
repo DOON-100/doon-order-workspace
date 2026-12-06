@@ -1,3 +1,4 @@
+import {arModuleAdmin} from './ar-module-access';
 import {z} from 'zod';
 import {type State,type Member,type Entity,newId,now} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -5,13 +6,13 @@ import {arReadOnly} from './ar-workspace';
 
 export const receiptLedgerKind='receipt_master_entry';
 export const receiptFinalConfirmer='朱了青';
-export function receiptConfirmer(s:State){const matches=s.records.filter(r=>r.kind==='member'&&r.active&&r.name===receiptFinalConfirmer);return matches.length===1?matches[0]:null;}
-export function canReadReceiptLedger(s:State,m:Member){return m.active&&(m.role==='admin'||m.role==='finance'||receiptConfirmer(s)?.id===m.id);}
+export function receiptConfirmer(s:State){const matches=s.records.filter(r=>r.kind==='member'&&r.active&&r.username==='ivy');return matches.length===1?matches[0]:null;}
+export function canReadReceiptLedger(s:State,m:Member){return arModuleAdmin(s,m);}
 const line=z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')),payer:z.string().trim().max(240),customer:z.string().trim().max(240),currency:z.enum(['','USD','CNY','HKD','EUR','GBP','AUD','CAD','JPY']),amount:z.string().regex(/^(?:|\d{1,12}(?:\.\d{1,2})?)$/),reference:z.string().trim().max(240)}).strict();
 const fields=z.object({category:z.enum(['receipt','support','refund']),duplicateOf:z.string().max(240),businessReviewed:z.boolean(),note:z.string().max(6000),lines:z.array(line).min(1).max(100)}).strict();
 const blankLine=()=>({date:'',payer:'',customer:'',currency:'',amount:'',reference:''});
 export function newReceiptEntry(p:Entity,m:Member,businessReviewed=false,statement='群凭证自动归档，业务和客服审核状态待登记',confirmerId=''):Entity{return {id:newId(receiptLedgerKind),kind:receiptLedgerKind,version:1,proofId:p.id,proofHash:p.hash,category:'receipt',duplicateOf:'',lines:[blankLine()],businessReviewed,businessReviewBasis:statement,businessReviewRecordedAt:now(),businessReviewRecordedBy:m.id,financeStatus:'待取资料核对',finalConfirmer:receiptFinalConfirmer,finalConfirmerId:confirmerId,finalStatus:'pending',note:p.note?('归档时核对说明：'+p.note):'',createdAt:now(),actorId:m.id};}
-function writeAllowed(s:State,m:Member){if(!m.active||m.role!=='admin'||arReadOnly(s,m))throw new AppError('仅有写入权限的管理员可登记收款资料。',403);}
+function writeAllowed(s:State,m:Member){if(!m.active||!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅有写入权限的管理员可登记收款资料。',403);}
 function source(s:State,row:Entity){return s.records.find(p=>p.kind==='payment_proof_inbox'&&p.id===row.proofId);}
 function publicEntry(s:State,row:Entity){const p=source(s,row);return {...row,source:p?{id:p.id,hash:p.hash,filename:p.filename,group:p.group,sender:p.sender,messageTime:p.messageTime,caption:p.caption}:null};}
 export function receiptTotals(rows:Entity[]){const totals:Record<string,number>={};for(const row of rows){if(row.finalStatus!=='confirmed'||row.category!=='receipt'||row.duplicateOf)continue;for(const l of row.lines){const [whole,decimal='']=l.amount.split('.');const cents=Number(whole)*100+Number(decimal.padEnd(2,'0'));totals[l.currency]=(totals[l.currency]||0)+cents;if(!Number.isSafeInteger(totals[l.currency]))throw new AppError('汇总金额超出精确计算范围。');}}return totals;}
@@ -19,7 +20,7 @@ export async function receiptLedgerGet(action:string,s:State,m:Member){
  if(action!=='receipt-ledger-data')return null;
  if(!canReadReceiptLedger(s,m))throw new AppError('没有实收总表查看权限。',403);
  const rows=s.records.filter(r=>r.kind===receiptLedgerKind),confirmer=receiptConfirmer(s);
- return json({items:rows.map(r=>publicEntry(s,r)),unregistered:s.records.filter(p=>p.kind==='payment_proof_inbox'&&!rows.some(r=>r.proofId===p.id)).map(p=>({id:p.id,filename:p.filename,sender:p.sender,messageTime:p.messageTime,caption:p.caption})),canWrite:m.role==='admin'&&!arReadOnly(s,m),canConfirm:confirmer?.id===m.id&&!arReadOnly(s,m),confirmer:{name:receiptFinalConfirmer,resolved:!!confirmer},totalsCents:receiptTotals(rows)});
+ return json({items:rows.map(r=>publicEntry(s,r)),unregistered:s.records.filter(p=>p.kind==='payment_proof_inbox'&&!rows.some(r=>r.proofId===p.id)).map(p=>({id:p.id,filename:p.filename,sender:p.sender,messageTime:p.messageTime,caption:p.caption})),canWrite:arModuleAdmin(s,m)&&!arReadOnly(s,m),canConfirm:arModuleAdmin(s,m)&&!arReadOnly(s,m),confirmer:{name:receiptFinalConfirmer,resolved:!!confirmer},totalsCents:receiptTotals(rows)});
 }
 export async function receiptLedgerPost(action:string,req:Request,s:State,m:Member){
  if(!['receipt-ledger-register','receipt-ledger-save','receipt-ledger-confirm'].includes(action))return null;
@@ -52,7 +53,7 @@ export async function receiptLedgerPost(action:string,req:Request,s:State,m:Memb
   next={...row,...v.fields,finalConfirmerId:row.finalConfirmerId||receiptConfirmer(s)?.id||'',...(v.fields.businessReviewed!==row.businessReviewed?{businessReviewBasis:v.fields.note.trim(),businessReviewRecordedAt:now(),businessReviewRecordedBy:m.id}:{}),version:row.version+1,updatedAt:now(),updatedBy:m.id};
  }else{
   if(v.fields)throw new AppError('最终确认不能同时修改内容。');
-  if(!m.active||receiptConfirmer(s)?.id!==m.id||row.finalConfirmerId!==m.id||arReadOnly(s,m))throw new AppError('仅固定确认人朱了青本人可最终确认。',403);
+  if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅 Ivy 或有权管理员可最终确认。',403);
   if(!row.businessReviewed)throw new AppError('业务和客服尚未审核收款。');
   if(row.category==='receipt'&&!row.duplicateOf&&row.lines.some((l:z.infer<typeof line>)=>!l.date||!l.payer||!l.currency||!l.amount||Number(l.amount)<=0))throw new AppError('请先补齐每笔收款日期、付款人、币种及正数金额。');
   next={...row,version:row.version+1,finalStatus:'confirmed',confirmedBy:m.id,confirmedName:m.name,confirmedAt:now(),confirmedSourceHash:p.hash};

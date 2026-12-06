@@ -10,6 +10,7 @@ export async function testCustomerProjectFinance({ok,call,state,pass,rawRecords,
  const members=(await state()).members,member=u=>members.find(m=>m.email===u.email);
  const a=(await ok('customer-save',{customer:'项目财务合成客户甲',customerCode:'SYNTH-PF-A',salesName:sales.displayName,serviceName:'',pmcName:'',active:true})).item;
  const b=(await ok('customer-save',{customer:'项目财务合成客户乙',customerCode:'SYNTH-PF-B',salesName:'',serviceName:'',pmcName:'',active:true})).item;
+ rawInsert({id:'pf_synthetic_team',kind:'customer_project_team',active:true,name:'合成财务业务组',customerIds:[a.id,b.id],leaderIds:[],salesMemberIds:[member(sales).id],serviceMemberIds:[member(finance).id]});
  const at='2026-10-12T00:00:00.000Z';
  const p={id:'pf_synthetic_project',kind:'customer_project',customerId:a.id,code:'SYNTH-PF-P',title:'合成开发项目',description:'合成',teamId:'',salesMemberId:member(sales).id,serviceMemberId:member(sales).id,dueDate:'',status:'active',version:1,createdAt:at,updatedAt:at,createdBy:'synthetic',updatedBy:'synthetic'};
  const p2={...p,id:'pf_synthetic_project_2',code:'SYNTH-PF-P2',title:'同客户第二项目'};

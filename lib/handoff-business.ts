@@ -1,3 +1,4 @@
+import {arModuleAccess,arModuleCustomerAllowed,arModuleActor,arModuleAdmin,arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
 import {all,canRead,clean,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {communicationAccess,canReviewCommunication,type Communication,type CommunicationLinks} from './unified-communication';
@@ -49,7 +50,9 @@ export function businessFields(type:string,kind:'source'|'document',raw:unknown)
  return result;
 }
 export function businessAccess(s:State,m:Member,row:CommunicationLinks&{type?:string},write=false){
- if(!communicationAccess(s,m,row,write))return false;
+ const financial=['pi','finance_file','finance_request','paymentrequest'].includes(row.type||'');
+ if(financial&&(!arModuleCustomerAllowed(s,m,row.customerId)||!arModuleRecordAllowed(s,m,{...row,kind:'handoff_business_document',id:''})||write&&arModuleAccess(s,m).readOnly))return false;
+ if(!communicationAccess(s,financial?arModuleActor(s,m):m,row,write))return false;
  if(row.type==='engineering_quote'){
   const account=all(s,'customer_account').find(c=>c.id===row.customerId) as CustomerAccount|undefined;
   return !!account&&canUseCustomerQuotes(s,m)&&assignedCustomerQuoteAccount(s,m,account)&&!customerQuoteServiceReadOnly(s,m,account);
@@ -79,7 +82,7 @@ export function businessSourceState(s:State,m:Member,row:BusinessRow){
  const changed=row.sourceRefs.filter(ref=>changedRef(ref,new Set([row.id])));
  return {sourceChanged:changed.length>0||originChanged(row)||!paymentRequestLedgerCurrent(s,row),changedSourceIds:changed.map(r=>r.id),canWrite:businessAccess(s,m,row,true)};
 }
-export function canCheckBusiness(s:State,m:Member,row:BusinessRow){return row.kind==='handoff_business_document'&&['pi','invoice','packing','waybill','paymentrequest'].includes(row.type)&&canReviewCommunication(s,m,row as unknown as Communication);}
+export function canCheckBusiness(s:State,m:Member,row:BusinessRow){if(['pi','paymentrequest'].includes(row.type)){if(!businessAccess(s,m,row,true))return false;if(arModuleAdmin(s,m))return true;m=arModuleActor(s,m);}return row.kind==='handoff_business_document'&&['pi','invoice','packing','waybill','paymentrequest'].includes(row.type)&&canReviewCommunication(s,m,row as unknown as Communication);}
 export const businessPublic=(s:State,m:Member,row:BusinessRow)=>{const {sourceSnapshots,originSnapshots,...safe}=row;return {...safe,...businessSourceState(s,m,row),canConfirm:row.status==='pending_check'&&canCheckBusiness(s,m,row)};};
 export function businessMoneyCents(value:string){if(!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(value))throw new Error('单价待核对');const [n,f='']=value.split('.');return Number(n)*100+Number(f.padEnd(2,'0'));}
 export function businessTotal(row:BusinessRow){let amount=0;for(const l of row.lines){if(!l.unitPrice)return null;amount+=businessMoneyCents(l.unitPrice)*l.quantity;if(!Number.isSafeInteger(amount))throw new Error('金额超过安全上限');}return amount;}

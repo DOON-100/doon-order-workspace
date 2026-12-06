@@ -7,6 +7,7 @@ export async function testCustomerProjectFinanceEntries({ok,call,state,pass,rawR
  const customer=(await ok('customer-save',{customer:'独立财务合成客户',customerCode:'SYNTH-PFE',salesName:sales.displayName,serviceName:'',pmcName:'',active:true})).item;
  const other=(await ok('customer-save',{customer:'独立财务另一合成客户',customerCode:'SYNTH-PFE-OTHER',salesName:'',serviceName:'',pmcName:'',active:true})).item;
  const project={id:'pfe_empty_project',kind:'customer_project',customerId:customer.id,code:'SYNTH-PFE-P',title:'无轮次独立财务项目',description:'合成测试',status:'archived',version:1,createdAt:at};rawInsert(project);
+ rawInsert({id:'pfe_synthetic_team',kind:'customer_project_team',active:true,name:'合成独立财务组',customerIds:[customer.id],leaderIds:[],salesMemberIds:[(await state()).members.find(m=>m.email===sales.email).id],serviceMemberIds:[]});
  const data=()=>ok('project-finance-data?projectId='+project.id,undefined,sales);
  const base=()=>({token:token(),projectId:project.id,roundId:''});
  const beforeTotals=(await data()).totalsByCurrency;

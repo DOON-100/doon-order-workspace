@@ -1,3 +1,4 @@
+import {arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
 import {all,clean,readStateIndexToken,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {customerQuoteAccessPolicy} from './customer-quote-access';
@@ -93,6 +94,7 @@ export function canReadServiceRecord(s:State,m:Member,record:Entity){
  if(!record.kind.startsWith('service_'))return false;
  const owner=record.kind==='service_record'?record:all(s,'service_record').find(row=>row.id===record.recordId);
  if(!owner||owner.kind!=='service_record'||(record.customerId&&record.customerId!==owner.customerId))return false;
+ if(owner.type==='receivable'&&!arModuleRecordAllowed(s,m,owner))return false;
  const account=all(s,'customer_account').find(row=>row.id===owner.customerId) as CustomerAccount|undefined;
  return !!account&&assignedServiceCustomer(s,m,account);
 }

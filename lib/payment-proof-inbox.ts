@@ -1,3 +1,4 @@
+import {arModuleAdmin} from './ar-module-access';
 import {z} from 'zod';
 import {type State,type Member,newId,now} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
@@ -8,7 +9,7 @@ import {matchingGet,matchingPost} from './collection-matching';
 
 const kind='payment_proof_inbox';
 export const proofMetadata=z.object({group:z.string().trim().min(1).max(240),sender:z.string().trim().min(1).max(240),messageTime:z.string().datetime({offset:true}),caption:z.string().max(6000),note:z.string().max(6000).default('')}).strict();
-function allowed(m:Member){if(!m.active||m.role!=='admin')throw new AppError('待核对凭证仅当前在职管理员可访问。',403);}
+function allowed(s:State,m:Member){if(!arModuleAdmin(s,m))throw new AppError('待核对凭证仅当前在职管理员可访问。',403);}
 export async function proofInboxGet(action:string,req:Request,s:State,m:Member){
  const matching=await matchingGet(action,s,m);if(matching)return matching;
  const collection=await collectionGet(action,req,s,m);if(collection)return collection;
@@ -16,7 +17,7 @@ export async function proofInboxGet(action:string,req:Request,s:State,m:Member){
  if(!['payment-proof-inbox','payment-proof-file'].includes(action))return null;
  if(!canReadReceiptLedger(s,m))throw new AppError('凭证仅在职管理员、财务及固定确认人可查看。',403);
  const rows=s.records.filter(r=>r.kind===kind);
- if(action==='payment-proof-inbox')return json({items:rows.map(({fileKey,...r})=>r),canWrite:m.role==='admin'&&!arReadOnly(s,m),note:'原件归档与业务审核、最终确认分别留痕，不核销应收。'});
+ if(action==='payment-proof-inbox')return json({items:rows.map(({fileKey,...r})=>r),canWrite:arModuleAdmin(s,m)&&!arReadOnly(s,m),note:'原件归档与业务审核、最终确认分别留痕，不核销应收。'});
  const row=rows.find(r=>r.id===new URL(req.url).searchParams.get('id'));
  if(!row)throw new AppError('凭证不存在。',404);
  const file=await bucket().get(row.fileKey);if(!file)throw new AppError('原图片不存在。',404);
@@ -27,7 +28,7 @@ export async function proofInboxPost(action:string,req:Request,s:State,m:Member)
  const collection=await collectionPost(action,req,s,m);if(collection)return collection;
  const ledger=await receiptLedgerPost(action,req,s,m);if(ledger)return ledger;
  if(action!=='payment-proof-upload')return null;
- allowed(m);
+ allowed(s,m);
  if(arReadOnly(s,m))throw new AppError('当前账号的应收资料为只读，不能归档新凭证。',403);
  const form=await req.formData();
  let metadata:unknown;try{metadata=JSON.parse(String(form.get('metadata')||'{}'));}catch{throw new AppError('消息来源格式无效。');}

@@ -3,10 +3,13 @@ import {AppError} from './store';
 import {arAccess,arAttribution,arCurrencies,arDay,arReceivables} from './ar-workspace';
 import {arProfileCustomerReadable,arProfileTarget,arProfileTargetKinds} from './ar-customer-profiles';
 import {canReadProjectFinance} from './customer-project-finance';
+import {arModuleRecordAllowed} from './ar-module-access';
 import {arInvoiceDto,arInvoiceKey} from './ar-invoice-ledger';
+import {arMoneyMetadata} from './ar-ledger-money';
+import {orderPiVisible} from './ar-order-pi';
 
 export const arMasterBoundary='总表保留每条历史来源；原表金额与已确认账务金额分开。空值表示未知，贷扣保留负数。历史累计实收不生成现金事件；关联现有正式应收的行不再次计金额。不同或未知截至日不能视为今日余额。';
-export const arMasterTargetKinds=[...arProfileTargetKinds,'project_charge'] as const;
+export const arMasterTargetKinds=[...arProfileTargetKinds,'project_charge','ar_order_pi'] as const;
 export const arMasterBases=['unknown','gross_receivable','opening_balance'] as const;
 export const arMasterMoneyLimit=100_000_000_000;
 const list=(v:unknown):string[]=>Array.isArray(v)?v.filter((x):x is string=>typeof x==='string'):[];
@@ -96,15 +99,19 @@ function formalRow(s:State,kind:string,id:string){
 }
 export function arMasterTarget(s:State,m:Member,customerId:string,kind:string,id:string):Entity|null{
  if(!customerId)return null;
+ if(kind==='ar_order_pi'){
+  const pi=s.records.find(r=>r.id===id&&r.kind===kind&&r.customerId===customerId);if(!pi||!orderPiVisible(s,m,pi))return null;
+  return {kind,id,version:pi.version,label:pi.piNo,view:'ar-workspace',piId:pi.id,orderId:pi.sourceId};
+ }
  if(kind==='project_charge'){
   const charge=all(s,'project_charge').find(r=>r.id===id&&r.customerId===customerId);
-  if(!charge||!canReadProjectFinance(s,m,customerId))return null;
+  if(!charge||!canReadProjectFinance(s,m,customerId)||!arModuleRecordAllowed(s,m,charge))return null;
   return {kind,id,version:Number.isSafeInteger(charge.version)?charge.version:1,label:clean(charge.title)||id,view:'project-finance',projectId:clean(charge.projectId),orderId:clean(charge.orderId)};
  }
  return arProfileTarget(s,m,customerId,kind,id);
 }
 export function arMasterFormalTarget(s:State,m:Member,customerId:string,kind:string,id:string){
- if(!['project_charge','service_record'].includes(kind)||!arMasterTarget(s,m,customerId,kind,id))return null;
+ if(!['project_charge','service_record','ar_order_pi'].includes(kind)||!arMasterTarget(s,m,customerId,kind,id))return null;
  const row=formalRow(s,kind,id);
  if(!row||row.customerId!==customerId||row.duplicateConflict||['draft','cancelled','pending'].includes(row.status)||!row.currency||row.amountCents===null||row.receivedCents===null||row.balanceCents===null)return null;
  return {canonicalKey:row.canonicalKey,currency:row.currency,amountCents:row.amountCents,receivedCents:row.receivedCents,balanceCents:row.balanceCents,status:row.status,dueDate:row.dueDate||'',sourceKind:kind,sourceId:id};
@@ -136,7 +143,7 @@ export async function arMasterDto(s:State,m:Member,row:Entity):Promise<Entity&{a
  if(confirmed.length===1){const original=confirmed[0],dto=arInvoiceDto(s,original),batch=(row.sourceBatchSnapshots||[]).find((b:Entity)=>b.id===original.batchId);historicalAmounts={invoiceId:original.id,amountCents:dto.amountCents,receivedCents:dto.receivedCents,balanceCents:dto.balanceCents,currency:original.currency,sourceAsOf:batch?.sourceAsOf||null,paymentStatus:dto.paymentStatus,paymentRemark:dto.paymentRemark};}
  if(versions.length>1)issues.push('同票号全部版本已保留，确认金额须核对有效版本与口径');
  if(row.additionalSources?.length)issues.push('包含其他历史表的同票号附加来源；不可将尾款与累计应收混作同一金额');
- return {...row,customer:clean(customer?.customer)||clean(row.sourceSnapshot?.customerLabel)||'待匹配客户',customerCode:clean(customer?.customerCode),
+ return {...row,...arMoneyMetadata(row,arMasterCents(row.amountCents),arMasterCents(row.balanceCents)),customer:clean(customer?.customer)||clean(row.sourceSnapshot?.customerLabel)||'待匹配客户',customerCode:clean(customer?.customerCode),
   teamName:clean(team?.name)||'未分组 / 待确认',title:clean(row.sourceSnapshot?.title)||'历史应收登记',sourceAmountExactCents:sourceAmount.cents,sourceAmountIssue:sourceAmount.issue,
   amountCents:arMasterCents(row.amountCents),receivedCents:arMasterCents(row.receivedCents),balanceCents:arMasterCents(row.balanceCents),
   sourceIssues:row.sourceKind==='ar_invoice_group'?[...list(row.sourceSnapshot?.issues),...(row.additionalSources||[]).flatMap((r:Entity)=>arMasterLegacyIssues(s,r))]:arMasterLegacyIssues(s,row.sourceSnapshot),

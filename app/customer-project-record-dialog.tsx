@@ -2,6 +2,7 @@
 import {useEffect,useRef,type ReactNode} from 'react';
 import {X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
+import './customer-project-responsibility.css';
 
 /** A focused record window. The list stays mounted so its filters and scroll survive. */
 export function CustomerProjectRecordDialog({title,description,busy,onClose,children}:{title:string;description:string;busy:boolean;onClose:()=>void;children:ReactNode}){

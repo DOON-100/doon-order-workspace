@@ -1,3 +1,4 @@
+import {arModuleAccess,arModuleCustomerAllowed,arModuleRecordAllowed,arPendingMessage} from './ar-module-access';
 import {z} from 'zod';
 import {all,canRead,clean,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
@@ -85,20 +86,22 @@ export async function serviceWorkspaceGet(action:string,req:Request,s:State,m:Me
  if(!['service-data','service-history','service-file'].includes(action))return null;
  if(!m.active)throw new AppError('账号已停用。',403);
  if(action==='service-data'){
-  const records=(all(s,'service_record') as ServiceRecord[]).filter(record=>canReadServiceRecord(s,m,record)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
-  const ids=new Set(records.map(row=>row.id)),customers=serviceCustomerAccounts(s,m);
+  const arOnly=new URL(req.url).searchParams.get('arOnly')==='1',scope=arModuleAccess(s,m);if(arOnly&&!scope.allowed)throw new AppError(arPendingMessage,403);
+  const records=(all(s,'service_record') as ServiceRecord[]).filter(record=>(!arOnly||record.type==='receivable')&&canReadServiceRecord(s,m,record)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+  const ids=new Set(records.map(row=>row.id)),customers=serviceCustomerAccounts(s,m).filter(c=>!arOnly||arModuleCustomerAllowed(s,m,c.id));
+  const assignments=serviceAssignmentData(s,customers,records);if(arOnly&&!scope.admin){assignments.teams=assignments.teams.filter(t=>scope.teamIds.includes(t.id));assignments.assignmentOptions=assignments.assignmentOptions.filter(a=>scope.teamIds.includes(a.teamId));}
   const customerKeys=new Set(customers.flatMap(account=>serviceOrderCustomerKeys(s,account).map(key=>clean(key).toLowerCase())));
-  return json({receiptDatePolicy:'not-future-asia-shanghai',writeContract:'service-save-version-token-v1',saveToken:true,sourceOrderVersion:true,orders:(all(s,'order') as Order[]).filter(order=>canRead(m,order)&&customerKeys.has(clean(order.customer).toLowerCase())).map(order=>({id:order.id,version:order.version,customer:order.customer,orderNo:order.orderNo,drawing:order.drawing,color:order.color,quantity:order.quantity})),records:records.map(record=>publicServiceRecord(s,record)),
+  return json({receiptDatePolicy:'not-future-asia-shanghai',writeContract:'service-save-version-token-v1',saveToken:true,sourceOrderVersion:true,orders:(all(s,'order') as Order[]).filter(order=>canRead(m,order)&&customerKeys.has(clean(order.customer).toLowerCase())&&(!arOnly||customers.some(c=>serviceOrderCustomerKeys(s,c).some(k=>clean(k).toLowerCase()===clean(order.customer).toLowerCase())&&arModuleRecordAllowed(s,m,{...order,customerId:c.id})))).map(order=>({id:order.id,version:order.version,customer:order.customer,orderNo:order.orderNo,drawing:order.drawing,color:order.color,quantity:order.quantity})),records:records.map(record=>publicServiceRecord(s,record)),
    receipts:(all(s,'service_receipt') as ServiceReceipt[]).filter(row=>ids.has(row.recordId)&&canReadServiceRecord(s,m,row)).map(publicServiceReceipt),
    attachments:(all(s,'service_attachment') as ServiceAttachment[]).filter(row=>ids.has(row.recordId)&&canReadServiceRecord(s,m,row)).map(publicServiceAttachment),
    customers:customers.map(account=>({id:account.id,customer:account.customer,customerCode:account.customerCode,active:account.active,salesName:account.salesName,serviceName:account.serviceName,orderKeys:serviceOrderCustomerKeys(s,account)})),
-   ...serviceAssignmentData(s,customers,records),
+   ...assignments,
    canWrite:canWriteServiceWorkspace(s,m),totalsByCurrency:serviceTotalsByCurrency(s,records)});
  }
  const id=new URL(req.url).searchParams.get('id')||'';
  if(action==='service-history'){
   const record=readable(s,m,id);
-  return json({history:(all(s,'service_revision') as ServiceRevision[]).filter(row=>row.recordId===record.id&&row.customerId===record.customerId)
+  return json({history:(all(s,'service_revision') as ServiceRevision[]).filter(row=>row.recordId===record.id&&row.customerId===record.customerId&&(record.type!=='receivable'||!row.snapshot||arModuleRecordAllowed(s,m,row.snapshot)))
    .sort((a,b)=>b.version-a.version)});
  }
  const item=all(s,'service_attachment').find(row=>row.id===id) as ServiceAttachment|undefined;
@@ -152,6 +155,7 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
    }
   }
   if(input.type==='receivable'){
+   if(!arModuleRecordAllowed(s,m,{...input,kind:'service_record',id:input.id||''}))throw new AppError(arPendingMessage,403);
    const {amount,...other}=validated as {amount?:number;invoiceNo:string;currency:ServiceCurrency;terms:string};details={...other,...(amount===undefined?{}:{amountCents:amount})};
    const receipts=before?all(s,'service_receipt').filter(row=>row.recordId===before.id):[],received=before?serviceReceivedCents(s,before.id):0;
    if(receipts.length&&(before!.details.currency!==other.currency||before!.details.invoiceNo!==other.invoiceNo))throw new AppError('已有到账或冲销凭证，不能改变币种和发票号；请保留原凭证关联。');

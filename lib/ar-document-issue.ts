@@ -1,3 +1,4 @@
+import {arModuleActor,arModuleAdmin,arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
 import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -8,17 +9,22 @@ const id=z.string().trim().min(1).max(160);
 const inputSchema=z.object({token:z.string().uuid(),sourceKind:z.literal('project_billing_document'),sourceId:id,expectedVersion:z.number().int().positive(),teamId:id,paymentTermId:id,category:z.enum(['sample','mold','bulk']),reviewId:id.optional()}).strict();
 type Input=z.infer<typeof inputSchema>;
 function projectFor(s:State,d:Entity){const projectIds=[...new Set([d.projectId,...(Array.isArray(d.lines)?d.lines.map((l:any)=>l.projectId):[])].filter(Boolean))];return projectIds.length===1?all(s,'customer_project').find(p=>p.id===projectIds[0]&&p.customerId===d.customerId):undefined;}
-/** Existing explicit responsibility IDs define the commercial review capability; administrator and finance roles alone do not. */
+/** Module administrators may review; ordinary staff retain designated reviewer checks. */
 export function arCanReviewDocument(s:State,m:Member,d:Entity){
- if(!m.active||arReadOnly(s,m)||!['sales','clerk','pmc','admin'].includes(m.role))return false;
+ if(!arModuleRecordAllowed(s,m,d))return false;m=arModuleActor(s,m);
+ if(!m.active||arReadOnly(s,m))return false;
+ if(arModuleAdmin(s,m))return true;
+ if(!['sales','clerk','pmc'].includes(m.role))return false;
  const p=projectFor(s,d);if(p)return p.salesMemberId===m.id&&p.status==='active'&&!p.trashedAt;
  const primary=all(s,'customer_workflow_state').find(w=>w.customerId===d.customerId)?.primarySalesMemberId;
  if(primary)return primary===m.id;
  const c=all(s,'customer_account').find(c=>c.id===d.customerId&&c.active);return !!c&&Array.isArray(c.salesMemberIds)&&c.salesMemberIds.includes(m.id);
 }
 function canWrite(s:State,m:Member,d:Entity){
- if(!m.active||arReadOnly(s,m)||!['sales','clerk','pmc','admin'].includes(m.role))return false;
- if(m.role==='admin')return true;const c=all(s,'customer_account').find(c=>c.id===d.customerId&&c.active),p=projectFor(s,d);
+ if(!arModuleRecordAllowed(s,m,d))return false;m=arModuleActor(s,m);
+ if(!m.active||arReadOnly(s,m))return false;
+ if(arModuleAdmin(s,m))return true;
+ if(!['sales','clerk','pmc'].includes(m.role))return false;const c=all(s,'customer_account').find(c=>c.id===d.customerId&&c.active),p=projectFor(s,d);
  return !!c&&[...(c.salesMemberIds||[]),...(c.serviceMemberIds||[]),...(p?.serviceMemberIds||[]),p?.salesMemberId,p?.serviceMemberId].includes(m.id);
 }
 function digest(d:Entity,teamId:string,term:PaymentTerm,category:string){return JSON.stringify({source:d,teamId,term:paymentTermSnapshot(term),category});}
@@ -38,6 +44,7 @@ function sourceReasons(s:State,d:Entity,teamId:string,term:PaymentTerm|undefined
 export function arDocumentCandidates(s:State,m:Member,teamFilter=''){
  const scope=arAccess(s,m);if(!scope.allowed)return [];
  return s.records.filter(d=>d.kind==='project_billing_document'&&d.documentType==='PI'||d.kind==='handoff_business_document'&&d.type==='pi').flatMap(d=>{
+  if(!arModuleRecordAllowed(s,m,d))return [];
   const p=projectFor(s,d),customer=all(s,'customer_account').find(c=>c.id===d.customerId),issue=all(s,'ar_document_issue').find(i=>i.sourceKind===d.kind&&i.sourceId===d.id),review=all(s,'ar_document_review').filter(i=>i.sourceKind===d.kind&&i.sourceId===d.id).at(-1);
   const teamId=clean(issue?.teamId||review?.teamId||d.attributionTeamId||d.teamId||p?.teamId||arAttribution(s,d).teamId),termId=clean(review?.paymentTermId||customer?.directory?.defaultPaymentTermId),term=activePaymentTerm(s,termId),category=(review?.category||'bulk') as 'sample'|'mold'|'bulk';
   if(!scope.company&&(!teamId||!scope.teamIds.includes(teamId))||teamFilter&&(teamFilter===arUngrouped?!!teamId:teamId!==teamFilter))return [];

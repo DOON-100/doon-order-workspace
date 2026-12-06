@@ -1,3 +1,4 @@
+import {orderPiPendingTasks} from './ar-order-pi-tasks';
 import {z} from 'zod';
 import {all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -51,7 +52,7 @@ export function projectCollaborationGet(action:string,req:Request,s:State,m:Memb
  else tasks=tasks.filter(task=>{const parent=collaborationTaskProject(s,task);return !!parent&&(task.ownerId===m.id||task.status==='done'&&!task.acknowledgedAt&&canAssignProjectCollaboration(s,m,parent));});
  const canAssign=!!project&&canAssignProjectCollaboration(s,m,project);
  const result:ProjectCollaborationFeed={tasks:tasks.map(task=>projectCollaborationTaskDto(s,m,task)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id)),members:canAssign?(all(s,'member') as Member[]).filter(eligibleCollaborationOwner).map(owner=>({id:owner.id,name:owner.name,role:owner.role})):[],canAssign};
- return json({...result,...(project?{assignment:projectCollaborationAssignment(s,m,project)}:!taskId?{personalProjectWork:customerProjectPersonalWork(s,m)}:{}),writeContract:'project-collaboration-version-token-v1'});
+ return json({...result,...(project?{assignment:projectCollaborationAssignment(s,m,project)}:!taskId?{personalProjectWork:customerProjectPersonalWork(s,m),receivableTasks:orderPiPendingTasks(s,m)}:{}),writeContract:'project-collaboration-version-token-v1'});
 }
 
 export async function projectCollaborationPost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{

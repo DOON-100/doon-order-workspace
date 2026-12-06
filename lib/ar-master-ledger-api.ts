@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {arPaymentMethods,arRate} from './ar-ledger-money';
 import {all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {arAccess,arExportAllowed,arCurrencies,arDay} from './ar-workspace';
@@ -8,7 +9,7 @@ const id=z.string().trim().min(1).max(160),token=z.string().uuid(),hash=z.string
 const nullableCents=z.number().int().min(-arMasterMoneyLimit).max(arMasterMoneyLimit).nullable();
 const base={id,version,sourceHash:hash,token};
 const registerSchema=z.object({sourceIds:z.array(id).max(500),invoiceCustomerIds:z.array(id).max(100).default([]),previewHash:hash,token}).strict();
-const saveSchema=z.object({...base,customerId:z.string().trim().max(160),teamId:z.string().trim().max(160),currency:z.union([z.enum(arCurrencies),z.literal('')]),amountBasis:z.enum(arMasterBases),asOf:z.string().max(10).nullable(),amountCents:nullableCents,receivedCents:nullableCents,balanceCents:nullableCents,reviewStatus:z.enum(['pending','confirmed']),note:z.string().trim().max(10000).default(''),reason}).strict();
+const saveSchema=z.object({...base,customerId:z.string().trim().max(160),teamId:z.string().trim().max(160),currency:z.union([z.enum(arCurrencies),z.literal('')]),amountBasis:z.enum(arMasterBases),asOf:z.string().max(10).nullable(),amountCents:nullableCents,receivedCents:nullableCents,balanceCents:nullableCents,reviewStatus:z.enum(['pending','confirmed']),exchangeRate:z.string().trim().max(40).optional(),receivingEntity:z.enum(['doon_cn','moni_cn','doon_hk','doon_jp','']).optional(),paymentMethod:z.union([z.enum(arPaymentMethods),z.literal('')]).optional(),baseAmountCents:nullableCents.optional(),baseBalanceCents:nullableCents.optional(),note:z.string().trim().max(10000).default(''),reason}).strict();
 const linkSchema=z.discriminatedUnion('action',[
  z.object({...base,action:z.literal('link'),relation:z.enum(['origin','same_receivable']),targetKind:z.enum(arMasterTargetKinds),targetId:id,targetVersion:version,reason}).strict(),
  z.object({...base,action:z.literal('cancel'),linkId:id,reason}).strict(),
@@ -88,7 +89,7 @@ export async function arMasterLedgerPost(action:string,req:Request,s:State,m:Mem
    if(input.amountBasis==='opening_balance'&&input.balanceCents===null)throw new AppError('期初未收口径须明确截至日未收余额；原应收或历史实收仍可未知。');
   }
   const {id:_,version:__,sourceHash:___,token:____,reason:_____,...fields}=input;
-  const item:Entity={...row,...fields,version:row.version+1,updatedAt:now(),updatedById:m.id,lastReason:input.reason};
+  let exchangeRate;try{exchangeRate=arRate(fields.exchangeRate??(row.currency===fields.currency?row.exchangeRate||'':''),fields.currency);}catch(e){throw new AppError((e as Error).message);}const item:Entity={...row,...fields,exchangeRate,version:row.version+1,updatedAt:now(),updatedById:m.id,lastReason:input.reason};
   return write(s,m,action,input.token,fp,[item],{item:await arMasterDto(futureState(s,[item]),m,item)},row);
  }
  const input=parse(linkSchema,raw),row=arMasterRequire(s,m,input.id);await sourceCurrent(s,row,input.sourceHash);

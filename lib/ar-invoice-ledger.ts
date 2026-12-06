@@ -1,5 +1,6 @@
 import {all,clean,type Entity,type Member,type State} from './domain';
-import {arAccess,arAttribution,arDay} from './ar-workspace';
+import {arAccess,arAttribution,arDay,arToday,arWorkspaceData} from './ar-workspace';
+import {arAccountSummary} from './ar-account-summary';
 import {AppError} from './store';
 import {arCustomerProfile,arInvoiceExtra,arInvoiceTraceLinks,type ArCustomerProfile} from './ar-customer-profiles';
 
@@ -45,7 +46,9 @@ export function arInvoiceDuplicateReason(s:State,row:Entity){
 }
 
 /** Preserve all versions, but select at most one version of each invoice for totals. */
-export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,currency:string,asOf:string){
+export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,currency:string,asOf:string,teamId=''){
+ const view=arWorkspaceData(s,m,{customerId,currency,teamId});
+ const accountSummary=arAccountSummary(s,view.receivables,view.unallocated,asOf);
  const profile=structuredClone(arCustomerProfile(s,customerId));
  const rows=all(s,'ar_invoice').filter(r=>r.customerId===customerId&&r.currency===currency&&arInvoiceReadable(s,m,r));
  const groups=new Map<string,Entity[]>();for(const r of rows){const key=arInvoiceKey(r.invoiceNo),group=groups.get(key)||[];group.push(r);groups.set(key,group);}
@@ -72,7 +75,7 @@ export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,cu
  const sourceBatches=all(s,'ar_invoice_import').filter(b=>rows.some(r=>r.batchId===b.id)).map(b=>({id:b.id,filename:b.filename,hash:b.hash,sourceCutoff:b.sourceCutoff,sourceAsOf:b.sourceAsOf,issues:b.issues}));
  for(const b of sourceBatches)for(const issue of b.issues||[])issues.push(`${b.filename}：${issue}`);
  const customer=all(s,'customer_account').find(c=>c.id===customerId);
- return {customerId,customer:clean(customer?.customer),customerCode:clean(customer?.customerCode),currency,asOf,status:'draft',teamId:'',presentationVersion:1,customerProfileSnapshot:profile,lines:lines.map(row=>({...row,...arInvoiceStatementFields(s,m,row,profile)})),excluded,sourceBatches,totals:{knownAmountCents,confirmedAmountCents,confirmedReceivedCents,confirmedBalanceCents,pendingCount,duplicateCount,receivedCents:pendingCount?null:confirmedReceivedCents,balanceCents:pendingCount?null:confirmedBalanceCents},issues:[...new Set(issues)],basis:'历史发票档案草稿；金额为历史 STATEMENT 所列净应收，不表示 PI 票面金额或全订单余额。仅汇总唯一版本，历史累计核销不代表银行到账。已核对部分金额与未知部分分列，不能作为完整正式对账单。'};
+ return {customerId,customer:clean(customer?.customer),customerCode:clean(customer?.customerCode),currency,asOf,status:'draft',teamId,accountSummary,accountLines:accountSummary.lines,presentationVersion:1,customerProfileSnapshot:profile,lines:lines.map(row=>({...row,...arInvoiceStatementFields(s,m,row,profile)})),excluded,sourceBatches,totals:{knownAmountCents,confirmedAmountCents,confirmedReceivedCents,confirmedBalanceCents,pendingCount,duplicateCount,receivedCents:pendingCount?null:confirmedReceivedCents,balanceCents:pendingCount?null:confirmedBalanceCents},issues:[...new Set(issues)],basis:'历史发票档案草稿；金额为历史 STATEMENT 所列净应收，不表示 PI 票面金额或全订单余额。仅汇总唯一版本，历史累计核销不代表银行到账。已核对部分金额与未知部分分列，不能作为完整正式对账单。'};
 }
 
 /** Presentation evidence is frozen independently; it cannot change financial totals or source records. */

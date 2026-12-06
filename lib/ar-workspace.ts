@@ -1,8 +1,15 @@
+import {orderPiTypeLabel} from './ar-order-pi-links';
+import {arModuleAccess,arModuleRecordAllowed} from './ar-module-access';
 import {all,clean,type Entity,type Member,type State} from './domain';
 import {projectChargeAmounts,projectAllocationNet,type ProjectCharge} from './customer-project-finance';
 import {serviceReceivedCents} from './service-workspace';
+import {orderPiDue,orderPiReceived,orderPiVisible} from './ar-order-pi';
+import {piAllocationNet,piReceiptActive,piReceiptKind,piSourceParts} from './ar-order-pi-cash';
+import {arHistoryBalanceRows} from './ar-history-balances';
+import {arMoneyMetadata} from './ar-ledger-money';
+import {arAccountSummary,arUnallocatedRows} from './ar-account-summary';
 
-export const arCurrencies=['CNY','USD','EUR','GBP','HKD'] as const;
+export const arCurrencies=['CNY','USD','EUR','GBP','HKD','JPY','AUD','CAD'] as const;
 export const arUngrouped='__ungrouped';
 export type ArScope={company:boolean;teamIds:string[];readOnly:boolean;canConfigure:boolean;canExport:boolean;exportCompany:boolean;exportTeamIds:string[];allowed:boolean};
 export type ArQuery={teamId?:string;customerId?:string;currency?:string;periodType?:'month'|'quarter'|'year';period?:string};
@@ -14,9 +21,9 @@ export function arToday(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia
 export function arReadOnly(s:State,m:Member){return all(s,'ar_access_grant').some(g=>g.active===true&&g.memberId===m.id&&g.readOnly===true);}
 /** Export grants remain scoped independently from read grants. Reading another team never extends export rights. */
 export function arExportAccess(s:State,m:Member){
- const valid=m.active&&m.role!=='supplier',teams=all(s,'customer_project_team').filter(t=>t.active===true);
+ const roster=arModuleAccess(s,m),valid=roster.allowed,teams=all(s,'customer_project_team').filter(t=>roster.teamIds.includes(t.id));
  const grants=valid?all(s,'ar_access_grant').filter(g=>g.active===true&&g.memberId===m.id&&list(g.capabilities).includes('read')&&list(g.capabilities).includes('export')):[];
- const company=valid&&(m.role==='admin'||grants.some(g=>g.scopeType==='company'));
+ const company=roster.admin;
  const teamIds=valid?[...new Set([...teams.filter(t=>['leaderIds','salesMemberIds','serviceMemberIds'].some(k=>list(t[k]).includes(m.id))).map(t=>t.id),...grants.filter(g=>g.scopeType==='team').flatMap(g=>list(g.teamIds))])].filter(id=>teams.some(t=>t.id===id)):[];
  return {company,teamIds};
 }
@@ -32,12 +39,12 @@ export function arExportAllowed(s:State,m:Member,teamId:string,rows:Record<strin
  return rows.every(row=>!!row.teamId&&scope.teamIds.includes(row.teamId));
 }
 export function arAccess(s:State,m:Member):ArScope{
- const readOnly=arReadOnly(s,m),valid=m.active&&m.role!=='supplier';
+ const roster=arModuleAccess(s,m),readOnly=arReadOnly(s,m),valid=roster.allowed;
  const grants=valid?all(s,'ar_access_grant').filter(g=>g.active===true&&g.memberId===m.id&&list(g.capabilities).includes('read')):[];
- const company=valid&&(m.role==='admin'||grants.some(g=>g.scopeType==='company'));
- const teams=all(s,'customer_project_team').filter(t=>t.active===true);
+ const company=roster.admin;
+ const teams=all(s,'customer_project_team').filter(t=>roster.teamIds.includes(t.id));
  const teamIds=valid?[...new Set([...teams.filter(t=>['leaderIds','salesMemberIds','serviceMemberIds'].some(k=>list(t[k]).includes(m.id))).map(t=>t.id),...grants.filter(g=>g.scopeType==='team').flatMap(g=>list(g.teamIds))])].filter(id=>teams.some(t=>t.id===id)):[];
- const exported=arExportAccess(s,m);return {company,teamIds,readOnly,canConfigure:valid&&m.role==='admin'&&!readOnly,canExport:exported.company||exported.teamIds.length>0,exportCompany:exported.company,exportTeamIds:exported.teamIds,allowed:company||teamIds.length>0};
+ const exported=arExportAccess(s,m);return {company,teamIds,readOnly,canConfigure:roster.admin&&!readOnly,canExport:exported.company||exported.teamIds.length>0,exportCompany:exported.company,exportTeamIds:exported.teamIds,allowed:company||teamIds.length>0};
 }
 export function arBinding(s:State,r:Entity){return all(s,'ar_source_binding').find(b=>b.active!==false&&b.sourceKind===r.kind&&b.sourceId===r.id);}
 function shiftDate(date:string,days:number){if(!arDay(date)||!Number.isInteger(days))return '';const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
@@ -87,6 +94,10 @@ function deduplicate(rows:ArRow[]){
 }
 export function arReceivables(s:State){
  const rows:ArRow[]=[];
+ for(const pi of all(s,'ar_order_pi')){
+  const row=base(s,pi,pi.piNo+' · '+(orderPiTypeLabel(pi.piType)+' PI'),pi.chargeCents,pi.currency,pi.issueDate),received=orderPiReceived(s,pi.id),balance=Number.isSafeInteger(pi.chargeCents)?pi.chargeCents-received:null;
+  row.receivedCents=received;row.balanceCents=balance;row.status=pi.status!=='registered'?(pi.status==='draft'?'draft':pi.status==='cancelled'?'cancelled':'pending'):balance===0?'settled':received>0?'partial':'open';row.orderId=pi.sourceKind==='order'?pi.sourceId:'';row.piId=pi.id;row.invoiceNo=pi.piNo;row.category=pi.piType;row.dueDate=orderPiDue(pi);row.plan=[];row.overdueCents=pi.status==='registered'&&row.dueDate&&row.dueDate<arToday()?balance:0;row.pendingDueCents=pi.status==='registered'&&!row.dueDate?balance:0;if(pi.status!=='registered'&&pi.status!=='draft')row.issues.push('PI 尚未审核生效，不计正式应收');if(!row.dueDate&&balance!==null&&balance>0)row.issues.push('收款到期日待起算');rows.push(row);
+ }
  for(const charge of all(s,'project_charge')){
   let amounts:{amountCents:number;receivedCents:number;balanceCents:number;prepayCents:number}|null=null;
   try{if(cents(charge.amountCents)!==null)amounts=projectChargeAmounts(s,charge as ProjectCharge);}catch{/* incomplete historical source remains pending */}
@@ -105,16 +116,23 @@ export function arReceivables(s:State){
   const valid=cents(received)!==null&&balance!==null&&cents(balance)!==null;row.receivedCents=valid?received:null;row.balanceCents=valid?balance:null;row.dueDate=arDay(record.dueDate);row.status=record.status==='cancelled'?'cancelled':!valid?'pending':balance===0?'settled':received>0?'partial':'open';row.category='order';row.projectId='';row.orderId=clean(record.orderId);row.invoiceNo=clean(record.details?.invoiceNo);row.plan=[];row.overdueCents=valid&&row.dueDate&&row.dueDate<arToday()?balance:0;row.pendingDueCents=valid&&!row.dueDate?balance:0;
   if(!valid)row.issues.push('账务金额或核销关系待核对');if(!row.dueDate&&row.status!=='settled')row.issues.push('收款到期日待触发 / 待确认');rows.push(row);
  }
+ for(const r of rows){const original=all(s,r.sourceKind).find(o=>o.id===r.sourceId);r.receivingEntity=clean(original?.receivingEntity);Object.assign(r,arMoneyMetadata(original||{},r.amountCents,r.balanceCents));}
  return deduplicate(rows);
 }
 /** Cash is counted on actual receipt/refund dates. Allocations split attribution; they never create another cash event. */
 export function arCash(s:State){
  const events:ArRow[]=[];
  const push=(row:ArRow)=>{if(!row.date)row.issues.push('实际发生日期待确认');events.push(row);};
+ for(const receipt of all(s,piReceiptKind).filter(r=>piReceiptActive(s,r)&&r.sourceKind!=='project_receipt')){
+  const row=base(s,receipt,'PI 银行实际到账',receipt.amountCents,receipt.currency,receipt.date);row.eventType='receipt';row.cashSign=1;
+  const parts=all(s,'ar_order_pi_allocation').filter(a=>a.receiptId===receipt.id).map(a=>({teamId:a.teamId,amountCents:piAllocationNet(s,a)})).filter(a=>a.amountCents>0),assigned=parts.reduce((n,a)=>n+a.amountCents,0);
+  row.parts=[...parts,...(receipt.amountCents>assigned?[{teamId:'',amountCents:receipt.amountCents-assigned}]:[])];push(row);
+ }
  for(const receipt of all(s,'project_receipt')){
   if(all(s,'project_receipt_reversal').some(r=>r.receiptId===receipt.id))continue;
   const row=base(s,receipt,'实际到账',receipt.amountCents,receipt.currency,receipt.date);row.eventType='receipt';row.cashSign=1;
   const allocations=all(s,'project_allocation').filter(a=>a.receiptId===receipt.id&&a.entryType==='allocate'),parts:{teamId:string;amountCents:number;chargeId:string}[]=[];
+  parts.push(...piSourceParts(s,'project_receipt',receipt.id));
   for(const a of allocations){const c=all(s,'project_charge').find(c=>c.id===a.chargeId&&c.customerId===receipt.customerId&&c.currency===receipt.currency);const net=projectAllocationNet(s,a);if(!c||cents(net)===null){row.issues.push('到账分配来源或金额待核对');continue;}if(net>0)parts.push({teamId:arAttribution(s,a).teamId||arAttribution(s,c).teamId,amountCents:net,chargeId:c.id});}
   const allocated=parts.reduce((n,p)=>n+p.amountCents,0),refunds=all(s,'project_refund').filter(r=>r.receiptId===receipt.id&&r.status==='executed'),refunded=refunds.reduce((n,r)=>n+(cents(r.amountCents)??0),0);
   if(row.amountCents!==null&&allocated+refunded>row.amountCents){row.issues.push('核销与退款超过原到账');row.parts=[{teamId:'',amountCents:row.amountCents}];}
@@ -160,12 +178,13 @@ export function arWorkspaceData(s:State,m:Member,query:ArQuery={}){
  if(teamId&&!scope.company&&(teamId===arUngrouped||!scope.teamIds.includes(teamId)))throw Object.assign(new Error('没有该组应收数据权限。'),{status:403});
  if(currency&&!arCurrencies.includes(currency as any))throw new Error('币种无效。');
  const period=arPeriod(query.periodType,query.period),today=arToday();
- const visible=(r:ArRow)=> (scope.company||!!r.teamId&&scope.teamIds.includes(r.teamId))&&(!teamId||(teamId===arUngrouped?!r.teamId:r.teamId===teamId))&&(!customerId||r.customerId===customerId)&&(!currency||r.currency===currency);
- const ar=arReceivables(s),cash=arCash(s),shipped=arShipments(s);
+ const visible=(r:ArRow)=> (scope.company||!!r.teamId&&scope.teamIds.includes(r.teamId))&&(!teamId||(teamId===arUngrouped?!r.teamId:r.teamId===teamId))&&(!customerId||r.customerId===customerId)&&(!currency||r.currency===currency)&&(r.sourceKind!=='ar_order_pi'||orderPiVisible(s,m,{...r,kind:r.sourceKind}))&&(r.sourceKind!=='ar_ledger_document'||arModuleRecordAllowed(s,m,{...r,kind:r.sourceKind}));
+ const formal=arReceivables(s),ar=deduplicate([...formal.rows,...arHistoryBalanceRows(s,formal.rows)]),cash=arCash(s),shipped=arShipments(s);
  const receivables=ar.rows.filter(visible),receipts=cash.rows.filter(visible),shipments=shipped.rows.filter(visible);
- type Balance={receivableCents:number;receivedCents:number;balanceCents:number;overdueCents:number;settledCount:number;openCount:number;pendingCount:number};
+ const unallocated=arUnallocatedRows(s,m,teamId,customerId,currency),accountSummary=arAccountSummary(s,receivables,unallocated);
+ type Balance={receivableCents:number;receivedCents:number;balanceCents:number;overdueCents:number;settledCount:number;openCount:number;pendingCount:number;unknownReceivableCount:number;unknownReceivedCount:number;historicalCount:number;asOfDates:string[]};
  const totalsByCurrency:Record<string,Balance>={};
- for(const r of receivables){if(!r.currency)continue;const t=totalsByCurrency[r.currency]??={receivableCents:0,receivedCents:0,balanceCents:0,overdueCents:0,settledCount:0,openCount:0,pendingCount:0};if(['draft','cancelled','pending'].includes(r.status)||r.amountCents===null||r.balanceCents===null){t.pendingCount++;continue;}t.receivableCents+=r.amountCents;t.receivedCents+=r.receivedCents;t.balanceCents+=r.balanceCents;t.overdueCents+=r.overdueCents||0;if(r.status==='settled')t.settledCount++;else t.openCount++;}
+ for(const r of receivables){if(!r.currency)continue;const t=totalsByCurrency[r.currency]??={receivableCents:0,receivedCents:0,balanceCents:0,overdueCents:0,settledCount:0,openCount:0,pendingCount:0,unknownReceivableCount:0,unknownReceivedCount:0,historicalCount:0,asOfDates:[]};if(['draft','cancelled','pending'].includes(r.status)||r.balanceCents===null){t.pendingCount++;continue;}if(r.amountCents===null)t.unknownReceivableCount++;else t.receivableCents+=r.amountCents;if(r.receivedCents===null)t.unknownReceivedCount++;else t.receivedCents+=r.receivedCents;t.balanceCents+=r.balanceCents;t.overdueCents+=r.overdueCents||0;if(r.historical){t.historicalCount++;if(!t.asOfDates.includes(r.asOf))t.asOfDates.push(r.asOf);}if(r.status==='settled')t.settledCount++;else t.openCount++;}
  type Performance={currency:string;receiptsCents:number;refundsCents:number;netCashCents:number;shipmentCents:number;cashEventCount:number;shipmentCount:number};
  const byCurrency:Record<string,Performance>={},teamMap=new Map<string,Performance&{teamId:string;teamName:string}>(),customerMap=new Map<string,Performance&{customerId:string;customer:string;customerCode:string}>();
  const empty=(c:string):Performance=>({currency:c,receiptsCents:0,refundsCents:0,netCashCents:0,shipmentCents:0,cashEventCount:0,shipmentCount:0});
@@ -184,5 +203,5 @@ export function arWorkspaceData(s:State,m:Member,query:ArQuery={}){
   if(!visible(row))continue;pending.push({id:row.id,sourceKind:row.sourceKind,sourceId:row.sourceId,customerId:row.customerId,customer:row.customerId?row.customer:clean(legacy.customerLabel)||'待匹配客户',teamId:row.teamId,title:row.title,currency:row.currency,sourceAmountCents:cents(legacy.amountCents),sourceReceivedCents:cents(legacy.receivedCents),sourceBalanceCents:cents(legacy.balanceCents),raw:{paymentTermsRaw:clean(legacy.paymentTermsRaw),originalAmountDecimal:clean(legacy.originalAmountDecimal),invoiceDateRaw:clean(legacy.invoiceDateRaw),dueDateRaw:clean(legacy.dueDateRaw),remarkRaw:clean(legacy.remarkRaw),poPlRaw:clean(legacy.poPlRaw),sourceSheet:clean(legacy.sourceSheet),sourceRow:Number.isSafeInteger(legacy.sourceRow)?legacy.sourceRow:null},confirmed:false,contributesToProductionBalance:false,issues:[...new Set([...row.issues,...list(legacy.issues),'历史迁移待核对，不计正式余额或业绩'])]});
  }
  for(const collection of [Object.values(totalsByCurrency),Object.values(byCurrency),[...teamMap.values()],[...customerMap.values()]])for(const row of collection)for(const v of Object.values(row))if(typeof v==='number'&&!Number.isSafeInteger(v))throw new Error('金额累计超过安全范围，请缩小查询范围并核对来源。');
- return {scope,filter:{teamId,customerId,currency},teams:all(s,'customer_project_team').filter(t=>scope.company||scope.teamIds.includes(t.id)).map(t=>({id:t.id,name:clean(t.name),active:t.active===true})),customers:all(s,'customer_account').filter(c=>customerIds.has(c.id)).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode})),receivables,receipts,shipments,pending,totalsByCurrency,performance:{...period,byCurrency,byTeam:[...teamMap.values()],byCustomer:[...customerMap.values()]},dataQuality:{pendingCount:pending.length,undatedCashCount:receipts.filter(r=>!r.date).length,unvaluedShipmentCount:shipments.filter(r=>r.amountCents===null||!r.date||r.status!=='actual').length,duplicateSources:scope.company?ar.duplicateCount+cash.duplicateCount+shipped.duplicateCount:undefined},generatedAt:new Date().toISOString(),basis:{cash:'实际到账日减实际退款日；错误冲销更正原到账，内部抵扣不计回款',shipment:'仅已核实实际出货与价款，未核实不填零',attribution:'单据/核销组快照；未分组款仅公司总览可见',balance:'当前余额；期间筛选仅用于回款与出货贡献',currency:'原币分列，不自动换汇'}};
+ return {scope,filter:{teamId,customerId,currency},teams:all(s,'customer_project_team').filter(t=>scope.company||scope.teamIds.includes(t.id)).map(t=>({id:t.id,name:clean(t.name),active:t.active===true})),customers:all(s,'customer_account').filter(c=>customerIds.has(c.id)).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode})),receivables,receipts,shipments,unallocated,accountSummary,pending,totalsByCurrency,performance:{...period,byCurrency,byTeam:[...teamMap.values()],byCustomer:[...customerMap.values()]},dataQuality:{pendingCount:pending.length,undatedCashCount:receipts.filter(r=>!r.date).length,unvaluedShipmentCount:shipments.filter(r=>r.amountCents===null||!r.date||r.status!=='actual').length,duplicateSources:scope.company?ar.duplicateCount+cash.duplicateCount+shipped.duplicateCount:undefined},generatedAt:new Date().toISOString(),basis:{cash:'实际到账日减实际退款日；错误冲销更正原到账，内部抵扣不计回款',shipment:'仅已核实实际出货与价款，未核实不填零',attribution:'单据/核销组快照；未分组款仅公司总览可见',balance:'已确认应收与历史快照分来源汇总；历史金额保留截至日，不代表今日完整余额；期间仅筛贡献',currency:'原币分列；有单据汇率或来源本位币金额的部分另行折算，缺失不得按零'}};
 }

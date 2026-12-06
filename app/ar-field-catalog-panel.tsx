@@ -1,0 +1,17 @@
+'use client';
+import {useRef,useState} from 'react';
+import {useQuery,useQueryClient} from '@tanstack/react-query';
+import {Button} from '@/components/ui/button';
+import {Card,CardContent} from '@/components/ui/card';
+import {ExcelTable,useExcelColumnFilters} from './excel-table';
+import {Field,Input,request} from './ui';
+import {clientId} from '@/lib/client-id';
+import {notify} from './ui-feedback';
+type Row=Record<string,any>;
+export function ArFieldCatalogPanel({scopeKey,canWrite}:{scopeKey:string;canWrite:boolean}){
+ const client=useQueryClient(),query=useQuery<Row>({queryKey:['ar-field-catalog',scopeKey],queryFn:({signal})=>request('ar-field-catalog-data',undefined,{signal}),retry:false}),[preview,setPreview]=useState<Row|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[page,setPage]=useState(0),sequence=useRef(0),token=useRef('');
+ const headers=[...(preview?.catalog.headers||[]),...(query.data?.catalogs||[]).flatMap((c:Row)=>c.headers)],filter=useExcelColumnFilters(headers,(h:Row)=>[h.sheet,h.column,h.header,h.group,h.field||'待映射',h.role,h.format,h.hash]),current=Math.min(page,Math.max(0,Math.ceil(filter.rows.length/30)-1));
+ async function read(file?:File){const n=++sequence.current;setPreview(null);setError('');if(!file)return;try{if(file.size>4*1024*1024)throw Error('选项清单不能超过 4 MiB');const catalog=JSON.parse(await file.text()),result=await request('ar-field-catalog-preview',{catalog});if(sequence.current===n){token.current=clientId();setPreview({catalog,...result});}}catch(e){if(sequence.current===n)setError((e as Error).message);}}
+ async function apply(){if(!preview||busy)return;setBusy(true);setError('');try{await request('ar-field-catalog-import',{catalog:preview.catalog,previewHash:preview.previewHash,token:token.current});setPreview(null);await client.invalidateQueries({predicate:q=>['ar-field-catalog','ar-field-options'].includes(String(q.queryKey[0]))});notify.success('原表选项已加入候选库，不产生应收或收款');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ return <Card><CardContent><details><summary>原表字段与填单选项</summary><p>保留全部原字段清单；相对稳定的重复值与原表下拉字典用于搜索选用。金额、汇率、日期、数量和公式结果不生成候选。待映射字段保留原文，不能视为已经完成业务映射。</p>{canWrite&&<><Field label="已提取的私有选项清单"><Input aria-label="原表选项清单" type="file" accept=".json" disabled={busy} onChange={e=>void read(e.target.files?.[0])}/></Field>{preview&&<p>{preview.sourceCount} 份原表 · {preview.headerCount} 个来源字段 · {preview.candidateCount} 个候选 · 金额候选 0 <Button disabled={busy} onClick={()=>void apply()}>加入填单选项</Button></p>}</>}{(error||query.isError)&&<p role="alert" className="error">{error||query.error?.message}</p>}<div className="relative w-full min-w-0 overflow-x-auto"><ExcelTable filterModel={filter}><thead><tr>{['工作表','原列','原字段','表头分组','对应字段','用途','原显示格式','原件摘要'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{filter.rows.slice(current*30,(current+1)*30).map((h:Row,i:number)=><tr key={h.hash+h.sheet+h.column+i}>{[h.sheet,h.column,h.header,h.group,h.field||'待映射',({choice:'搜索选项',variable:'逐笔录入／计算',reference:'原单引用',unmapped:'待映射'} as Row)[h.role],h.format,h.hash].map((v,index)=><td key={index}>{v}</td>)}</tr>)}</tbody></ExcelTable></div><div className="row-actions"><Button variant="outline" disabled={!current} onClick={()=>setPage(current-1)}>上一页</Button><span>{current+1} 页 · {filter.rows.length} 个匹配字段</span><Button variant="outline" disabled={(current+1)*30>=filter.rows.length} onClick={()=>setPage(current+1)}>下一页</Button></div></details></CardContent></Card>;
+}

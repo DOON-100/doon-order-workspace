@@ -7,12 +7,12 @@ import {isPmcScheduleHeader,pmcImportDate} from './pmc-import-dates';
 import {colLabels} from './ledger';
 import {isLedgerDrawingExtra,matchesOrderIdentity,sameOrderIdentity} from './order-identity';
 const aliases:Record<string,string[]>={orderNo:['订单号','销售订单号','订单编号'],customer:['客户','客户号','客户编号'],customerPO:['客户 PO','客户PO','客户订单号'],drawing:['图纸编号','图号','款号','产品'],color:['色号','L · 色号','圈色','颜色','颜色代码'],lens:['镜片类型','镜片'],productCode:['产品编码','物料编码','成品编码'],productType:['产品类型','品类'],specialRequirements:['特殊要求','客户特殊要求'],quantity:['订单数量','数量','订购数量'],requestedDate:['客户要求交期','客人要求交期','客户交期','客原交货期','交货日期'],ownerUsername:['负责人登录名'],batch:['交货批次'],stage:['计划阶段','生产状态'],plannedDate:['预计完工日'],shipDate:['预计可出货日'],promisedDate:['回复交期','承诺交期'],promiseConfirmed:['交期已确认'],notes:['内部跟进备注','备注'],customerNote:['对客备注'],arrangement:['分批交货安排'],sourceStatus:['订单来源状态']};
-export function openWorkbook(bytes:ArrayBuffer){
- if(bytes.byteLength>10*1024*1024)throw new AppError('文件超过 10 MB，请分批上传。');
+export function openWorkbook(bytes:ArrayBuffer,options:{maxBytes?:number;cellNF?:boolean}={}){
+ const maxBytes=Math.min(options.maxBytes??10*1024*1024,20*1024*1024);if(bytes.byteLength>maxBytes)throw new AppError(`文件超过 ${maxBytes/1024/1024} MB，请分批上传。`);
  const data=new Uint8Array(bytes),dv=new DataView(bytes);let inflated=0,entries=0;
  for(let i=0;i<data.length-46;i++){if(dv.getUint32(i,true)===0x02014b50){inflated+=dv.getUint32(i+24,true);entries++;i+=45+dv.getUint16(i+28,true)+dv.getUint16(i+30,true)+dv.getUint16(i+32,true);}}
  if(inflated>80*1024*1024||entries>2000)throw new AppError('工作簿展开后过大，请另存为仅包含数据的新表。');
- try{return XLSX.read(bytes,{type:'array',cellDates:false,cellFormula:true,nodim:true,sheetRows:10002,codepage:65001});}catch{throw new AppError('无法读取文件，请上传未加密的 XLSX、XLS 或 UTF-8 CSV。');}
+ try{return XLSX.read(bytes,{type:'array',cellDates:false,cellFormula:true,cellNF:options.cellNF===true,nodim:true,sheetRows:10002,codepage:65001});}catch{throw new AppError('无法读取文件，请上传未加密的 XLSX、XLS 或 UTF-8 CSV。');}
 }
 export function sheetRows(book:XLSX.WorkBook,sheetName:string,headerRow:number){
  const sheet=book.Sheets[sheetName];if(!sheet)throw new AppError('请选择有效的工作表。');

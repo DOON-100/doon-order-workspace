@@ -3,6 +3,8 @@ import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {arAccess,arExportAllowed,arCurrencies,arDay,arWorkspaceData,type ArQuery} from './ar-workspace';
 import {arDocumentCandidates,arDocumentPost} from './ar-document-issue';
+import {arLedgerGet,arLedgerPost} from './ar-ledger-api';
+import {arFieldCatalogGet,arFieldCatalogPost} from './ar-field-catalog-api';
 
 const id=z.string().trim().min(1).max(160),text=z.string().trim().max(500).default('');
 const base={token:z.string().uuid(),id:id.optional(),version:z.number().int().positive().optional()};
@@ -13,6 +15,8 @@ function parse<T extends z.ZodTypeAny>(schema:T,raw:unknown):z.infer<T>{const re
 function current(before:Entity|undefined,version:number|undefined){if(before?(version!==before.version):version!==undefined)throw new AppError('配置已更新或缺少当前版本，请刷新后重试。',409);}
 function admin(s:State,m:Member){if(!arAccess(s,m).canConfigure)throw new AppError('仅有权管理员可配置应收读取范围与已核实来源归属；只读取数账号不能修改。',403);}
 export async function arWorkspaceGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
+ const fields=await arFieldCatalogGet(action,req,s,m);if(fields)return fields;
+ const ledger=await arLedgerGet(action,req,s,m);if(ledger)return ledger;
  if(!['ar-workspace-data','ar-dashboard-data','ar-access-data','ar-export'].includes(action))return null;
  if(action==='ar-access-data'){
   admin(s,m);return json({grants:all(s,'ar_access_grant'),bindings:all(s,'ar_source_binding'),members:all(s,'member').filter(x=>x.active&&x.role!=='supplier').map(x=>({id:x.id,name:x.name,role:x.role})),teams:all(s,'customer_project_team').map(t=>({id:t.id,name:t.name,active:t.active}))});
@@ -31,6 +35,8 @@ export async function arWorkspaceGet(action:string,req:Request,s:State,m:Member)
  return json({...data,documents});
 }
 export async function arWorkspacePost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
+ const fields=await arFieldCatalogPost(action,req,s,m);if(fields)return fields;
+ const ledger=await arLedgerPost(action,req,s,m);if(ledger)return ledger;
  const document=await arDocumentPost(action,req,s,m);if(document)return document;
  if(!['ar-access-grant-save','ar-source-binding-save'].includes(action))return null;
  admin(s,m);const raw=await req.json(),input=action==='ar-access-grant-save'?parse(grantSchema,raw):parse(bindingSchema,raw);

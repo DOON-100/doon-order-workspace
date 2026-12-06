@@ -2922,8 +2922,8 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .ar-preview-table-wrap table {
-  width: 100%;
-  min-width: 960px;
+  width: max-content;
+  min-width: 100%;
 }
 
 .workspace-loading-state {
@@ -3378,14 +3378,29 @@ body .pmc-workbench .pmc-sheet textarea {
 
 .ar-ivy-split {
   display: grid;
-  grid-template-columns: 310px 1fr;
+  grid-template-columns: 310px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
 
 .ar-ivy-list {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.ar-ivy-list-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 540px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  scrollbar-gutter: stable;
 }
 
 .ar-ivy-list-title {
@@ -3395,9 +3410,16 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .ar-ivy-item {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  padding: 11px 12px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  flex: none;
+  padding: 10px 12px;
   border-radius: 10px;
   border: 1.5px solid var(--border);
   background: var(--surface);
@@ -3415,17 +3437,41 @@ body .pmc-workbench .pmc-sheet textarea {
   justify-content: space-between;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  min-width: 0;
   font-size: 12.5px;
 }
 
+.ar-ivy-item-top > b {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ar-ivy-item-top > .ar-badge {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ar-ivy-item > .ar-preview-muted {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ar-ivy-item-amt {
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 700;
   color: var(--pmc-chart-main);
   font-variant-numeric: tabular-nums;
 }
 
 .ar-ivy-detail {
+  min-width: 0;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 14px 16px;

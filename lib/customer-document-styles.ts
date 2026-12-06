@@ -1,0 +1,2 @@
+/** Existing customer-document print styles, shared without changing the established layout. */
+export const customerDocumentStyles='body{font:14px/1.7 Arial,sans-serif;max-width:1000px;margin:32px auto;color:#172a34;padding:20px}h1{font-size:25px}table{border-collapse:collapse;width:100%;margin:24px 0}td,th{border:1px solid #bbb;padding:10px;text-align:left}.amount{text-align:right}pre{white-space:pre-wrap;font:inherit}.draft{color:#b42318;font-weight:bold}@media print{body{margin:0;padding:0}}';

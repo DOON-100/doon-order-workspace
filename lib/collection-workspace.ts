@@ -1,6 +1,8 @@
+import {arModuleAdmin} from './ar-module-access';
+import {piSourceReserved} from './ar-order-pi-cash';
 import * as XLSX from 'xlsx';
 import {z} from 'zod';
-import {type State,type Member,type Entity,newId,now} from './domain';
+import {type State,type Member,type Entity,newId,now,all,clean} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {canReadReceiptLedger,receiptConfirmer} from './receipt-ledger';
 import {arReadOnly} from './ar-workspace';
@@ -14,8 +16,8 @@ const validDay=(v:string)=>{if(!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new
 const rows=(s:State,k:string)=>s.records.filter(r=>r.kind===k);
 const hash=async(b:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b))).map(n=>n.toString(16).padStart(2,'0')).join('');
 function read(s:State,m:Member){if(!canReadReceiptLedger(s,m))throw new AppError('仅在职管理员、财务与固定确认人可查看完整公司收款资料。',403);}
-function write(s:State,m:Member){read(s,m);if(m.role!=='admin'||arReadOnly(s,m))throw new AppError('当前账号不能维护公司收款资料。',403);}
-function confirmer(s:State,m:Member){if(receiptConfirmer(s)?.id!==m.id||arReadOnly(s,m))throw new AppError('仅朱了青本人可最终确认。',403);}
+function write(s:State,m:Member){read(s,m);if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('当前账号不能维护公司收款资料。',403);}
+function confirmer(s:State,m:Member){if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅 Ivy 或有权管理员可最终确认。',403);}
 export function parseCollectionWorkbook(bytes:ArrayBuffer){
  const a=new Uint8Array(bytes),v=new DataView(bytes);let expanded=0,entries=0;
  for(let i=0;i<a.length-46;i++)if(v.getUint32(i,true)===0x02014b50){expanded+=v.getUint32(i+24,true);entries++;i+=45+v.getUint16(i+28,true)+v.getUint16(i+30,true)+v.getUint16(i+32,true);}
@@ -48,8 +50,8 @@ function dto({fileKey,...r}:Entity){return r;}
 export function collectionInvoiceBalances(s:State){return rows(s,'collection_invoice').map(i=>{const links=rows(s,'collection_allocation').filter(a=>a.invoiceId===i.id&&a.status==='confirmed');const receivedCents=links.reduce((n,a)=>n+a.amountCents,0);return {...dto(i),receivedCents,balanceCents:i.amountCents-receivedCents,paymentStatus:receivedCents===0?'未收':receivedCents<i.amountCents?'部分收款':'已收齐'};});}
 export async function collectionGet(action:string,req:Request,s:State,m:Member){
  if(!['collection-data','collection-file'].includes(action))return null;read(s,m);
- if(action==='collection-file'){const r=s.records.find(r=>['collection_workbook','collection_invoice','collection_intercompany'].includes(r.kind)&&r.id===new URL(req.url).searchParams.get('id'));if(!r?.fileKey)throw new AppError('原件不存在。',404);const f=await bucket().get(r.fileKey);if(!f)throw new AppError('原件文件不存在。',404);return new Response(f.body,{headers:{'Content-Type':r.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(r.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
- return json({workbooks:rows(s,'collection_workbook').map(dto),invoices:collectionInvoiceBalances(s),allocations:rows(s,'collection_allocation'),agency:rows(s,'collection_agency'),intercompany:rows(s,'collection_intercompany').map(dto),customers:rows(s,'customer_account').filter(c=>c.active!==false).map(c=>({id:c.id,code:c.customerCode,name:c.customer})),receipts:rows(s,'receipt_master_entry').map(r=>({id:r.id,version:r.version,category:r.category,duplicateOf:r.duplicateOf,finalStatus:r.finalStatus,lines:r.lines,channel:r.channel||'unknown',legalEntity:r.legalEntity||'',customerId:r.customerId||'',note:r.note})),canWrite:m.role==='admin'&&!arReadOnly(s,m),canConfirm:receiptConfirmer(s)?.id===m.id&&!arReadOnly(s,m)});
+ if(action==='collection-file'){const r=s.records.find(r=>['collection_workbook','collection_invoice','collection_intercompany'].includes(r.kind)&&r.id===new URL(req.url).searchParams.get('id'));if(!r?.fileKey)throw new AppError('原件不存在。',404);const f=await bucket().get(r.fileKey);if(!f)throw new AppError('原件文件不存在。',404);const bytes=await new Response(f.body).arrayBuffer();if(await hash(bytes)!==r.hash)throw new AppError('原件校验失败，不能预览或下载。',409);return new Response(bytes,{headers:{'Content-Type':r.mime,'Content-Disposition':`${new URL(req.url).searchParams.get('preview')==='1'&&/^(image\/|application\/pdf)/.test(r.mime)?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(r.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});}
+ return json({workbooks:rows(s,'collection_workbook').map(dto),invoices:collectionInvoiceBalances(s),allocations:rows(s,'collection_allocation'),agency:rows(s,'collection_agency'),intercompany:rows(s,'collection_intercompany').map(dto),customers:rows(s,'customer_account').filter(c=>c.active!==false).map(c=>({id:c.id,code:c.customerCode,name:c.customer})),receipts:rows(s,'receipt_master_entry').map(r=>({id:r.id,version:r.version,category:r.category,duplicateOf:r.duplicateOf,finalStatus:r.finalStatus,lines:r.lines,channel:r.channel||'unknown',legalEntity:r.legalEntity||'',customerId:r.customerId||'',note:r.note})),canWrite:arModuleAdmin(s,m)&&!arReadOnly(s,m),canConfirm:arModuleAdmin(s,m)&&!arReadOnly(s,m)});
 }
 export async function collectionPost(action:string,req:Request,s:State,m:Member){
  if(!['collection-import','collection-invoice','collection-receipt-route','collection-agency-confirm','collection-allocate','collection-allocation-confirm','collection-intercompany'].includes(action))return null;
@@ -63,6 +65,7 @@ export async function collectionPost(action:string,req:Request,s:State,m:Member)
   write(s,m);const form=await req.formData(),file=await uploaded(form),v=z.object({customerId:text.min(1),seller:z.enum(collectionEntities),invoiceNo:text.min(1),obligationRef:text.min(1),invoiceDate:day,dueDate:day,currency:z.enum(['USD','CNY','HKD','EUR','GBP','AUD','CAD','JPY']),amount:money,relation:z.enum(['new','reference']),existingReceivableRef:text,note:text}).strict().parse(JSON.parse(String(form.get('metadata')||'{}')));
   validDay(v.invoiceDate);validDay(v.dueDate);if(!cents(v.amount))throw new AppError('发票金额须大于零。');if(!rows(s,'customer_account').some(c=>c.id===v.customerId&&c.active!==false))throw new AppError('请选择有效客户。');
   if(v.relation==='reference'&&!v.existingReceivableRef)throw new AppError('已有应收请填写准确原应收编号，不能再次计入新增。');
+  const sourcePi=all(s,'ar_order_pi').find(p=>p.id===v.existingReceivableRef);if(sourcePi&&(sourcePi.customerId!==v.customerId||sourcePi.seller!==v.seller||sourcePi.currency!==v.currency||sourcePi.status!=='registered'))throw new AppError('引用 PI 的客户、主体或币种不一致。',409);if(v.relation==='new'&&all(s,'ar_order_pi').some(p=>p.status==='registered'&&p.customerId===v.customerId&&p.seller===v.seller&&(clean(p.piNo).toLowerCase()===clean(v.invoiceNo).toLowerCase()||v.obligationRef==='ar_order_pi:'+p.id)))throw new AppError('已有 PI 应收，请选择引用，不重复建账。',409);
   const old=rows(s,'collection_invoice').find(r=>r.seller===v.seller&&r.invoiceNo===v.invoiceNo);if(old){if(old.hash===file.hash&&Object.entries(v).every(([k,value])=>old[k]===value))return json({item:dto(old),duplicate:true});throw new AppError('同销售主体同票号已存在，保留旧版，修订票须先核对原应收关系。',409);}
   if(v.relation==='new'&&rows(s,'collection_invoice').some(r=>r.customerId===v.customerId&&r.seller===v.seller&&r.obligationRef===v.obligationRef&&r.relation==='new'))throw new AppError('该应收义务已登记，请选择引用已有应收，避免PI和商业发票重复。',409);
   item={id:newId('collection_invoice'),kind:'collection_invoice',version:1,...v,amountCents:cents(v.amount),...file,fileKey:newId('collection_file'),createdAt:now(),actorId:m.id};delete item.bytes;await bucket().put(item.fileKey,file.bytes);
@@ -90,7 +93,7 @@ export async function collectionPost(action:string,req:Request,s:State,m:Member)
    if(r.legalEntity!==i.seller&&!agency)throw new AppError('持款主体与销售主体不同，请先由朱了青确认代收结算依据，不直接核销。');
    const repeated=rows(s,'collection_allocation').find(a=>a.invoiceId===v.invoiceId&&a.receiptId===v.receiptId&&a.lineIndex===v.lineIndex&&a.amount===v.amount&&a.reason===v.reason);if(repeated)return json({item:dto(repeated),duplicate:true});
    const used=rows(s,'collection_allocation').filter(a=>a.receiptId===r.id&&a.lineIndex===v.lineIndex),applied=rows(s,'collection_allocation').filter(a=>a.invoiceId===i.id);const amountCents=cents(v.amount);
-   if(!amountCents||used.reduce((n,a)=>n+a.amountCents,0)+amountCents>cents(l.amount)||applied.reduce((n,a)=>n+a.amountCents,0)+amountCents>i.amountCents)throw new AppError('分配金额超出实收未分配额或发票未收额（含待确认分配）。');
+   if(!amountCents||used.reduce((n,a)=>n+a.amountCents,0)+piSourceReserved(s,'receipt_master_entry',r.id,v.lineIndex)+amountCents>cents(l.amount)||applied.reduce((n,a)=>n+a.amountCents,0)+amountCents>i.amountCents)throw new AppError('分配金额超出实收未分配额或发票未收额（含待确认分配及 PI 分配）。');
    item={id:newId('collection_allocation'),kind:'collection_allocation',version:1,...v,amountCents,agencyId:agency?.id||'',invoiceVersion:i.version,receiptVersion:r.version,status:'pending',createdAt:now(),actorId:m.id};
   }else{
    confirmer(s,m);const v=z.object({id:text,version:z.number().int()}).strict().parse(raw),r=rows(s,'collection_allocation').find(r=>r.id===v.id);if(!r||r.version!==v.version||r.status!=='pending')throw new AppError('分配资料已更新。',409);

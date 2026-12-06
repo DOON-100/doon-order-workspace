@@ -110,6 +110,7 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  rawInsert(orderA);rawInsert(orderB);
  const protectedOrders=clone(rawRecords().filter(record=>record.kind==='order'));
  const protectedCustomers=clone(rawRecords().filter(record=>record.kind==='customer_account'));
+ rawInsert({id:'service_case_ar_team',kind:'customer_project_team',active:true,name:'合成客服应收组',customerIds:[account.id,accountB.id,...[...roleAccounts.values()].map(c=>c.id)],leaderIds:[],salesMemberIds:[memberFor(assigned).id,memberFor(other).id],serviceMemberIds:[memberFor(clerk).id,memberFor(pmc).id,...deniedRoles.map(u=>memberFor(u).id)]});
  const samples={
   customer_profile:{contactPerson:'Synthetic Contact',email:'crm-contact@test.invalid',phone:'TEST-PHONE',address:'Synthetic test address'},
   followup:{category:'询价跟进'},

@@ -1,3 +1,5 @@
+import {arPiStatementGet,arPiStatementPost} from '@/lib/ar-pi-statements';
+import {arModuleAccess,arPendingMessage} from '@/lib/ar-module-access';
 import {adminManagementGet,adminManagementPost} from '@/lib/admin-management-api';
 import {workspaceToolsGet,workspaceToolsPost} from '@/lib/workspace-tools-api';
 import {businessFollowupGet,businessFollowupPost} from '@/lib/business-followup-api';
@@ -46,12 +48,15 @@ import {proofInboxGet,proofInboxPost} from '@/lib/payment-proof-inbox';
 import {frameworkGet,frameworkPost} from '@/lib/handoff-framework-api';
 import {planningControlGet,planningControlPost} from '@/lib/planning-control-api';
 import {customerWorkflowGet,customerWorkflowPost} from '@/lib/customer-workflow-api';
-import {customerProjectFinanceGet,customerProjectFinancePost} from '@/lib/customer-project-finance-api';
+import {customerProjectFinanceGet,customerProjectFinancePost,projectFinanceSchemas} from '@/lib/customer-project-finance-api';
 import {canReadServiceRecord} from '@/lib/service-workspace';
 import {collaborationAssignments} from '@/lib/collaboration-api';
 import {canUseCustomerQuotes,canReadCustomerQuote,type CustomerQuote} from '@/lib/customer-quotes';
 import {businessTeamData,scopeBusinessTeamResponse,filterBusinessTeamRows} from '@/lib/business-team-scope';
 import {arWorkspaceGet,arWorkspacePost} from '@/lib/ar-workspace-api';
+import {arOrderPiGet,arOrderPiPost} from '@/lib/ar-order-pi-api';
+import {arOrderPiFileGet,arOrderPiFilePost} from '@/lib/ar-order-pi-files';
+import {arOrderPiPaymentsGet,arOrderPiPaymentsPost} from '@/lib/ar-order-pi-payments';
 import {arInvoiceLedgerGet,arInvoiceLedgerPost} from '@/lib/ar-invoice-ledger-api';
 import {arCustomerProfilesGet,arCustomerProfilesPost} from '@/lib/ar-customer-profiles-api';
 import {arMasterLedgerGet,arMasterLedgerPost} from '@/lib/ar-master-ledger-api';
@@ -77,12 +82,13 @@ const scopedReadKinds:Record<string,readonly string[]>={
  'acetate-materials':['member','acetate_material_catalog'],
  'acetate-material-image':['member','acetate_material_catalog'],
  'acetate-material-original':['member','acetate_material_catalog'],
- 'service-history':['member','service_record','service_revision','customer_account','customer_quote_access'],
+ 'service-history':['member','service_record','service_revision','customer_account','customer_quote_access','customer_project_team','ar_access_grant'],
  'kingdee-supplier-diagnostic':['member'],
  'outsourcing-workbooks':['member','outsourcing_workbook_archive'],
  'outsourcing-workbook-sheet':['member','outsourcing_workbook_archive'],
  'outsourcing-workbook-file':['member','outsourcing_workbook_archive'],
 };
+function requireArAction(s:State,m:Member,action:string){if((/^(ar-|payment-terms-|payment-proof-|receipt-ledger-|collection-)/.test(action)||['project-finance-data','project-finance-history','project-document-print'].includes(action)||Object.prototype.hasOwnProperty.call(projectFinanceSchemas,action))&&!arModuleAccess(s,m).allowed)throw new AppError(arPendingMessage,403);}
 type Context={params:Promise<{action:string}>};
 function requireAdmin(m:Member){if(m.role!=='admin')throw new AppError('此操作需要管理员权限。',403);}
 function requirePMC(m:Member){if(!broad(m))throw new AppError('此操作需要 PMC 或管理员权限。',403);}
@@ -146,7 +152,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const supplier=await finishedSupplierGet(action,req,s,m);if(supplier)return supplier;
  if(m.role==='supplier')throw new AppError('供应商只能访问获分配的成品外发任务。',403);
  // Navigation and self-contained pages do not need the legacy order ledger.
- if(action==='data'&&url.searchParams.get('scope')==='navigation')return json({collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],ledgerImports:[],outsource:[],receipts:[],me:m,revision:s.revision,orders:[],reports:[],members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:[],corrections:[],attachments:[],imports:[],audits:[],exports:[],asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ if(action==='data'&&url.searchParams.get('scope')==='navigation')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],ledgerImports:[],outsource:[],receipts:[],me:m,revision:s.revision,orders:[],reports:[],members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:[],corrections:[],attachments:[],imports:[],audits:[],exports:[],asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
  const orders=visible(s,m),ids=new Set(orders.map(o=>o.id));
  const kingdeeSales=await kingdeeSalesGet(action,req,s,m);if(kingdeeSales)return kingdeeSales;
  const kingdeeSync=await kingdeeSyncGet(action,req,s,m);if(kingdeeSync)return kingdeeSync;
@@ -171,7 +177,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const quotation=await customerQuoteGet(action,req,s,m);if(quotation)return quotation;
  const service=await serviceWorkspaceGet(action,req,s,m);if(service)return service;
  const operation=await operationGet(action,req,s,m);if(operation)return operation;
- if(action==='data')return json({collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),ledgerImports:all(s,'ledger_import').filter(r=>broad(m)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),me:m,revision:s.revision,orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),imports:all(s,'import').filter(r=>broad(m)||r.actorId===m.id).map(({rows,...r})=>({...r,counts:Object.fromEntries(['new','update','conflict','skip','error'].map(k=>[k,rows.filter((r:PreviewRow)=>r.status===k).length]))})).reverse(),audits:latestVisibleRecords(all(s,'audit'),r=>visibleWorkspaceAudit(s,m,r,ids),250).map(r=>publicCustomerPriceAudit(s,m,r)),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ if(action==='data')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),ledgerImports:all(s,'ledger_import').filter(r=>broad(m)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),me:m,revision:s.revision,orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),imports:all(s,'import').filter(r=>broad(m)||r.actorId===m.id).map(({rows,...r})=>({...r,counts:Object.fromEntries(['new','update','conflict','skip','error'].map(k=>[k,rows.filter((r:PreviewRow)=>r.status===k).length]))})).reverse(),audits:latestVisibleRecords(all(s,'audit'),r=>visibleWorkspaceAudit(s,m,r,ids),250).map(r=>publicCustomerPriceAudit(s,m,r)),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
  if(action==='job'){const job=s.records.find(r=>r.id===url.searchParams.get('id')&&r.kind==='import');if(!job||(job.actorId!==m.id&&!broad(m)))throw new AppError('无权访问导入批次。',403);return json(job);}
  if(action==='file'){
   const file=s.records.find(r=>r.id===url.searchParams.get('id')&&['attachment','import','export'].includes(r.kind));if(!file)throw new AppError('文件不存在。',404);
@@ -207,7 +213,7 @@ export async function GET(req:Request,ctx:Context){try{
  }
  // Reads that only inspect their own records load those kinds instead of the
  // whole workspace; the audit trail alone is most of the database by now.
- const s=indexReadState(await snapshot(scopedReadKinds[action])),m=await actor(s);
+ const s=indexReadState(await snapshot(scopedReadKinds[action])),m=await actor(s);requireArAction(s,m,action);
  const response=await workspaceRead(req,ctx,action,s,m);
  response.headers.set('X-Workspace-Revision',String(s.revision));return response;
 }catch(e){return failure(e);}}
@@ -225,6 +231,10 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
  const quoteRequest=await quoteRequestGet(action,req,s,m);if(quoteRequest)return quoteRequest;
  const fixedTools=await fixedDataToolsGet(action,req,s,m);if(fixedTools)return fixedTools;
  const planning=await planningControlGet(action,req,s,m);if(planning)return planning;
+ const orderPiPayments=await arOrderPiPaymentsGet(action,req,s,m);if(orderPiPayments)return orderPiPayments;
+ const orderPiFile=await arOrderPiFileGet(action,req,s,m);if(orderPiFile)return orderPiFile;
+ const piStatement=await arPiStatementGet(action,req,s,m);if(piStatement)return piStatement;
+ const orderPi=await arOrderPiGet(action,req,s,m);if(orderPi)return orderPi;
  const ar=await arWorkspaceGet(action,req,s,m);if(ar)return ar;
  const invoiceLedger=await arInvoiceLedgerGet(action,req,s,m);if(invoiceLedger)return invoiceLedger;
  const arProfiles=await arCustomerProfilesGet(action,req,s,m);if(arProfiles)return arProfiles;
@@ -237,7 +247,7 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}
- const m=await actor(s);
+ const m=await actor(s);requireArAction(s,m,action);
  const mesDashboard=await mesDashboardPost(action,req,s,m);if(mesDashboard)return mesDashboard;
  const catalog=await outsourcingCatalogPost(action,req,s,m);if(catalog)return catalog;
  const workbook=await outsourcingWorkbookPost(action,req,s,m);if(workbook)return workbook;
@@ -260,6 +270,10 @@ export async function POST(req:Request,ctx:Context){try{
  const quoteRequest=await quoteRequestPost(action,req,s,m);if(quoteRequest)return quoteRequest;
  const fixedTools=await fixedDataToolsPost(action,req,s,m);if(fixedTools)return fixedTools;
  const planning=await planningControlPost(action,req,s,m);if(planning)return planning;
+ const orderPiPayments=await arOrderPiPaymentsPost(action,req,s,m);if(orderPiPayments)return orderPiPayments;
+ const orderPiFile=await arOrderPiFilePost(action,req,s,m);if(orderPiFile)return orderPiFile;
+ const piStatement=await arPiStatementPost(action,req,s,m);if(piStatement)return piStatement;
+ const orderPi=await arOrderPiPost(action,req,s,m);if(orderPi)return orderPi;
  const ar=await arWorkspacePost(action,req,s,m);if(ar)return ar;
  const invoiceLedger=await arInvoiceLedgerPost(action,req,s,m);if(invoiceLedger)return invoiceLedger;
  const arProfiles=await arCustomerProfilesPost(action,req,s,m);if(arProfiles)return arProfiles;

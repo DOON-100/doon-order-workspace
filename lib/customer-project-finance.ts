@@ -1,3 +1,5 @@
+import {arModuleAdmin,arModuleCustomerAllowed} from './ar-module-access';
+import {piSourceReserved} from './ar-order-pi-cash';
 import {z} from 'zod';
 import {all,clean,strictDate,type Entity,type Member,type State} from './domain';
 import {serviceMoneyCents} from './service-workspace';
@@ -18,8 +20,8 @@ export const pfPositive=pfMoney.refine(v=>v>0,'金额须大于零');
 export const pfToken=z.string().uuid();
 export function canReadProjectFinance(s:State,m:Member,customerId:string){
  const c=all(s,'customer_account').find(r=>r.id===customerId);
- if(!m.active||!c?.active)return false;
- if(m.role==='admin')return true;
+ if(!m.active||!c?.active||!arModuleCustomerAllowed(s,m,customerId))return false;
+ if(arModuleAdmin(s,m))return true;
  if(['supplier','viewer','programmer','production'].includes(m.role))return false;
  const explicit=all(s,'project_finance_grant').some(g=>g.active&&g.memberId===m.id&&Array.isArray(g.customerIds)&&g.customerIds.includes(customerId));
  if(explicit)return true;
@@ -45,7 +47,7 @@ export function projectChargeAmounts(s:State,c:ProjectCharge){
 export function projectReceiptAvailable(s:State,r:ProjectReceipt){
  if(projectReceiptReversed(s,r.id))return 0;
  const assigned=all(s,'project_allocation').filter(a=>a.receiptId===r.id&&a.entryType==='allocate').reduce((n,a)=>n+projectAllocationNet(s,a),0);
- return r.amountCents-assigned-projectReceiptRefunded(s,r.id);
+ return r.amountCents-assigned-projectReceiptRefunded(s,r.id)-piSourceReserved(s,'project_receipt',r.id);
 }
 export function projectCreditSourceAvailable(s:State,c:ProjectCharge){
  const used=all(s,'project_credit_application').filter(a=>a.sourceChargeId===c.id).reduce((n,a)=>n+a.amountCents,0);

@@ -23,27 +23,27 @@ function optionsFrom(children:ReactNode):Option[]{
 const normalized=(value:string)=>value.normalize('NFKC').trim().toLocaleLowerCase();
 
 // Search text only filters existing options. Only selecting an item emits a value.
-export function ServiceSearchSelect({value,children,onChange,required,disabled,placeholder,'aria-label':label}:{value:string;children:ReactNode;onChange:(event:{target:{value:string}})=>void;required?:boolean;disabled?:boolean;placeholder?:string;'aria-label':string}){
+export function ServiceSearchSelect({value,children,onChange,required,disabled,placeholder,allowCustom=false,'aria-label':label}:{value:string;children:ReactNode;onChange:(event:{target:{value:string}})=>void;required?:boolean;disabled?:boolean;placeholder?:string;allowCustom?:boolean;'aria-label':string}){
  // A placeholder is a hint, not a choice: an empty-valued option stays out of the
  // list so required fields cannot be "answered" with 请选择客户 itself.
- const options=optionsFrom(children),selectable=placeholder?options.filter(option=>option.value!==''):options,selected=selectable.find(option=>option.value===value)||null;
+ const options=optionsFrom(children),selectable=placeholder?options.filter(option=>option.value!==''):options,known=selectable.find(option=>option.value===value),selected=known||(allowCustom&&value?{value,label:value}:null);
  const [query,setQuery]=useState(selected?.label||''),[open,setOpen]=useState(false);
  const input=useRef<HTMLInputElement>(null);
- const matching=query===selected?.label?selectable:selectable.filter(option=>normalized(query).split(/\s+/).every(part=>normalized(option.label).includes(part)));
+ const matching=known&&query===selected?.label?selectable:selectable.filter(option=>normalized(query).split(/\s+/).every(part=>normalized(option.label).includes(part)));
  useEffect(()=>{if(!open)setQuery(selected?.label||'');},[open,value,selected?.label]);
  useEffect(()=>{input.current?.setCustomValidity(required&&!selected?.value?'请从查询结果中选择'+label+'。':'');},[required,selected?.value,label]);
- return <Combobox.Root<Option> items={selectable} filteredItems={matching} filter={null} value={selected} inputValue={query} disabled={disabled} autoHighlight open={open}
+ return <Combobox.Root<Option> items={selectable} filteredItems={matching} filter={null} value={selected} inputValue={query} disabled={disabled} autoHighlight={!allowCustom} open={open}
   isItemEqualToValue={(a,b)=>a.value===b.value}
   onOpenChange={next=>{setOpen(next);if(!next)setQuery(selected?.label||'');}}
-  onInputValueChange={(value,details)=>{if(['input-change','input-clear','clear-press'].includes(details.reason)){setQuery(value);setOpen(true);}}}
+  onInputValueChange={(value,details)=>{if(['input-change','input-clear','clear-press'].includes(details.reason)){setQuery(value);setOpen(true);if(allowCustom)onChange({target:{value}});}}}
   onValueChange={option=>{if(!option||option.disabled)return;onChange({target:{value:option.value}});setQuery(option.label);setOpen(false);}}>
   <div className="cp-search-input sw-search-select">
    <Combobox.Input ref={input} aria-label={label} disabled={disabled} required={required} autoComplete="off" placeholder={placeholder||'输入关键词查询，仅可选择已有选项'}/>
    <Combobox.Trigger type="button" disabled={disabled} aria-label={'展开'+label+'选项'}><ChevronDown size={16}/></Combobox.Trigger>
   </div>
-  <Combobox.Portal><Combobox.Positioner sideOffset={5} style={{zIndex:120}}>
+  <Combobox.Portal container={input.current?.closest<HTMLElement>('[role="dialog"][aria-modal="true"]')||undefined}><Combobox.Positioner sideOffset={5} style={{zIndex:120}}>
    <Combobox.Popup className="cp-search-popup">
-    <Combobox.Empty className="cp-search-empty">没有匹配的选项，请更换关键词；不支持自定义。</Combobox.Empty>
+    <Combobox.Empty className="cp-search-empty">{allowCustom?'没有匹配项，可保留手动输入。':'没有匹配的选项，请更换关键词；不支持自定义。'}</Combobox.Empty>
     <Combobox.List>{(option:Option)=><Combobox.Item key={option.value} value={option} disabled={option.disabled} className="cp-search-option"><span>{option.label}</span><Combobox.ItemIndicator><Check size={16}/></Combobox.ItemIndicator></Combobox.Item>}</Combobox.List>
    </Combobox.Popup>
   </Combobox.Positioner></Combobox.Portal>

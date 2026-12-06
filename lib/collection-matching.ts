@@ -1,3 +1,4 @@
+import {arModuleAdmin} from './ar-module-access';
 import {z} from 'zod';
 import {type State,type Member,type Entity,newId,now} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -9,7 +10,7 @@ const line=z.object({date:z.string(),payer:z.string(),customer:z.string(),curren
 const item=z.object({receiptId:z.string(),receiptVersion:z.number().int().positive(),proofHash:z.string().regex(/^[a-f0-9]{64}$/),lineIndex:z.number().int().nonnegative(),expectedLine:line,status:z.enum(statuses),targets:z.array(target).max(50),related:z.array(z.object({receiptId:z.string(),lineIndex:z.number().int().nonnegative()}).strict()).max(50),basis:z.string().trim().min(8).max(6000),issue:z.string().max(6000)}).strict();
 const rows=(s:State,k:string)=>s.records.filter(r=>r.kind===k);
 function read(s:State,m:Member){if(!canReadReceiptLedger(s,m))throw new AppError('没有逐笔匹配查看权限。',403);}
-function writer(s:State,m:Member){read(s,m);if(m.role!=='admin'||arReadOnly(s,m))throw new AppError('仅有权管理员可登记匹配依据。',403);}
+function writer(s:State,m:Member){read(s,m);if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅有权管理员可登记匹配依据。',403);}
 const key=(r:Entity)=>r.workbookId+'|'+r.receiptId+'|'+r.lineIndex;
 const sameLine=(a:Record<string,unknown>|undefined,b:Record<string,unknown>)=>!!a&&['date','payer','customer','currency','amount','reference'].every(k=>a[k]===b[k]);
 export function matchingRows(s:State){const latest=new Map<string,Entity>();for(const r of rows(s,'collection_match')){const old=latest.get(key(r));if(!old||r.version>old.version)latest.set(key(r),r);}return [...latest.values()];}
@@ -17,16 +18,16 @@ function live(s:State,r:Entity){const b=rows(s,'collection_workbook').find(b=>b.
 export async function matchingGet(action:string,s:State,m:Member){
  if(action!=='collection-matching-data')return null;read(s,m);
  const items=matchingRows(s).map(r=>{const p=rows(s,'receipt_master_entry').find(p=>p.id===r.receiptId),proof=rows(s,'payment_proof_inbox').find(q=>q.id===p?.proofId);return {...r,current:live(s,r),filename:proof?.filename||'',proofId:proof?.id||'',sender:proof?.sender||'',messageTime:proof?.messageTime||'',finalConfirmer:'朱了青'};});
- return json({items,batches:rows(s,'collection_match_batch'),canWrite:m.role==='admin'&&!arReadOnly(s,m),canConfirm:receiptConfirmer(s)?.id===m.id&&!arReadOnly(s,m)});
+ return json({items,batches:rows(s,'collection_match_batch'),canWrite:arModuleAdmin(s,m)&&!arReadOnly(s,m),canConfirm:arModuleAdmin(s,m)&&!arReadOnly(s,m)});
 }
 export async function matchingPost(action:string,req:Request,s:State,m:Member){
  if(!['collection-matching-register','collection-matching-review'].includes(action))return null;read(s,m);
  if(action==='collection-matching-review'){
-  if(receiptConfirmer(s)?.id!==m.id||arReadOnly(s,m))throw new AppError('仅朱了青本人可确认匹配或异常处理。',403);
+  if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅 Ivy 或有权管理员可确认匹配或异常处理。',403);
   const v=z.object({id:z.string(),version:z.number().int(),decision:z.enum(['accept_link','reject_link','needs_evidence']),reason:z.string().trim().min(4).max(6000)}).strict().parse(await req.json()),old=matchingRows(s).find(r=>r.id===v.id);
   if(!old||old.version!==v.version||!live(s,old)||old.reviewStatus==='reviewed')throw new AppError('匹配依据已变化或已处理，请重新核对。',409);
   if(v.decision==='accept_link'&&!old.targets.length)throw new AppError('尚无对应原表行，须先补充依据。');
-  const next={...old,id:newId('collection_match'),previousId:old.id,version:old.version+1,reviewStatus:v.decision==='needs_evidence'?'pending':'reviewed',decision:v.decision,reviewReason:v.reason,reviewedBy:m.id,reviewedAt:now()};await commit(s.revision,[next,audit(m,{id:next.id,kind:next.kind},null,'朱了青确认匹配资料','逐笔核对')]);return json({item:next});
+  const next={...old,id:newId('collection_match'),previousId:old.id,version:old.version+1,reviewStatus:v.decision==='needs_evidence'?'pending':'reviewed',decision:v.decision,reviewReason:v.reason,reviewedBy:m.id,reviewedAt:now()};await commit(s.revision,[next,audit(m,{id:next.id,kind:next.kind},null,'确认匹配资料','逐笔核对')]);return json({item:next});
  }
  writer(s,m);const v=z.object({workbookId:z.string(),workbookHash:z.string(),proofIds:z.array(z.string()).min(1).max(1000),items:z.array(item).min(1).max(3000),note:z.string().trim().min(8).max(6000)}).strict().parse(await req.json());
  const b=rows(s,'collection_workbook').find(b=>b.id===v.workbookId&&b.hash===v.workbookHash);if(!b)throw new AppError('原工作簿已变化或不存在。',409);

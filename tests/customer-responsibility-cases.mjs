@@ -30,6 +30,8 @@ export async function runCustomerResponsibilityCases({ok,call,state,pass,rawReco
  let team=(await ok('customer-save',draft)).item;
  assert.deepEqual(team.serviceMemberIds,draft.serviceMemberIds);
  const independent=(await ok('customer-save',{customer:'合成独立双职客户',customerCode:'TEST-BIND-INDEPENDENT',salesName:users.other.displayName,serviceName:'',pmcName:'',active:true,salesMemberIds:[id('other')],serviceMemberIds:[id('other')],quoteMemberIds:[id('other')]})).item;
+ rawInsert({id:'synthetic_binding_ar_team',kind:'customer_project_team',active:true,name:'合成共享应收组',customerIds:[team.id],leaderIds:[],salesMemberIds:[],serviceMemberIds:[id('teamA'),id('teamB')]});
+ rawInsert({id:'synthetic_binding_ar_independent',kind:'customer_project_team',active:true,name:'合成独立应收组',customerIds:[independent.id],leaderIds:[],salesMemberIds:[id('other')],serviceMemberIds:[]});
  for(const key of ['teamA','teamB']){
   const service=await ok('service-data',undefined,users[key]);
   assert(service.customers.some(row=>row.id===team.id));assert(!service.customers.some(row=>row.id===independent.id));

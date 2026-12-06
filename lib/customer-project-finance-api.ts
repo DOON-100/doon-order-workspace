@@ -1,3 +1,6 @@
+import {customerDocumentStyles} from './customer-document-styles';
+import {arModuleActor,arModuleAdmin,arModuleCustomerAllowed,arModuleRecordAllowed} from './ar-module-access';
+import {piSourceReceipts} from './ar-order-pi-cash';
 import {z} from 'zod';
 import {all,canRead,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,commit,json} from './store';
@@ -46,23 +49,25 @@ export const projectFinanceSchemas={
 };
 type FinanceAction=keyof typeof projectFinanceSchemas;
 const financialKinds=new Set(['project_charge','project_payment_requirement','project_payment_notice','project_receipt','project_receipt_reversal','project_allocation','project_adjustment','project_credit_application','project_billing_document','project_document_send','project_after_sale','project_after_sale_cost','project_refund','project_finance_entry']);
+const recordedPiSource=(s:State,id:string)=>piSourceReceipts(s,'project_receipt',id).length>0;
 function accountAccess(s:State,m:Member,customerId:string){
+ m=arModuleActor(s,m);
  const c=all(s,'customer_account').find(r=>r.id===customerId),verify=canVerifyProjectFinance(s,m,customerId);
- const commercial=!!c&&m.active&&['sales','clerk','pmc'].includes(m.role)&&assignedServiceCustomer(s,m,c as any)&&projectAccess(s,m,customerId).read;
- return {read:canReadProjectFinance(s,m,customerId)||commercial||(m.active&&m.role==='admin'&&!!c),write:!paymentTermsReadOnly(s,m)&&(verify||(commercial&&projectAccess(s,m,customerId).write)),verify,customer:c};
+ const commercial=!!c&&arModuleCustomerAllowed(s,m,customerId)&&m.active&&['sales','clerk','pmc'].includes(m.role)&&assignedServiceCustomer(s,m,c as any)&&projectAccess(s,m,customerId).read;
+ return {read:canReadProjectFinance(s,m,customerId)||commercial||(arModuleAdmin(s,m)&&!!c),write:!paymentTermsReadOnly(s,m)&&(verify||(commercial&&projectAccess(s,m,customerId).write)),verify,customer:c};
 }
 function access(s:State,m:Member,customerId:string,mode:'read'|'write'|'verify'='read'){
  const result=accountAccess(s,m,customerId);if(!result[mode])throw new AppError(mode==='verify'?'只有明确获授权的财务或核实人可以确认收款及财务调整。':'没有该客户项目财务的访问权限。',403);return result;
 }
 function project(s:State,m:Member,projectId:string,roundId?:string,mode:'read'|'write'|'verify'='read'){
- const p=all(s,'customer_project').find(r=>r.id===projectId);if(!p)throw new AppError('项目不存在或不可访问。',403);access(s,m,p.customerId,mode);
+ const p=all(s,'customer_project').find(r=>r.id===projectId);if(!p||!arModuleRecordAllowed(s,m,p))throw new AppError('项目不存在或不可访问。',403);access(s,m,p.customerId,mode);
  if(mode!=='read')assertProjectNotTrashed(p);
  const r=roundId?all(s,'customer_project_round').find(r=>r.id===roundId&&r.projectId===p.id&&r.customerId===p.customerId):null;
  if(roundId&&!r)throw new AppError('开发轮次与项目不一致。');
  return {p,r,customerId:p.customerId as string};
 }
 function row(s:State,m:Member,kind:string,id:string,mode:'read'|'write'|'verify'='read'){
- const r=all(s,kind).find(r=>r.id===id);if(!r)throw new AppError('记录不存在或不可访问。',403);access(s,m,r.customerId,mode);if(mode!=='read')assertFinancialProjectsWritable(s,r);return r;
+ const r=all(s,kind).find(r=>r.id===id);if(!r||!arModuleRecordAllowed(s,m,r))throw new AppError('记录不存在或不可访问。',403);access(s,m,r.customerId,mode);if(mode!=='read')assertFinancialProjectsWritable(s,r);return r;
 }
 // Documents may contain several projects, and customer-level receipts may link
 // payment notices. Follow explicit sources without locking unrelated receipts.
@@ -95,31 +100,33 @@ const money=(cents:number)=>(cents/100).toFixed(2);
 function documentHtml(d:Entity){
  const statement=d.documentType==='STATEMENT',credit=d.documentType==='CREDIT';
  const lines=d.lines as Entity[],total=lines.reduce((n,l)=>n+(credit?l.creditCents:l.amountCents),0);
- return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${html(d.documentType)} ${html(d.documentNo)}</title><style>body{font:14px/1.7 Arial,sans-serif;max-width:1000px;margin:32px auto;color:#172a34;padding:20px}h1{font-size:25px}table{border-collapse:collapse;width:100%;margin:24px 0}td,th{border:1px solid #bbb;padding:10px;text-align:left}.amount{text-align:right}pre{white-space:pre-wrap;font:inherit}.draft{color:#b42318;font-weight:bold}@media print{body{margin:0;padding:0}}</style><h1>${html(d.company||'DOON')} · ${html(d.documentType)}</h1>${d.status==='confirmed'?'':'<p class="draft">DRAFT — NOT CONFIRMED</p>'}<p>No. ${html(d.documentNo)} · Version ${d.version} · Date ${html(d.date)}</p><p>Customer: ${html(d.customerName)} (${html(d.customerCode)})</p><pre>${html(d.customerAddress)}</pre><table><thead><tr><th>Description</th><th>Currency</th><th>Amount</th>${statement?'<th>Applied payments</th><th>Outstanding</th>':''}</tr></thead><tbody>${lines.map(l=>`<tr><td>${html(l.title)}</td><td>${html(d.currency)}</td><td class="amount">${money(credit?l.creditCents:l.amountCents)}</td>${statement?`<td class="amount">${money(l.receivedCents)}</td><td class="amount">${money(l.balanceCents)}</td>`:''}</tr>`).join('')}</tbody></table><p>Total ${html(d.currency)} ${money(total)}</p><pre>${html(d.terms)}</pre><p>Original agreed payment schedule (before later credits or extra charges)</p><table><thead><tr><th>Description</th><th>Due date</th><th>Amount</th></tr></thead><tbody>${lines.flatMap(l=>(l.plan||[]).map((p:any)=>`<tr><td>${html(l.title)} — ${html(p.title)}</td><td>${html(p.dueDate||'As agreed')}</td><td>${html(d.currency)} ${money(p.amountCents)}</td></tr>`)).join('')}</tbody></table><p>Use your browser's print command to print or save as PDF.</p></html>`;
+ return `<!doctype html><html lang="en"><meta charset="utf-8"><title>${html(d.documentType)} ${html(d.documentNo)}</title><style>${customerDocumentStyles}</style><h1>${html(d.company||'DOON')} · ${html(d.documentType)}</h1>${d.status==='confirmed'?'':'<p class="draft">DRAFT — NOT CONFIRMED</p>'}<p>No. ${html(d.documentNo)} · Version ${d.version} · Date ${html(d.date)}</p><p>Customer: ${html(d.customerName)} (${html(d.customerCode)})</p><pre>${html(d.customerAddress)}</pre><table><thead><tr><th>Description</th><th>Currency</th><th>Amount</th>${statement?'<th>Applied payments</th><th>Outstanding</th>':''}</tr></thead><tbody>${lines.map(l=>`<tr><td>${html(l.title)}</td><td>${html(d.currency)}</td><td class="amount">${money(credit?l.creditCents:l.amountCents)}</td>${statement?`<td class="amount">${money(l.receivedCents)}</td><td class="amount">${money(l.balanceCents)}</td>`:''}</tr>`).join('')}</tbody></table><p>Total ${html(d.currency)} ${money(total)}</p><pre>${html(d.terms)}</pre><p>Original agreed payment schedule (before later credits or extra charges)</p><table><thead><tr><th>Description</th><th>Due date</th><th>Amount</th></tr></thead><tbody>${lines.flatMap(l=>(l.plan||[]).map((p:any)=>`<tr><td>${html(l.title)} — ${html(p.title)}</td><td>${html(p.dueDate||'As agreed')}</td><td>${html(d.currency)} ${money(p.amountCents)}</td></tr>`)).join('')}</tbody></table><p>Use your browser's print command to print or save as PDF.</p></html>`;
 }
 
 export async function customerProjectFinanceGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['project-finance-data','project-document-print','project-finance-history'].includes(action))return null;
+ m=arModuleActor(s,m);
  const params=new URL(req.url).searchParams;
  if(action==='project-document-print'){
   let d=row(s,m,'project_billing_document',params.get('id')||'');
   const requestedVersion=params.get('version');
   if(requestedVersion){const version=Number(requestedVersion);if(!Number.isSafeInteger(version)||version<1)throw new AppError('单据版本无效。');if(version!==d.version){const historical=all(s,'project_finance_history').find(h=>h.targetId===d.id&&h.customerId===d.customerId&&h.after?.version===version);if(!historical)throw new AppError('单据历史版本不存在。',404);d=historical.after;}}
+  if(!arModuleRecordAllowed(s,m,d))throw new AppError('没有该单据版本的访问权限。',403);
   if(d.chargeIds.some((id:string)=>!all(s,'project_charge').some(c=>c.id===id&&c.customerId===d.customerId)))throw new AppError('单据收费来源异常，请核对。',409);
   return new Response(documentHtml(d),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; sandbox allow-modals",'X-Content-Type-Options':'nosniff'}});
  }
  if(action==='project-finance-history'){
-  const id=params.get('id')||'',target=s.records.find(r=>r.id===id&&financialKinds.has(r.kind));if(!target)throw new AppError('记录不存在。',403);access(s,m,target.customerId);
-  return json({history:all(s,'project_finance_history').filter(r=>r.targetId===id&&r.customerId===target.customerId).map(h=>({...withoutRequest(h),before:h.before?financialDto(s,m,h.before):null,after:h.after?financialDto(s,m,h.after):null}))});
+  const id=params.get('id')||'',target=s.records.find(r=>r.id===id&&financialKinds.has(r.kind));if(!target||!arModuleRecordAllowed(s,m,target))throw new AppError('记录不存在。',403);access(s,m,target.customerId);
+  return json({history:all(s,'project_finance_history').filter(r=>r.targetId===id&&r.customerId===target.customerId&&(!r.before||arModuleRecordAllowed(s,m,r.before))&&(!r.after||arModuleRecordAllowed(s,m,r.after))).map(h=>({...withoutRequest(h),before:h.before?financialDto(s,m,h.before):null,after:h.after?financialDto(s,m,h.after):null}))});
  }
  let customerId=params.get('customerId')||'';const projectId=params.get('projectId')||'';
  if(projectId){const {p}=project(s,m,projectId);if(customerId&&customerId!==p.customerId)throw new AppError('客户与项目不一致。');customerId=p.customerId;}
  if(customerId)access(s,m,customerId);
  const customers=all(s,'customer_account').filter(c=>(!customerId||c.id===customerId)&&accountAccess(s,m,c.id).read);
  const ids=new Set(customers.map(c=>c.id));
- const liveProjects=all(s,'customer_project').filter(p=>ids.has(p.customerId)&&!p.trashedAt),liveProjectIds=new Set(liveProjects.map(p=>p.id));
+ const liveProjects=all(s,'customer_project').filter(p=>ids.has(p.customerId)&&!p.trashedAt&&arModuleRecordAllowed(s,m,p)),liveProjectIds=new Set(liveProjects.map(p=>p.id));
  const projectWritable=!projectId||liveProjectIds.has(projectId);
- const visible=(kind:string)=>all(s,kind).filter(r=>ids.has(r.customerId));
+ const visible=(kind:string)=>all(s,kind).filter(r=>ids.has(r.customerId)&&arModuleRecordAllowed(s,m,r));
  const charges=visible('project_charge') as ProjectCharge[],receipts=visible('project_receipt') as ProjectReceipt[];
  const entries=visible('project_finance_entry').filter(r=>!projectId||r.projectId===projectId);
  const withEntries=(type:keyof typeof entryKinds,records:Entity[])=>[...records,...entries.filter(r=>r.entryType===type).map(r=>({...financialDto(s,m,r),independent:true,status:'draft',availableCents:0,refundedCents:0,remainingCents:0,reversed:false,entryType:type==='allocations'?'allocate':r.entryType}))];
@@ -128,12 +135,13 @@ export async function customerProjectFinanceGet(action:string,req:Request,s:Stat
  return json({cliWriteProtocol:'doon-project-finance-write-v1',afterSaleWriteProtocol:'doon-project-after-sale-write-v1',afterSaleReferences,customers:customers.map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,canWrite:accountAccess(s,m,c.id).write,canVerify:accountAccess(s,m,c.id).verify})),
   projects:liveProjects.map(p=>({id:p.id,customerId:p.customerId,title:p.title,code:p.code,status:p.status})),rounds:all(s,'customer_project_round').filter(r=>ids.has(r.customerId)&&liveProjectIds.has(r.projectId)).map(r=>({id:r.id,projectId:r.projectId,title:r.title,type:r.type,status:r.status})),
   charges:charges.map(c=>({...c,net:projectChargeAmounts(s,c),creditSourceAvailableCents:projectCreditSourceAvailable(s,c)})),receipts:withEntries('receipts',receipts.map(publicReceipt)),allocations:withEntries('allocations',visible('project_allocation').map(a=>({...a,currency:a.currency||charges.find(c=>c.id===a.chargeId)?.currency||'USD',remainingCents:projectAllocationNet(s,a)}))),adjustments:withEntries('adjustments',visible('project_adjustment')),creditApplications:withEntries('creditApplications',visible('project_credit_application')),documents:visible('project_billing_document'),notices:visible('project_payment_notice'),cases:visible('project_after_sale'),costs:visible('project_after_sale_cost'),refunds:withEntries('refunds',visible('project_refund').map(r=>financialDto(s,m,r))),requirements:visible('project_payment_requirement'),sends:visible('project_document_send'),reversals:visible('project_receipt_reversal'),
-   grants:m.role==='admin'?all(s,'project_finance_grant'):[],grantCustomers:m.role==='admin'?all(s,'customer_account').map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active})):[],canVerify:projectWritable&&!!customerId&&accountAccess(s,m,customerId).verify,canWrite:projectWritable&&!!customerId&&accountAccess(s,m,customerId).write,totalsByCurrency:projectFinanceTotals(s,charges,receipts),totalsScope:'customer',
+   grants:arModuleAdmin(s,m)?all(s,'project_finance_grant'):[],grantCustomers:arModuleAdmin(s,m)?all(s,'customer_account').map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active})):[],canVerify:projectWritable&&!!customerId&&accountAccess(s,m,customerId).verify,canWrite:projectWritable&&!!customerId&&accountAccess(s,m,customerId).write,totalsByCurrency:projectFinanceTotals(s,charges,receipts),totalsScope:'customer',
   projectTotalsByCurrency:projectId?projectFinanceTotals(s,charges.filter(c=>c.projectId===projectId),[]):null,gates:projectId?all(s,'customer_project_round').filter(r=>r.projectId===projectId).map(r=>({roundId:r.id,...paymentGate(s,projectId,r.id)})):[]});
 }
 
 export async function customerProjectFinancePost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!Object.prototype.hasOwnProperty.call(projectFinanceSchemas,action))return null;
+ m=arModuleActor(s,m);
  if(!m.active)throw new AppError('账号已停用。',403);
  if(paymentTermsReadOnly(s,m))throw new AppError('当前账号仅有取数与总览权限，不能修改项目财务、核实到账、审核或调整账款。',403);
  const raw=await req.json(),schema=projectFinanceSchemas[action as FinanceAction],parsed=schema.safeParse(raw);
@@ -141,15 +149,16 @@ export async function customerProjectFinancePost(action:string,req:Request,s:Sta
  const input=parsed.data as any,fingerprint=await sha(JSON.stringify({action,input})),requestId='project_finance_request_'+input.token;
  if(input.id&&['project-document-save','project-document-revise','project-document-confirm'].includes(action))assertDocumentNotIssued(s,row(s,m,'project_billing_document',input.id,'write'));
  const repeated=s.records.find(r=>r.id===requestId);
- if(repeated){if(repeated.kind!=='project_finance_request'||repeated.actorId!==m.id||repeated.fingerprint!==fingerprint)throw new AppError('操作标识已用于其他请求。',409);if(repeated.customerId){const verifyActions=['project-charge-confirm','project-payment-requirement','project-receipt-verify','project-receipt-reverse','project-allocation','project-allocation-release','project-adjustment','project-credit-apply','project-refund-execute','project-refund-cancel'];access(s,m,repeated.customerId,(verifyActions.includes(action)||(action==='project-finance-entry-save'&&repeated.result?.record?.kind!=='project_finance_entry')||(action==='project-charge-save'&&repeated.result?.record?.status==='confirmed'))?'verify':'write');}else if(m.role!=='admin')throw new AppError('需要管理员权限。',403);if(repeated.result?.record){assertFinancialProjectsWritable(s,repeated.result.record);const latest=s.records.find(r=>r.id===repeated.result.record.id);if(latest)assertFinancialProjectsWritable(s,latest);}return json({...repeated.result,...(repeated.result?.record?.customerId?{record:financialDto(s,m,repeated.result.record)}:{}),idempotent:true});}
+ if(repeated){if(repeated.kind!=='project_finance_request'||repeated.actorId!==m.id||repeated.fingerprint!==fingerprint)throw new AppError('操作标识已用于其他请求。',409);if(repeated.customerId){const verifyActions=['project-charge-confirm','project-payment-requirement','project-receipt-verify','project-receipt-reverse','project-allocation','project-allocation-release','project-adjustment','project-credit-apply','project-refund-execute','project-refund-cancel'];access(s,m,repeated.customerId,(verifyActions.includes(action)||(action==='project-finance-entry-save'&&repeated.result?.record?.kind!=='project_finance_entry')||(action==='project-charge-save'&&repeated.result?.record?.status==='confirmed'))?'verify':'write');}else if(!arModuleAdmin(s,m))throw new AppError('需要管理员权限。',403);if(repeated.result?.record){if(!arModuleRecordAllowed(s,m,repeated.result.record))throw new AppError('记录不在应收授权组内。',403);assertFinancialProjectsWritable(s,repeated.result.record);const latest=s.records.find(r=>r.id===repeated.result.record.id);if(latest){if(!arModuleRecordAllowed(s,m,latest))throw new AppError('记录不在应收授权组内。',403);assertFinancialProjectsWritable(s,latest);}}return json({...repeated.result,...(repeated.result?.record?.customerId?{record:financialDto(s,m,repeated.result.record)}:{}),idempotent:true});}
  const meta=()=>({createdAt:now(),createdBy:m.name,createdById:m.id});
  async function save(customerId:string,updates:Entity[],result:Record<string,unknown>,before:Entity|null=null){
-  for(const target of updates){if(!financialKinds.has(target.kind))continue;assertFinancialProjectsWritable(s,target);const previous=s.records.find(r=>r.id===target.id&&r.kind===target.kind);if(previous)assertFinancialProjectsWritable(s,previous);}
+  for(const r of updates)if(r.kind==='project_receipt'&&recordedPiSource(s,r.id)||r.kind==='project_receipt_reversal'&&recordedPiSource(s,r.receiptId))throw new AppError('原到账已被 PI 台账引用，须先撤回 PI 分配并撤销引用后再更正原流水。',409);
+  for(const target of updates){if(!financialKinds.has(target.kind))continue;if(!arModuleRecordAllowed(s,m,target))throw new AppError('记录不在应收授权组内。',403);assertFinancialProjectsWritable(s,target);const previous=s.records.find(r=>r.id===target.id&&r.kind===target.kind);if(previous)assertFinancialProjectsWritable(s,previous);}
   const at=now(),history:Entity[]=updates.filter(r=>financialKinds.has(r.kind)).map(target=>({id:newId('project_finance_history'),kind:'project_finance_history',customerId,targetId:target.id,projectId:target.projectId||'',action,actorId:m.id,actor:m.name,createdAt:at,before:before?.id===target.id?before:s.records.find(r=>r.id===target.id&&r.kind===target.kind)||null,after:structuredClone(target)}));
   const resultBody={ok:true,...result};await commit(s.revision,[...updates,...history,{id:requestId,kind:'project_finance_request',customerId,actorId:m.id,fingerprint,result:resultBody,createdAt:at}]);return json(resultBody);
  }
  if(action==='project-finance-grant-save'){
-  if(m.role!=='admin')throw new AppError('仅管理员可配置财务核实授权。',403);
+  if(!arModuleAdmin(s,m))throw new AppError('仅管理员可配置财务核实授权。',403);
   const member=all(s,'member').find(r=>r.id===input.memberId&&r.active&&!['supplier','viewer','programmer','production'].includes(r.role));if(!member)throw new AppError('核实人须为有效内部业务或财务成员。');
   if(new Set(input.customerIds).size!==input.customerIds.length||input.customerIds.some((id:string)=>!all(s,'customer_account').some(c=>c.id===id&&c.active)))throw new AppError('客户范围包含重复或无效客户。');
   const before=input.id?all(s,'project_finance_grant').find(r=>r.id===input.id):null;if(input.id&&!before)throw new AppError('授权不存在。');if(before){current(before,input.version);if(before.memberId!==input.memberId)throw new AppError('不能换绑授权成员。');}

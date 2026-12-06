@@ -35,7 +35,7 @@ await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile,bundle:
  builder.onLoad({filter:/.*/,namespace:'business-followup-test'},args=>({contents:args.path==='auth'?'export async function getChatGPTUser(){return globalThis.__businessFollowupIdentity.getStore()||null}':'export const env=globalThis.__businessFollowupEnv;'}));
 }}]});
 const api=await import(pathToFileURL(outfile).href);
-const user=role=>({userId:'business_followup_'+role,username:'bf_'+role,email:'business-followup-'+role+'@test.invalid',displayName:'合成跟进'+role,fullName:'合成跟进'+role});
+const user=role=>({userId:'business_followup_'+role,username:role==='admin'?'admin':'bf_'+role,email:'business-followup-'+role+'@test.invalid',displayName:'合成跟进'+role,fullName:'合成跟进'+role});
 const admin=user('admin');
 async function call(action,body,actor=admin,headers={}){
  const method=body===undefined?'GET':'POST',routeAction=action.split('?')[0];
@@ -252,6 +252,7 @@ const price={id:'bf_invoice_price',productId:priceProduct.id,scope:'sku',documen
 const priceArchive={id:'bf_price_archive',kind:'customer_price_archive',customerAccountId:accountA.id,dataset:{schemaVersion:1,customer:{code:accountA.customerCode,name:accountA.customer},files:[{id:'source',relativePath:'synthetic.pdf',sha256:sha256('synthetic'),category:'invoice',status:'included'}],products:[priceProduct],prices:[price],issues:[],excluded:[]},files:{}};
 const virtualFixtures=[arSource,arGrant,arBinding,purchase,snapshot1,snapshot2,apiRow,priceArchive];for(const row of virtualFixtures)insert(row);original.push(...raw().filter(row=>virtualFixtures.some(fixture=>fixture.id===row.id)));
 
+const arReaderTeam={...teamB,serviceMemberIds:[...(teamB.serviceMemberIds||[]),member('viewer').id]};replace(arReaderTeam);
 const arTarget=keyOf((await catalogOf('ar-workspace')).find(row=>row.label.includes(arSource.title)));assert(arTarget.recordId.startsWith('ar_'));
 const arSubmission=form(arTarget,{note:'合成AR独立投影历史'},evidence),arSaved=await ok('business-followup-save',arSubmission);
 assert.equal((await ok(dataAction(arTarget),undefined,user('viewer'))).target.canAppend,false);
@@ -264,9 +265,9 @@ replace({...arSource,status:'done',dueDate:'2026-11-30',details:{currency:'USD',
 assert((await ok(dataAction(arTarget))).entries.some(row=>row.id===arSaved.entry.id),'Amount, due date and status changes must retain AR followup history');
 assert.equal((await ok('business-followup-save',arSubmission)).entry.id,arSaved.entry.id);
 replace({...arSource,details:{currency:'USD',amountCents:null}});assert((await ok(dataAction(arTarget))).entries.some(row=>row.id===arSaved.entry.id),'The same source in the pending queue shares its established AR history');replace(arSource);
-replace({...arGrant,scopeType:'team',teamIds:[teamA.id]});await reject(dataAction(arTarget),undefined,user('viewer'),403);await reject('business-followup-download?id='+arAttachment,undefined,user('viewer'),403);replace(arGrant);
+replace(teamB);await reject(dataAction(arTarget),undefined,user('viewer'),403);await reject('business-followup-download?id='+arAttachment,undefined,user('viewer'),403);replace(arReaderTeam);
 await reject(dataAction(arTarget),undefined,user('viewer'),403,teamHeader(teamA.id));
-replace({...arGrant,active:false});await reject(dataAction(arTarget),undefined,user('viewer'),403);await reject('business-followup-download?id='+arAttachment,undefined,user('viewer'),403);replace(arGrant);
+replace({...arReaderTeam,active:false});await reject(dataAction(arTarget),undefined,user('viewer'),403);await reject('business-followup-download?id='+arAttachment,undefined,user('viewer'),403);replace(arReaderTeam);
 replace({...arBinding,teamId:teamA.id});assert.deepEqual((await ok(dataAction(arTarget))).entries,[]);await reject('business-followup-download?id='+arAttachment,undefined,admin,403);await reject('business-followup-save',arSubmission,admin,409);replace(arBinding);
 replace({...arSource,customerId:accountA.id});assert.deepEqual((await ok(dataAction(arTarget))).entries,[]);await reject('business-followup-download?id='+arAttachment,undefined,admin,403);replace(arSource);
 assert((await ok(dataAction(arTarget))).entries.some(row=>row.id===arSaved.entry.id));
@@ -281,8 +282,8 @@ const splitA=keyOf((await catalogOf('ar-workspace',admin,teamHeader(teamA.id))).
 assert.notEqual(splitA.recordId,splitB.recordId,'One source receipt allocated to two teams must have two independently authorized targets');
 const splitSavedA=await ok('business-followup-save',form(splitA,{note:'合成同到账甲组专属'},evidence)),splitSavedB=await ok('business-followup-save',form(splitB,{note:'合成同到账乙组专属'},evidence));
 assert.deepEqual((await ok(dataAction(splitA))).entries.map(row=>row.id),[splitSavedA.entry.id]);assert.deepEqual((await ok(dataAction(splitB))).entries.map(row=>row.id),[splitSavedB.entry.id]);
-replace({...arGrant,scopeType:'team',teamIds:[teamA.id]});assert((await ok(dataAction(splitA),undefined,user('viewer'))).entries.some(row=>row.id===splitSavedA.entry.id));await reject(dataAction(splitB),undefined,user('viewer'),403);await reject('business-followup-download?id='+splitSavedB.entry.attachments[0].id,undefined,user('viewer'),403);
-await reject(dataAction({module:'project-finance',collection:'receipts',recordId:splitReceipt.id,sectionKey:'record'}),undefined,user('viewer'),403);replace(arGrant);
+replace({...teamA,serviceMemberIds:[...(teamA.serviceMemberIds||[]),member('viewer').id]});replace(teamB);assert((await ok(dataAction(splitA),undefined,user('viewer'))).entries.some(row=>row.id===splitSavedA.entry.id));await reject(dataAction(splitB),undefined,user('viewer'),403);await reject('business-followup-download?id='+splitSavedB.entry.attachments[0].id,undefined,user('viewer'),403);
+await reject(dataAction({module:'project-finance',collection:'receipts',recordId:splitReceipt.id,sectionKey:'record'}),undefined,user('viewer'),403);replace(arGrant);replace(teamA);replace(arReaderTeam);
 replace({...splitReceipt,amountCents:31000,date:'2026-10-20'});assert((await ok(dataAction(splitA))).entries.some(row=>row.id===splitSavedA.entry.id));assert((await ok(dataAction(splitB))).entries.some(row=>row.id===splitSavedB.entry.id));replace(splitReceipt);
 pass('同一到账按组分拆成独立AR目标，组授权不能读取其他分片或原始收款资料，金额日期变更不丢各组历史');
 
@@ -354,6 +355,7 @@ for(const actor of [admin,user('sales'),user('outsider')]){
  for(const value of [...records('business_followup').map(row=>row.note).filter(Boolean),'synthetic restricted costing',...records('business_followup_attachment').map(row=>row.fileKey)])assert(!text.includes(value),'Public data/audit leaked business followup content');
  assert(!(generic.audits||[]).some(row=>[row.before?.kind,row.after?.kind].some(kind=>typeof kind==='string'&&kind.startsWith('business_followup'))));
 }
+replace(teamB);
 for(const before of original)assert.deepEqual(raw().find(row=>row.id===before.id),before,'Original record changed: '+before.id);
 assert(records('business_followup').every(row=>row.createdById&&row.createdByName&&row.createdAt));
 pass('所有新增记录独立留存，原客户/项目/成员/报价权限和无关记录字节不变，通用data及audit不泄漏正文或存储键');
