@@ -14,7 +14,7 @@
 .ed-table{--ed-lead-column:74px;--ed-status-column:130px;width:max(100%,1950px)}.ed-table th:first-child{width:var(--ed-lead-column);position:sticky;left:0;z-index:6}.ed-table th:nth-child(2){width:var(--ed-status-column);position:sticky;left:var(--ed-lead-column);z-index:5}.ed-table th:nth-child(3){width:175px;position:sticky;left:calc(var(--ed-lead-column) + var(--ed-status-column));z-index:5;box-shadow:none}.ed-table tbody tr:not(.ed-inline-detail)>td:first-child{position:sticky;left:0;z-index:3;background:#fff}.ed-table tbody tr:not(.ed-inline-detail)>td:nth-child(2){position:sticky;left:var(--ed-lead-column);z-index:2;background:#fff}.ed-table tbody tr:not(.ed-inline-detail)>td:nth-child(3){position:sticky;left:calc(var(--ed-lead-column) + var(--ed-status-column));z-index:2;background:#fff;box-shadow:none}.ed-table tbody tr.ed-grid-edit>td:nth-child(-n+3){background:#edf7f1}.ed-table tbody tr.ed-overdue>td:nth-child(-n+3){background:#fff9f4}.ed-table tbody tr.ed-row-selected>td,.ed-table tbody tr.ed-row-selected>td:nth-child(-n+3){background:var(--brand-50)}
 
 .engineering-drawings,.engineering-drawings>.panel{min-width:0}
-.ed-table-wrap{margin-inline:18px;border-right:1px solid #dbe3dd}
+.ed-table-wrap{margin-inline:18px;border-right:1px solid #dbe3dd;max-height:1060px}
 .ed-table{min-width:0}
 .ed-table th:first-child,.ed-table th:nth-child(2){width:auto}
 .ed-table th{padding-right:16px}

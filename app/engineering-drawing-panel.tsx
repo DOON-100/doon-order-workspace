@@ -205,7 +205,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const rows=columnModel.rows;
  useEffect(()=>setPage(0),[columnModel.filters]);
  useEffect(()=>{const valid=new Set(work.records.map(r=>r.id));setSelectedIds(prev=>prev.every(id=>valid.has(id))?prev:prev.filter(id=>valid.has(id)));},[work.records]);
- const pages=Math.max(1,Math.ceil(rows.length/25)),visible=rows.slice(Math.min(page,pages-1)*25,(Math.min(page,pages-1)+1)*25);
+ const pages=Math.max(1,Math.ceil(rows.length/50)),visible=rows.slice(Math.min(page,pages-1)*50,(Math.min(page,pages-1)+1)*50);
  const selectedSet=useMemo(()=>new Set(selectedIds),[selectedIds]);
  const selectedRows=useMemo(()=>work.records.filter(r=>selectedSet.has(r.id)),[work.records,selectedSet]);
  const visibleIds=useMemo(()=>visible.map(r=>r.id),[visible]);
