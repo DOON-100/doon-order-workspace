@@ -725,19 +725,28 @@ export function ArRedesignPreviewPanel({
     }
   }
 
+  useEffect(() => {
+    if (!actionError && !reportPi && !detailPi) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (actionError) {
+        setActionError('');
+      } else if (reportPi) {
+        setReportPi(null);
+      } else if (detailPi) {
+        setDetailPi(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [actionError, reportPi, detailPi]);
+
   if (piQuery.isPending && !piQuery.data) {
     return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner" /></div>;
   }
 
   return (
     <div className="ar-preview-shell">
-      {actionError && (
-        <div className="error notice" role="alert">
-          <span>{actionError}</span>
-          <button type="button" aria-label="关闭提示" onClick={() => setActionError('')}><X size={15} /></button>
-        </div>
-      )}
-
       {/* Clean 4-Tab Bar (no step numbers, no nested selects) */}
       <div className="ar-preview-nav">
         <div className="ar-preview-tabs" role="tablist">
@@ -1422,11 +1431,11 @@ export function ArRedesignPreviewPanel({
 
       {/* PI Detail Modal (Pending Review Lock / Approved Supplementary Docs & Notes) */}
       {detailPi && (
-        <div className="pmc-modal-backdrop" onClick={() => setDetailPi(null)}>
-          <section role="dialog" aria-modal="true" aria-label="PI 详情" className="pmc-modal" style={{maxWidth: 700}} onClick={e => e.stopPropagation()}>
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8}}>
-              <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-                <h2 style={{margin: 0}}>PI 详情 · {detailPi.piNo}</h2>
+        <div className="doon-modal-backdrop" onClick={() => setDetailPi(null)}>
+          <section role="dialog" aria-modal="true" aria-label="PI 详情" className="doon-modal" style={{width: 'min(720px, 100%)'}} onClick={e => e.stopPropagation()}>
+            <div className="doon-modal-head">
+              <div className="doon-modal-title-group">
+                <h2>PI 详情 · {detailPi.piNo}</h2>
                 {detailPi.status === 'registered' ? (
                   <span className="ar-badge is-safe">已审核生效</span>
                 ) : detailPi.status === 'pending_review' ? (
@@ -1435,9 +1444,12 @@ export function ArRedesignPreviewPanel({
                   <span className="ar-badge is-gray">草稿</span>
                 )}
               </div>
-              <Button size="sm" variant="outline" onClick={() => setDetailPi(null)}>关闭</Button>
+              <button type="button" className="doon-modal-close" aria-label="关闭弹窗" onClick={() => setDetailPi(null)}>
+                <X size={16} />
+              </button>
             </div>
-            <p className="ar-preview-muted" style={{marginBottom: 12}}>
+            <div className="doon-modal-body">
+            <p className="ar-preview-muted" style={{marginTop: 0, marginBottom: 12}}>
               {detailPi.customer} · 订单 {detailPi.kingdeeOrderNo || '—'} · {ENTITY_MAP[detailPi.receivingEntity] || detailPi.receivingEntity} · {detailPi.currency} · 付款条件：{detailPi.termSnapshot?.name || '—'} · 到期日：<b>{detailPi.dueDate || '待起算'}</b>
             </p>
             <div className="ar-auto-strip" style={{marginTop: 0, marginBottom: 12}}>
@@ -1626,16 +1638,25 @@ export function ArRedesignPreviewPanel({
                 })()}
               </>
             )}
+            </div>
           </section>
         </div>
       )}
 
       {/* Customer Payment Claim Modal (客服提交水单) */}
       {reportPi && (
-        <div className="pmc-modal-backdrop">
-          <section role="dialog" aria-modal="true" aria-label="提交客户水单报汇" className="pmc-modal" style={{maxWidth: 560}}>
-            <h2>提交客户水单 · {reportPi.piNo}</h2>
-            <p>{reportPi.customer} · 待收余额 <b>{fmtMoney(reportPi.balanceCents, reportPi.currency)}</b>（提交后保持待收，待 Ivy 银行确认后计入实收）</p>
+        <div className="doon-modal-backdrop" onClick={() => !busy && setReportPi(null)}>
+          <section role="dialog" aria-modal="true" aria-label="提交客户水单报汇" className="doon-modal" style={{width: 'min(580px, 100%)'}} onClick={e => e.stopPropagation()}>
+            <div className="doon-modal-head">
+              <div className="doon-modal-title-group">
+                <h2>提交客户水单 · {reportPi.piNo}</h2>
+              </div>
+              <button type="button" className="doon-modal-close" aria-label="关闭弹窗" disabled={busy} onClick={() => setReportPi(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="doon-modal-body">
+            <p className="ar-preview-muted" style={{marginTop: 0}}>{reportPi.customer} · 待收余额 <b>{fmtMoney(reportPi.balanceCents, reportPi.currency)}</b>（提交后保持待收，待 Ivy 银行确认后计入实收）</p>
             <div className="ar-form-grid-2" style={{marginTop: 10}}>
               <label><span>付款人</span><input value={claimPayer} onChange={e => setClaimPayer(e.target.value)} /></label>
               <label><span>汇出日期</span><input type="date" value={claimDate} onChange={e => setClaimDate(e.target.value)} /></label>
@@ -1688,9 +1709,33 @@ export function ArRedesignPreviewPanel({
               <span>备注（选填）</span>
               <input value={claimNote} onChange={e => setClaimNote(e.target.value)} />
             </label>
-            <div className="pmc-buttons" style={{marginTop: 14}}>
+            </div>
+            <div className="doon-modal-foot">
               <Button variant="outline" disabled={busy} onClick={() => setReportPi(null)}>取消</Button>
               <Button disabled={busy} onClick={() => void submitCustomerClaim()}>{busy ? '提交中…' : '提交待 Ivy 查账'}</Button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Error Alert Modal (Centered & Dismissible) */}
+      {actionError && (
+        <div className="doon-modal-backdrop is-alert" onClick={() => setActionError('')}>
+          <section role="alertdialog" aria-modal="true" aria-label="操作提示" className="doon-modal doon-alert-modal" onClick={e => e.stopPropagation()}>
+            <div className="doon-modal-head">
+              <div className="doon-modal-title-group">
+                <span className="doon-alert-icon" aria-hidden="true"><AlertCircle size={16} /></span>
+                <h2>操作未能完成</h2>
+              </div>
+              <button type="button" className="doon-modal-close" aria-label="关闭提示" onClick={() => setActionError('')}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="doon-modal-body">
+              <p className="doon-alert-message">{actionError}</p>
+            </div>
+            <div className="doon-modal-foot">
+              <Button size="sm" onClick={() => setActionError('')}>我知道了</Button>
             </div>
           </section>
         </div>

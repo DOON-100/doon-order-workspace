@@ -3629,3 +3629,151 @@ body .pmc-workbench .pmc-sheet textarea {
     grid-column: span 1 / span 1 !important;
   }
 }
+
+/* ==========================================================================
+   全站统一 Apple 极简白弹窗体系（统一 backdrop / 圆角 / 阴影 / 标题栏 / 底部栏）
+   ========================================================================== */
+@keyframes doon-modal-pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.doon-modal-backdrop,
+.pmc-modal-backdrop,
+.ar-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.doon-modal-backdrop.is-alert {
+  z-index: 1200;
+}
+
+.doon-modal,
+.pmc-modal,
+.ar-modal {
+  width: min(560px, 100%);
+  max-height: min(86vh, 800px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface, #FFFFFF);
+  color: var(--text, #1D1D1F);
+  border: 1px solid var(--border, #E5E5EA);
+  border-radius: 16px;
+  box-shadow: 0 24px 48px -12px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  animation: doon-modal-pop 0.14s ease-out;
+}
+
+.pmc-modal,
+.ar-modal {
+  padding: 22px 24px;
+  overflow-y: auto;
+}
+
+.doon-modal {
+  padding: 0;
+}
+
+.doon-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border, #E5E5EA);
+  background: var(--surface, #FFFFFF);
+  flex: none;
+}
+
+.doon-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.doon-modal-head h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--text, #1D1D1F);
+  letter-spacing: -0.01em;
+}
+
+.doon-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3, #86868B);
+  cursor: pointer;
+  flex: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.doon-modal-close:hover {
+  background: var(--subtle, #F5F5F7);
+  color: var(--text, #1D1D1F);
+}
+
+.doon-modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.doon-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border, #E5E5EA);
+  background: var(--subtle, #FAFAFC);
+  flex: none;
+}
+
+.doon-alert-modal {
+  width: min(440px, 100%);
+}
+
+.doon-alert-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: #FFF1F0;
+  color: #D70015;
+  flex: none;
+}
+
+.doon-alert-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text, #1D1D1F);
+  word-break: break-word;
+  white-space: pre-wrap;
+}
