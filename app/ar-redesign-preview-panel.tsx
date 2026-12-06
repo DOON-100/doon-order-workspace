@@ -91,7 +91,7 @@ export function ArRedesignPreviewPanel({
 
   // Create / Edit Draft PI state
   const [showCreate, setShowCreate] = useState(false);
-  const [editingDraft, setEditingDraft] = useState<{id: string; version: number} | null>(null);
+  const [editingDraft, setEditingDraft] = useState<{id: string; version: number; rejectReason?: string} | null>(null);
   const [draftType, setDraftType] = useState<'receivable' | 'prepayment'>('receivable');
   const [draftOrderId, setDraftOrderId] = useState('');
   const [draftPiNo, setDraftPiNo] = useState('');
@@ -120,6 +120,11 @@ export function ArRedesignPreviewPanel({
   const [evFixed, setEvFixed] = useState('');
   const [evNote, setEvNote] = useState('');
   const [evReason, setEvReason] = useState('');
+  const [suppFile, setSuppFile] = useState<File | null>(null);
+  const [suppNote, setSuppNote] = useState('');
+  const [suppDragOver, setSuppDragOver] = useState(false);
+  const [showRejectBox, setShowRejectBox] = useState(false);
+  const [rejectReasonText, setRejectReasonText] = useState('');
 
   // Report customer remittance (客服提交客户水单)
   const [reportPi, setReportPi] = useState<Row | null>(null);
@@ -300,7 +305,7 @@ export function ArRedesignPreviewPanel({
   }
 
   function openEditDraft(r: Row) {
-    setEditingDraft({id: r.id, version: r.version});
+    setEditingDraft({id: r.id, version: r.version, rejectReason: r.rejectReason || ''});
     setDraftType(r.piType === 'prepayment' ? 'prepayment' : 'receivable');
     setDraftOrderId(`${r.sourceKind}:${r.sourceId}`);
     setDraftPiNo(r.piNo || '');
@@ -335,6 +340,10 @@ export function ArRedesignPreviewPanel({
     setEvFixed(r.fixedDueDate || '');
     setEvNote(r.note || '');
     setEvReason('');
+    setSuppFile(null);
+    setSuppNote('');
+    setShowRejectBox(false);
+    setRejectReasonText('');
     setActionError('');
     try {
       const res = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
@@ -357,8 +366,15 @@ export function ArRedesignPreviewPanel({
 
   async function savePiEvents() {
     if (!detailPi) return;
-    if (evReason.trim().length < 2) {
-      setActionError('请填写更新起算日期或备注的原因（至少 2 个字）。');
+    const datesChanged =
+      evSent !== (detailPi.sentDate || '') ||
+      evShip !== (detailPi.shipmentDate || '') ||
+      evComplete !== (detailPi.completedDate || '') ||
+      evPlanned !== (detailPi.plannedShipmentDate || '') ||
+      evFixed !== (detailPi.fixedDueDate || '');
+    const effectiveReason = evReason.trim() || (!datesChanged ? '补充备注说明' : '');
+    if (effectiveReason.length < 2) {
+      setActionError('修改起算日期时请填写原因（至少 2 个字）。');
       return;
     }
     setBusy(true);
@@ -374,12 +390,12 @@ export function ArRedesignPreviewPanel({
         plannedShipmentDate: evPlanned,
         fixedDueDate: evFixed,
         note: evNote,
-        reason: evReason.trim(),
+        reason: effectiveReason,
       });
       await refreshAll();
       if (res?.item) setDetailPi(res.item);
       setEvReason('');
-      notify.success('PI 起算日期与备注已更新，到期日已自动重算');
+      notify.success(datesChanged ? '备注与起算日期已更新，到期日已自动重算' : 'PI 备注已保存');
     } catch (e) {
       setActionError((e as Error).message || '更新失败');
     } finally {
@@ -387,7 +403,106 @@ export function ArRedesignPreviewPanel({
     }
   }
 
-  async function submitPi(registerNow: boolean) {
+  async function uploadSupplementaryDoc() {
+    if (!detailPi || !suppFile) {
+      setActionError('请先选择需要补充上传的资料文件。');
+      return;
+    }
+    setBusy(true);
+    setActionError('');
+    try {
+      const form = new FormData();
+      form.append('token', clientId());
+      form.append('piId', detailPi.id);
+      form.append('piVersion', String(detailPi.version || 1));
+      form.append('category', 'support');
+      form.append('note', suppNote.trim() || '审核后补充资料');
+      form.append('file', suppFile);
+      await request('ar-order-pi-attachment', form);
+      const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(detailPi.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
+      setDetailFeed(refreshed);
+      if (refreshed?.item) setDetailPi(refreshed.item);
+      setSuppFile(null);
+      setSuppNote('');
+      notify.success('补充资料已归档上传');
+    } catch (e) {
+      setActionError((e as Error).message || '上传补充资料失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitDraftForReview(r: Row) {
+    setBusy(true);
+    setActionError('');
+    try {
+      await request('ar-order-pi-submit', {token: clientId(), id: r.id, version: r.version});
+      await refreshAll();
+      notify.success(`PI ${r.piNo} 已提交审核（审核前已锁定，如需修改请先撤回）`);
+    } catch (e) {
+      setActionError((e as Error).message || '提交审核失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function withdrawPi(r: Row, openEditorAfter = false) {
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await request('ar-order-pi-withdraw', {token: clientId(), id: r.id, version: r.version});
+      await refreshAll();
+      setDetailPi(null);
+      if (openEditorAfter && res?.item) {
+        openEditDraft(res.item);
+      }
+      notify.info(`PI ${r.piNo} 已撤回为草稿，可修改后重新提交审核`);
+    } catch (e) {
+      setActionError((e as Error).message || '撤回提交失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approvePi(r: Row) {
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await request('ar-order-pi-approve', {token: clientId(), id: r.id, version: r.version});
+      await refreshAll();
+      if (detailPi?.id === r.id && res?.item) {
+        setDetailPi(res.item);
+      }
+      notify.success(`PI ${r.piNo} 已审核通过并正式生效入账`);
+    } catch (e) {
+      setActionError((e as Error).message || '审核通过失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rejectPi(r: Row) {
+    if (rejectReasonText.trim().length < 2) {
+      setActionError('请填写驳回原因（至少 2 个字）。');
+      return;
+    }
+    setBusy(true);
+    setActionError('');
+    try {
+      await request('ar-order-pi-reject', {token: clientId(), id: r.id, version: r.version, reason: rejectReasonText.trim()});
+      await refreshAll();
+      setDetailPi(null);
+      setShowRejectBox(false);
+      setRejectReasonText('');
+      notify.info(`PI ${r.piNo} 已驳回退回草稿`);
+    } catch (e) {
+      setActionError((e as Error).message || '驳回失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitPi(submitForReview: boolean) {
     if (!selectedOrder || !selectedCustomer || !selectedTeam) {
       setActionError('请先选择有效的关联订单（确保客户已归入授权业务组）。');
       return;
@@ -440,8 +555,8 @@ export function ArRedesignPreviewPanel({
         form.append('file', pdfFile);
         await request('ar-order-pi-attachment', form);
       }
-      if (registerNow && created?.id) {
-        await request('ar-order-pi-register', {token: clientId(), id: created.id, version: created.version});
+      if (submitForReview && created?.id) {
+        await request('ar-order-pi-submit', {token: clientId(), id: created.id, version: created.version});
       }
       await refreshAll();
       setShowCreate(false);
@@ -450,7 +565,7 @@ export function ArRedesignPreviewPanel({
       setDraftFace('');
       setPdfFile(null);
       if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
-      notify.success(registerNow ? 'PI 已登记并生效' : 'PI 草稿已保存');
+      notify.success(submitForReview ? 'PI 已提交审核（审核前锁定不可修改）' : 'PI 草稿已保存（未提交前可随时修改）');
     } catch (e) {
       setActionError((e as Error).message || '保存 PI 失败');
     } finally {
@@ -750,7 +865,7 @@ export function ArRedesignPreviewPanel({
                         <td><span className={`ar-badge ${r.pendingClaims ? 'is-warn' : 'is-blue'}`}>{r.pendingClaims ? `已报汇待查 (${r.pendingClaims})` : r.paymentStatus === 'partial' ? '部分收款' : '待收款'}</span></td>
                         <td>
                           <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
-                            <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>{r.status === 'draft' ? '修改草稿' : '详情/改日期'}</Button>
+                            <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>{r.status === 'draft' ? '修改草稿' : '详情/补充'}</Button>
                             {r.pendingClaims ? (
                               <Button size="sm" variant="outline" onClick={() => setTab('ivy')}>查看查账</Button>
                             ) : canWrite && r.status === 'registered' ? (
@@ -776,9 +891,14 @@ export function ArRedesignPreviewPanel({
           {showCreate && canWrite && (
             <section className="ar-preview-card">
               <div className="ar-preview-card-head">
-                <h3>{editingDraft ? `修改草稿 PI · ${draftPiNo}` : '登记 PI（左单右表 · 选订单自动带出默认信息）'}</h3>
+                <h3>{editingDraft ? `修改草稿 PI · ${draftPiNo}` : '登记 PI（未提交审核前可随时修改）'}</h3>
                 <Button size="sm" variant="outline" onClick={() => { setShowCreate(false); setEditingDraft(null); }}>收起</Button>
               </div>
+              {editingDraft?.rejectReason && (
+                <div className="error notice" style={{marginBottom: 10}}>
+                  <span>财务驳回原因：{editingDraft.rejectReason}（修改完成后可重新提交审核）</span>
+                </div>
+              )}
 
               <div className="ar-create-split">
                 <div className="ar-pdf-pane">
@@ -971,7 +1091,7 @@ export function ArRedesignPreviewPanel({
 
                   <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
                     <Button variant="outline" disabled={busy} onClick={() => void submitPi(false)}>存为草稿</Button>
-                    <Button disabled={busy} onClick={() => void submitPi(true)}>{busy ? '保存中…' : '确认登记并生效'}</Button>
+                    <Button disabled={busy} onClick={() => void submitPi(true)}>{busy ? '提交中…' : '提交审核'}</Button>
                   </div>
                 </div>
               </div>
@@ -1022,14 +1142,46 @@ export function ArRedesignPreviewPanel({
                       <td>{fmtMoney(r.receivedCents)}</td>
                       <td><b>{fmtMoney(r.balanceCents)}</b></td>
                       <td>{r.dueDate || '待起算'}</td>
-                      <td><span className="ar-badge is-gray">{r.status === 'registered' ? '已生效' : r.status === 'draft' ? '草稿' : r.status}</span></td>
+                      <td>
+                        {r.status === 'registered' ? (
+                          <span className="ar-badge is-safe">已审核生效</span>
+                        ) : r.status === 'pending_review' ? (
+                          <span className="ar-badge is-warn">待审核</span>
+                        ) : r.rejectReason ? (
+                          <span className="ar-badge is-danger" title={r.rejectReason}>已驳回 · 待修改</span>
+                        ) : (
+                          <span className="ar-badge is-gray">草稿</span>
+                        )}
+                      </td>
                       <td>
                         <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
-                          <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>
-                            {r.status === 'draft' && canWrite ? '修改草稿' : '详情/改日期'}
-                          </Button>
-                          {canWrite && r.status === 'registered' && r.balanceCents > 0 && (
-                            <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                          {r.status === 'draft' && canWrite && (
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => openEditDraft(r)}>修改</Button>
+                              <Button size="sm" disabled={busy} onClick={() => void submitDraftForReview(r)}>提交审核</Button>
+                            </>
+                          )}
+                          {r.status === 'pending_review' && (
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>查看</Button>
+                              {canWrite && (
+                                <Button size="sm" variant="outline" disabled={busy} onClick={() => void withdrawPi(r, true)}>撤回修改</Button>
+                              )}
+                              {isAdmin && (
+                                <Button size="sm" disabled={busy} onClick={() => void approvePi(r)}>审核通过</Button>
+                              )}
+                            </>
+                          )}
+                          {r.status === 'registered' && (
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>详情/补充</Button>
+                              {canWrite && r.balanceCents > 0 && (
+                                <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                              )}
+                            </>
+                          )}
+                          {r.status === 'draft' && !canWrite && (
+                            <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>查看</Button>
                           )}
                         </div>
                       </td>
@@ -1262,16 +1414,25 @@ export function ArRedesignPreviewPanel({
         </section>
       )}
 
-      {/* Registered PI Detail & Event Update Modal */}
+      {/* PI Detail Modal (Pending Review Lock / Approved Supplementary Docs & Notes) */}
       {detailPi && (
         <div className="pmc-modal-backdrop" onClick={() => setDetailPi(null)}>
-          <section role="dialog" aria-modal="true" aria-label="PI 详情与起算日期维护" className="pmc-modal" style={{maxWidth: 680}} onClick={e => e.stopPropagation()}>
-            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
-              <h2 style={{margin: 0}}>PI 详情 · {detailPi.piNo}</h2>
+          <section role="dialog" aria-modal="true" aria-label="PI 详情" className="pmc-modal" style={{maxWidth: 700}} onClick={e => e.stopPropagation()}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8}}>
+              <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+                <h2 style={{margin: 0}}>PI 详情 · {detailPi.piNo}</h2>
+                {detailPi.status === 'registered' ? (
+                  <span className="ar-badge is-safe">已审核生效</span>
+                ) : detailPi.status === 'pending_review' ? (
+                  <span className="ar-badge is-warn">待审核 · 已锁定</span>
+                ) : (
+                  <span className="ar-badge is-gray">草稿</span>
+                )}
+              </div>
               <Button size="sm" variant="outline" onClick={() => setDetailPi(null)}>关闭</Button>
             </div>
             <p className="ar-preview-muted" style={{marginBottom: 12}}>
-              {detailPi.customer} · 订单 {detailPi.kingdeeOrderNo || '—'} · {ENTITY_MAP[detailPi.receivingEntity] || detailPi.receivingEntity} · {detailPi.currency} · 到期日：<b>{detailPi.dueDate || '待起算'}</b>
+              {detailPi.customer} · 订单 {detailPi.kingdeeOrderNo || '—'} · {ENTITY_MAP[detailPi.receivingEntity] || detailPi.receivingEntity} · {detailPi.currency} · 付款条件：{detailPi.termSnapshot?.name || '—'} · 到期日：<b>{detailPi.dueDate || '待起算'}</b>
             </p>
             <div className="ar-auto-strip" style={{marginTop: 0, marginBottom: 12}}>
               <span>票面：{fmtMoney(detailPi.faceAmountCents, detailPi.currency)}</span>
@@ -1287,7 +1448,7 @@ export function ArRedesignPreviewPanel({
               <>
                 {detailFeed && (detailFeed.attachments?.length || 0) > 0 && (
                   <div style={{marginBottom: 12}}>
-                    <div className="ar-upload-label">已归档原件附件（{detailFeed.attachments.length} 份）</div>
+                    <div className="ar-upload-label">已归档原件与补充资料（{detailFeed.attachments.length} 份）</div>
                     <div style={{display: 'flex', flexWrap: 'wrap', gap: 8}}>
                       {detailFeed.attachments.map((att: Row) => (
                         <a
@@ -1305,26 +1466,109 @@ export function ArRedesignPreviewPanel({
                   </div>
                 )}
 
-                {canWrite && (
+                {detailPi.status === 'pending_review' && (
                   <div className="ar-step-card" style={{marginTop: 4}}>
-                    <div className="ar-step-title">更新起算日期与备注（已生效 PI 锁定金额与主体，可补填发货/出齐日自动重算到期日）</div>
-                    <div className="ar-form-grid-3">
-                      <label><span>发送日期</span><input type="date" value={evSent} onChange={e => setEvSent(e.target.value)} /></label>
-                      <label><span>本批实际出货日</span><input type="date" value={evShip} onChange={e => setEvShip(e.target.value)} /></label>
-                      <label><span>全部出齐日</span><input type="date" value={evComplete} onChange={e => setEvComplete(e.target.value)} /></label>
-                      <label><span>计划出货日</span><input type="date" value={evPlanned} onChange={e => setEvPlanned(e.target.value)} /></label>
-                      <label><span>固定到期日</span><input type="date" value={evFixed} onChange={e => setEvFixed(e.target.value)} /></label>
-                      <label><span>修改原因（必填）</span><input value={evReason} onChange={e => setEvReason(e.target.value)} placeholder="如：PMC 已登记实际出货日" /></label>
+                    <div className="ar-step-title">提交待审核状态（已锁定，不可修改）</div>
+                    <p className="ar-preview-muted" style={{margin: '0 0 10px'}}>
+                      如需修改内容或附件，请先点击「撤回修改」退回草稿；修改完成后可重新提交审核。
+                    </p>
+                    <div className="ar-auto-strip" style={{marginTop: 0, marginBottom: 10}}>
+                      <span>开立日：{detailPi.issueDate || '—'}</span>
+                      <span>发送日：{detailPi.sentDate || '—'}</span>
+                      <span>收款账户：{detailPi.receivingAccount || '未填'}</span>
+                      <span>备注：{detailPi.note || '无'}</span>
                     </div>
-                    <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)'}}>
-                      <span>备注</span>
-                      <input value={evNote} onChange={e => setEvNote(e.target.value)} placeholder="补充沟通或付款承诺说明" />
-                    </label>
-                    <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12}}>
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => setDetailPi(null)}>取消</Button>
-                      <Button size="sm" disabled={busy} onClick={() => void savePiEvents()}>{busy ? '保存中…' : '保存日期与备注'}</Button>
+                    {showRejectBox && isAdmin && (
+                      <div style={{marginBottom: 10}}>
+                        <label style={{display: 'grid', gap: 4, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
+                          <span>驳回原因（退回草稿后展示给提交人）</span>
+                          <input value={rejectReasonText} onChange={e => setRejectReasonText(e.target.value)} placeholder="如：收款主体与合同不一致，请核对修改" />
+                        </label>
+                      </div>
+                    )}
+                    <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap'}}>
+                      {canWrite && (
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void withdrawPi(detailPi, true)}>撤回并修改</Button>
+                      )}
+                      {isAdmin && !showRejectBox && (
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setShowRejectBox(true)}>驳回退回草稿</Button>
+                      )}
+                      {isAdmin && showRejectBox && (
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void rejectPi(detailPi)}>确认驳回</Button>
+                      )}
+                      {isAdmin && (
+                        <Button size="sm" disabled={busy} onClick={() => void approvePi(detailPi)}>{busy ? '处理中…' : '审核通过并生效'}</Button>
+                      )}
                     </div>
                   </div>
+                )}
+
+                {detailPi.status === 'registered' && canWrite && (
+                  <>
+                    <div className="ar-step-card" style={{marginTop: 4}}>
+                      <div className="ar-step-title">补充资料附件（已审核内容不可修改，可追加归档原件）</div>
+                      {suppFile ? (
+                        <div className="ar-upload-picked">
+                          <FileText size={16} />
+                          <div className="ar-upload-picked-info">
+                            <b title={suppFile.name}>{suppFile.name}</b>
+                            <span>{fmtFileSize(suppFile.size)}</span>
+                          </div>
+                          <button type="button" className="ar-upload-clear" aria-label="移除文件" onClick={() => setSuppFile(null)}><X size={14} /></button>
+                        </div>
+                      ) : (
+                        <label
+                          className={`ar-upload-dropzone${suppDragOver ? ' is-drag-over' : ''}`}
+                          onDragOver={e => { e.preventDefault(); setSuppDragOver(true); }}
+                          onDragLeave={() => setSuppDragOver(false)}
+                          onDrop={e => {
+                            e.preventDefault();
+                            setSuppDragOver(false);
+                            const f = e.dataTransfer.files?.[0];
+                            if (f) setSuppFile(f);
+                          }}
+                        >
+                          <Upload size={18} />
+                          <div>
+                            <b>点击或拖拽上传补充资料</b>
+                            <span>支持 PDF、Excel（XLSX/XLS）、PNG、JPG，10 MB 以内；追加归档不覆盖原件</span>
+                          </div>
+                          <input type="file" accept=".pdf,.xlsx,.xls,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setSuppFile(f); }} />
+                        </label>
+                      )}
+                      {suppFile && (
+                        <div style={{display: 'flex', gap: 8, marginTop: 8, alignItems: 'center'}}>
+                          <input
+                            style={{flex: 1, height: 34, border: '1px solid var(--border-strong)', borderRadius: 8, padding: '0 10px', fontSize: 12.5}}
+                            value={suppNote}
+                            onChange={e => setSuppNote(e.target.value)}
+                            placeholder="补充资料说明（选填，如：客户签回扫描件、出货单）"
+                          />
+                          <Button size="sm" disabled={busy} onClick={() => void uploadSupplementaryDoc()}>{busy ? '上传中…' : '上传补充资料'}</Button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="ar-step-card" style={{marginTop: 8}}>
+                      <div className="ar-step-title">添加备注与补填未起算日期（已审核字段已锁定）</div>
+                      <label style={{display: 'grid', gap: 4, marginBottom: 8, fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)'}}>
+                        <span>备注</span>
+                        <input value={evNote} onChange={e => setEvNote(e.target.value)} placeholder="补充沟通记录、付款承诺或财务说明" />
+                      </label>
+                      <div className="ar-form-grid-3">
+                        <label><span>发送日期</span><input type="date" disabled={Boolean(detailPi.sentDate) && !isAdmin} value={evSent} onChange={e => setEvSent(e.target.value)} /></label>
+                        <label><span>本批实际出货日</span><input type="date" disabled={Boolean(detailPi.shipmentDate) && !isAdmin} value={evShip} onChange={e => setEvShip(e.target.value)} /></label>
+                        <label><span>全部出齐日</span><input type="date" disabled={Boolean(detailPi.completedDate) && !isAdmin} value={evComplete} onChange={e => setEvComplete(e.target.value)} /></label>
+                        <label><span>计划出货日</span><input type="date" disabled={Boolean(detailPi.plannedShipmentDate) && !isAdmin} value={evPlanned} onChange={e => setEvPlanned(e.target.value)} /></label>
+                        <label><span>固定到期日</span><input type="date" disabled={!isAdmin} value={evFixed} onChange={e => setEvFixed(e.target.value)} /></label>
+                        <label><span>说明/原因</span><input value={evReason} onChange={e => setEvReason(e.target.value)} placeholder="仅改备注可留空，改日期必填" /></label>
+                      </div>
+                      <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12}}>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setDetailPi(null)}>关闭</Button>
+                        <Button size="sm" disabled={busy} onClick={() => void savePiEvents()}>{busy ? '保存中…' : '保存备注与补充日期'}</Button>
+                      </div>
+                    </div>
+                  </>
                 )}
               </>
             )}
