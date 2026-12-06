@@ -46,7 +46,7 @@ export type DrawingData={records:Drawing[];customers:{id:string;customer:string;
 const originalDrawingTypes=['改图','新款画图','印字资料','配件图','3D图','图纸确认，发图'];
 const originalHeaders=['状态','客户编号','画图类型','需求发出时间','新款数量','改图数量','需求者','款号','画图备注','画图人员','截止日期','完成日期','老郑审批确认'];
 const leadingColumnWidth=44;
-const initialColumnWidths=[130,175,150,160,110,110,150,160,240,170,160,185,150];
+const initialColumnWidths=[130,175,150,160,110,110,150,160,240,170,160,185,180];
 function DrawingColumnResize({label,width,defaultWidth,onResize,body=false}:{label:string;width:number;defaultWidth:number;onResize:(width:number)=>void;body?:boolean}){
  const drag=useRef<{id:number;x:number;width:number}|null>(null);
  const resize=(next:number)=>onResize(Math.max(80,Math.min(1200,Math.round(next))));
@@ -120,7 +120,7 @@ function DrawingGridEditor({value,work,drawingTypes,busy,onChange,onCommit,onRem
  <td>{text('客户编号','customerCode')}</td><td><DrawingSelect label="画图类型" value={value.drawingType} disabled={busy} options={['',...drawingTypes]} onChange={drawingType=>onCommit({drawingType})}/></td>
  <td>{date('需求发出时间','requestedDate')}</td><td>{text('新款数量','newCount','number')}</td><td>{text('改图数量','revisionCount','number')}</td><td><RequesterPicker value={value.requester} options={work.requesters} disabled={busy} onSelect={requester=>onCommit({requester})}/></td>
  <td>{text('款号','modelNo','text',work.canManage)}</td><td>{text('画图备注','drawingNotes','text',work.canManage)}</td><td><DrawingAssigneePicker label="画图人员" value={value} members={work.assignmentMembers} onRemove={onRemoveAssignee} disabled={busy||!work.canManage} onChange={patch=>onCommit(patch)}/></td>
- <td>{date('截止日期','deadline',work.canManage)}</td><td>{date('完成日期','completedDate',work.canManage)}</td><td><input type="checkbox" aria-label="老郑审批确认" disabled title="填写后由 dengkai 或 zhengzw 确认" checked={false} readOnly/></td></DrawingTableRow>;
+ <td>{date('截止日期','deadline',work.canManage)}</td><td>{date('完成日期','completedDate',work.canManage)}</td><td><span className="muted">制图中</span></td></DrawingTableRow>;
 }
 
 export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sopSummary,onOpenSop,onDirtyChange}:{data:Data;initialRecordId?:string;initialData?:DrawingData;sopSummary?:SopBoardSummary;onOpenSop?:()=>void;onDirtyChange?:(dirty:boolean)=>void}){
@@ -139,6 +139,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const [activeCell,setActiveCell]=useState<{id:string;key:keyof Draft;value:string}|null>(null),cancelCell=useRef(false);
  const [deleteTarget,setDeleteTarget]=useState<Drawing|null>(null),[deleteReason,setDeleteReason]=useState(''),[deleteError,setDeleteError]=useState(''),deleting=useRef(false);
  const [selectedIds,setSelectedIds]=useState<string[]>([]),[batchDeleteOpen,setBatchDeleteOpen]=useState(false),[batchDeleteReason,setBatchDeleteReason]=useState('误建或重复记录'),[batchDeleteError,setBatchDeleteError]=useState('');
+ const [rejectTarget,setRejectTarget]=useState<Drawing|null>(null),[rejectNote,setRejectNote]=useState('');
  const drawingTypes=useMemo(()=>[...new Set([...originalDrawingTypes,...work.records.map(r=>r.drawingType.trim()).filter(Boolean)])],[work.records]);
  const loadSeq=useRef(0),seeded=useRef(!!initialData);
  const inlineDirty=!!inline&&JSON.stringify(inline)!==inlineBaseline,cellDirty=!!activeCell&&String((work.records.find(r=>r.id===activeCell.id) as unknown as Record<string,unknown>|undefined)?.[activeCell.key]??'')!==activeCell.value,hasUnsavedInput=inlineDirty||cellDirty||!!eventNote;
@@ -176,6 +177,27 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const openCell=(r:Drawing,key:keyof Draft)=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');cancelCell.current=false;setActiveCell({id:r.id,key,value:String((r as unknown as Record<string,unknown>)[key]??'')});setError('');setNotice('');};
  const saveCell=async(r:Drawing,key:keyof Draft,value:string)=>{if(cancelCell.current)return;const before=String((r as unknown as Record<string,unknown>)[key]??'');if(value===before){setActiveCell(null);return;}const field=key==='newCount'||key==='revisionCount'?(value===''?null:Number(value)):value;setBusy(true);setError('');setNotice('');try{await request('drawing-save',{id:r.id,version:r.version,[key]:field});setActiveCell(null);setNotice('该项已保存。');await refreshAfterSave();}catch(e){setError((e as Error).message+'；输入已保留。');}finally{setBusy(false);}};
  const toggleApproval=async(r:Drawing,checked:boolean,nextSheetStatus?:'⌛️'|'❗❗')=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{await request('drawing-approval-toggle',{id:r.id,version:r.version,checked,...(nextSheetStatus?{sheetStatus:nextSheetStatus}:{})});setNotice(checked?'审批已确认。':'审批确认已取消。');await refreshAfterSave();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
+ const submitForReview=async(r:Drawing)=>{
+  if(busy||!leave())return;
+  const missing:string[]=[];
+  if(!r.modelNo?.trim())missing.push('款号');
+  if(!selectedPeople(r).length)missing.push('画图人员');
+  if(!r.completedDate?.trim())missing.push('完成日期');
+  if(missing.length){setError(`提交审核前请先填写：${missing.join('、')}。`);return;}
+  setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
+  try{await request('drawing-save',{id:r.id,version:r.version,status:'待审核'});setNotice('已提交审核，等待审批确认。');await refreshAfterSave('提交审核');}
+  catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ };
+ const reviewRow=async(r:Drawing,approval:'通过'|'退回',note:string)=>{
+  if(busy||!leave()||!note.trim())return;
+  setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
+  try{
+   await request('drawing-review',{id:r.id,version:r.version,approval,note:note.trim()});
+   setRejectTarget(null);setRejectNote('');
+   setNotice(approval==='通过'?'审图已通过，任务已完成。':'已退回画图组修改。');
+   await refreshAfterSave(approval==='通过'?'审图通过':'审图退回');
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ };
  const mutate=async(action:string,body:unknown,message:string)=>{setBusy(true);setError('');setNotice('');try{await request(action,body);setNotice(message);try{await refreshAfterSave();}catch(e){setError('操作已保存，但刷新失败：'+(e as Error).message);}return true;}catch(e){setError((e as Error).message+'；当前输入已保留。');return false;}finally{setBusy(false);}};
  const pendingEvents=work.events.filter(e=>e.status==='pending'||e.status==='待核对');
  const today=boardToday();
@@ -263,6 +285,39 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const leadCell=(r:Drawing)=><div className="ed-lead-cell" data-excel-ui="">
   <input type="checkbox" aria-label={`选择画图记录 ${r.customerCode||r.modelNo||r.id}`} checked={selectedSet.has(r.id)} disabled={busy||hasUnsavedInput} onChange={()=>toggleSelect(r.id)}/>
  </div>;
+ const approvalCell=(r:Drawing)=>{
+  if(r.approval==='通过'){
+   return <div className="ed-approval-cell">
+    <span className="pill green">✅ 已通过</span>
+    {work.canToggleApproval&&!['已交接','已取消'].includes(r.status)&&<button type="button" className="ed-approval-link" disabled={quickBlocked} onClick={()=>void toggleApproval(r,false)}>撤销</button>}
+   </div>;
+  }
+  if(['已交接','已取消'].includes(r.status)){
+   return <span className="pill">{r.status}</span>;
+  }
+  if(r.status==='待审核'){
+   if(work.canToggleApproval){
+    return <div className="ed-approval-cell">
+     <Button type="button" size="sm" disabled={quickBlocked} onClick={()=>void reviewRow(r,'通过','审图通过')}>通过</Button>
+     <Button type="button" size="sm" variant="outline" disabled={quickBlocked} onClick={()=>{setRejectTarget(r);setRejectNote('');}}>退回</Button>
+    </div>;
+   }
+   return <span className="pill blue">待审核</span>;
+  }
+  if(r.approval==='退回'){
+   return <div className="ed-approval-cell">
+    <span className="pill red" title={r.approvalNote||'已退回修改'}>已退回</span>
+    {r.canManage&&<Button type="button" size="sm" variant="outline" disabled={quickBlocked} onClick={()=>void submitForReview(r)}>重提审核</Button>}
+   </div>;
+  }
+  if(r.canManage){
+   return <div className="ed-approval-cell">
+    <span className="muted">{selectedPeople(r).length?'制图中':'待分配'}</span>
+    <Button type="button" size="sm" variant="outline" disabled={quickBlocked} onClick={()=>void submitForReview(r)}>提交审核</Button>
+   </div>;
+  }
+  return <span className="pill">{selectedPeople(r).length?'制图中':'待分配'}</span>;
+ };
  const customerCell=(r:Drawing)=>textCell(r,'customerCode','客户编号',!!r.canManage||!!r.canEdit);
  return <div className="engineering-drawings">
   <Dialog open={!!detail} onOpenChange={open=>{if(!open)setDetailSelection(null);}}><DialogContent className="dialog-scroll sm:max-w-[950px] ed-record-detail"><DialogHeader><DialogTitle>画图记录详情 · {detail?.customerCode||'未填客户编号'} · {detail?.modelNo||'款号待填'}</DialogTitle><DialogDescription>完整查看当前授权画图需求、执行情况、审批和原始来源。</DialogDescription></DialogHeader>{detail&&<DrawingReadOnlyDetails record={detail}/>}<Button type="button" variant="outline" onClick={()=>setDetailSelection(null)}>关闭详情</Button></DialogContent></Dialog>
@@ -279,6 +334,19 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
     <AlertDialogFooter>
      <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
      <AlertDialogAction variant="destructive" disabled={busy||!batchDeleteReason.trim()||!deletableSelected.length} onClick={e=>{e.preventDefault();void batchDelete();}}>{busy?'正在删除…':`确认删除 ${deletableSelected.length} 条`}</AlertDialogAction>
+    </AlertDialogFooter>
+   </AlertDialogContent>
+  </AlertDialog>
+  <AlertDialog open={!!rejectTarget} onOpenChange={open=>{if(!open&&!busy)setRejectTarget(null);}}>
+   <AlertDialogContent className="bg-[var(--surface)] border-[var(--border)] rounded-[var(--r-xl)] shadow-[var(--sh-lg)] sm:max-w-[460px]" onEscapeKeyDown={e=>{if(busy)e.preventDefault();}}>
+    <AlertDialogHeader>
+     <AlertDialogTitle>退回画图修改</AlertDialogTitle>
+     <AlertDialogDescription>{rejectTarget?.customerCode||'未填客户编号'} · {rejectTarget?.modelNo||'未填款号'}，请说明需要修改的地方，退回后画图组修改完成可重新提交审核。</AlertDialogDescription>
+    </AlertDialogHeader>
+    <label className="ed-delete-reason">退回原因<textarea aria-label="退回原因" rows={3} maxLength={6000} disabled={busy} value={rejectNote} placeholder="请填写具体修改意见…" onChange={e=>setRejectNote(e.target.value)}/></label>
+    <AlertDialogFooter>
+     <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+     <AlertDialogAction variant="destructive" disabled={busy||!rejectNote.trim()||!rejectTarget} onClick={e=>{e.preventDefault();if(rejectTarget)void reviewRow(rejectTarget,'退回',rejectNote);}}>{busy?'正在退回…':'确认退回'}</AlertDialogAction>
     </AlertDialogFooter>
    </AlertDialogContent>
   </AlertDialog>
@@ -332,7 +400,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
    </div>
    <div className="ed-table-wrap"><ExcelTable className="ed-table" filterModel={columnModel} style={{width:leadingColumnWidth+columnWidths.reduce((sum,width)=>sum+width,0),'--ed-lead-column':`${leadingColumnWidth}px`,'--ed-status-column':`${columnWidths[0]}px`} as CSSProperties}><colgroup><col style={{width:leadingColumnWidth}}/>{columnWidths.map((width,i)=><col key={originalHeaders[i]} style={{width}}/>)}</colgroup><thead><tr><th data-excel-no-filter="" className="ed-lead-th"><div className="ed-lead-cell" data-excel-ui=""><input type="checkbox" aria-label="全选当前页画图记录" checked={allVisibleSelected} disabled={!visibleIds.length||busy||hasUnsavedInput} onChange={toggleSelectVisible}/></div></th>{originalHeaders.map((h,i)=><th key={h} data-excel-no-filter={i===originalHeaders.length-1?'':undefined}>{h}{i<originalHeaders.length-1&&<DrawingColumnResize label={h} width={columnWidths[i]} defaultWidth={initialColumnWidths[i]} onResize={width=>resizeColumn(i,width)}/>}</th>)}</tr></thead><tbody onClick={e=>{const target=e.target as HTMLElement;if(target.closest('.ed-lead-td'))return;if(!target.matches('td,.ed-assignee-cell'))return;const cell=target.closest('td');if(!cell)return;const control=cell.querySelector<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)');if(!control)return;if(control instanceof HTMLSelectElement||control instanceof HTMLInputElement&&control.type==='date')control.showPicker?.();else control.click();}}>
     {inline&&<DrawingGridEditor columnWidths={columnWidths} onResizeColumn={resizeColumn} value={inline} work={work} drawingTypes={drawingTypes} busy={busy} onChange={inlineChange} onRemoveAssignee={removeAssignee} onCommit={patch=>void saveInline(patch)}/>}
-    {visible.filter(r=>r.id!==inline?.id).map(r=><DrawingTableRow columnWidths={columnWidths} onResizeColumn={resizeColumn} key={r.id} className={(sheetStatus(r)==='❗❗'?'ed-overdue':'')+(selectedSet.has(r.id)?' ed-row-selected':'')}><td className="ed-lead-td" data-excel-ui="">{leadCell(r)}</td><td>{quickStatus(r)}</td><td>{customerCell(r)}</td><td>{quickType(r)}</td><td>{quickDate(r,'requestedDate','需求发出时间',!!r.canEdit||!!r.canManage)}</td><td>{textCell(r,'newCount','新款数量',!!r.canEdit||!!r.canManage)}</td><td>{textCell(r,'revisionCount','改图数量',!!r.canEdit||!!r.canManage)}</td><td>{r.canEdit||r.canManage?<RequesterPicker value={r.requester} options={work.requesters} disabled={quickBlocked} onSelect={name=>void saveQuick(r,{requester:name})}/>:r.requester||'—'}</td><td className="ed-wrap">{textCell(r,'modelNo','款号',!!r.canManage)}</td><td className="ed-wrap">{textCell(r,'drawingNotes','画图备注',!!r.canManage)}</td><td>{quickPerson(r)}</td><td>{quickDate(r,'deadline','截止日期',!!r.canManage)}</td><td>{quickDate(r,'completedDate','完成日期',!!r.canManage)}</td><td><input type="checkbox" aria-label={`老郑审批确认 ${r.customerCode||r.id}`} checked={r.approval==='通过'} disabled={quickBlocked||!work.canToggleApproval||r.status==='已交接'||r.status==='已取消'} onChange={e=>void toggleApproval(r,e.target.checked)}/></td></DrawingTableRow>)}
+    {visible.filter(r=>r.id!==inline?.id).map(r=><DrawingTableRow columnWidths={columnWidths} onResizeColumn={resizeColumn} key={r.id} className={(sheetStatus(r)==='❗❗'?'ed-overdue':'')+(selectedSet.has(r.id)?' ed-row-selected':'')}><td className="ed-lead-td" data-excel-ui="">{leadCell(r)}</td><td>{quickStatus(r)}</td><td>{customerCell(r)}</td><td>{quickType(r)}</td><td>{quickDate(r,'requestedDate','需求发出时间',!!r.canEdit||!!r.canManage)}</td><td>{textCell(r,'newCount','新款数量',!!r.canEdit||!!r.canManage)}</td><td>{textCell(r,'revisionCount','改图数量',!!r.canEdit||!!r.canManage)}</td><td>{r.canEdit||r.canManage?<RequesterPicker value={r.requester} options={work.requesters} disabled={quickBlocked} onSelect={name=>void saveQuick(r,{requester:name})}/>:r.requester||'—'}</td><td className="ed-wrap">{textCell(r,'modelNo','款号',!!r.canManage)}</td><td className="ed-wrap">{textCell(r,'drawingNotes','画图备注',!!r.canManage)}</td><td>{quickPerson(r)}</td><td>{quickDate(r,'deadline','截止日期',!!r.canManage)}</td><td>{quickDate(r,'completedDate','完成日期',!!r.canManage)}</td><td className="ed-approval-td" data-excel-ui="">{approvalCell(r)}</td></DrawingTableRow>)}
    </tbody></ExcelTable>{!visible.length&&!inline&&<div className="ed-empty">{loading?'正在读取跟进表…':work.records.length?'没有符合筛选条件的需求。':'暂无画图需求。'}</div>}</div>
    <div className="ed-pagination"><span>共 {rows.length} 条 · 第 {Math.min(page,pages-1)+1} / {pages} 页</span><div><Button variant="outline" size="sm" disabled={page===0} onClick={()=>setPage(p=>p-1)}>上一页</Button><Button variant="outline" size="sm" disabled={page>=pages-1} onClick={()=>setPage(p=>p+1)}>下一页</Button></div></div>
   </section>

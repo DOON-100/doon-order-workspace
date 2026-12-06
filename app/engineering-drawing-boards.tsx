@@ -152,7 +152,7 @@ export function matchesBoardFocus(r:BoardDrawing,focus:BoardFocus,today:string){
  if(focus==='due-soon')return ISO_DATE.test(r.deadline)&&r.deadline>=today&&r.deadline<=dueSoonLimit;
  if(focus==='future')return ISO_DATE.test(r.deadline)&&r.deadline>dueSoonLimit;
  if(focus==='no-deadline')return !ISO_DATE.test(r.deadline);
- if(focus==='pending-approval')return Boolean(r.completedDate?.trim());
+ if(focus==='pending-approval')return r.status==='待审核'||Boolean(r.completedDate?.trim());
  if(focus==='unassigned')return drawingPeopleList(r).length===0;
  return true;
 }
