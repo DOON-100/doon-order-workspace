@@ -125,6 +125,7 @@ export function ArRedesignPreviewPanel({
   const [suppDragOver, setSuppDragOver] = useState(false);
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectReasonText, setRejectReasonText] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
 
   // Report customer remittance (客服提交客户水单)
   const [reportPi, setReportPi] = useState<Row | null>(null);
@@ -344,6 +345,7 @@ export function ArRedesignPreviewPanel({
     setSuppNote('');
     setShowRejectBox(false);
     setRejectReasonText('');
+    setShowHistory(false);
     setActionError('');
     try {
       const res = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
@@ -394,6 +396,8 @@ export function ArRedesignPreviewPanel({
       });
       await refreshAll();
       if (res?.item) setDetailPi(res.item);
+      const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(detailPi.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
+      if (refreshed) setDetailFeed(refreshed);
       setEvReason('');
       notify.success(datesChanged ? '备注与起算日期已更新，到期日已自动重算' : 'PI 备注已保存');
     } catch (e) {
@@ -470,8 +474,10 @@ export function ArRedesignPreviewPanel({
     try {
       const res = await request('ar-order-pi-approve', {token: clientId(), id: r.id, version: r.version});
       await refreshAll();
-      if (detailPi?.id === r.id && res?.item) {
-        setDetailPi(res.item);
+      if (detailPi?.id === r.id) {
+        if (res?.item) setDetailPi(res.item);
+        const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
+        if (refreshed) setDetailFeed(refreshed);
       }
       notify.success(`PI ${r.piNo} 已审核通过并正式生效入账`);
     } catch (e) {
@@ -1570,6 +1576,54 @@ export function ArRedesignPreviewPanel({
                     </div>
                   </>
                 )}
+
+                {detailFeed && (detailFeed.history?.length || 0) > 0 && (() => {
+                  const historyRows: Row[] = detailFeed.history || [];
+                  const visibleHistory = showHistory ? historyRows : historyRows.slice(0, 1);
+                  const actionMeta: Record<string, {label: string; tone: string}> = {
+                    'ar-order-pi-save': {label: '保存草稿', tone: 'is-gray'},
+                    'ar-order-pi-submit': {label: '提交审核', tone: 'is-warn'},
+                    'ar-order-pi-withdraw': {label: '撤回修改', tone: 'is-gray'},
+                    'ar-order-pi-approve': {label: '审核通过', tone: 'is-safe'},
+                    'ar-order-pi-reject': {label: '财务驳回', tone: 'is-danger'},
+                    'ar-order-pi-register': {label: '登记生效', tone: 'is-safe'},
+                    'ar-order-pi-events': {label: '补充备注/日期', tone: 'is-blue'},
+                  };
+                  return (
+                    <div className="ar-step-card" style={{marginTop: 8}}>
+                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6}}>
+                        <div className="ar-step-title" style={{marginBottom: 0}}>审核与操作记录（共 {historyRows.length} 条）</div>
+                        {historyRows.length > 1 && (
+                          <button type="button" className="text-link" style={{fontSize: 12, padding: 0}} onClick={() => setShowHistory(v => !v)}>
+                            {showHistory ? '收起历史' : `展开全部（${historyRows.length} 条）`}
+                          </button>
+                        )}
+                      </div>
+                      <div style={{display: 'grid', gap: 6}}>
+                        {visibleHistory.map((h: Row) => {
+                          const meta = actionMeta[h.action] || {label: h.action || '操作', tone: 'is-gray'};
+                          const reason = h.action === 'ar-order-pi-reject'
+                            ? h.snapshot?.rejectReason
+                            : h.action === 'ar-order-pi-events'
+                              ? h.snapshot?.eventReason
+                              : '';
+                          const when = h.createdAt ? new Date(h.createdAt).toLocaleString('zh-CN', {hour12: false}) : '';
+                          return (
+                            <div key={h.id} style={{display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, padding: '6px 8px', borderRadius: 8, background: 'var(--bg-subtle, #f5f5f7)', fontSize: 12}}>
+                              <div style={{display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6}}>
+                                <span className={`ar-badge ${meta.tone}`}>{meta.label}</span>
+                                <b>{h.actor || '系统'}</b>
+                                <span className="ar-preview-muted">V{h.version}</span>
+                                {reason && <span style={{color: 'var(--text-2)'}}>· {reason}</span>}
+                              </div>
+                              <span className="ar-preview-muted" style={{whiteSpace: 'nowrap', fontSize: 11.5}}>{when}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </>
             )}
           </section>
