@@ -15,6 +15,7 @@ import {AlertDialog,AlertDialogContent,AlertDialogHeader,AlertDialogTitle,AlertD
 import {zhCN} from 'react-day-picker/locale';
 import {clientId} from '@/lib/client-id';
 import {dateTime,request} from './ui';
+import {notify} from './ui-feedback';
 import type {Data} from './workspace';
 import './engineering-drawings.css';
 
@@ -127,7 +128,8 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const cache=useQueryClient();
  const [columnWidths,setColumnWidths]=useState(initialColumnWidths);
  const resizeColumn=(index:number,width:number)=>setColumnWidths(previous=>previous.map((value,i)=>i===index?width:value));
- const [work,setWork]=useState<DrawingData>(()=>({...initial,...initialData})),[loading,setLoading]=useState(!initialData),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const [work,setWork]=useState<DrawingData>(()=>({...initial,...initialData})),[loading,setLoading]=useState(!initialData),[busy,setBusy]=useState(false),[error,setErrorState]=useState(''),[notice,setNotice]=useState('');
+ const setError=useCallback((msg:string)=>{setErrorState(msg);if(msg)notify.error('操作提示',msg);},[]);
  const [search,setSearch]=useState(''),[queue,setQueue]=useState('未完成'),[type,setType]=useState(''),[owner,setOwner]=useState(''),[boardFocus,setBoardFocus]=useState<BoardFocus>(''),[customerFilter,setCustomerFilter]=useState(''),[requesterFilter,setRequesterFilter]=useState(''),[page,setPage]=useState(0);
  const tableSectionRef=useRef<HTMLElement>(null);
  const [detailSelection,setDetailSelection]=useState<{id:string;actor:string}|null>(null);
@@ -282,7 +284,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
     </AlertDialogFooter>
    </AlertDialogContent>
   </AlertDialog>
-  {error&&<div role="alert" className="error notice">{error}</div>}{notice&&<div role="status" className="success notice">{notice}</div>}
   <EngineeringDrawingBoards userId={data.me.id} records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} requesterFilter={requesterFilter} sopSummary={sopSummary} onApplyFilter={applyBoardFilter} onOpenSop={onOpenSop}/>
   <section ref={tableSectionRef} className="panel">
    <div className="ed-table-headbar">
@@ -293,6 +294,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
      <Button size="sm" onClick={add} disabled={!work.canCreate||busy}><Plus size={15}/>新增空行</Button>
     </div>
    </div>
+   {error&&<div role="alert" className="error notice" style={{margin:'12px 18px 0'}}>{error}</div>}{notice&&<div role="status" className="success notice" style={{margin:'12px 18px 0'}}>{notice}</div>}
    <div className="ed-toolbar">
     {(boardFocus||customerFilter||requesterFilter)&&<div className="ed-active-chips" aria-label="当前看板筛选">
      {boardFocus&&<button type="button" className="ed-chip" onClick={()=>setBoardFocus('')}><span>看板：{boardFocusLabel(boardFocus)}</span><X size={13}/></button>}
