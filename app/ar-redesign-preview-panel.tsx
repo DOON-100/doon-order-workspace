@@ -89,8 +89,9 @@ export function ArRedesignPreviewPanel({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
 
-  // Create PI state
+  // Create / Edit Draft PI state
   const [showCreate, setShowCreate] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<{id: string; version: number} | null>(null);
   const [draftType, setDraftType] = useState<'receivable' | 'prepayment'>('receivable');
   const [draftOrderId, setDraftOrderId] = useState('');
   const [draftPiNo, setDraftPiNo] = useState('');
@@ -107,6 +108,18 @@ export function ArRedesignPreviewPanel({
   const [pdfFile, setPdfFile] = useState<File | null>(null);
   const [pdfPreviewUrl, setPdfPreviewUrl] = useState('');
   const [sheetPreview, setSheetPreview] = useState<{name: string; rows: string[][]} | null>(null);
+
+  // PI Detail & Registered Event Edit modal state
+  const [detailPi, setDetailPi] = useState<Row | null>(null);
+  const [detailFeed, setDetailFeed] = useState<Row | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [evSent, setEvSent] = useState('');
+  const [evShip, setEvShip] = useState('');
+  const [evComplete, setEvComplete] = useState('');
+  const [evPlanned, setEvPlanned] = useState('');
+  const [evFixed, setEvFixed] = useState('');
+  const [evNote, setEvNote] = useState('');
+  const [evReason, setEvReason] = useState('');
 
   // Report customer remittance (客服提交客户水单)
   const [reportPi, setReportPi] = useState<Row | null>(null);
@@ -270,6 +283,110 @@ export function ArRedesignPreviewPanel({
 
   const ivyDiff = activeClaim ? Math.round((Number(ivyNetAmount || 0) * 100) - (activeClaim.amountCents || 0)) : 0;
 
+  function openNewPi() {
+    setEditingDraft(null);
+    setDraftType('receivable');
+    setDraftPiNo('');
+    setDraftFace('');
+    setDraftIssueDate(today);
+    setDraftSentDate(today);
+    setDraftNote('');
+    setPdfFile(null);
+    setSheetPreview(null);
+    if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
+    setActionError('');
+    setTab('pi');
+    setShowCreate(true);
+  }
+
+  function openEditDraft(r: Row) {
+    setEditingDraft({id: r.id, version: r.version});
+    setDraftType(r.piType === 'prepayment' ? 'prepayment' : 'receivable');
+    setDraftOrderId(`${r.sourceKind}:${r.sourceId}`);
+    setDraftPiNo(r.piNo || '');
+    setDraftFace(r.faceAmountCents ? (r.faceAmountCents / 100).toFixed(2) : '');
+    setDraftIssueDate(r.issueDate || today);
+    setDraftSentDate(r.sentDate || '');
+    setDraftTerm(r.termCode || 'cash');
+    setDraftSeller((r.receivingEntity || r.seller || 'doon_hk') as any);
+    setDraftAccount(r.receivingAccount || '');
+    setDraftBasis(r.basis || '按客户确认 PI 及双方约定付款条件执行');
+    setDraftNote(r.note || '');
+    setPdfFile(null);
+    setSheetPreview(null);
+    if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
+    setActionError('');
+    setTab('pi');
+    setShowCreate(true);
+  }
+
+  async function openPiDetail(r: Row) {
+    if (r.status === 'draft' && canWrite) {
+      openEditDraft(r);
+      return;
+    }
+    setDetailPi(r);
+    setDetailFeed(null);
+    setDetailLoading(true);
+    setEvSent(r.sentDate || '');
+    setEvShip(r.shipmentDate || '');
+    setEvComplete(r.completedDate || '');
+    setEvPlanned(r.plannedShipmentDate || '');
+    setEvFixed(r.fixedDueDate || '');
+    setEvNote(r.note || '');
+    setEvReason('');
+    setActionError('');
+    try {
+      const res = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
+      setDetailFeed(res);
+      if (res?.item) {
+        setDetailPi(res.item);
+        setEvSent(res.item.sentDate || '');
+        setEvShip(res.item.shipmentDate || '');
+        setEvComplete(res.item.completedDate || '');
+        setEvPlanned(res.item.plannedShipmentDate || '');
+        setEvFixed(res.item.fixedDueDate || '');
+        setEvNote(res.item.note || '');
+      }
+    } catch (e) {
+      setActionError((e as Error).message || '读取 PI 详情失败');
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function savePiEvents() {
+    if (!detailPi) return;
+    if (evReason.trim().length < 2) {
+      setActionError('请填写更新起算日期或备注的原因（至少 2 个字）。');
+      return;
+    }
+    setBusy(true);
+    setActionError('');
+    try {
+      const res = await request('ar-order-pi-events', {
+        token: clientId(),
+        id: detailPi.id,
+        version: detailPi.version,
+        sentDate: evSent,
+        shipmentDate: evShip,
+        completedDate: evComplete,
+        plannedShipmentDate: evPlanned,
+        fixedDueDate: evFixed,
+        note: evNote,
+        reason: evReason.trim(),
+      });
+      await refreshAll();
+      if (res?.item) setDetailPi(res.item);
+      setEvReason('');
+      notify.success('PI 起算日期与备注已更新，到期日已自动重算');
+    } catch (e) {
+      setActionError((e as Error).message || '更新失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submitPi(registerNow: boolean) {
     if (!selectedOrder || !selectedCustomer || !selectedTeam) {
       setActionError('请先选择有效的关联订单（确保客户已归入授权业务组）。');
@@ -283,6 +400,7 @@ export function ArRedesignPreviewPanel({
       const currency = (selectedOrder.currency || 'USD') as string;
       const saved = await request('ar-order-pi-save', {
         token: clientId(),
+        ...(editingDraft ? {id: editingDraft.id, version: editingDraft.version} : {}),
         customerId: selectedCustomer.id,
         teamId: selectedTeam.id,
         sourceKind: selectedOrder.kind,
@@ -327,6 +445,7 @@ export function ArRedesignPreviewPanel({
       }
       await refreshAll();
       setShowCreate(false);
+      setEditingDraft(null);
       setDraftPiNo('');
       setDraftFace('');
       setPdfFile(null);
@@ -527,7 +646,7 @@ export function ArRedesignPreviewPanel({
             <Button size="sm" variant="outline" onClick={() => onNavigate('payment-terms')}>付款条件库</Button>
           )}
           {canWrite && (
-            <Button size="sm" onClick={() => { setTab('pi'); setShowCreate(true); setActionError(''); }}>
+            <Button size="sm" onClick={openNewPi}>
               <Plus size={14} />登记 PI
             </Button>
           )}
@@ -613,7 +732,10 @@ export function ArRedesignPreviewPanel({
                     const days = overdueDaysOf(r.dueDate, today);
                     return (
                       <tr key={r.id}>
-                        <td><b>{r.piNo}</b><br /><small className="ar-preview-muted">{r.piType === 'prepayment' ? '预收订金 PI' : '出货应收 PI'}</small></td>
+                        <td>
+                          <button type="button" className="text-link" style={{fontWeight: 700, padding: 0}} onClick={() => void openPiDetail(r)}>{r.piNo}</button>
+                          <br /><small className="ar-preview-muted">{r.piType === 'prepayment' ? '预收订金 PI' : '出货应收 PI'}</small>
+                        </td>
                         <td><b>{r.customerCode ? `${r.customerCode} · ${r.customer}` : r.customer}</b><br /><small className="ar-preview-muted">{r.kingdeeOrderNo || '—'}</small></td>
                         <td>{ENTITY_MAP[r.receivingEntity] || r.receivingEntity || '—'}<br /><small className="ar-preview-muted">{r.currency}</small></td>
                         <td>{r.termSnapshot?.name || '—'}</td>
@@ -627,11 +749,14 @@ export function ArRedesignPreviewPanel({
                         <td><b style={{color: days > 0 ? 'var(--pmc-chart-late)' : undefined}}>{fmtMoney(r.balanceCents)}</b></td>
                         <td><span className={`ar-badge ${r.pendingClaims ? 'is-warn' : 'is-blue'}`}>{r.pendingClaims ? `已报汇待查 (${r.pendingClaims})` : r.paymentStatus === 'partial' ? '部分收款' : '待收款'}</span></td>
                         <td>
-                          {r.pendingClaims ? (
-                            <Button size="sm" variant="outline" onClick={() => setTab('ivy')}>查看查账</Button>
-                          ) : canWrite && r.status === 'registered' ? (
-                            <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
-                          ) : '—'}
+                          <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
+                            <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>{r.status === 'draft' ? '修改草稿' : '详情/改日期'}</Button>
+                            {r.pendingClaims ? (
+                              <Button size="sm" variant="outline" onClick={() => setTab('ivy')}>查看查账</Button>
+                            ) : canWrite && r.status === 'registered' ? (
+                              <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -651,8 +776,8 @@ export function ArRedesignPreviewPanel({
           {showCreate && canWrite && (
             <section className="ar-preview-card">
               <div className="ar-preview-card-head">
-                <h3>登记 PI（左单右表 · 选订单自动带出默认信息）</h3>
-                <Button size="sm" variant="outline" onClick={() => setShowCreate(false)}>收起</Button>
+                <h3>{editingDraft ? `修改草稿 PI · ${draftPiNo}` : '登记 PI（左单右表 · 选订单自动带出默认信息）'}</h3>
+                <Button size="sm" variant="outline" onClick={() => { setShowCreate(false); setEditingDraft(null); }}>收起</Button>
               </div>
 
               <div className="ar-create-split">
@@ -886,7 +1011,7 @@ export function ArRedesignPreviewPanel({
                 <tbody>
                   {piRows.length ? piRows.map(r => (
                     <tr key={r.id}>
-                      <td><b>{r.piNo}</b></td>
+                      <td><button type="button" className="text-link" style={{fontWeight: 700, padding: 0}} onClick={() => void openPiDetail(r)}>{r.piNo}</button></td>
                       <td><span className={`ar-badge ${r.piType === 'prepayment' ? 'is-safe' : 'is-blue'}`}>{r.piType === 'prepayment' ? '预收订金' : '出货应收'}</span></td>
                       <td>{r.customerCode ? `${r.customerCode} · ${r.customer}` : r.customer}</td>
                       <td>{r.kingdeeOrderNo || '—'}</td>
@@ -899,9 +1024,14 @@ export function ArRedesignPreviewPanel({
                       <td>{r.dueDate || '待起算'}</td>
                       <td><span className="ar-badge is-gray">{r.status === 'registered' ? '已生效' : r.status === 'draft' ? '草稿' : r.status}</span></td>
                       <td>
-                        {canWrite && r.status === 'registered' && r.balanceCents > 0 ? (
-                          <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
-                        ) : '—'}
+                        <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
+                          <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>
+                            {r.status === 'draft' && canWrite ? '修改草稿' : '详情/改日期'}
+                          </Button>
+                          {canWrite && r.status === 'registered' && r.balanceCents > 0 && (
+                            <Button size="sm" variant="outline" onClick={() => openReportDialog(r)}>提交水单</Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )) : (
@@ -1130,6 +1260,76 @@ export function ArRedesignPreviewPanel({
             </ExcelTable>
           </div>
         </section>
+      )}
+
+      {/* Registered PI Detail & Event Update Modal */}
+      {detailPi && (
+        <div className="pmc-modal-backdrop" onClick={() => setDetailPi(null)}>
+          <section role="dialog" aria-modal="true" aria-label="PI 详情与起算日期维护" className="pmc-modal" style={{maxWidth: 680}} onClick={e => e.stopPropagation()}>
+            <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8}}>
+              <h2 style={{margin: 0}}>PI 详情 · {detailPi.piNo}</h2>
+              <Button size="sm" variant="outline" onClick={() => setDetailPi(null)}>关闭</Button>
+            </div>
+            <p className="ar-preview-muted" style={{marginBottom: 12}}>
+              {detailPi.customer} · 订单 {detailPi.kingdeeOrderNo || '—'} · {ENTITY_MAP[detailPi.receivingEntity] || detailPi.receivingEntity} · {detailPi.currency} · 到期日：<b>{detailPi.dueDate || '待起算'}</b>
+            </p>
+            <div className="ar-auto-strip" style={{marginTop: 0, marginBottom: 12}}>
+              <span>票面：{fmtMoney(detailPi.faceAmountCents, detailPi.currency)}</span>
+              <span>抵扣订金：{fmtMoney(detailPi.coveredCents, detailPi.currency)}</span>
+              <span>本次应收：{fmtMoney(detailPi.chargeCents, detailPi.currency)}</span>
+              <span>已实收：{fmtMoney(detailPi.receivedCents, detailPi.currency)}</span>
+              <span>待收：{fmtMoney(detailPi.balanceCents, detailPi.currency)}</span>
+            </div>
+
+            {detailLoading ? (
+              <div className="workspace-loading-state" style={{minHeight: 120}}><span className="workspace-spinner" /></div>
+            ) : (
+              <>
+                {detailFeed && (detailFeed.attachments?.length || 0) > 0 && (
+                  <div style={{marginBottom: 12}}>
+                    <div className="ar-upload-label">已归档原件附件（{detailFeed.attachments.length} 份）</div>
+                    <div style={{display: 'flex', flexWrap: 'wrap', gap: 8}}>
+                      {detailFeed.attachments.map((att: Row) => (
+                        <a
+                          key={att.id}
+                          href={`/api/workspace/ar-order-pi-file?id=${encodeURIComponent(att.id)}&preview=1`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="pmc-wall-pill"
+                          style={{textDecoration: 'none'}}
+                        >
+                          <FileText size={13} /><span>{att.filename}</span>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {canWrite && (
+                  <div className="ar-step-card" style={{marginTop: 4}}>
+                    <div className="ar-step-title">更新起算日期与备注（已生效 PI 锁定金额与主体，可补填发货/出齐日自动重算到期日）</div>
+                    <div className="ar-form-grid-3">
+                      <label><span>发送日期</span><input type="date" value={evSent} onChange={e => setEvSent(e.target.value)} /></label>
+                      <label><span>本批实际出货日</span><input type="date" value={evShip} onChange={e => setEvShip(e.target.value)} /></label>
+                      <label><span>全部出齐日</span><input type="date" value={evComplete} onChange={e => setEvComplete(e.target.value)} /></label>
+                      <label><span>计划出货日</span><input type="date" value={evPlanned} onChange={e => setEvPlanned(e.target.value)} /></label>
+                      <label><span>固定到期日</span><input type="date" value={evFixed} onChange={e => setEvFixed(e.target.value)} /></label>
+                      <label><span>修改原因（必填）</span><input value={evReason} onChange={e => setEvReason(e.target.value)} placeholder="如：PMC 已登记实际出货日" /></label>
+                    </div>
+                    <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)'}}>
+                      <span>备注</span>
+                      <input value={evNote} onChange={e => setEvNote(e.target.value)} placeholder="补充沟通或付款承诺说明" />
+                    </label>
+                    <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12}}>
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => setDetailPi(null)}>取消</Button>
+                      <Button size="sm" disabled={busy} onClick={() => void savePiEvents()}>{busy ? '保存中…' : '保存日期与备注'}</Button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Customer Payment Claim Modal (客服提交水单) */}
