@@ -381,12 +381,50 @@ function LegacyNoticeToastBridge() {
   return null;
 }
 
+/**
+ * 全局滚动条自动隐藏：仅在滚动过程中为当前滚动容器打上 data-scrolling="1"，
+ * 停止滚动 800ms 后自动恢复隐藏，兼顾 macOS 极简视觉与拖拽可用性。
+ */
+function GlobalAutoHideScrollbars() {
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const timers = new WeakMap<Element, number>();
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      const el =
+        target === document || target === window
+          ? document.documentElement
+          : target instanceof Element
+            ? target
+            : null;
+      if (!el) return;
+      el.setAttribute('data-scrolling', '1');
+      const prev = timers.get(el);
+      if (prev) window.clearTimeout(prev);
+      timers.set(
+        el,
+        window.setTimeout(() => {
+          el.removeAttribute('data-scrolling');
+          timers.delete(el);
+        }, 800),
+      );
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll, { capture: true });
+    };
+  }, []);
+
+  return null;
+}
+
 export function AppFeedbackRoot() {
   return (
     <>
       <Toaster position="top-center" />
       <ConfirmDialogHost />
       <LegacyNoticeToastBridge />
+      <GlobalAutoHideScrollbars />
     </>
   );
 }
