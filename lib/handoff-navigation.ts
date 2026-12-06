@@ -11,7 +11,7 @@ export const handoffNavigation = [
  {id:'customer-projects',label:'前期开发',group:'客户业务',icon:'project'},
  {id:'service',label:'客户订单',group:'客户业务',icon:'orders'},
  {id:'order-confirmations',label:'客户发票',group:'客户业务',icon:'document',parent:'service'},
- {id:'engineering-materials',label:'02_工程资料',group:'客户业务',icon:'engineering',parent:'service'},
+ {id:'engineering-materials',label:'工程资料',group:'客户业务',icon:'engineering',parent:'service'},
  {id:'production-orders',label:'03_生产单',group:'客户业务',icon:'production',parent:'service'},
  {id:'production-shipments',label:'04_生产出货单',group:'客户业务',icon:'shipment',parent:'service'},
  {id:'logistics-waybills',label:'05_物流与出货',group:'客户业务',icon:'truck',parent:'service'},
