@@ -50,7 +50,7 @@ async function selectedAssignees(s:State,m:Member,r:EngineeringDrawing,before:En
  r.assigneeId=selected.length===1&&all(s,'member').some(a=>a.id===selected[0].id)?selected[0].id:'';
  return added;
 }
-async function canAssignAllDrawingMembers(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return canManageDrawings(m)&&!!identity?.userId&&m.userId===identity.userId&&identity.username==='dengkai';}
+async function canAssignAllDrawingMembers(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return canManageDrawings(m)&&!!identity?.userId&&m.userId===identity.userId&&['dengkai','it_admin'].includes(identity.username||'');}
 function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  if(!r.assigneeId)return;
  const a=all(s,'member').find(a=>a.id===r.assigneeId) as Member|undefined;
@@ -59,7 +59,7 @@ function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  else if(!r.assignee)r.assignee=a.name;
 }
 function pending(s:State,r:EngineeringDrawing){return all(s,'engineering_drawing_event').some(e=>e.recordId===r.id&&e.status==='pending');}
-async function isDrawingOwnerAccount(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return m.active&&!!identity?.userId&&m.userId===identity.userId&&['dengkai','zhengzw'].includes(identity.username||'');}
+async function isDrawingOwnerAccount(m:Member){const identity=await getChatGPTUser() as {userId?:string;username?:string}|null;return m.active&&!!identity?.userId&&m.userId===identity.userId&&['dengkai','zhengzw','it_admin'].includes(identity.username||'');}
 function scheduledDeadline(r:Pick<EngineeringDrawing,'drawingType'|'requestedDate'>){return r.requestedDate?drawingDeadline(r.drawingType,r.requestedDate):'';}
 function advance(r:EngineeringDrawing,m:Member){return {...r,version:r.version+1,updatedAt:now(),updatedBy:m.name};}
 function changed(a:unknown,b:unknown){return JSON.stringify(a)!==JSON.stringify(b);}
@@ -98,7 +98,7 @@ export async function engineeringDrawingGet(action:string,req:Request,s:State,m:
 export async function engineeringDrawingPost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['drawing-save','drawing-person-delete','drawing-delete','drawing-review','drawing-approval-toggle','drawing-event-review','drawing-detail-add','drawing-email-intake','drawing-import'].includes(action))return null;
  if(action==='drawing-person-delete'){
-  if(!await canAssignAllDrawingMembers(m))throw new AppError('仅邓铠账号可以删除自定义画图人员。',403);
+  if(!await canAssignAllDrawingMembers(m))throw new AppError('仅邓铠或 it_admin 账号可以删除自定义画图人员。',403);
   const input=parse(z.object({id,version}).strict(),await req.json()),before=all(s,'engineering_drawing_person').find(a=>a.id===input.id);
   if(!before)throw new AppError('只能删除手动添加的姓名，默认人员不能删除。',400);
   const priorVersion=Number(before.version)||1;
@@ -110,7 +110,7 @@ export async function engineeringDrawingPost(action:string,req:Request,s:State,m
  }
  if(action==='drawing-delete'){
   const input=parse(z.object({id,version,reason:z.string().trim().min(1).max(1000)}).strict(),await req.json());
-  if(!await isDrawingOwnerAccount(m))throw new AppError('仅 dengkai 和 zhengzw 登录账号可以删除画图跟进记录。',403);
+  if(!await isDrawingOwnerAccount(m))throw new AppError('仅 dengkai、zhengzw 和 it_admin 登录账号可以删除画图跟进记录。',403);
   const before=readable(s,m,input.id,true,true);
   const archived=s.records.find(r=>r.id===input.id&&r.kind==='engineering_drawing_deleted');
   if(archived){if(archived.deletedBy!==m.id||archived.version!==input.version+1||archived.deleteReason!==input.reason)throw new AppError('这条记录已删除，请刷新核对。',409);return json({ok:true,id:input.id,deleted:true,idempotent:true,version:archived.version});}
@@ -131,7 +131,7 @@ export async function engineeringDrawingPost(action:string,req:Request,s:State,m
  }
  if(action==='drawing-save')return save(s,m,await req.json());
  if(action==='drawing-approval-toggle'){
-  if(!await isDrawingOwnerAccount(m))throw new AppError('仅 dengkai 和 zhengzw 登录账号可以勾选画图审批。',403);
+  if(!await isDrawingOwnerAccount(m))throw new AppError('仅 dengkai、zhengzw 和 it_admin 登录账号可以勾选画图审批。',403);
   const input=parse(z.object({id,version,checked:z.boolean(),sheetStatus:z.enum(['⌛️','❗❗']).optional()}).strict(),await req.json()),before=readable(s,m,input.id);current(before,input.version);
   if((before.approval==='通过')===input.checked)throw new AppError('审批状态已变化，请刷新后核对。',409);
   if(input.checked){

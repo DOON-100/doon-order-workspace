@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState,type DragEvent,type MouseEvent as ReactMouseEvent,type ReactNode} from 'react';
-import {ArrowUpRight,EyeOff,LayoutGrid,MoreHorizontal,RotateCcw} from 'lucide-react';
+import {ArrowUpRight,ChevronDown,ChevronUp,EyeOff,LayoutGrid,MoreHorizontal,RotateCcw} from 'lucide-react';
 import {Popover as PopoverPrimitive} from 'radix-ui';
 import {Popover,PopoverTrigger} from '@/components/ui/popover';
 import {Button} from '@/components/ui/button';
@@ -211,9 +211,14 @@ export function EngineeringDrawingBoards({
  onOpenSop?:()=>void;
 }){
  const storageKey=`${LAYOUT_STORAGE_PREFIX}${userId}`;
+ const collapseKey=`${LAYOUT_STORAGE_PREFIX}collapsed:${userId}`;
  const [timeRange,setTimeRange]=useState<TimeRange>('all');
  const [metric,setMetric]=useState<MetricMode>('rows');
  const [layout,setLayout]=useState<WidgetLayout[]>(()=>loadLayout(storageKey));
+ const [collapsed,setCollapsed]=useState<boolean>(()=>{
+  if(typeof window==='undefined')return false;
+  try{return window.localStorage.getItem(collapseKey)==='1';}catch{return false;}
+ });
  const [draggingId,setDraggingId]=useState<WidgetId|null>(null);
  const [dragOverId,setDragOverId]=useState<WidgetId|null>(null);
  const [resizingId,setResizingId]=useState<WidgetId|null>(null);
@@ -222,7 +227,21 @@ export function EngineeringDrawingBoards({
 
  useEffect(()=>{
   setLayout(loadLayout(storageKey));
- },[storageKey]);
+  try{setCollapsed(window.localStorage.getItem(collapseKey)==='1');}catch{setCollapsed(false);}
+ },[storageKey,collapseKey]);
+
+ const toggleCollapsed=useCallback(()=>{
+  setCollapsed(prev=>{
+   const next=!prev;
+   try{
+    if(next)window.localStorage.setItem(collapseKey,'1');
+    else window.localStorage.removeItem(collapseKey);
+   }catch{
+    // Ignore storage quota errors.
+   }
+   return next;
+  });
+ },[collapseKey]);
 
  const updateLayout=useCallback((updater:(prev:WidgetLayout[])=>WidgetLayout[])=>{
   setLayout(prev=>{
@@ -513,17 +532,15 @@ export function EngineeringDrawingBoards({
      </svg>
      <div className="pmc-dash-donut-center">
       <strong>{fmt(stats.openVal)}</strong>
-      <span>未完成{unit}</span>
+      <small>未完成{unit}</small>
      </div>
     </div>
-    <div className="pmc-dash-donut-legend">
+    <div className="pmc-dash-donut-list">
      {stats.healthBuckets.map(h=>{
-      const pct=Math.round((h.value/healthTotal)*100);
-      return <button key={h.key} type="button" className="pmc-dash-donut-row" onClick={()=>toggleFocus(h.key)}>
-       <i style={{background:h.color}}/>
-       <span>{h.label}</span>
-       <b>{fmt(h.value)}{unit}</b>
-       <small>{pct}%</small>
+      const pct=((h.value/healthTotal)*100).toFixed(1);
+      return <button key={h.key} type="button" className="pmc-dash-donut-item" title={`点击查看「${h.label}」明细`} onClick={()=>toggleFocus(h.key)}>
+       <span className="pmc-dash-donut-left"><i style={{background:h.color}}/>{h.label}</span>
+       <span className="pmc-dash-donut-right">{fmt(h.value)} {unit}<em>{pct}%</em></span>
       </button>;
      })}
     </div>
@@ -624,6 +641,10 @@ export function EngineeringDrawingBoards({
      </PopoverPrimitive.Portal>
     </Popover>
 
+    <Button size="sm" variant="outline" onClick={toggleCollapsed}>
+     {collapsed?<ChevronDown size={13}/>:<ChevronUp size={13}/>}{collapsed?'展开看板':'收起看板'}
+    </Button>
+
     {customized&&(
      <Button size="sm" variant="outline" onClick={()=>updateLayout(()=>DEFAULT_LAYOUT)}>
       <RotateCcw size={13}/>恢复默认布局
@@ -636,7 +657,7 @@ export function EngineeringDrawingBoards({
    </div>
   </section>
 
-  {layout.some(w=>!w.hidden)&&<div ref={gridRef} className="pmc-dash-grid">
+  {!collapsed&&layout.some(w=>!w.hidden)&&<div ref={gridRef} className="pmc-dash-grid">
    {layout.filter(w=>!w.hidden).map(widget=>(
     <article
      key={widget.id}
