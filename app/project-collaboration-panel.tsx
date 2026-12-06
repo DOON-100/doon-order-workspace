@@ -182,7 +182,7 @@ function TaskWorkspace({simple=false,data,projectId='',roundId='',stepKey='direc
  const visibleTasks=scopedTasks.filter(task=>personal?inQueue(task,queue):(allSteps||task.stepKey===stepKey)).filter(task=>!search.trim()||[task.title,task.description,task.projectCode,task.projectTitle,task.customerLabel,task.ownerName,label(departments,task.department),task.result].join(' ').toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||a.id.localeCompare(b.id));
  const receivableTasks=(personal?feed?.receivableTasks||[]:[]).filter(t=>!initialContext?.projectId&&(!initialContext?.customerId||t.customerId===initialContext.customerId));
  const drawingTodos:DrawingTodo[]=personal&&drawingEligible&&drawingQuery.data&&!initialContext?.projectId&&!initialContext?.customerId?[
-  ...(drawingQuery.data.canToggleApproval?drawingQuery.data.records.filter(r=>r.status==='待审核'&&r.approval!=='通过').map(record=>({kind:'review' as const,record})):[]),
+  ...(drawingQuery.data.canApprove?drawingQuery.data.records.filter(r=>r.status==='待审核'&&r.approval!=='通过').map(record=>({kind:'review' as const,record})):[]),
   ...(data?.me?drawingQuery.data.records.filter(r=>isDrawingAssignedToMe(r,data.me)).map(record=>({kind:'assigned' as const,record})):[]),
  ]:[];
  const visibleDrawingTodos=(queue==='pending'||queue==='all')?drawingTodos.filter(({kind,record:r})=>!search.trim()||[kind==='review'?'画图待审批':'画图任务',r.customerCode,r.drawingType,r.modelNo,r.assignee,r.deadline,r.submittedBy].join(' ').toLowerCase().includes(search.trim().toLowerCase())):[];

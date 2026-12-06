@@ -309,7 +309,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
    return <span className="pill">{r.status}</span>;
   }
   if(r.status==='待审核'){
-   if(work.canToggleApproval){
+   if(work.canApprove){
     return <div className="ed-approval-cell">
      <Button type="button" size="sm" disabled={quickBlocked} onClick={()=>void reviewRow(r,'通过','审图通过')}>通过</Button>
      <Button type="button" size="sm" variant="outline" disabled={quickBlocked} onClick={()=>{setRejectTarget(r);setRejectNote('');}}>退回</Button>

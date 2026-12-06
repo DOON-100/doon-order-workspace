@@ -61,6 +61,7 @@ function assignee(s:State,r:EngineeringDrawing,allMembers=false){
 }
 function pending(s:State,r:EngineeringDrawing){return all(s,'engineering_drawing_event').some(e=>e.recordId===r.id&&e.status==='pending');}
 async function isDrawingOwnerAccount(m:Member){return m.active&&['dengkai','zhengzw','it_admin'].includes(await verifiedLoginUsername(m));}
+async function canReviewDrawings(m:Member){return canApproveDrawings(m)&&await isDrawingOwnerAccount(m);}
 function scheduledDeadline(r:Pick<EngineeringDrawing,'drawingType'|'requestedDate'>){return r.requestedDate?drawingDeadline(r.drawingType,r.requestedDate):'';}
 function advance(r:EngineeringDrawing,m:Member){return {...r,version:r.version+1,updatedAt:now(),updatedBy:m.name};}
 function changed(a:unknown,b:unknown){return JSON.stringify(a)!==JSON.stringify(b);}
@@ -81,15 +82,15 @@ async function persist(s:State,m:Member,r:EngineeringDrawing,before:EngineeringD
 export async function engineeringDrawingGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['drawing-data','drawing-history'].includes(action))return null;
  if(action==='drawing-data'){
-  const owner=await isDrawingOwnerAccount(m),allAssignments=await canAssignAllDrawingMembers(m);
+  const owner=await isDrawingOwnerAccount(m),canReview=canApproveDrawings(m)&&owner,allAssignments=await canAssignAllDrawingMembers(m);
   const records=(all(s,'engineering_drawing') as EngineeringDrawing[]).filter(r=>owner||canReadDrawing(s,m,r)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),ids=new Set(records.map(r=>r.id));
-  return json({records:records.map(r=>publicDrawing(s,m,r,owner)),customers:drawingCustomers(s,m).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active})),
+  return json({records:records.map(r=>({...publicDrawing(s,m,r,owner),canApprove:canReview})),customers:drawingCustomers(s,m).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active})),
    members:(all(s,'member') as Member[]).filter(a=>canManageDrawings(a)||canApproveDrawings(a)).map(a=>({id:a.id,name:a.name,active:a.active,canManage:canManageDrawings(a),canApprove:canApproveDrawings(a)})),
    ...(allAssignments?{assignmentMembers:assignmentRoster(s)}:{}),
    requesters:canCreateDrawings(s,m)||canApproveDrawings(m)?await drawingRequesters()||[]:[],
    events:all(s,'engineering_drawing_event').filter(e=>ids.has(e.recordId)&&e.customerId===records.find(r=>r.id===e.recordId)?.customerId),
    details:all(s,'engineering_drawing_detail').filter(e=>ids.has(e.recordId)&&e.customerId===records.find(r=>r.id===e.recordId)?.customerId),
-   canCreate:canCreateDrawings(s,m),canManage:canManageDrawings(m),canApprove:canApproveDrawings(m),canToggleApproval:await isDrawingOwnerAccount(m)});
+   canCreate:canCreateDrawings(s,m),canManage:canManageDrawings(m),canApprove:canReview,canToggleApproval:owner});
  }
  const owner=await isDrawingOwnerAccount(m),record=readable(s,m,new URL(req.url).searchParams.get('id')||'',true,owner);
  return json({history:all(s,'engineering_drawing_revision').filter(r=>r.recordId===record.id&&r.snapshot&&(owner||canReadDrawing(s,m,r.snapshot))).sort((a,b)=>b.version-a.version),
@@ -147,7 +148,7 @@ export async function engineeringDrawingPost(action:string,req:Request,s:State,m
   return persist(s,m,r,before,input.checked?'画图跟进表勾选审批确认':'画图跟进表取消审批确认');
  }
  if(action==='drawing-review'){
-  if(!canApproveDrawings(m))throw new AppError('仅明确分配审图权限的成员或管理员可以审批。',403);
+  if(!await canReviewDrawings(m))throw new AppError('仅具备审图权限的指定账号（dengkai、zhengzw 或 it_admin）可以审批。',403);
   const input=parse(z.object({id,version,approval:z.enum(['通过','退回']),note:z.string().trim().min(1).max(6000)}).strict(),await req.json()),before=readable(s,m,input.id);current(before,input.version);
   if(before.status!=='待审核')throw new AppError('工程须先填写完成信息并送审，才能审批。');
   if(pending(s,before))throw new AppError('邮件变更尚未核对，不能审批。',409);

@@ -82,6 +82,10 @@ export async function testEngineeringDrawings({ok,call,state,pass,rawRecords,raw
  await denied('drawing-save',{id:record.id,version:record.version,status:'待审核'},users.engineer,400);
  await denied('drawing-save',{id:record.id,version:record.version,status:'已完成',completedDate:'2026-10-14',modelNo:'SYN-DRAW-01'},users.engineer,400);
  record=await save({id:record.id,version:record.version,status:'待审核',completedDate:'2026-10-14',modelNo:'SYN-DRAW-01'},users.engineer);
+ assert.equal((await ok('drawing-data',undefined,users.engineer)).canApprove,false);
+ assert.equal((await ok('drawing-data',undefined,{...users.reviewer,username:'other_reviewer'})).canApprove,false);
+ await denied('drawing-review',{id:record.id,version:record.version,approval:'通过',note:'非指定审批账号'},{...users.reviewer,username:'other_reviewer'});
+ assert.equal((await ok('drawing-data',undefined,users.reviewer)).canApprove,true);
  record=(await ok('drawing-review',{id:record.id,version:record.version,approval:'通过',note:'合成尺寸与需求审核通过'},users.reviewer)).record;
  assert.equal(record.status,'已完成');assert.equal(record.approvalBy,members.reviewer.id);
  await denied('drawing-approval-toggle',{id:record.id,version:record.version,checked:false},users.upstream);
