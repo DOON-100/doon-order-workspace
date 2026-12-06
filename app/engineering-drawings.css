@@ -128,8 +128,8 @@
 .ed-drilldown-table td{padding:9px 11px;border-top:1px solid var(--border);vertical-align:top;color:var(--text);white-space:nowrap}
 .ed-drilldown-table td.ed-wrap{white-space:pre-wrap;min-width:120px;max-width:220px;overflow-wrap:anywhere}
 .ed-drilldown-table tbody tr:hover{background:var(--row-hover)}
-.ed-lead-th,.ed-lead-td{padding-inline:8px!important;text-align:center}
-.ed-lead-cell{display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.ed-table th.ed-lead-th,.ed-table td.ed-lead-td{padding-inline:0!important;text-align:center!important;vertical-align:middle!important}
+.ed-lead-cell{display:flex;width:100%;align-items:center;justify-content:center;white-space:nowrap}
 .ed-lead-cell input[type=checkbox]{width:15px;height:15px;accent-color:var(--brand);cursor:pointer;margin:0}
 .ed-row-open{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:1px solid transparent;border-radius:var(--r-sm);background:transparent;color:var(--text-3);cursor:pointer;transition:background .12s,color .12s,border-color .12s}
 .ed-row-open:hover:not(:disabled){background:var(--brand-50);border-color:var(--brand-100);color:var(--brand)}
