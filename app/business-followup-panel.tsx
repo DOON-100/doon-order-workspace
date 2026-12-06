@@ -52,12 +52,9 @@ export function BusinessFollowupProvider({children,module,collection,recordId,se
  return <FollowupContext.Provider value={{defaults,identityKey:identityKey||parent?.identityKey||'',enabled,suppressSlots,open,reportDirty}}>{children}{active&&<div className="bf-dialog-backdrop"><div className="bf-dialog" role="dialog" aria-modal="true" aria-label={active.props.title||'附件与沟通记录'}><BusinessFollowupPanel key={active.id} {...active.props} initialIntent={active.intent} onClose={close}/></div></div>}</FollowupContext.Provider>;
 }
 
-/** Lightweight section/row entry point; no read is issued until its dialog opens. */
-export function BusinessFollowupSlot({enabled=true,...overrides}:Partial<BusinessFollowupPanelProps>&{enabled?:boolean}){
- const context=useContext(FollowupContext);
- if(!context||!context.enabled||context.suppressSlots||!enabled)return null;
- const props={...context.defaults,...overrides};
- return <div className="bf-slot" aria-label={props.title?props.title+'附件与沟通':'附件与沟通'}><span>附件与沟通</span><div className="bf-actions"><Button type="button" variant="outline" size="sm" onClick={()=>context.open(props,'attachment')}><FilePlus2 size={14}/>上传附件</Button><Button type="button" variant="outline" size="sm" onClick={()=>context.open(props,'communication')}><MessageSquare size={14}/>记录沟通</Button><Button type="button" variant="ghost" size="sm" onClick={()=>context.open(props,'history')}>查看记录</Button></div></div>;
+/** Global bottom/inline "附件与沟通" slot disabled per user request; historical data & backend APIs remain intact. */
+export function BusinessFollowupSlot(_props:Partial<BusinessFollowupPanelProps>&{enabled?:boolean}){
+ return null;
 }
 
 type Draft={target:Target;originModule:string;teamId:string;identityKey:string;note:string;files:File[]};
