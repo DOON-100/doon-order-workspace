@@ -34,9 +34,9 @@ function AssigneeTags({people,onRemove,disabled=false}:{people:Assignee[];onRemo
 function assignmentPatch(people:Assignee[]):AssignmentPatch{
  return {assignees:people.map(({id,name})=>({id,name})),assignee:people.map(p=>p.name).join('、'),assigneeId:people.length===1?people[0].id:''};
 }
-type Drawing={id:string;version:number;customerId:string;customerCode:string;drawingType:string;requestedDate:string;newCount:number|null;revisionCount:number|null;requester:string;modelNo:string;drawingNotes:string;assigneeId:string;assignee:string;assignees?:Assignee[];deadline:string;completedDate:string;approval:string;status:string;sheetStatus?:'⌛️'|'❗❗';upstreamDepartment:string;priority:string;requirement:string;downstream:string;deliveredDate:string;deliveryNote:string;updatedAt:string;updatedBy:string;createdAt?:string;createdBy?:string;approvalNote?:string;approvalBy?:string;approvalAt?:string;legacyNeedsReview?:boolean;qualityIssues?:string[];source?:{type:string;filename?:string;sheet?:string;row?:number;hash?:string;messageId?:string;threadId?:string;itemKey?:string;rawColumns?:Record<string,string|number>};canEdit?:boolean;canManage?:boolean;canApprove?:boolean;canDelete?:boolean;deleteBlockedReason?:string};
+type Drawing={id:string;version:number;customerId:string;customerCode:string;drawingType:string;requestedDate:string;newCount:number|null;revisionCount:number|null;requester:string;modelNo:string;drawingNotes:string;assigneeId:string;assignee:string;assignees?:Assignee[];deadline:string;completedDate:string;approval:string;status:string;sheetStatus?:'⌛️'|'❗❗';upstreamDepartment:string;priority:string;requirement:string;downstream:string;deliveredDate:string;deliveryNote:string;updatedAt:string;updatedBy:string;createdAt?:string;createdBy?:string;submittedAt?:string;submittedBy?:string;approvalNote?:string;approvalBy?:string;approvalAt?:string;legacyNeedsReview?:boolean;qualityIssues?:string[];source?:{type:string;filename?:string;sheet?:string;row?:number;hash?:string;messageId?:string;threadId?:string;itemKey?:string;rawColumns?:Record<string,string|number>};canEdit?:boolean;canManage?:boolean;canApprove?:boolean;canDelete?:boolean;deleteBlockedReason?:string};
 export function DrawingReadOnlyDetails({record:r}:{record:Drawing}){
- const fields=[['记录编号',r.id],['版本',r.version],['客户编号',r.customerCode],['画图类型',r.drawingType],['需求发出时间',r.requestedDate],['新款数量',r.newCount],['改图数量',r.revisionCount],['需求者',r.requester],['款号',r.modelNo],['画图备注',r.drawingNotes],['画图人员',r.assignee],['截止日期',r.deadline],['完成日期',r.completedDate],['状态',r.status],['原表状态',sheetStatus(r)],['审批结果',r.approval],['审批说明',r.approvalNote],['审批人',r.approvalBy],['审批时间',r.approvalAt?dateTime(r.approvalAt):''],['上游部门',r.upstreamDepartment],['优先级',r.priority],['需求说明',r.requirement],['接收部门',r.downstream],['交接日期',r.deliveredDate],['交接说明',r.deliveryNote],['创建人',r.createdBy],['创建时间',r.createdAt?dateTime(r.createdAt):''],['更新人',r.updatedBy],['更新时间',r.updatedAt?dateTime(r.updatedAt):''],['历史资料待核对',r.legacyNeedsReview?'是':'否']];
+ const fields=[['记录编号',r.id],['版本',r.version],['客户编号',r.customerCode],['画图类型',r.drawingType],['需求发出时间',r.requestedDate],['新款数量',r.newCount],['改图数量',r.revisionCount],['需求者',r.requester],['款号',r.modelNo],['画图备注',r.drawingNotes],['画图人员',r.assignee],['截止日期',r.deadline],['完成日期',r.completedDate],['状态',r.status],['原表状态',sheetStatus(r)],['提交审核人',r.submittedBy],['提交审核时间',r.submittedAt?dateTime(r.submittedAt):''],['审批结果',r.approval],['审批说明',r.approvalNote],['审批人',r.approvalBy],['审批时间',r.approvalAt?dateTime(r.approvalAt):''],['上游部门',r.upstreamDepartment],['优先级',r.priority],['需求说明',r.requirement],['接收部门',r.downstream],['交接日期',r.deliveredDate],['交接说明',r.deliveryNote],['创建人',r.createdBy],['创建时间',r.createdAt?dateTime(r.createdAt):''],['更新人',r.updatedBy],['更新时间',r.updatedAt?dateTime(r.updatedAt):''],['历史资料待核对',r.legacyNeedsReview?'是':'否']];
  return <><p className="muted">只读查看；修改仍在跟进表内按原有授权填写。</p><dl className="ed-record-detail-grid">{fields.map(([label,value])=><div key={String(label)}><dt>{label}</dt><dd>{label==='画图人员'&&selectedPeople(r).length?<AssigneeTags people={selectedPeople(r)}/>:value===null||value===undefined||value===''?'—':value}</dd></div>)}</dl>{!!r.qualityIssues?.length&&<section><h3>待核对事项</h3><ul>{r.qualityIssues.map((issue,i)=><li key={i}>{issue}</li>)}</ul></section>}{r.source&&<section><h3>原始来源</h3><dl className="ed-record-detail-grid">{[['来源类型',r.source.type],['来源文件',r.source.filename],['工作表',r.source.sheet],['原行号',r.source.row],['文件摘要',r.source.hash],['邮件编号',r.source.messageId],['邮件会话',r.source.threadId],['来源条目',r.source.itemKey]].map(([label,value])=><div key={String(label)}><dt>{label}</dt><dd>{value===undefined||value===''?'—':value}</dd></div>)}</dl>{r.source.rawColumns&&<><h4>原表字段（只读）</h4><dl className="ed-record-detail-grid">{Object.entries(r.source.rawColumns).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{String(value??'')}</dd></div>)}</dl></>}</section>}</>;
 }
 
@@ -177,19 +177,32 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const openCell=(r:Drawing,key:keyof Draft)=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');cancelCell.current=false;setActiveCell({id:r.id,key,value:String((r as unknown as Record<string,unknown>)[key]??'')});setError('');setNotice('');};
  const saveCell=async(r:Drawing,key:keyof Draft,value:string)=>{if(cancelCell.current)return;const before=String((r as unknown as Record<string,unknown>)[key]??'');if(value===before){setActiveCell(null);return;}const field=key==='newCount'||key==='revisionCount'?(value===''?null:Number(value)):value;setBusy(true);setError('');setNotice('');try{await request('drawing-save',{id:r.id,version:r.version,[key]:field});setActiveCell(null);setNotice('该项已保存。');await refreshAfterSave();}catch(e){setError((e as Error).message+'；输入已保留。');}finally{setBusy(false);}};
  const toggleApproval=async(r:Drawing,checked:boolean,nextSheetStatus?:'⌛️'|'❗❗')=>{if(busy||!leave())return;setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');try{await request('drawing-approval-toggle',{id:r.id,version:r.version,checked,...(nextSheetStatus?{sheetStatus:nextSheetStatus}:{})});setNotice(checked?'审批已确认。':'审批确认已取消。');await refreshAfterSave();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
- const submitForReview=async(r:Drawing)=>{
-  if(busy||!leave())return;
+ const validateBeforeSubmitOrApprove=(r:Drawing,actionLabel:string)=>{
   const missing:string[]=[];
   if(!r.modelNo?.trim())missing.push('款号');
   if(!selectedPeople(r).length)missing.push('画图人员');
   if(!r.completedDate?.trim())missing.push('完成日期');
-  if(missing.length){setError(`提交审核前请先填写：${missing.join('、')}。`);return;}
+  if(missing.length)return `${actionLabel}前请先填写：${missing.join('、')}。`;
+  if(r.deadline&&r.requestedDate&&r.deadline<r.requestedDate)return '截止日期不能早于需求发出时间，请先修正日期。';
+  if(r.completedDate&&r.requestedDate&&r.completedDate<r.requestedDate)return '完成日期不能早于需求发出时间，请先修正日期。';
+  if(r.deliveredDate&&r.completedDate&&r.deliveredDate<r.completedDate)return '交接日期不能早于完成日期，请先修正日期。';
+  if(work.events.some(e=>e.recordId===r.id&&(e.status==='pending'||e.status==='待核对')))return `存在未核对的邮件变更，请先在页面底部核对后再${actionLabel}。`;
+  return '';
+ };
+ const submitForReview=async(r:Drawing)=>{
+  if(busy||!leave())return;
+  const issue=validateBeforeSubmitOrApprove(r,'提交审核');
+  if(issue){setError(issue);return;}
   setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
   try{await request('drawing-save',{id:r.id,version:r.version,status:'待审核'});setNotice('已提交审核，等待审批确认。');await refreshAfterSave('提交审核');}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}
  };
  const reviewRow=async(r:Drawing,approval:'通过'|'退回',note:string)=>{
   if(busy||!leave()||!note.trim())return;
+  if(approval==='通过'){
+   const issue=validateBeforeSubmitOrApprove(r,'审批通过');
+   if(issue){setError(issue);return;}
+  }
   setInline(null);setInlineBaseline('');setBusy(true);setError('');setNotice('');
   try{
    await request('drawing-review',{id:r.id,version:r.version,approval,note:note.trim()});

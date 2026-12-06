@@ -211,7 +211,9 @@ async function save(s:State,m:Member,body:unknown){
  // changed nonempty values must match the current internal login directory.
  if(!before||fields.requester!==before.requester)await validateDrawingRequester(fields.requester);
  if(before&&fields.status==='历史待核对'&&before.status!=='历史待核对')throw new AppError('历史待核对仅用于原表迁移。');
+ if(before&&fields.status==='待审核'&&before.status!=='待审核'&&pending(s,before))throw new AppError('存在未核对的邮件变更，请先核对后再提交审核。',409);
  const r:EngineeringDrawing=before?{...advance(before,m),...fields}:createDrawing(fields,m);
+ if(r.status==='待审核'&&before?.status!=='待审核'){r.submittedAt=now();r.submittedBy=m.name;}
  // A deadline explicitly changed in this request wins, including a deliberate clear.
  // An unchanged echo follows the written request date, counted from the next day.
  const manualDeadline=Object.hasOwn(patch,'deadline')&&(before?fields.deadline!==before.deadline:!!fields.deadline);

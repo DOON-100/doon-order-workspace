@@ -15,7 +15,7 @@ export type EngineeringDrawing=Entity & {
  newCount:number|null;revisionCount:number|null;requester:string;modelNo:string;drawingNotes:string;assigneeId:string;assignee:string;assignees?:DrawingAssignee[];
  deadlineMode?:'auto'|'manual';deadline:string;completedDate:string;approval:DrawingApproval;status:DrawingStatus;upstreamDepartment:string;priority:'普通'|'紧急';
  requirement:string;downstream:string;deliveredDate:string;deliveryNote:string;source:DrawingSource;legacyNeedsReview:boolean;
- sheetStatus:'⌛️'|'❗❗';approvalNote:string;approvalBy:string;approvalAt:string;createdAt:string;updatedAt:string;updatedBy:string;createdBy:string;
+ sheetStatus:'⌛️'|'❗❗';submittedAt?:string;submittedBy?:string;approvalNote:string;approvalBy:string;approvalAt:string;createdAt:string;updatedAt:string;updatedBy:string;createdBy:string;
 };
 export type DrawingRevision=Entity & {kind:'engineering_drawing_revision';recordId:string;customerId:string;version:number;action:string;actorId:string;actor:string;createdAt:string;snapshot:EngineeringDrawing};
 export type DrawingEvent=Entity & {kind:'engineering_drawing_event';recordId:string;customerId:string;messageId:string;itemKey:string;threadId:string;sender:string;subject:string;receivedAt:string;request:Record<string,unknown>;fingerprint:string;status:'created'|'pending'|'accepted'|'rejected';reviewNote:string;actorId:string;createdAt:string};

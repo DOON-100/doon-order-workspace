@@ -2,6 +2,7 @@
 import {useQuery} from '@tanstack/react-query';
 import {ArrowRight} from 'lucide-react';
 import {Button} from '@/components/ui/button';
+import {dateTime} from './ui';
 import {engineeringDataQuery} from './engineering-data-query';
 import type {DrawingData} from './engineering-drawing-panel';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
@@ -31,6 +32,7 @@ export function EngineeringDrawingTasksPanel({data,onNavigate}:{data:Data;onNavi
      </div>
      <p>款号：{r.modelNo||'—'} · 画图人员：{r.assignee||'—'}</p>
      <p>完成日期：{r.completedDate||'—'}{r.deadline?` · 截止日期：${r.deadline}`:''}</p>
+     {(r.submittedBy||r.submittedAt)&&<p>提交审核：{r.submittedBy||'画图组'}{r.submittedAt?` · ${dateTime(r.submittedAt)}`:''}</p>}
      {r.drawingNotes&&<p>{r.drawingNotes}</p>}
      <Button variant="outline" size="sm" onClick={()=>onNavigate('engineering-drawings',{tab:'drawing',recordId:r.id})}>前往审批 <ArrowRight size={14}/></Button>
     </article>
