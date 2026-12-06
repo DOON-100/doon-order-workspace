@@ -49,7 +49,7 @@ import fs from 'node:fs/promises';import path from 'node:path';import {createHas
 const at='2026-10-20T00:00:00.000Z',a=await createAccount({username:'sales_a',name:'Synthetic Sales A',role:'sales',password:'Synthetic-Only-2026!'},null),b=await createAccount({username:'sales_b',name:'Synthetic Sales B',role:'sales',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'admin_test',name:'Synthetic Admin',role:'admin',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'admin',name:'Synthetic AR Admin',role:'admin',password:'Synthetic-Only-2026!'},null);
-await createAccount({username:'it_admin',name:'Synthetic Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
+await createAccount({username:'it_admin',name:'Synthetic IT Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'candy',name:'Synthetic Candy',role:'pmc',password:'Synthetic-Only-2026!'},null);
 await createAccount({username:'engineering_writer',name:'Synthetic Engineer',role:'clerk',departments:['engineering'],password:'Synthetic-Only-2026!'},null);await createAccount({username:'engineering_reviewer',name:'Synthetic Drawing Reviewer',role:'clerk',departments:['engineering_review'],password:'Synthetic-Only-2026!'},null);
 const reviewer=await createAccount({username:'reviewer',name:'Synthetic Reviewer',role:'sales',password:'Synthetic-Only-2026!'},null);
