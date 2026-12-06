@@ -596,6 +596,26 @@ table.excel-table>tbody.excel-filter-status>tr>td{padding:9px 14px;background:va
   justify-content:center;
 }
 
+body table.excel-table>thead>tr>th[data-excel-draggable="1"]{
+  cursor:grab;
+  user-select:none;
+}
+body table.excel-table>thead>tr>th[data-excel-draggable="1"]:active{
+  cursor:grabbing;
+}
+body table.excel-table>thead>tr>th[data-excel-dragging="1"]{
+  opacity:.42;
+  background-color:var(--brand-50,#EBF5FF)!important;
+}
+body table.excel-table>thead>tr>th[data-excel-drop="before"]{
+  box-shadow:inset 3px 0 0 var(--brand,#0071E3)!important;
+  background-color:#F0F7FF!important;
+}
+body table.excel-table>thead>tr>th[data-excel-drop="after"]{
+  box-shadow:inset -3px 0 0 var(--brand,#0071E3)!important;
+  background-color:#F0F7FF!important;
+}
+
 @media print{
   .excel-view-bar,.excel-col-resizer,.excel-header-filter,.excel-filter-popover,.excel-view-popover,.excel-filter-status,.excel-context-menu,.excel-summary-pill{display:none!important}
   body table.excel-table>thead>tr>th{background:#f4f4f6!important;color:#222!important}

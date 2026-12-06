@@ -18,6 +18,7 @@ export type ExcelTablePrefs = {
   wrap: boolean;
   aligns: Record<number, ExcelAlign>;
   widths: Record<number, number>;
+  colOrder: number[];
   hidden: number[];
   frozenCount: number;
   condRules: ExcelCondRule[];
@@ -30,6 +31,7 @@ export const DEFAULT_EXCEL_PREFS: ExcelTablePrefs = {
   wrap: false,
   aligns: {},
   widths: {},
+  colOrder: [],
   hidden: [],
   frozenCount: 0,
   condRules: [],
@@ -84,6 +86,9 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
               ),
             )
           : {},
+      colOrder: Array.isArray(parsed.colOrder)
+        ? Array.from(new Set(parsed.colOrder.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 200)))
+        : [],
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((n): n is number => typeof n === 'number' && n >= 0) : [],
       frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(24, Math.floor(parsed.frozenCount)) : 0,
       condRules: Array.isArray(parsed.condRules)
@@ -125,6 +130,7 @@ export function isDefaultExcelPrefs(prefs: ExcelTablePrefs): boolean {
     prefs.density === 'normal' &&
     !prefs.wrap &&
     prefs.frozenCount === 0 &&
+    prefs.colOrder.length === 0 &&
     prefs.hidden.length === 0 &&
     prefs.condRules.length === 0 &&
     Object.keys(prefs.aligns).length === 0 &&

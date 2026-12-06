@@ -98,6 +98,78 @@ function cellText(node:Node):string {
   return Array.from(node.childNodes).map(cellText).filter(Boolean).join(' ');
 }
 
+function origColOf(cell:Element,fallback:number):number {
+  const raw=cell.getAttribute('data-excel-orig-col');
+  if(raw===null)return fallback;
+  const parsed=Number(raw);
+  return Number.isInteger(parsed)&&parsed>=0?parsed:fallback;
+}
+
+function isSimpleReorderableTable(table:HTMLTableElement):boolean {
+  const headRows=Array.from(table.tHead?.rows||[]);
+  if(headRows.length!==1)return false;
+  const cells=Array.from(headRows[0].cells);
+  if(cells.length<2)return false;
+  return cells.every(c=>c.tagName==='TH'&&c.colSpan===1&&c.rowSpan===1);
+}
+
+function normalizeColOrder(order:number[],totalCols:number):number[] {
+  const seen=new Set<number>();
+  const out:number[]=[];
+  for(const col of order){
+    if(Number.isInteger(col)&&col>=0&&col<totalCols&&!seen.has(col)){
+      seen.add(col);
+      out.push(col);
+    }
+  }
+  for(let col=0;col<totalCols;col++){
+    if(!seen.has(col))out.push(col);
+  }
+  return out;
+}
+
+function isIdentityOrder(order:number[]):boolean {
+  return order.every((v,i)=>v===i);
+}
+
+function ensureOrigColTags(items:Element[],totalCols:number):boolean {
+  if(items.length!==totalCols)return false;
+  let valid=true;
+  const seen=new Set<number>();
+  for(const item of items){
+    const raw=item.getAttribute('data-excel-orig-col');
+    if(raw===null){valid=false;break;}
+    const n=Number(raw);
+    if(!Number.isInteger(n)||n<0||n>=totalCols||seen.has(n)){valid=false;break;}
+    seen.add(n);
+  }
+  if(!valid){
+    items.forEach((item,idx)=>item.setAttribute('data-excel-orig-col',String(idx)));
+  }
+  return true;
+}
+
+function reorderElementsByOrder(parent:Element,items:Element[],targetOrder:number[]):boolean {
+  if(items.length!==targetOrder.length)return false;
+  const byOrig=new Map<number,Element>();
+  items.forEach((item,idx)=>byOrig.set(origColOf(item,idx),item));
+  if(byOrig.size!==targetOrder.length)return false;
+  let same=true;
+  for(let i=0;i<targetOrder.length;i++){
+    if(items[i]!==byOrig.get(targetOrder[i])){same=false;break;}
+  }
+  if(same)return false;
+  for(const col of targetOrder){
+    const el=byOrig.get(col);
+    if(el)parent.appendChild(el);
+  }
+  return true;
+}
+
+function findColElement(cols:HTMLTableColElement[],origCol:number):HTMLTableColElement|undefined {
+  return cols.find((col,idx)=>origColOf(col,idx)===origCol);
+}
+
 function tableSnapshot(table:HTMLTableElement):Snapshot {
   const headers:Header[]=[],headerGrid:HTMLTableCellElement[][]=[];
   for(const [rowIndex,row] of Array.from(table.tHead?.rows||[]).entries()){
@@ -116,8 +188,9 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
   }
   const columns=Math.max(1,...headerGrid.map(row=>row.length));
   const leaves=Array.from({length:columns},(_,column)=>headerGrid.map(row=>row[column]).filter(Boolean).at(-1));
-  for(const [column,cell] of leaves.entries()){
+  for(const [visualCol,cell] of leaves.entries()){
     if(!cell||cell.colSpan>1||cell.hasAttribute('data-excel-no-filter')||headers.some(header=>header.cell===cell))continue;
+    const column=origColOf(cell,visualCol);
     const hasExternal=!!cell.querySelector('.pmc-filter-trigger');
     const label=normalizeExcelValue(cellText(cell));
     // Selection checkboxes are commands, not business fields (unless external PMC filter trigger is present).
@@ -146,9 +219,13 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
       for(const cell of cells){
         while(occupied.has(column))column++;
         const value=normalizeExcelValue(cellText(cell));
-        for(let across=0;across<cell.colSpan;across++){
-          values[column+across]=value;
-          if(cell.rowSpan>1)spans.set(column+across,{value,remaining:cell.rowSpan-1});
+        if(cell.colSpan===1&&cell.rowSpan===1&&cell.hasAttribute('data-excel-orig-col')){
+          values[origColOf(cell,column)]=value;
+        }else{
+          for(let across=0;across<cell.colSpan;across++){
+            values[column+across]=value;
+            if(cell.rowSpan>1)spans.set(column+across,{value,remaining:cell.rowSpan-1});
+          }
         }
         column+=cell.colSpan;
       }
@@ -308,6 +385,8 @@ function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|nu
 export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
   const table=useRef<HTMLTableElement|null>(null),scan=useRef<()=>void>(()=>{}),schema=useRef('');
   const sortingDom=useRef(false),origRowOrder=useRef(new WeakMap<HTMLTableRowElement,number>()),origRowSeq=useRef(0);
+  const appliedColOrder=useRef(false);
+  const dragBlockedRef=useRef(false);
   const [snapshot,setSnapshot]=useState<Snapshot>(emptySnapshot),[filters,setFilters]=useState<ExcelFilters>({});
   const [sort,setSort]=useState<{column:number;dir:'asc'|'desc'}|null>(null);
   const [schemaKey,setSchemaKey]=useState('');
@@ -358,7 +437,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     let frame=0,disposed=false;
     const update=()=>{
       if(disposed)return;
-      const next=tableSnapshot(element),nextSchema=JSON.stringify(next.headers.map(header=>[header.column,header.label]));
+      const next=tableSnapshot(element),nextSchema=JSON.stringify([...next.headers].sort((a,b)=>a.column-b.column).map(header=>[header.column,header.label]));
       if(schema.current&&schema.current!==nextSchema)controller.current.clearFilters();
       schema.current=nextSchema;
       setSchemaKey(prev=>prev===nextSchema?prev:nextSchema);
@@ -447,7 +526,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
   // Track whether personal DOM attributes were ever applied so we can short-circuit default state with O(1) cost.
   const appliedDomPrefs=useRef(false);
 
-  // Apply personal-view DOM attributes (alignment, hidden columns, frozen columns, conditional & manual row highlights).
+  // Apply personal-view DOM attributes (column order, alignment, hidden columns, frozen columns, conditional & manual row highlights).
   useLayoutEffect(()=>{
     const element=table.current;
     if(!element||!enhance)return;
@@ -455,8 +534,60 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hasHidden=prefs.hidden.length>0;
     const hasFrozen=prefs.frozenCount>0;
     const hasWidths=Object.keys(prefs.widths).length>0;
+    const hasColOrder=prefs.colOrder.length>0;
     const hasRowHighlights=prefs.condRules.length>0||Object.keys(prefs.rowMarks).length>0;
     const hasAnyCellOrRowPrefs=hasAligns||hasHidden||hasFrozen||hasRowHighlights;
+
+    const canReorder=isSimpleReorderableTable(element);
+    const headRow=canReorder?element.tHead!.rows[0]:null;
+    const headCells=headRow?Array.from(headRow.cells):[];
+    const totalCols=headCells.length;
+
+    // 0. Tag canonical column indices & mark simple headers draggable; apply custom column order in DOM.
+    if(canReorder&&headRow&&totalCols>=2){
+      ensureOrigColTags(headCells,totalCols);
+      for(const th of headCells){
+        if(!th.hasAttribute('data-excel-no-reorder')){
+          if(th.getAttribute('draggable')!=='true')th.setAttribute('draggable','true');
+          if(!th.hasAttribute('data-excel-draggable'))th.setAttribute('data-excel-draggable','1');
+        }
+      }
+      if(hasColOrder||appliedColOrder.current){
+        const targetOrder=hasColOrder?normalizeColOrder(prefs.colOrder,totalCols):Array.from({length:totalCols},(_,i)=>i);
+        let headChanged=false;
+        sortingDom.current=true;
+        try{
+          headChanged=reorderElementsByOrder(headRow,headCells,targetOrder);
+          const colgroup=element.querySelector(':scope > colgroup');
+          if(colgroup){
+            const cgCols=Array.from(colgroup.querySelectorAll(':scope > col')) as HTMLTableColElement[];
+            if(cgCols.length===totalCols&&cgCols.every(c=>c.span<=1)){
+              ensureOrigColTags(cgCols,totalCols);
+              reorderElementsByOrder(colgroup,cgCols,targetOrder);
+            }
+          }
+          const reorderRows=(rows:HTMLTableRowElement[])=>{
+            for(const row of rows){
+              if(row.hasAttribute('data-excel-ui'))continue;
+              const cells=Array.from(row.cells);
+              if(cells.length!==totalCols)continue;
+              if(cells.some(c=>c.colSpan>1||c.rowSpan>1))continue;
+              ensureOrigColTags(cells,totalCols);
+              reorderElementsByOrder(row,cells,targetOrder);
+            }
+          };
+          for(const body of Array.from(element.tBodies)){
+            if(body.hasAttribute('data-excel-ui'))continue;
+            reorderRows(Array.from(body.rows));
+          }
+          if(element.tFoot)reorderRows(Array.from(element.tFoot.rows));
+        }finally{
+          sortingDom.current=false;
+        }
+        appliedColOrder.current=hasColOrder&&!isIdentityOrder(targetOrder);
+        if(headChanged)scan.current();
+      }
+    }
 
     const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
     // Mount lightweight drag-to-resize handles on leaf header cells only (typically 5~20 cells, O(cols)).
@@ -472,7 +603,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
       if(hasWidths||appliedDomPrefs.current){
         const w=prefs.widths[h.column];
-        const colEl=cols[h.column];
+        const colEl=findColElement(cols,h.column);
         if(colEl){
           if(!colEl.hasAttribute('data-excel-orig-width'))colEl.setAttribute('data-excel-orig-width',colEl.style.width||'');
           if(w){
@@ -506,21 +637,32 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
 
-    // 1. Compute sticky left offsets from visible leaf headers (supports data-excel-no-filter leading columns too).
+    // 1. Compute sticky left offsets from visible leaf headers in visual order (supports reordered & leading columns).
     const stickyLeft=new Map<number,number>();
     let lastFrozenCol=-1;
     if(frozenCount>0){
-      const headerByCol=new Map<number,HTMLTableCellElement>();
-      if(element.tHead){
-        forEachGridCell(Array.from(element.tHead.rows),(cell,col)=>{
-          if(cell.tagName==='TH'&&cell.colSpan===1)headerByCol.set(col,cell);
+      const visualOrder:Array<{col:number;cell:HTMLTableCellElement}>=[];
+      if(canReorder&&headRow){
+        Array.from(headRow.cells).forEach((cell,idx)=>{
+          visualOrder.push({col:origColOf(cell,idx),cell});
         });
+      }else{
+        const headerByCol=new Map<number,HTMLTableCellElement>();
+        if(element.tHead){
+          forEachGridCell(Array.from(element.tHead.rows),(cell,col)=>{
+            if(cell.tagName==='TH'&&cell.colSpan===1)headerByCol.set(col,cell);
+          });
+        }
+        for(const h of snapshot.headers)headerByCol.set(h.column,h.cell);
+        for(let col=0;col<frozenCount;col++){
+          const cell=headerByCol.get(col);
+          if(cell)visualOrder.push({col,cell});
+        }
       }
-      for(const h of snapshot.headers)headerByCol.set(h.column,h.cell);
       let offset=0;
-      for(let col=0;col<frozenCount;col++){
+      for(let pos=0;pos<frozenCount&&pos<visualOrder.length;pos++){
+        const {col,cell}=visualOrder[pos];
         if(hiddenSet.has(col))continue;
-        const cell=headerByCol.get(col);
         if(!cell||cell.colSpan>1)break;
         stickyLeft.set(col,offset);
         offset+=cell.getBoundingClientRect().width||cell.offsetWidth||0;
@@ -529,7 +671,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     }
 
     if(hasAligns||hasHidden||hasFrozen||!hasAnyCellOrRowPrefs){
-      const applyCellPrefs=(cell:HTMLTableCellElement,column:number)=>{
+      const applyCellPrefs=(cell:HTMLTableCellElement,gridCol:number)=>{
+        const column=cell.colSpan===1&&cell.rowSpan===1?origColOf(cell,gridCol):gridCol;
         const align=cell.colSpan===1?prefs.aligns[column]:undefined;
         if(align)cell.setAttribute('data-excel-align',align);else if(cell.hasAttribute('data-excel-align'))cell.removeAttribute('data-excel-align');
 
@@ -558,7 +701,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(!element.hasAttribute('data-excel-orig-table-width'))element.setAttribute('data-excel-orig-table-width',element.style.width||'');
       if(hasWidths){
         const totalW=cols.reduce((sum,col,idx)=>{
-          if(hiddenSet.has(idx))return sum;
+          const origCol=origColOf(col,idx);
+          if(hiddenSet.has(origCol))return sum;
           const parsed=parseFloat(col.style.width||'0');
           return sum+(Number.isFinite(parsed)&&parsed>0?parsed:110);
         },0);
@@ -567,7 +711,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         element.style.width=element.getAttribute('data-excel-orig-table-width')||'';
       }
       cols.forEach((col,idx)=>{
-        if(hiddenSet.has(idx))col.setAttribute('data-excel-hidden','1');else if(col.hasAttribute('data-excel-hidden'))col.removeAttribute('data-excel-hidden');
+        const origCol=origColOf(col,idx);
+        if(hiddenSet.has(origCol))col.setAttribute('data-excel-hidden','1');else if(col.hasAttribute('data-excel-hidden'))col.removeAttribute('data-excel-hidden');
       });
     }
 
@@ -683,7 +828,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         }
       }
       if(!rowKey)return;
-      const colIndex=Array.from(tr.cells).indexOf(td);
+      const colIndex=origColOf(td,Array.from(tr.cells).indexOf(td));
       const headerMatch=snapshot.headers.find(h=>h.column===colIndex);
       event.preventDefault();
       const menuW=228,menuH=210;
@@ -721,6 +866,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
     const onMouseDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement|null;
+      dragBlockedRef.current=!!target?.closest('[data-excel-resizer],button,a,input,select,textarea,[data-excel-ui]');
       const resizer=target?.closest('[data-excel-resizer]') as HTMLElement|null;
       if(!resizer)return;
       const th=resizer.closest('th') as HTMLTableCellElement|null;
@@ -733,7 +879,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       const startX=event.clientX;
       const startWidth=Math.max(48,Math.round(th.getBoundingClientRect().width));
       const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
-      const colEl=cols[match.column];
+      const colEl=findColElement(cols,match.column);
       const startTableW=cols.length?Math.round(element.getBoundingClientRect().width):0;
       let latestWidth=startWidth;
 
@@ -779,18 +925,127 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       });
     };
 
+    let dragSrcCol:number|null=null;
+    let dragOverTh:HTMLTableCellElement|null=null;
+    let dragSide:'before'|'after'='before';
+
+    const clearDragVisuals=()=>{
+      element.querySelectorAll('th[data-excel-dragging],th[data-excel-drop]').forEach(node=>{
+        node.removeAttribute('data-excel-dragging');
+        node.removeAttribute('data-excel-drop');
+      });
+      dragSrcCol=null;
+      dragOverTh=null;
+    };
+
+    const onDragStart=(event:DragEvent)=>{
+      if(dragBlockedRef.current||!isSimpleReorderableTable(element)){
+        event.preventDefault();
+        return;
+      }
+      const target=event.target as HTMLElement|null;
+      const th=target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null;
+      if(!th||th.closest('table')!==element){
+        event.preventDefault();
+        return;
+      }
+      const headRow=element.tHead?.rows[0];
+      if(!headRow)return;
+      const cells=Array.from(headRow.cells);
+      ensureOrigColTags(cells,cells.length);
+      const srcCol=origColOf(th,cells.indexOf(th));
+      dragSrcCol=srcCol;
+      th.setAttribute('data-excel-dragging','1');
+      if(event.dataTransfer){
+        event.dataTransfer.effectAllowed='move';
+        try{event.dataTransfer.setData('text/plain',String(srcCol));}catch{}
+      }
+    };
+
+    const onDragOver=(event:DragEvent)=>{
+      if(dragSrcCol===null)return;
+      const target=event.target as HTMLElement|null;
+      const th=target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null;
+      if(!th||th.closest('table')!==element)return;
+      const headRow=element.tHead?.rows[0];
+      if(!headRow)return;
+      const cells=Array.from(headRow.cells);
+      const targetCol=origColOf(th,cells.indexOf(th));
+      if(targetCol===dragSrcCol){
+        if(dragOverTh){dragOverTh.removeAttribute('data-excel-drop');dragOverTh=null;}
+        return;
+      }
+      event.preventDefault();
+      if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+      const rect=th.getBoundingClientRect();
+      const side:'before'|'after'=event.clientX<rect.left+rect.width/2?'before':'after';
+      if(dragOverTh&&dragOverTh!==th)dragOverTh.removeAttribute('data-excel-drop');
+      dragOverTh=th;
+      dragSide=side;
+      th.setAttribute('data-excel-drop',side);
+    };
+
+    const onDragLeave=(event:DragEvent)=>{
+      if(dragSrcCol===null)return;
+      const related=event.relatedTarget as Node|null;
+      if(related&&element.tHead?.contains(related))return;
+      if(dragOverTh){dragOverTh.removeAttribute('data-excel-drop');dragOverTh=null;}
+    };
+
+    const onDrop=(event:DragEvent)=>{
+      if(dragSrcCol===null)return;
+      const target=event.target as HTMLElement|null;
+      const th=(target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null)||dragOverTh;
+      const srcCol=dragSrcCol;
+      const side=dragSide;
+      clearDragVisuals();
+      if(!th||th.closest('table')!==element)return;
+      const headRow=element.tHead?.rows[0];
+      if(!headRow)return;
+      const cells=Array.from(headRow.cells);
+      const totalCols=cells.length;
+      if(totalCols<2)return;
+      const targetCol=origColOf(th,cells.indexOf(th));
+      if(targetCol===srcCol)return;
+      event.preventDefault();
+      const currentVisual=cells.map((c,i)=>origColOf(c,i));
+      const withoutSrc=currentVisual.filter(c=>c!==srcCol);
+      const targetIdx=withoutSrc.indexOf(targetCol);
+      if(targetIdx<0)return;
+      const insertAt=side==='after'?targetIdx+1:targetIdx;
+      withoutSrc.splice(insertAt,0,srcCol);
+      const nextOrder=isIdentityOrder(withoutSrc)?[]:withoutSrc;
+      updatePrefs(prev=>({...prev,colOrder:nextOrder}));
+    };
+
+    const onDragEnd=()=>{
+      dragBlockedRef.current=false;
+      clearDragVisuals();
+    };
+
     element.addEventListener('wheel',onWheel,{passive:false});
     element.addEventListener('click',onClick);
     element.addEventListener('contextmenu',onContextMenu);
     element.addEventListener('mousedown',onMouseDown);
     element.addEventListener('dblclick',onDblClick);
+    element.addEventListener('dragstart',onDragStart);
+    element.addEventListener('dragover',onDragOver);
+    element.addEventListener('dragleave',onDragLeave);
+    element.addEventListener('drop',onDrop);
+    element.addEventListener('dragend',onDragEnd);
     element.addEventListener('doon-excel-col-action',onExternalColAction);
     return()=>{
+      clearDragVisuals();
       element.removeEventListener('wheel',onWheel);
       element.removeEventListener('click',onClick);
       element.removeEventListener('contextmenu',onContextMenu);
       element.removeEventListener('mousedown',onMouseDown);
       element.removeEventListener('dblclick',onDblClick);
+      element.removeEventListener('dragstart',onDragStart);
+      element.removeEventListener('dragover',onDragOver);
+      element.removeEventListener('dragleave',onDragLeave);
+      element.removeEventListener('drop',onDrop);
+      element.removeEventListener('dragend',onDragEnd);
       element.removeEventListener('doon-excel-col-action',onExternalColAction);
     };
   },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol]);
@@ -898,7 +1153,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           <PopoverPrimitive.Content data-excel-ui="" className="excel-view-popover" align="start" sideOffset={6} collisionPadding={12}>
             <div className="excel-view-popover-head">
               <strong>显示列</strong>
-              {hiddenCount>0&&<button type="button" onClick={()=>updatePrefs(p=>({...p,hidden:[]}))}>全部显示</button>}
+              <div style={{display:'inline-flex',gap:8,alignItems:'center'}}>
+                {prefs.colOrder.length>0&&<button type="button" onClick={()=>updatePrefs(p=>({...p,colOrder:[]}))}>恢复默认列序</button>}
+                {hiddenCount>0&&<button type="button" onClick={()=>updatePrefs(p=>({...p,hidden:[]}))}>全部显示</button>}
+              </div>
             </div>
             <div className="excel-view-col-list">
               {snapshot.headers.map(h=>{
@@ -969,7 +1227,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         <IconReset size={12}/><span>重置视图</span>
       </button>:null}
 
-      <span className="excel-view-tip">Shift+滚轮横滑 · Ctrl+点击多格汇总 · 右键行标色</span>
+      <span className="excel-view-tip">拖动表头换列 · 拖边缘调宽 · Shift+滚轮横滑 · 右键行标色</span>
     </div>:null;
 
   return <>
@@ -1004,8 +1262,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         })}
         sortDir={sort?.column===header.column?sort.dir:undefined}
         onSortChange={canDomSort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
-        isFrozenEdge={prefs.frozenCount===header.column+1}
-        onToggleFreeze={()=>updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===header.column+1?0:Math.min(24,header.column+1)}))}
+        isFrozenEdge={prefs.frozenCount===((header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1)}
+        onToggleFreeze={()=>{const visualPos=(header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1;updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===visualPos?0:Math.min(24,visualPos)}));}}
         onHideColumn={()=>toggleHiddenCol(header.column)}
         canHide={snapshot.headers.length-prefs.hidden.length>1}
       />,
