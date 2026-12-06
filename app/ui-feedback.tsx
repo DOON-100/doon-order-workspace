@@ -383,7 +383,7 @@ function LegacyNoticeToastBridge() {
 
 /**
  * 全局滚动条自动隐藏：仅在滚动过程中为当前滚动容器打上 data-scrolling="1"，
- * 停止滚动 800ms 后自动恢复隐藏，兼顾 macOS 极简视觉与拖拽可用性。
+ * 停止滚动 400ms 后自动恢复隐藏，兼顾 macOS 极简视觉与拖拽可用性。
  */
 function GlobalAutoHideScrollbars() {
   React.useEffect(() => {
@@ -406,7 +406,7 @@ function GlobalAutoHideScrollbars() {
         window.setTimeout(() => {
           el.removeAttribute('data-scrolling');
           timers.delete(el);
-        }, 800),
+        }, 400),
       );
     };
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
