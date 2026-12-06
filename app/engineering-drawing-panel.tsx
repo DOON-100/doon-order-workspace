@@ -5,7 +5,7 @@ import {engineeringDataQuery} from './engineering-data-query';
 
 import {Children,cloneElement,isValidElement,useCallback,useEffect,useMemo,useRef,useState,type ChangeEvent,type CSSProperties,type KeyboardEvent,type ReactElement,type ReactNode} from 'react';
 import {Check,Download,Plus,RefreshCw,Trash2,X} from 'lucide-react';
-import {EngineeringDrawingBoards,boardFocusLabel,boardToday,matchesBoardFocus,type BoardDrilldown,type BoardFocus,type SopBoardSummary} from './engineering-drawing-boards';
+import {EngineeringDrawingBoards,boardFocusLabel,boardToday,matchesBoardFocus,type BoardFilterJump,type BoardFocus,type SopBoardSummary} from './engineering-drawing-boards';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Select,SelectContent,SelectGroup,SelectItem,SelectLabel,SelectTrigger,SelectValue} from '@/components/ui/select';
@@ -129,7 +129,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const resizeColumn=(index:number,width:number)=>setColumnWidths(previous=>previous.map((value,i)=>i===index?width:value));
  const [work,setWork]=useState<DrawingData>(()=>({...initial,...initialData})),[loading,setLoading]=useState(!initialData),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [search,setSearch]=useState(''),[queue,setQueue]=useState('未完成'),[type,setType]=useState(''),[owner,setOwner]=useState(''),[boardFocus,setBoardFocus]=useState<BoardFocus>(''),[customerFilter,setCustomerFilter]=useState(''),[requesterFilter,setRequesterFilter]=useState(''),[page,setPage]=useState(0);
- const [drilldown,setDrilldown]=useState<BoardDrilldown|null>(null);
  const tableSectionRef=useRef<HTMLElement>(null);
  const [detailSelection,setDetailSelection]=useState<{id:string;actor:string}|null>(null);
  const loadedActor=useRef(data.me.id);
@@ -183,14 +182,7 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const baseRows=useMemo(()=>work.records.filter(r=>(!search||[r.id,r.customerCode,r.requester,r.modelNo,r.requirement,r.drawingNotes,r.assignee].join(' ').toLowerCase().includes(search.toLowerCase()))&&(!type||r.drawingType===type)&&(!owner||selectedPeople(r).some(p=>p.name===owner))&&(!customerFilter||(r.customerCode||'').trim()===customerFilter)&&(!requesterFilter||(r.requester||'').trim()===requesterFilter)&&matchesBoardFocus(r,boardFocus,today)&&(queue==='全部'||queue==='✅已完成'&&sheetStatus(r)===queue||unfinished(r)&&(queue==='未完成'||sheetStatus(r)===queue))).sort((a,b)=>b.requestedDate.localeCompare(a.requestedDate)||b.updatedAt.localeCompare(a.updatedAt)),[work.records,search,type,owner,customerFilter,requesterFilter,boardFocus,today,queue]);
  const hasActiveBoardFilter=Boolean(boardFocus||customerFilter||requesterFilter||type||owner||search);
  const clearFilters=()=>{setBoardFocus('');setCustomerFilter('');setRequesterFilter('');setType('');setOwner('');setSearch('');setQueue('未完成');};
- const drilldownRecords=useMemo(()=>{
-  if(!drilldown)return [];
-  const idSet=new Set(drilldown.recordIds);
-  return work.records.filter(r=>idSet.has(r.id)).sort((a,b)=>b.requestedDate.localeCompare(a.requestedDate)||b.updatedAt.localeCompare(a.updatedAt));
- },[drilldown,work.records]);
- const applyDrilldownToTable=()=>{
-  if(!drilldown)return;
-  const f=drilldown.applyFilter;
+ const applyBoardFilter=(f:BoardFilterJump)=>{
   setQueue(f.queue??'未完成');
   setBoardFocus(f.boardFocus??'');
   setOwner(f.owner??'');
@@ -198,7 +190,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
   setCustomerFilter(f.customerFilter??'');
   setRequesterFilter(f.requesterFilter??'');
   setSearch('');
-  setDrilldown(null);
   setTimeout(()=>tableSectionRef.current?.scrollIntoView({behavior:'smooth',block:'start'}),0);
  };
  const columnModel=useExcelColumnFilters(baseRows,r=>['',sheetStatus(r),r.customerCode||'',r.drawingType,r.requestedDate||'',r.newCount,r.revisionCount,r.requester||'',r.modelNo||'',r.drawingNotes||'',r.assignee||'',r.deadline||'',r.completedDate||'',r.approval==='通过'?'✅':'□']);
@@ -275,35 +266,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const customerCell=(r:Drawing)=>textCell(r,'customerCode','客户编号',!!r.canManage||!!r.canEdit);
  return <div className="engineering-drawings">
   <Dialog open={!!detail} onOpenChange={open=>{if(!open)setDetailSelection(null);}}><DialogContent className="dialog-scroll sm:max-w-[950px] ed-record-detail"><DialogHeader><DialogTitle>画图记录详情 · {detail?.customerCode||'未填客户编号'} · {detail?.modelNo||'款号待填'}</DialogTitle><DialogDescription>完整查看当前授权画图需求、执行情况、审批和原始来源。</DialogDescription></DialogHeader>{detail&&<DrawingReadOnlyDetails record={detail}/>}<Button type="button" variant="outline" onClick={()=>setDetailSelection(null)}>关闭详情</Button></DialogContent></Dialog>
-  <Dialog open={!!drilldown} onOpenChange={open=>{if(!open)setDrilldown(null);}}>
-   <DialogContent className="dialog-scroll sm:max-w-[1120px] ed-drilldown-dialog">
-    <DialogHeader>
-     <DialogTitle>{drilldown?.title}</DialogTitle>
-     <DialogDescription>{drilldown?.subtitle||`共 ${drilldownRecords.length} 条记录`} · 无需上下滚动，直接查看已筛选明细。</DialogDescription>
-    </DialogHeader>
-    {!drilldownRecords.length?<p className="ed-empty">当前筛选条件下暂无画图记录。</p>:<div className="ed-drilldown-wrap">
-     <table className="ed-drilldown-table">
-      <thead><tr><th>状态</th><th>客户编号</th><th>画图类型</th><th>款号</th><th>新款/改图</th><th>画图人员</th><th>截止日期</th><th>完成日期</th><th>画图备注</th><th>详情</th></tr></thead>
-      <tbody>{drilldownRecords.map(r=><tr key={r.id} className={sheetStatus(r)==='❗❗'?'ed-overdue':''}>
-       <td><span className={'ed-status'+(r.approval==='通过'?' done':'')}>{sheetStatus(r)}</span></td>
-       <td><strong>{r.customerCode||'—'}</strong></td>
-       <td>{r.drawingType||'—'}</td>
-       <td className="ed-wrap">{r.modelNo||'—'}</td>
-       <td>{(r.newCount??0)+(r.revisionCount??0)>0?`${r.newCount??0} / ${r.revisionCount??0}`:'—'}</td>
-       <td>{selectedPeople(r).length?<AssigneeTags people={selectedPeople(r)}/>:'待分配'}</td>
-       <td>{originalDate(r.deadline)||'—'}</td>
-       <td>{originalDate(r.completedDate)||'—'}</td>
-       <td className="ed-wrap">{r.drawingNotes||'—'}</td>
-       <td><Button type="button" variant="outline" size="sm" onClick={()=>{setDetailSelection({id:r.id,actor:data.me.id});}}>查看详情</Button></td>
-      </tr>)}</tbody>
-     </table>
-    </div>}
-    <div className="action-row">
-     <Button type="button" variant="outline" onClick={applyDrilldownToTable}>在下方跟进表中编辑</Button>
-     <Button type="button" onClick={()=>setDrilldown(null)}>关闭</Button>
-    </div>
-   </DialogContent>
-  </Dialog>
   <AlertDialog open={!!deleteTarget} onOpenChange={open=>{if(!open&&!busy)setDeleteTarget(null);}}><AlertDialogContent onEscapeKeyDown={e=>{if(busy)e.preventDefault();}}><AlertDialogHeader><AlertDialogTitle>删除这条画图记录？</AlertDialogTitle><AlertDialogDescription>删除后将从跟进表和看板移除，原内容及操作记录保留。请核对以下信息。</AlertDialogDescription></AlertDialogHeader>{deleteTarget&&<dl className="ed-delete-summary">{[['客户编号',deleteTarget.customerCode],['需求发出时间',originalDate(deleteTarget.requestedDate)],['画图类型',deleteTarget.drawingType],['需求者',deleteTarget.requester],['款号',deleteTarget.modelNo],['画图备注',deleteTarget.drawingNotes]].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'未填写'}</dd></div>)}</dl>}<label className="ed-delete-reason">删除原因<input aria-label="删除原因" value={deleteReason} maxLength={1000} disabled={busy} onChange={e=>setDeleteReason(e.target.value)}/></label>{deleteError&&<p role="alert" className="error">{deleteError}</p>}<AlertDialogFooter><AlertDialogCancel disabled={busy}>取消</AlertDialogCancel><AlertDialogAction variant="destructive" disabled={busy||!deleteReason.trim()} onClick={e=>{e.preventDefault();void deleteRow();}}>{busy?'正在删除…':'确认删除'}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   <AlertDialog open={batchDeleteOpen} onOpenChange={open=>{if(!open&&!busy)setBatchDeleteOpen(false);}}>
    <AlertDialogContent onEscapeKeyDown={e=>{if(busy)e.preventDefault();}}>
@@ -321,10 +283,10 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
    </AlertDialogContent>
   </AlertDialog>
   {error&&<div role="alert" className="error notice">{error}</div>}{notice&&<div role="status" className="success notice">{notice}</div>}
-  <EngineeringDrawingBoards userId={data.me.id} records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} requesterFilter={requesterFilter} sopSummary={sopSummary} onSelectQueue={next=>{setQueue(next);if(next!=='未完成')setBoardFocus('');}} onSelectFocus={setBoardFocus} onSelectOwner={setOwner} onSelectType={setType} onSelectCustomer={setCustomerFilter} onSelectRequester={setRequesterFilter} onDrilldown={setDrilldown} onOpenSop={onOpenSop}/>
+  <EngineeringDrawingBoards userId={data.me.id} records={work.records} queue={queue} boardFocus={boardFocus} owner={owner} type={type} customerFilter={customerFilter} requesterFilter={requesterFilter} sopSummary={sopSummary} onApplyFilter={applyBoardFilter} onOpenSop={onOpenSop}/>
   <section ref={tableSectionRef} className="panel">
    <div className="ed-table-headbar">
-    <div><h2>工程画图跟进表</h2><p>点击上方看板卡片或数据条可直接在当前视野弹出筛选明细，单元格点击即改并自动保存。</p></div>
+    <div><h2>工程画图跟进表</h2><p>点击上方看板任意维度即可联动筛选并定位到下方跟进表，单元格点击即改并自动保存。</p></div>
     <div className="ed-actions">
      <Button variant="outline" size="sm" onClick={()=>reload().catch(e=>setError(e.message))} disabled={loading||busy}><RefreshCw size={15}/>刷新</Button>
      <Button variant="outline" size="sm" onClick={exportRows} disabled={!rows.length}><Download size={15}/>导出当前列表</Button>

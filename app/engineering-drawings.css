@@ -122,12 +122,6 @@
 .ed-chip-clear{padding:4px 8px;border:0;background:transparent;color:var(--text-2);font-size:12px;text-decoration:underline;cursor:pointer}
 .ed-chip-clear:hover{color:var(--text)}
 .pmc-dash-hbar.is-active{background:var(--brand-50);border-radius:var(--r-sm)}
-.ed-drilldown-wrap{overflow:auto;max-height:56vh;border:1px solid var(--border);border-radius:var(--r-md)}
-.ed-drilldown-table{width:100%;border-collapse:collapse;font-size:12.5px}
-.ed-drilldown-table th{position:sticky;top:0;z-index:1;background:var(--excel-head);color:var(--text-2);font-weight:600;text-align:left;padding:9px 11px;white-space:nowrap;border-bottom:1px solid var(--border)}
-.ed-drilldown-table td{padding:9px 11px;border-top:1px solid var(--border);vertical-align:top;color:var(--text);white-space:nowrap}
-.ed-drilldown-table td.ed-wrap{white-space:pre-wrap;min-width:120px;max-width:220px;overflow-wrap:anywhere}
-.ed-drilldown-table tbody tr:hover{background:var(--row-hover)}
 .ed-table th.ed-lead-th,.ed-table td.ed-lead-td{padding-inline:0!important;text-align:center!important;vertical-align:middle!important}
 .ed-lead-cell{display:flex;width:100%;align-items:center;justify-content:center;white-space:nowrap}
 .ed-lead-cell input[type=checkbox]{width:15px;height:15px;accent-color:var(--brand);cursor:pointer;margin:0}
