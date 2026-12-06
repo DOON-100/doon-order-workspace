@@ -870,7 +870,7 @@ export function ArRedesignPreviewPanel({
                         <td><b style={{color: days > 0 ? 'var(--pmc-chart-late)' : undefined}}>{fmtMoney(r.balanceCents)}</b></td>
                         <td><span className={`ar-badge ${r.pendingClaims ? 'is-warn' : 'is-blue'}`}>{r.pendingClaims ? `已报汇待查 (${r.pendingClaims})` : r.paymentStatus === 'partial' ? '部分收款' : '待收款'}</span></td>
                         <td>
-                          <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
+                          <div style={{display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center'}}>
                             <Button size="sm" variant="outline" onClick={() => void openPiDetail(r)}>{r.status === 'draft' ? '修改草稿' : '详情/补充'}</Button>
                             {r.pendingClaims ? (
                               <Button size="sm" variant="outline" onClick={() => setTab('ivy')}>查看查账</Button>
@@ -1160,7 +1160,7 @@ export function ArRedesignPreviewPanel({
                         )}
                       </td>
                       <td>
-                        <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
+                        <div style={{display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center'}}>
                           {r.status === 'draft' && canWrite && (
                             <>
                               <Button size="sm" variant="outline" onClick={() => openEditDraft(r)}>修改</Button>
