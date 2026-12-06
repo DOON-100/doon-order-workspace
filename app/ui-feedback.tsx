@@ -382,13 +382,59 @@ function LegacyNoticeToastBridge() {
 }
 
 /**
- * 全局滚动条自动隐藏：仅在滚动过程中为当前滚动容器打上 data-scrolling="1"，
- * 停止滚动 400ms 后自动恢复隐藏，兼顾 macOS 极简视觉与拖拽可用性。
+ * 全局滚动条自动隐藏：
+ * 1. 滚动时显示滚动条，停止后 1200ms 自动隐藏；
+ * 2. 鼠标移近任意可滚动容器（含整页）的右侧/底部滚动条区域（22px 内）时立即显示，
+ *    鼠标停留或按住拖拽期间保持常显，移开后再延迟隐藏。
  */
 function GlobalAutoHideScrollbars() {
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
+    const HIDE_DELAY = 1200;
+    const EDGE_PX = 22;
     const timers = new WeakMap<Element, number>();
+    const edgeActive = new Set<Element>();
+    let pointerDown = false;
+
+    const scheduleHide = (el: Element, delay = HIDE_DELAY) => {
+      const prev = timers.get(el);
+      if (prev) window.clearTimeout(prev);
+      timers.set(
+        el,
+        window.setTimeout(() => {
+          if (edgeActive.has(el) || pointerDown) {
+            scheduleHide(el, 400);
+            return;
+          }
+          el.removeAttribute('data-scrolling');
+          timers.delete(el);
+        }, delay),
+      );
+    };
+
+    const reveal = (el: Element, delay = HIDE_DELAY) => {
+      el.setAttribute('data-scrolling', '1');
+      scheduleHide(el, delay);
+    };
+
+    const isNearScrollbarEdge = (el: Element, x: number, y: number): boolean => {
+      if (el === document.documentElement) {
+        const hasV = el.scrollHeight > window.innerHeight + 2;
+        const hasH = el.scrollWidth > window.innerWidth + 2;
+        if (hasV && x >= window.innerWidth - EDGE_PX) return true;
+        if (hasH && y >= window.innerHeight - EDGE_PX) return true;
+        return false;
+      }
+      const hasV = el.scrollHeight > el.clientHeight + 2;
+      const hasH = el.scrollWidth > el.clientWidth + 2;
+      if (!hasV && !hasH) return false;
+      const rect = el.getBoundingClientRect();
+      if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
+      if (hasV && rect.right - x <= EDGE_PX) return true;
+      if (hasH && rect.bottom - y <= EDGE_PX) return true;
+      return false;
+    };
+
     const onScroll = (event: Event) => {
       const target = event.target;
       const el =
@@ -398,20 +444,69 @@ function GlobalAutoHideScrollbars() {
             ? target
             : null;
       if (!el) return;
-      el.setAttribute('data-scrolling', '1');
-      const prev = timers.get(el);
-      if (prev) window.clearTimeout(prev);
-      timers.set(
-        el,
-        window.setTimeout(() => {
-          el.removeAttribute('data-scrolling');
-          timers.delete(el);
-        }, 400),
-      );
+      reveal(el);
     };
+
+    let rafId = 0;
+    let lastX = -1;
+    let lastY = -1;
+    let lastTarget: EventTarget | null = null;
+
+    const checkHover = () => {
+      rafId = 0;
+      const nextActive = new Set<Element>();
+      if (isNearScrollbarEdge(document.documentElement, lastX, lastY)) {
+        nextActive.add(document.documentElement);
+      }
+      let node = lastTarget instanceof Element ? lastTarget : null;
+      while (node && node !== document.documentElement) {
+        if (isNearScrollbarEdge(node, lastX, lastY)) {
+          nextActive.add(node);
+        }
+        node = node.parentElement;
+      }
+      for (const el of nextActive) {
+        edgeActive.add(el);
+        el.setAttribute('data-scrolling', '1');
+        const prev = timers.get(el);
+        if (prev) {
+          window.clearTimeout(prev);
+          timers.delete(el);
+        }
+      }
+      for (const el of Array.from(edgeActive)) {
+        if (!nextActive.has(el)) {
+          edgeActive.delete(el);
+          scheduleHide(el, 600);
+        }
+      }
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      lastX = event.clientX;
+      lastY = event.clientY;
+      lastTarget = event.target;
+      if (!rafId) rafId = window.requestAnimationFrame(checkHover);
+    };
+
+    const onPointerDown = () => {
+      pointerDown = true;
+    };
+
+    const onPointerUp = () => {
+      pointerDown = false;
+    };
+
     window.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('pointerup', onPointerUp, { passive: true });
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
     };
   }, []);
 
