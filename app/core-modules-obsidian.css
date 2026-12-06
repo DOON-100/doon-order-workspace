@@ -3464,14 +3464,15 @@ body .pmc-workbench .pmc-sheet textarea {
 
 .ar-dual-slips {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(280px, 0.72fr) minmax(0, 1.28fr);
   gap: 12px;
+  align-items: start;
 }
 
 .ar-slip-box {
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 12px;
+  padding: 12px 14px;
   background: var(--subtle);
 }
 
@@ -3489,11 +3490,30 @@ body .pmc-workbench .pmc-sheet textarea {
 }
 
 .ar-slip-kv {
-  display: flex;
-  justify-content: space-between;
-  padding: 4px 0;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding: 6px 0;
   border-bottom: 1px dashed var(--border);
-  font-size: 12px;
+  font-size: 12.5px;
+}
+
+.ar-slip-kv:last-child {
+  border-bottom: 0;
+}
+
+.ar-slip-kv > span {
+  color: var(--text-3, #86868B);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.ar-slip-kv > b {
+  color: var(--text, #1D1D1F);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
 }
 
 @media (max-width: 1080px) {
