@@ -212,6 +212,7 @@ await import('./service-order-customer-keys.mjs');
 await import('./customer-project-list-filters-ui.mjs');
 await import('./customer-project-followup-links-ui.mjs');
 await import('./excel-table-filters.mjs');
+execFileSync(process.execPath,['tests/mes-dashboard-analytics.mjs'],{stdio:'inherit',windowsHide:true});
 await import('./workspace-manual-refresh.mjs');
 await import('./workspace-navigation-scope.mjs');
 await import('./project-collaboration-ui.mjs');

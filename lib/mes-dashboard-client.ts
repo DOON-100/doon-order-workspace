@@ -1,6 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
-import {mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns} from './mes-dashboard';
+import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns} from './mes-dashboard';
 import {mesConfigurationFor,type MesConfig} from './mes-dashboard-config';
 export type {MesConfig} from './mes-dashboard-config';
 
@@ -11,27 +11,36 @@ export async function mesHash(value:unknown){return Array.from(new Uint8Array(aw
 export function mesBinding(config:MesConfig){return mesHash(config);}
 /** Preserve int64 identifiers before JSON.parse can round them; do not alter string tokens. */
 export function parseMesJson(raw:string):any{return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>token[0]!=='"'&&/^-?\d+$/.test(token)&&!Number.isSafeInteger(Number(token))?JSON.stringify(token):token));}
-const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics'} as const;
+const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours',materialUses:'/open/workorderController/selectTaskUseMaterial'} as const;
 export type MesCollection=keyof typeof paths;
 let nextRequestAt=0;
-async function reserveRequest(){const wait=Math.max(0,nextRequestAt-Date.now());nextRequestAt=Math.max(nextRequestAt,Date.now())+150;if(wait)await new Promise(resolve=>setTimeout(resolve,wait));}
-export async function mesQuery(c:MesConfig,collection:MesCollection,body:Record<string,unknown>){
- await reserveRequest();let response:Response;
- try{response=await fetch(c.baseUrl+paths[collection],{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)});}catch{throw new AppError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
+async function reserveRequest(deadline:number){
+ const start=Math.max(nextRequestAt,Date.now());
+ if(start>=deadline)throw new AppError('MES 查询已达到本轮时间上限。',504);
+ const wait=Math.max(0,start-Date.now());
+ nextRequestAt=start+150;
+ if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+}
+export async function mesQuery(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,deadline=Infinity){
+ await reserveRequest(deadline);
+ const timeout=Math.min(15000,deadline-Date.now());
+ if(timeout<=0)throw new AppError('MES 查询已达到本轮时间上限。',504);
+ let response:Response;
+ try{response=await fetch(c.baseUrl+paths[collection],{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(timeout)});}catch{throw new AppError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
  if(!response.ok)throw new AppError('MES 查询未成功（HTTP '+response.status+'）；请核对连接和只读权限。',502);
  const length=Number(response.headers.get('Content-Length')||0);if(length>8*1024*1024)throw new AppError('MES 单页响应超过安全读取范围，请缩小查询范围。',502);
  let raw='';const reader=response.body?.getReader();if(!reader)throw new AppError('MES 未返回完整查询结果。',502);
  const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>8*1024*1024){await reader.cancel();throw Error();}chunks.push(part.value);}const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.length;}raw=new TextDecoder().decode(bytes);}catch{throw new AppError('MES 响应读取失败或超过限制，上次数据仍保留。',502);}
  let result:any;try{result=parseMesJson(raw);}catch{throw new AppError('MES 响应不是有效 JSON。',502);}
- if(result?.success!==true||!Array.isArray(result.data)||!Number.isSafeInteger(result.totalItems)||result.totalItems<0)throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
+ if(result?.success!==true||!Array.isArray(result.data)||!Number.isSafeInteger(result.totalItems)||result.totalItems<0||result.data.some((row:unknown)=>!row||typeof row!=='object'||Array.isArray(row)))throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
  return {rows:result.data as Record<string,unknown>[],total:result.totalItems as number,bytes:size};
 }
-export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,beforePage?:()=>Promise<void>){
+export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,beforePage?:()=>Promise<void>,deadline=Infinity){
  const rows:Record<string,unknown>[]= [];let total:number|undefined,bytes=0;
  for(let page=1;page<=200;page++){
   await beforePage?.();
-  const result=await mesQuery(c,collection,{...body,pageNum:page,pageSize:100});
+  const result=await mesQuery(c,collection,{...body,pageNum:page,pageSize:100},deadline);
   if(total===undefined)total=result.total;
   if(total!==result.total||total>20000)throw new AppError('MES 查询范围过大或分页期间记录数变化，请重新同步。',502);
   bytes+=result.bytes;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
@@ -42,10 +51,18 @@ export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<
  throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
 }
 const numeric=new Set(['status',...[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns].filter(c=>c.type==='number').map(c=>c.key)]);
+const dateFields=new Set([...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns].filter(c=>c.type==='date').map(c=>c.key));
+export function mesFormatTimestamp(value:unknown,dateOnly=false):string|null{
+ const day=mesDate(value);
+ if(dateOnly)return day||null;
+ if(day&&(typeof value==='number'||typeof value==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(value.trim())))return new Date(value).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
+ return mesText(value)||null;
+}
 export function mesPick(raw:Record<string,unknown>,columns:MesColumn[],extra:string[]=[]):MesRow{
  const row:MesRow={};for(const key of new Set([...columns.map(c=>c.key),...extra])){
   const value=raw[key];if(value!==null&&value!==undefined&&typeof value!=='string'&&typeof value!=='number')throw new AppError('MES 字段类型与接口定义不符。',502);
   if(numeric.has(key)){const number=mesNumber(value);if(value!==null&&value!==undefined&&value!==''&&number===null)throw new AppError('MES 数量或状态字段无效，未替换成功快照。',502);row[key]=number;}
+  else if(dateFields.has(key)){row[key]=mesFormatTimestamp(value);}
   else row[key]=value===null||value===undefined?null:mesText(value);
  }
  return row;

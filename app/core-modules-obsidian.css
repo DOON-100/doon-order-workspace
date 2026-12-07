@@ -1657,6 +1657,70 @@ body .pmc-workbench .pmc-sheet textarea {
   text-overflow: ellipsis;
 }
 
+/* MES 设备状态看板：颜色即状态，一眼扫完 */
+.device-board-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0 12px;
+}
+.device-board-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.14s, background-color 0.14s;
+}
+.device-board-filter:hover { border-color: var(--border-strong); }
+.device-board-filter.is-active { border-color: var(--brand); background: var(--brand-50); color: var(--text); }
+.device-board-filter b { color: var(--text); font-variant-numeric: tabular-nums; }
+.device-board-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--text-3); }
+.device-board-dot.is-all { background: var(--brand); }
+.device-board-dot--red { background: var(--pmc-chart-late); }
+.device-board-dot--amber { background: var(--pmc-chart-warn); }
+.device-board-dot--green { background: var(--pmc-chart-safe); }
+.device-board-dot--off { background: var(--text-3); }
+.device-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.device-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 112px;
+  padding: 13px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--card-tone, var(--text-3));
+  border-radius: var(--r-lg);
+  box-shadow: var(--sh-sm);
+}
+.device-card--red { --card-tone: var(--pmc-chart-late); }
+.device-card--amber { --card-tone: var(--pmc-chart-warn); }
+.device-card--green { --card-tone: var(--pmc-chart-safe); }
+.device-card--off { --card-tone: var(--text-3); }
+.device-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.device-card-light { font-size: 13px; font-weight: 700; color: var(--card-tone, var(--text)); }
+.device-card-online { font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.device-card-name { font-size: 14px; font-weight: 600; color: var(--text); line-height: 1.3; }
+.device-card-line { font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.device-card-status { font-size: 11px; color: var(--text-2); }
+.device-card-code { font-size: 10px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.device-card-time { font-size: 10px; color: var(--text-3); }
+@media (max-width: 640px) {
+  .device-board-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}
+
 .pmc-dash-row {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

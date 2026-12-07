@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+
+const bundle = await build({
+  entryPoints: ['lib/mes-dashboard-analytics.ts'],
+  bundle: true, platform: 'node', format: 'esm', write: false,
+});
+const {buildMesAnalytics} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+
+const options = {dept: '', timeRange: '30d', trendGranularity: 'day', planGranularity: 'day'};
+const snapshot = {
+  lastSuccessAt: '2026-12-06T16:30:00Z', windowStart: '2026-12-07 00:00:00',
+  workorders: [], procedures: [], schedules: [], reports: [], machines: [],
+};
+const workorder = (workorderNo, fields = {}) => ({
+  woid: workorderNo, workorderNo, customerNo: 'SYN-A', status: 3,
+  unit: 'PCS', planQty: 100, completedQty: 0, ...fields,
+});
+const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...data}, {...options, ...overrides});
+
+const orders = analyze({workorders: [
+  workorder('SYN-ROW-01', {orderNumber: 'O-1', unit: '副'}),
+  workorder('SYN-ROW-02', {orderNumber: 'O-1', customerNo: 'syn-a '}),
+  workorder('SYN-ROW-03', {orderNumber: 'O-1', customerNo: 'SYN-B'}),
+  workorder('SYN-ROW-04', {completedQty: null}),
+  workorder('SYN-ROW-05'),
+]});
+assert.equal(orders.allOrderGroups.length, 4);
+const sameCustomer = orders.allOrderGroups.find(order => order.workorderCount === 2);
+assert.equal(sameCustomer.orderNo, 'O-1');
+assert.equal(sameCustomer.planQty, null);
+assert.equal(sameCustomer.doneQty, null);
+assert.equal(sameCustomer.qtyPct, null);
+assert.equal(orders.kpis.wipPlanQty, null);
+assert.equal(orders.allOrderGroups.find(order => order.orderNo === 'SYN-ROW-04').doneQty, null);
+assert.equal(orders.allOrderGroups.find(order => order.orderNo === 'SYN-ROW-05').qtyPct, 0);
+assert.equal(new Set(orders.allOrderGroups.map(order => order.groupKey)).size, 4);
+console.log('PASS MES analytics: customer-qualified order keys, explicit identity, unknown quantities and mixed units.');
+
+const outcomes = analyze({
+  complishReports: [{workDate: '2026-12-04'}],
+  workorders: [
+    workorder('SYN-ONTIME', {status: 9, endTime: '2026-12-05', actualCompleteTime: '2026-12-04'}),
+    workorder('SYN-LATE', {status: 9, endTime: '2026-12-01', actualCompleteTime: '2026-12-02'}),
+    workorder('SYN-UNKNOWN', {status: 9}),
+    workorder('SYN-PAST', {endTime: '2026-12-05'}),
+    workorder('SYN-FUTURE', {endTime: '2026-12-28'}),
+    workorder('SYN-FUTURE-EVIDENCE', {status: 9, endTime: '2026-12-05', actualCompleteTime: '2026-12-25'}),
+    workorder('SYN-PART-01', {orderNumber: 'SYN-PART', status: 9, endTime: '2026-12-02', actualCompleteTime: '2026-12-01'}),
+    workorder('SYN-PART-02', {orderNumber: 'SYN-PART', endTime: '2026-12-28'}),
+  ],
+});
+assert.equal(outcomes.asOf, '2026-12-07');
+assert.equal(outcomes.kpis.otdSampleCount, 3);
+assert.equal(outcomes.kpis.otdRatePct, 33.3);
+const bucket = no => outcomes.allOrderGroups.find(order => order.orderNo === no).otdBucket;
+assert.equal(bucket('SYN-LATE'), 'lateDone');
+assert.equal(bucket('SYN-PAST'), 'overdueWip');
+assert.equal(bucket('SYN-FUTURE-EVIDENCE'), 'unknownDone');
+assert.equal(bucket('SYN-PART'), 'normalWip');
+assert.equal(analyze({workorders: [workorder('SYN-ONLY', {status: 9})]}).kpis.otdRatePct, null);
+console.log('PASS MES analytics: Shanghai core basis, dated OTD sample and outstanding child deadlines.');
+
+const source = {
+  workorders: [workorder('SYN-SHOP-A', {orderNumber: 'SYN-SHOP-ORDER'}), workorder('SYN-SHOP-B', {orderNumber: 'SYN-SHOP-ORDER'})],
+  machines: [
+    {machineNo: 'SYN-M-A', departmentName: 'SYN-Shop A / Common Line'},
+    {machineNo: 'SYN-M-B', departmentName: 'SYN-Shop B / Common Line'},
+    {machineNo: 'SYN-M-C', departmentName: 'SYN-Shop C / Line C'},
+  ],
+  schedules: [{workorderNo: 'SYN-SHOP-A', departmentName: 'SYN-Shop A / Common Line'}, {workorderNo: 'SYN-SHOP-B', machineNo: 'SYN-M-B', departmentName: 'Common Line'}],
+  complishReports: [
+    {departmentName: 'SYN-Shop A / Common Line', workDate: '2026-12-07', taskQty: 10, completedTaskQty: 10, unit: 'PCS'},
+    {departmentName: 'SYN-Shop B / Common Line', workDate: '2026-12-07', taskQty: 20, completedTaskQty: 20, unit: '副'},
+  ],
+};
+const hierarchy = analyze(source);
+const aLine = hierarchy.deptMatrix.find(row => row.workshop === 'SYN-Shop A');
+const bLine = hierarchy.deptMatrix.find(row => row.workshop === 'SYN-Shop B');
+assert.notEqual(aLine.departmentKey, bLine.departmentKey);
+assert.equal(aLine.doneQty, 10);
+assert.equal(bLine.doneQty, 20);
+assert.equal(hierarchy.kpis.totalDeptDoneQty, null);
+assert.equal(analyze(source, {dept: 'SYN-Shop C'}).ordersForCharts.length, 0);
+const selectedLine = analyze(source, {dept: bLine.departmentKey});
+assert.equal(selectedLine.kpis.totalWorkorders, 1);
+assert.equal(selectedLine.kpis.totalDeptDoneQty, 20);
+assert.deepEqual(selectedLine.workordersScoped.map(row => row.workorderNo), ['SYN-SHOP-B']);
+assert.equal(selectedLine.workshopCards.length, 1);
+console.log('PASS MES analytics: department and line selection preserve full hierarchy and apply before aggregation.');
+
+const history = Array.from({length: 20}, (_, index) => {
+  const month = new Date(Date.UTC(2023, index, 1)).toISOString().slice(0, 10);
+  return workorder(`SYN-HISTORY-${index}`, {status: 9, endTime: month, actualCompleteTime: month});
+});
+const plan = analyze({workorders: [...history, workorder('SYN-JAN', {endTime: '2027-01-04'})]}, {timeRange: 'all', planGranularity: 'week'});
+assert.equal(plan.planRows.length, 21);
+assert.equal(plan.planRows.at(-1).key, '2027-W01');
+assert.equal(plan.planRows.at(-1).loadPct, null);
+const historicalReports = analyze({
+  windowStart: '2026-10-01 00:00:00',
+  complishReports: [{workDate: '2026-10-01', completedTaskQty: 10, unit: 'PCS'}],
+}, {trendGranularity: 'week'});
+assert.equal(historicalReports.reportAsOf, '2026-10-01');
+assert.equal(historicalReports.outputTrend[0].doneQty, 10);
+assert.equal(orders.launchKitMetrics.find(row => row.key === 'material').ready, 0);
+assert.equal(orders.launchKitMetrics.find(row => row.key === 'material').unknown, 4);
+assert.equal(orders.launchKitMetrics.find(row => row.key === 'material').pct, null);
+console.log('PASS MES analytics: current plan periods, ISO weeks, historical report dates and unknown material readiness.');
+
+const sourceStatus = (state, windowStart, windowEnd) => ({state, windowStart, windowEnd});
+const datedData = {
+  windowEnd: '2026-12-08 00:00:00',
+  workorders: [workorder('SYN-DATED', {createTime: '2025-01-06', endTime: '2000-01-01'})],
+  schedules: [{workDate: '2027-01-01', estimatedStartTime: '2001-01-01'}],
+  complishReports: [{workDate: '2026-06-10'}, {workDate: '2026-06-11'}, {workDate: '2026-12-07'}],
+  andonReports: [{createDate: '2020-01-01'}],
+  sourceStatus: {
+    complish: sourceStatus('current', '2026-06-11', '2026-12-07'),
+    oee: sourceStatus('stale', '2026-06-11', '2026-12-07'),
+    andon: sourceStatus('restricted', '2020-01-01', '2026-12-07'),
+  },
+};
+const halfYear = analyze(datedData, {timeRange: '180d'});
+const coverageOf = (result, source) => result.coverage.reports.find(row => row.source === source);
+assert.deepEqual(halfYear.coverage.reportWindow, {start: '2026-12-07', end: '2026-12-07'});
+assert.equal(halfYear.coverage.earliestDay, '2025-01-06');
+assert.equal(halfYear.coverage.requestedStart, '2026-06-11');
+assert.equal(halfYear.coverage.requestedEnd, '2026-12-07');
+assert.deepEqual(halfYear.complishScoped.map(row => row.workDate), ['2026-06-11', '2026-12-07']);
+assert.equal(coverageOf(halfYear, 'complish').limited, false);
+assert.equal(coverageOf(halfYear, 'oee').limited, true);
+assert.deepEqual(coverageOf(halfYear, 'errors'), {source: 'errors', state: 'unavailable', windowStart: '', windowEnd: '', limited: true});
+assert.deepEqual(coverageOf(halfYear, 'andon'), {source: 'andon', state: 'restricted', windowStart: '', windowEnd: '', limited: true});
+const allTime = analyze(datedData, {timeRange: 'all'});
+assert.equal(allTime.coverage.requestedStart, '');
+assert.equal(coverageOf(allTime, 'complish').limited, true);
+
+const historicalWindow = analyze({
+  windowStart: '2026-10-01 00:00:00', windowEnd: '2026-10-02 00:00:00',
+  sourceStatus: {
+    complish: sourceStatus('current', '2026-09-02', '2026-10-01'),
+    oee: sourceStatus('current', '2026-09-01', '2026-09-30'),
+    errors: sourceStatus('current', '', '2026-10-01'),
+  },
+});
+assert.equal(historicalWindow.coverage.requestedStart, '2026-09-02');
+assert.equal(historicalWindow.coverage.requestedEnd, '2026-10-01');
+assert.equal(historicalWindow.coverage.earliestDay, '');
+assert.equal(coverageOf(historicalWindow, 'complish').limited, false);
+assert.equal(coverageOf(historicalWindow, 'oee').limited, true);
+assert.equal(coverageOf(historicalWindow, 'errors').limited, true);
+console.log('PASS MES analytics: authorized oldest record, finite coverage, stale/missing/restricted sources and historical range boundaries.');
+
+const report = (unit, fields = {}) => ({
+  workorderNo: 'SYN-SHOP-A', unit, procedureName: 'SYN-PROC', approveStatus: '1',
+  goodQty: 7, badQtyManufacturing: 1, badQtyIncoming: 0, ...fields,
+});
+const quality = analyze({reports: [
+  report('PCS'),
+  report('BOX', {goodQty: 3}),
+  report('pcs', {approveStatus: '0', approvalLabel: '审批完成', goodQty: 90}),
+  report('KG'),
+  report('kg', {goodQty: null}),
+  report(null, {approveStatus: null, approvalLabel: '审批完成'}),
+]}).reportQuality;
+assert.equal(quality.totalRecords, 6);
+assert.equal(quality.approvedCount, 5);
+assert.equal(quality.approvalPct, 83.3);
+assert.equal(quality.byUnit.find(row => row.unit === 'PCS').good, 7);
+assert.equal(quality.byUnit.find(row => row.unit === 'PCS').yieldPct, 87.5);
+assert.equal(quality.byUnit.find(row => row.unit === 'KG').yieldPct, null);
+assert.equal(quality.byUnit.find(row => row.unit === '未标注单位').good, null);
+assert.equal(quality.byProcedure.length, 4);
+assert(quality.byProcedure.every(row => row.label === 'SYN-PROC'));
+assert.deepEqual(Object.fromEntries(quality.byProcedure.map(row => [row.unit, row.good])), {BOX: 3, PCS: 7, KG: null, 未标注单位: null});
+assert.equal(orders.kpis.wipUnitBreakdown.find(row => row.unit === 'PCS').doneQty, null);
+const multipleProcedures = analyze({reports: [report('PCS'), report('PCS', {procedureName: 'SYN-PROC-2', goodQty: 9})]}).reportQuality;
+assert.deepEqual(multipleProcedures.byUnit.map(row => [row.count, row.good, row.yieldPct]), [[2, null, null]]);
+assert.deepEqual(multipleProcedures.byProcedure.map(row => row.good), [7, 9]);
+console.log('PASS MES analytics: approval counts are separate from approved quality metrics, with independent units and unknown quantities.');
+
+const materialUse = (useMaterial, useQty, unit, fields = {}) => ({
+  workorderNo: 'SYN-SHOP-A', departmentName: 'SYN-Shop A / Common Line', useTime: '2026-10-01', useMaterial, useQty, unit, ...fields,
+});
+const historicalMaterials = {
+  ...source, windowStart: '2026-10-01 00:00:00', windowEnd: '2026-10-02 00:00:00',
+  sourceStatus: {materialUses: sourceStatus('stale', '2026-09-02', '2026-10-01')},
+  materialUses: [
+    materialUse('SYN-KNOWN', 2, 'PCS', {useTime: '2026-09-02'}), materialUse('SYN-KNOWN', 3, 'pcs'),
+    materialUse('SYN-UNKNOWN-UNIT', 4, 'PCS'), materialUse('SYN-UNKNOWN-UNIT', 6, null),
+    materialUse('SYN-MIXED-UNIT', 7, 'PCS'), materialUse('SYN-MIXED-UNIT', 8, 'BOX'),
+    materialUse('SYN-UNKNOWN-QTY', 2, 'KG'), materialUse('SYN-UNKNOWN-QTY', null, 'kg'),
+    materialUse('SYN-KNOWN', 99, 'PCS', {departmentName: 'SYN-Shop B / Common Line'}),
+    materialUse('SYN-KNOWN', 99, 'PCS', {departmentName: null}),
+    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: '2026-09-01'}),
+    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: '2026-10-02'}),
+    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: null}),
+  ],
+};
+const feeding = analyze(historicalMaterials, {dept: 'SYN-Shop A'});
+assert.equal(coverageOf(feeding, 'materialUses').state, 'stale');
+assert.equal(coverageOf(feeding, 'materialUses').windowStart, '2026-09-02');
+assert.equal(feeding.materialFeeding.totalRecords, 8);
+assert.equal(feeding.materialFeeding.orderCoveragePct, 100);
+const materialByCode = Object.fromEntries(feeding.materialFeeding.topMaterials.map(row => [row.code, row]));
+assert.equal(materialByCode['SYN-KNOWN'].qty, 5);
+for (const code of ['SYN-UNKNOWN-UNIT', 'SYN-MIXED-UNIT', 'SYN-UNKNOWN-QTY']) {
+  assert.equal(materialByCode[code].qty, null);
+  assert.equal(materialByCode[code].count, 2);
+}
+const unavailableMaterials = analyze({...historicalMaterials, sourceStatus: {materialUses: sourceStatus('unavailable', '', '')}});
+assert.deepEqual(unavailableMaterials.materialUsesScoped, []);
+assert.equal(unavailableMaterials.materialFeeding.orderCoveragePct, null);
+console.log('PASS MES analytics: material date and department scope, stale coverage, and unknown or incompatible units and amounts.');

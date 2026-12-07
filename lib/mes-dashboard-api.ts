@@ -2,8 +2,8 @@ import {all,canRead,clean,now,newId,personnelTypeOf,type State,type Entity,type 
 import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} from './store';
 import {assignedServiceCustomer} from './service-workspace';
 import {filterBusinessTeamRows,businessTeamData,ungroupedBusinessTeam} from './business-team-scope';
-import {mesConfiguration,mesSettings,mesBinding,mesPages,mesPick,mesUnique,mesHash} from './mes-dashboard-client';
-import {mesText,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,type MesRow,type MesDashboardData} from './mes-dashboard';
+import {mesConfiguration,mesSettings,mesBinding,mesPages,mesQuery,mesPick,mesUnique,mesHash,mesFormatTimestamp} from './mes-dashboard-client';
+import {mesDate,mesText,mesNumber,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesMachineColumns,mesMachineView,mesSourceLabels,type MesRow,type MesDashboardData,type MesOptionalSource,type MesSourceStatus} from './mes-dashboard';
 
 const snapshotId='mes_dashboard_snapshot_current',statusId='mes_dashboard_status_current';
 let refreshing=false;
@@ -41,11 +41,60 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  checkAccess(m);const {config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
  const workorders=viewRows(s,m,saved?.workorders||[],req),numbers=new Set(workorders.map(r=>r.workorderNo));
  const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo));
- return {configured:!!config,configurationMessage:message,canRefresh:m.role==='admin'&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:scoped(saved?.reports||[])};
+ const fullScope=m.role==='admin'&&!clean(req.headers.get('X-Workspace-Team'));
+ const machines=(saved?.machines||[]) as MesRow[];
+ const savedErrors=(saved?.errorReports||[]) as MesRow[];
+ const day=mesDate(saved?.windowStart);
+ const errorReports=savedErrors.filter(row=>{
+  const number=mesText(row.workorderNo),workDate=mesDate(row.workDate);
+  return !!workDate&&(!day||workDate<=day)&&(number?numbers.has(number):fullScope);
+ });
+ const savedMaterialUses=(saved?.materialUses||[]) as MesRow[];
+ const materialUses=savedMaterialUses.filter(row=>{
+  const number=mesText(row.workorderNo);
+  return number?numbers.has(number):fullScope;
+ });
+ const sourceStatus={
+  machines:getSourceStatus(status,'machines',machines.length>0),
+  trilights:getSourceStatus(status,'trilights',machines.some(hasLightData)),
+  complish:fullScope?getSourceStatus(status,'complish',!!saved?.complishReports?.length):restrictedSource,
+  oee:fullScope?getSourceStatus(status,'oee',!!saved?.oeeReports?.length):restrictedSource,
+  errors:getSourceStatus(status,'errors',errorReports.length>0),
+  andon:fullScope?getSourceStatus(status,'andon',!!saved?.andonReports?.length):restrictedSource,
+  craft:fullScope?getSourceStatus(status,'craft',!!saved?.craftHours?.length):restrictedSource,
+  materialUses:getSourceStatus(status,'materialUses',materialUses.length>0),
+ };
+ if(!fullScope)for(const source of ['errors','materialUses'] as const){
+  sourceStatus[source]={...sourceStatus[source],message:[sourceStatus[source].message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
+ }
+ return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:scoped(saved?.reports||[]),machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses};
 }
+const sourceWindow={windowStart:'',windowEnd:''};
+const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
+function getSourceStatus(status:Entity|undefined,source:MesOptionalSource,hasLegacyRows:boolean):MesSourceStatus{
+ const saved=status?.sourceStatus?.[source] as MesSourceStatus|undefined;
+ if(saved)return saved;
+ return {state:hasLegacyRows?'stale':'unavailable',message:hasLegacyRows?'旧缓存的取数时间和覆盖范围待核实。':'尚无成功同步的'+mesSourceLabels[source]+'数据。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
+}
+function hasLightData(row:MesRow){return !!(mesText(row.currentState)||mesText(row.updateDate)||mesText(row.onLineStatus));}
 export async function mesDashboardGet(action:string,req:Request,s:State,m:Member){
  if(action!=='mes-dashboard-data')return null;
  return json(await data(s,m,req));
+}
+function shiftIsoDay(iso:string,deltaDays:number){
+ const dt=new Date(iso+'T12:00:00Z');dt.setUTCDate(dt.getUTCDate()+deltaDays);return dt.toISOString().slice(0,10);
+}
+function dedupeRows(rows:MesRow[],keyFn:(r:MesRow)=>string){
+ const map=new Map<string,MesRow>();for(const r of rows){const k=keyFn(r);if(k)map.set(k,r);}return [...map.values()];
+}
+function dateInWindow(value:unknown,start:string,end:string){
+ const date=mesFormatTimestamp(value,true);
+ if(!date||date<start||date>end)throw new AppError('MES 报表日期与查询范围不符。',502);
+ return date;
+}
+function timeoutLabel(value:unknown){
+ const status=mesText(value).toLowerCase();
+ return status==='true'||status==='1'?'超时':status==='false'||status==='0'?'正常':null;
 }
 function dayWindow(date:unknown){
  if(date!==undefined&&typeof date!=='string')throw new AppError('查询日期必须是 YYYY-MM-DD 格式的文本。');
@@ -74,20 +123,23 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
  if(refreshing)throw new AppError('MES 同步正在进行，请稍后刷新看板。',409);
  refreshing=true;const binding=await mesBinding(config),attemptedAt=now();
  const deadline=Date.now()+120000;
- const beforePage=async()=>{
-  if(Date.now()>deadline)throw new AppError('MES 本轮同步超过两分钟，请缩小查询范围并核对接口耗时。',504);
+ const verifyLease=async()=>{
   if(lease){
    if(mesSettings().DOON_MES_SYNC_ENABLED!=='1')throw new AppError('MES 定时同步已停用。',409);
    const valid=await database().prepare("SELECT 1 AS valid FROM mes_dashboard_lease WHERE id='scheduler' AND worker=? AND fence=? AND expires_at>(CAST(strftime('%s','now') AS INTEGER)*1000+1000)").bind(lease.workerId,lease.fence).first();
    if(!valid)throw new AppError('MES 同步租约已失效。',409);
   }
  };
+ const beforePage=async()=>{
+  if(Date.now()>=deadline)throw new AppError('MES 本轮同步超过两分钟，请缩小查询范围并核对接口耗时。',504);
+  await verifyLease();
+ };
  try{
-  const source=await mesPages(config,'orders',{workOrderStatus:config.statuses},beforePage);
+  const source=await mesPages(config,'orders',{workOrderStatus:config.statuses},beforePage,deadline);
   const workorders=mesUnique(source.rows.map(r=>mesPick(r,mesOrderColumns,['status','allProcedure'])),['woid']);mesUnique(workorders,['workorderNo']);
-  const procedureSource=await mesPages(config,'procedures',window,beforePage);
+  const procedureSource=await mesPages(config,'procedures',window,beforePage,deadline);
   const procedures=mesUnique(procedureSource.rows.map(r=>mesPick(r,mesProcedureColumns)),['wopid']);
-  const scheduleSource=await mesPages(config,'schedules',window,beforePage),schedules:MesRow[]=[];
+  const scheduleSource=await mesPages(config,'schedules',window,beforePage,deadline),schedules:MesRow[]=[];
   for(const raw of scheduleSource.rows){
    if(!Array.isArray(raw.productionBackWorkcenters))throw new AppError('MES 排产子任务结构不完整。',502);
    for(const child of raw.productionBackWorkcenters){if(!child||typeof child!=='object')throw new AppError('MES 排产子任务无效。',502);schedules.push(mesPick({...raw,...child,workorderNo:raw.workorderNo,procedureNo:raw.procedureNo,procedureName:raw.procedureName},mesScheduleColumns));}
@@ -95,26 +147,171 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   mesUnique(schedules,['wtid','workorderNo','procedureNo']);
   let reports:MesRow[]=[],reportMessage='报工明细尚未启用：需核实产线 ID、班次开始和结束参数。';
   if(config.departmentId!==null&&config.shiftStart&&config.shiftEnd){
-   const reportSource=await mesPages(config,'reports',{...window,did:config.departmentId,statusList:[0,1],shiftStartTime:config.shiftStart,shiftEndTime:config.shiftEnd},beforePage);
+   const reportSource=await mesPages(config,'reports',{...window,did:config.departmentId,statusList:[0,1],shiftStartTime:config.shiftStart,shiftEndTime:config.shiftEnd},beforePage,deadline);
    reports=mesUnique(reportSource.rows.map(r=>{const row=mesPick(r,mesReportColumns,['approveStatus']);row.approvalLabel=mesText(r.approveStatus)==='1'?'审批完成':mesText(r.approveStatus)==='0'?'审批中':'待核实（'+mesText(r.approveStatus)+'）';return row;}),['wtaid','procedureNo']);
    reportMessage='所选日期及已配置产线、班次范围内的报工明细；逐笔展示，不跨工序或单位相加。';
   }
   await beforePage();
+  const coreCompletedAt=now(),cached=await snapshot();
+  const prevSnap=all(cached,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding);
+  const prevStatus=all(cached,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
+  const prevRows=(key:string):MesRow[]=>Array.isArray(prevSnap?.[key])?prevSnap[key]:[];
+  const queryDay=window.startTime.slice(0,10),start90=shiftIsoDay(queryDay,-89),retain180=shiftIsoDay(queryDay,-179);
+  const recent90={windowStart:start90,windowEnd:queryDay};
+  const optionalDeadline=Math.min(Date.now()+30000,deadline-3000);
+  const beforeOptionalPage=async()=>{
+   if(Date.now()>=optionalDeadline)throw new AppError('MES 附加来源查询已达到本轮时间上限。',504);
+   await verifyLease();
+  };
+  const sourceStatus={} as Record<MesOptionalSource,MesSourceStatus>;
+  async function readOptional<T>(name:MesOptionalSource,fallback:T,hasLegacyRows:boolean,read:()=>Promise<T>,coverage=sourceWindow,successMessage=''){
+   const previous=getSourceStatus(prevStatus,name,hasLegacyRows);
+   let lastAttemptAt=previous.lastAttemptAt;
+   try{
+    await beforeOptionalPage();
+    lastAttemptAt=now();
+    const rows=await read();
+    if(Date.now()>=optionalDeadline)throw new AppError('MES 附加来源查询已达到本轮时间上限。',504);
+    sourceStatus[name]={state:'current',message:successMessage,lastAttemptAt,lastSuccessAt:now(),...coverage};
+    return rows;
+   }catch{
+    const available=previous.state==='current'||previous.state==='stale';
+    sourceStatus[name]={...previous,lastAttemptAt,state:available?'stale':'unavailable',message:mesSourceLabels[name]+(available?'本轮未更新，保留上次数据。':'本轮取数未完成，暂无可用数据。')};
+    return fallback;
+   }
+  }
+  const readPages=(name:MesOptionalSource,body:Record<string,unknown>)=>mesPages(config!,name,body,beforeOptionalPage,optionalDeadline);
+  const previousMachines=prevRows('machines');
+  const machines=await readOptional('machines',previousMachines.map(row=>({...row})),previousMachines.length>0,async()=>{
+   const source=await readPages('machines',{});
+   const columns=mesMachineColumns.filter(c=>!['statusLabel','lightLabel','onlineLabel','lightUpdatedAt'].includes(c.key));
+   return mesUnique(source.rows.map(r=>mesPick(r,columns,['status'])),['mid']);
+  });
+  const lightKey=(machine:MesRow)=>JSON.stringify([machine.mid,machine.sim]);
+  const oldLights=new Map(previousMachines.filter(hasLightData).map(machine=>[lightKey(machine),machine]));
+  const sims=[...new Set(machines.map(r=>mesText(r.sim)).filter(Boolean))];
+  const lights=await readOptional('trilights',null,oldLights.size>0,async()=>{
+   if(sourceStatus.machines.state!=='current')throw new AppError('设备台账本轮未更新。',502);
+   if(!sims.length)return [];
+   const result=await mesQuery(config,'trilights',{simList:sims},optionalDeadline);
+   if(result.rows.length!==result.total)throw new AppError('MES 三色灯结果未完整返回。',502);
+   return mesUnique(result.rows.map(row=>({
+    sim:mesText(row.sim),currentState:mesText(row.currentState)||null,
+    updateDate:mesFormatTimestamp(row.updateDate),
+    onLineStatus:mesText(row.onLineStatus).toLowerCase()||null,
+   })),['sim']);
+  },sourceWindow,sims.length?'':'当前设备台账无已绑定的三色灯。');
+  const lightBySim=new Map(lights?.map(row=>[mesText(row.sim),row]));
+  for(const machine of machines){
+   const light=lights===null?oldLights.get(lightKey(machine)):lightBySim.get(mesText(machine.sim));
+   if(light){machine.currentState=light.currentState;machine.updateDate=light.updateDate;machine.onLineStatus=light.onLineStatus;}
+  }
+
+  const previousComplish=prevRows('complishReports');
+  const complishReports=await readOptional('complish',previousComplish,previousComplish.length>0,async()=>{
+   const taskDim=await readPages('complish',{startTime:start90,endTime:queryDay,status:1});
+   const qtyDim=await readPages('complish',{startTime:start90,endTime:queryDay,status:2});
+   const mapComplish=(rows:Record<string,unknown>[],dimension:string)=>rows.map(r=>({
+    sid:mesText(r.sid)||null,workDate:dateInWindow(r.workDate,start90,queryDay),departmentName:mesText(r.departmentName)||'未分配部门',
+    shiftName:mesText(r.shiftName)||null,dimension,unit:mesText(r.unit)||null,taskCount:mesNumber(r.taskCount),completedTaskCount:mesNumber(r.completedTaskCount),
+    unCompletedTaskCount:mesNumber(r.unCompletedTaskCount),taskQty:mesNumber(r.taskQty),completedTaskQty:mesNumber(r.completedTaskQty),
+    unCompletedTaskQty:mesNumber(r.unCompletedTaskQty),completeRate:mesNumber(r.completeRate),qtyCompleteRate:mesNumber(r.qtyCompleteRate),
+   }));
+   return [...mapComplish(taskDim.rows,'任务维度'),...mapComplish(qtyDim.rows,'数量维度')];
+  },recent90);
+
+  const previousOee=prevRows('oeeReports');
+  const oeeReports=await readOptional('oee',previousOee,previousOee.length>0,async()=>{
+   const source=await readPages('oee',{startDate:start90,endDate:queryDay});
+   return source.rows.map(r=>({
+    mid:mesText(r.mid)||null,simDate:dateInWindow(r.simDate,start90,queryDay),departmentName:mesText(r.departmentName)||'未分配部门',
+    machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,shiftName:mesText(r.shiftName)||null,
+    oeeRate:mesNumber(r.oeeRate),greenRate:mesNumber(r.greenRate),yellowRate:mesNumber(r.yellowRate),redRate:mesNumber(r.redRate),
+    closeRate:mesNumber(r.closeRate),goodQty:mesNumber(r.goodQty),waitCount:mesNumber(r.waitCount),faultCount:mesNumber(r.faultCount),
+   }));
+  },recent90);
+
+  const previousErrors=prevRows('errorReports'),errorWindowStart=shiftIsoDay(queryDay,-13);
+  const errorReports=await readOptional('errors',previousErrors,previousErrors.length>0,async()=>{
+   const fetchedErrors:MesRow[]=[];
+   for(let offset=0;offset<14;offset++){
+    const d=shiftIsoDay(queryDay,-offset);
+    const errSource=await readPages('errors',{date:d});
+    for(const r of errSource.rows){
+     const workDate=dateInWindow(r.workDate??d,d,d);
+     fetchedErrors.push({
+      lwlId:mesText(r.lwlId)||JSON.stringify([workDate,r.machineNo,r.waitStartTime,r.waitReason,r.workorderNo]),
+      workDate,machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,
+      waitReason:mesText(r.waitReason)||'未分类',reasonClassification:mesText(r.reasonClassification)||null,
+      duration:mesNumber(r.duration),workorderNo:mesText(r.workorderNo)||null,materialNo:mesText(r.materialNo)||null,
+      userName:mesText(r.userName)||null,description:mesText(r.description)||null,
+     });
+    }
+   }
+   const retained=previousErrors.filter(row=>{
+    const d=mesDate(row.workDate);
+    return d>=retain180&&(d<errorWindowStart||d>queryDay);
+   });
+   return dedupeRows([...retained,...fetchedErrors],r=>mesText(r.lwlId));
+  },{windowStart:errorWindowStart,windowEnd:queryDay},'覆盖范围为本轮重查的日期，较早记录来自历史缓存。');
+
+  const previousAndon=prevRows('andonReports');
+  const andonReports=await readOptional('andon',previousAndon,previousAndon.length>0,async()=>{
+   const source=await readPages('andon',{startDate:start90,endDate:queryDay});
+   return dedupeRows(source.rows.map(r=>{
+    dateInWindow(r.createDate,start90,queryDay);
+    return {
+     arId:mesText(r.arId)||JSON.stringify([r.machineNo,r.createDate,r.andonTitle]),
+     createDate:mesFormatTimestamp(r.createDate),machineNo:mesText(r.machineNo)||null,andonTitle:mesText(r.andonTitle)||'未分类',
+     andonStatus:mesText(r.andonStatus)||null,allTime:mesNumber(r.allTime),
+     responseTimeout:timeoutLabel(r.responseTimeout),processingTimeout:timeoutLabel(r.processingTimeout),
+     submitName:mesText(r.submitName)||null,finishName:mesText(r.finishName)||null,
+    };
+   }),r=>mesText(r.arId));
+  },recent90);
+
+  const previousCraft=prevRows('craftHours');
+  const craftHours=await readOptional('craft',previousCraft,previousCraft.length>0,async()=>{
+   const source=await readPages('craft',{});
+   return dedupeRows(source.rows.map(r=>({
+    mtid:mesText(r.mtid),materialNo:mesText(r.materialNo)||null,materialDesc:mesText(r.materialDesc)||null,
+    materialSpec:mesText(r.materialSpec)||null,unit:mesText(r.unit)||null,procedureName:mesText(r.procedureName)||null,
+   })),r=>mesText(r.mtid));
+  });
+
+  const start30=shiftIsoDay(queryDay,-29),previousMaterialUses=prevRows('materialUses');
+  const materialUses=await readOptional('materialUses',previousMaterialUses,previousMaterialUses.length>0,async()=>{
+   const source=await readPages('materialUses',{startTime:start30+' 00:00:00',endTime:queryDay+' 23:59:59'});
+   return dedupeRows(source.rows.map(r=>{
+    dateInWindow(r.useTime,start30,queryDay);
+    return {
+     id:mesText(r.id)||JSON.stringify([r.workorderNo,r.useMaterial,r.useTime,r.useQty]),
+     useTime:mesFormatTimestamp(r.useTime),workorderNo:mesText(r.workorderNo)||null,
+     departmentName:mesText(r.departmentName)||null,machineName:mesText(r.machineName)||null,
+     procedureName:mesText(r.procedureName)||null,useMaterial:mesText(r.useMaterial)||null,
+     useMaterialName:mesText(r.useMaterialName)||null,useQty:mesNumber(r.useQty),
+     unit:mesText(r.unit)||null,batchNo:mesText(r.batchNo)||null,userName:mesText(r.userName)||null,
+    };
+   }),r=>mesText(r.id));
+  },{windowStart:start30,windowEnd:queryDay});
+
+  // After the core query passes its own deadline check, optional timeouts do not veto it.
+  await verifyLease();
   const fresh=await snapshot();
   if(manual){const current=await actor(fresh);checkAccess(current);if(current.id!==manual.id||current.role!=='admin')throw new AppError('同步期间权限已变化，本次缓存未发布。',409);}
   if(lease&&mesSettings().DOON_MES_SYNC_ENABLED!=='1'||!mesConfiguration().config||await mesBinding(mesConfiguration().config!)!==binding)throw new AppError('同步期间连接配置已变化，本次缓存未发布。',409);
   // MES owns the historical facts. This dashboard keeps one replaceable cache,
   // never a raw-response archive or a new immutable record for every refresh.
-  const content={binding,workorders,procedures,schedules,reports,windowStart:window.startTime,windowEnd:window.endTime,reportMessage};
-  const contentHash=await mesHash(content),completedAt=now();
+  const content={binding,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,materialUses,windowStart:window.startTime,windowEnd:window.endTime,reportMessage};
+  const contentHash=await mesHash(content);
   const saved=all(fresh,'mes_dashboard_snapshot').find(r=>r.id===snapshotId);
-  await saveCache(fresh.revision,[...(saved?.contentHash===contentHash?[]:[{id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt}]),
-   {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:completedAt,error:''}],lease);
-  return {completedAt};
+  await saveCache(fresh.revision,[...(saved?.contentHash===contentHash?[]:[{id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt:coreCompletedAt}]),
+   {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:coreCompletedAt,error:'',sourceStatus}],lease);
+  return {completedAt:coreCompletedAt};
  }catch(error){
   // Only fixed local messages are stored; upstream text, headers and credentials never enter logs/DTOs.
   const safe=error instanceof AppError?error.message:'MES 同步未完成，上次成功数据仍保留。';
-  try{const latest=await snapshot(),saved=all(latest,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(latest,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);await saveCache(latest.revision,[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',error:safe}],lease);}catch{/* A concurrent update must not erase the previous source snapshot. */}
+  try{const latest=await snapshot(),saved=all(latest,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(latest,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);await saveCache(latest.revision,[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',error:safe,sourceStatus:status?.sourceStatus}],lease);}catch{/* A concurrent update must not erase the previous source snapshot. */}
   throw new AppError(safe,error instanceof AppError?error.status:502);
  }finally{refreshing=false;}
 }

@@ -20,7 +20,9 @@ const {mesConfigurationFor,mesConfigurationReadiness}=await import(pathToFileURL
 const {mesDashboardScheduleConfig,createMesDashboardScheduler}=await import(pathToFileURL(path.join(dist,'mes-dashboard-job.mjs')));
 const runtime=await import(pathToFileURL(path.join(dist,'runtime.mjs'))),api=await import(pathToFileURL(path.join(dist,'workspace-api.mjs')));
 const {db}=runtime;
-let scheduler,calls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
+let scheduler,calls=0,coreCalls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
+const coreEndpoints=new Set(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime']);
+const optionalEndpoints=new Set(['getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
 const jobs=new Map(),messages=[];
 const timers={setTimeout(fn,delay){const timer={id:++timerId,at:clock+delay,fn,unref(){}};jobs.set(timer.id,timer);return timer;},clearTimeout(timer){jobs.delete(timer.id);}};
 const logger={info:message=>messages.push(message),error:message=>messages.push(message)};
@@ -28,9 +30,11 @@ const cache=()=>db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_s
 const bounded=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records").get().n,2);for(const table of ['mes_dashboard_lease','mes_dashboard_schedule_status','mes_dashboard_schedule_status_registration'])assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n,1);};
 const advance=async ms=>{clock+=ms;const due=[...jobs.values()].filter(job=>job.at<=clock).sort((a,b)=>a.at-b.at);for(const job of due){jobs.delete(job.id);await job.fn();}};
 globalThis.fetch=async(url,init)=>{
- assert.match(String(url),/^https:\/\/mes\.scheduler\.test\/lightmesapi\/open\/workorderController\//);assert.equal(init.method,'POST');assert.equal(init.headers.AccessKeySecret,'synthetic-scheduler-secret');calls++;
+ assert.match(String(url),/^https:\/\/mes\.scheduler\.test\/lightmesapi\/open\//);assert.equal(init.method,'POST');assert.equal(init.headers.AccessKeySecret,'synthetic-scheduler-secret');calls++;
+ const name=String(url).split('/').at(-1);
+ if(optionalEndpoints.has(name))return new Response(null,{status:403});
+ assert(coreEndpoints.has(name));coreCalls++;
  if(fail)throw Error('synthetic-scheduler-secret');
- const name=String(url).split('/').at(-1);assert(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime'].includes(name));
  const rows=name==='filterWorkorder'?[{woid:'1',workorderNo:'SYN-SCHEDULED',customerNo:'SYN',planQty:qty,completedQty:0,status:3}]:[];
  return Response.json({success:true,code:1000,totalItems:rows.length,data:rows});
 };
@@ -45,7 +49,9 @@ try{
  console.log('PASS MES readiness validates non-secret parameters before keys, never logs credentials or opens a database, and rejects invalid intervals/shifts.');
  const config=mesDashboardScheduleConfig(process.env);
  scheduler=createMesDashboardScheduler({db,config,runWorker:api.runMesDashboardWorker,clock:()=>clock,timers,logger});scheduler.start();
- assert.equal(calls,0);await advance(59999);assert.equal(calls,0);await advance(1);assert.equal(calls,3);bounded();
+ assert.equal(calls,0);await advance(59999);assert.equal(calls,0);await advance(1);assert.equal(coreCalls,3);assert(calls>coreCalls);bounded();
+ assert.equal(JSON.parse(cache()).workorders[0].planQty,10);
+ console.log('PASS MES scheduled core snapshot publishes with a credential limited to the original endpoints.');
  const first=cache();await advance(60000);assert.equal(cache(),first);bounded();qty=11;await advance(60000);assert.notEqual(cache(),first);bounded();
  assert.deepEqual(await fs.readdir(path.join(dir,'files')),[]);
  console.log('PASS MES minute scheduler waits until due, writes only one current cache/status, reuses unchanged data and creates no archive files or batches.');
@@ -82,4 +88,4 @@ for(const mode of ['disabled','missing-keys','review','supplier','ready']){
  }finally{child.kill();await done;}
 }
 console.log('PASS MES actual server: disabled/missing-key/review/supplier modes never start the task; ready startup waits until the first minute.');
-await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({checks:5,syntheticOnly:true,productionTouched:false,cacheRows:2,newSourceFiles:0,newBatchRecords:0},null,2));
+await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({checks:6,syntheticOnly:true,productionTouched:false,cacheRows:2,newSourceFiles:0,newBatchRecords:0},null,2));
