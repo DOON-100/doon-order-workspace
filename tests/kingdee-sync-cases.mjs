@@ -83,7 +83,7 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
    await new Promise(resolve=>setTimeout(resolve,2));
    const id=u.searchParams.get('id'),list=ids(),detail={...summary(id,list.indexOf(id)),material_entity:Array.from({length:id==='wide'?40:1},(_,n)=>({
     id:'line-'+id+'-'+n,entry_realio_status:id==='short-a'||id==='wide'&&n<10?'C':id==='1'?'Z':'A',entry_ios_tatus:id==='short-a'||id==='short-z'?'A':'C',
-    close_state:'1',qty:mode==='existing-changed'?999:10,delivery_date:'2026-10-25',material_number:'SYNC-MAT',material_name:'合成物料',unit_name:'副',comment:'合成原文',
+    close_state:'1',qty:mode==='existing-changed'?999:10,delivery_date:({'short-a':dayAtOffset(2),'short-z':today,'1':dayAtOffset(-1),'2':'','3':'日期待核对'})[id]??'2026-10-25',material_number:'SYNC-MAT',material_name:'合成物料',unit_name:'副',comment:'合成原文',
     ...(id==='short-a'?{aux_unit_name:'箱',aux_qty:1.25}:id==='short-z'?{aux_unit_name:'箱',aux_qty:0}:{}),
    }))};
    const fixture=receiptOrders[id];
@@ -126,9 +126,12 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
   assert.equal((await ok('kingdee-sync-run',uuid())).inserted,0);const wideRows=saved().filter(r=>r.row.values[14]==='wide');assert.equal(wideRows.length,30);assert.equal(wideRows.filter(r=>r.row.values[11]==='全部入库').length,10);assert(wideRows.every(r=>Number(r.row.values[15].split('-').at(-1))<30));
   pass('符合报表条件的整单保留全部商品行，行入库状态不改变前 30 条范围；重复点击不继续补历史');
   mode='excluded-page';const beforePages=calls.length,fromNext=await ok('kingdee-sync-run',uuid());assert.equal(fromNext.selected,30);assert.equal(fromNext.inserted,30);assert.equal(calls.slice(beforePages).filter(c=>c.path.endsWith('/pur_order')).length,2);const details=calls.slice(beforePages).filter(c=>c.path.endsWith('/pur_order_detail'));assert.equal(details.length,30);assert(details.every(c=>Number(c.id.split('-').at(-1))>=30));
-  mode='short';const beforeShort=calls.length,short=await ok('kingdee-sync-run',uuid());assert.equal(short.selected,2);assert.equal(short.inserted,2);assert.equal(short.excludedUnknownOrders,2);assert.deepEqual(calls.slice(beforeShort).filter(c=>c.path.endsWith('/pur_order_detail')).map(c=>c.id),['short-a','short-z']);assert.deepEqual(saved().filter(r=>r.row.values[14].startsWith('short-')).map(r=>[r.row.values[14],r.row.values[11],r.row.values[4]]),[['short-a','全部入库','未关闭'],['short-z','未入库','手动关闭']]);
+  mode='short';const beforeShort=calls.length,short=await ok('kingdee-sync-run',uuid());assert.equal(short.selected,2);assert.equal(short.inserted,2);assert.equal(short.excludedUnknownOrders,2);assert.deepEqual(calls.slice(beforeShort).filter(c=>c.path.endsWith('/pur_order_detail')).map(c=>c.id).sort(),['short-a','short-z']);assert.deepEqual(saved().filter(r=>r.row.values[14].startsWith('short-')).map(r=>[r.row.values[14],r.row.values[11],r.row.values[4]]),[['short-a','全部入库','未关闭'],['short-z','未入库','手动关闭']]);
   const statusView=(await ok('kingdee-pending-data')).snapshot,statusColumns=['入库状态','执行状态','行入库状态'].map(name=>statusView.headers.indexOf(name));
   const sourceRow=id=>statusView.rows.find(r=>r.values[statusView.headers.indexOf('金蝶单据 ID')]===id);
+  const remainingDaysColumn=statusView.headers.indexOf('剩余备货天数');assert(remainingDaysColumn>=0);
+  assert.deepEqual(['short-a','short-z','1','2','3'].map(id=>sourceRow(id).values[remainingDaysColumn]),[2,0,-1,null,null]);
+  assert.deepEqual(['short-a','short-z','1','2','3'].map(id=>sourceRow(id).displayValues[remainingDaysColumn]),['2','0','-1','','']);
   const shortA=sourceRow('short-a');
   assert.deepEqual(statusColumns.map(column=>shortA.values[column]),['未入库','全部执行','全部入库']);
   const auxiliaryColumns=['辅助单位','辅助数量'].map(name=>statusView.headers.indexOf(name));
@@ -157,7 +160,7 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
   };
   mode='date-window';await seedFullRule('kingdee-purchase-current-v2');assert.equal((await ok('kingdee-sync-run',uuid())).selected,3);assert.deepEqual(dateWindows.at(-1),[anniversary,today]);
   await seedFullRule('kingdee-purchase-tracking-v3');const beforeDateWindow=calls.length;assert.equal((await ok('kingdee-sync-run',uuid())).selected,2);assert.deepEqual(dateWindows.at(-1),[latestStart,today]);
-  assert.deepEqual(calls.slice(beforeDateWindow).filter(c=>c.path.endsWith('/pur_order_detail')).map(c=>c.id),['inside-date','today-date']);
+  assert.deepEqual(calls.slice(beforeDateWindow).filter(c=>c.path.endsWith('/pur_order_detail')).map(c=>c.id).sort(),['inside-date','today-date']);
   assert(saved().some(r=>r.row.values[14]==='outside-date'));
   pass('手动同步以北京时间单据日期取数，新规则全量完成前读一年范围，完成后读含今天的最近 30 日');
   mode='receipts';const beforeReceipts=calls.length,receiptsResult=await ok('kingdee-sync-run',uuid());

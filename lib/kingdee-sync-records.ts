@@ -2,6 +2,7 @@ import {all,now,type Entity,type State} from './domain';
 import {AppError,bucket} from './store';
 import {sha} from './workbooks';
 import {purchaseHeaders} from './purchases';
+import {dateValue,today} from './ledger';
 import {KINGDEE_PENDING_QUANTITY_MEANING,pendingCounts,type KingdeePendingRow,type KingdeePendingMetadata,type KingdeePendingSnapshot,type KingdeePendingImport} from './kingdee-pending';
 import type {KingdeeQueryRow} from './kingdee-readonly-types';
 
@@ -49,14 +50,16 @@ export function appendKingdeeView(s:State,selected:KingdeePendingSnapshot|undefi
  const extras=['入库状态','执行状态','来源类型','金蝶账套 ID','金蝶单据 ID','金蝶行 ID','行入库状态','行关闭状态','商品规格'];
  const headers=[...baseHeaders,...extras.filter(header=>!baseHeaders.includes(header))];
  const rows:KingdeePendingRow[]=[];
+ const todayMs=Date.parse(today());
  let sourceRow=0;
  for(const record of records){
   const {values:v,orderScope,auxiliary,receivedQty,receivedAuxQty}=record.row;
-  const fields:Record<string,string>={'单据编号':v[0],'单据日期':v[1],'供应商':v[2],'业务员':v[3],'单据状态':'已审核','关闭状态':v[4],'预计交货日期':v[10],'商品编码':v[5],'商品名称':v[6],'单位':v[8],'数量':v[9],'商品行备注':v[13],'剩余备货天数':'','客户订单编号':'','入库状态':orderScope?orderScope.inboundStatus==='A'?'未入库':'部分入库':'','执行状态':orderScope?orderScope.executionStatus==='Z'?'部分执行':'全部执行':'','来源类型':'金蝶 API 当前记录','金蝶账套 ID':record.accountId,'金蝶单据 ID':v[14],'金蝶行 ID':v[15],'行入库状态':v[11],'行关闭状态':v[12],'商品规格':v[7]};
+  const fields:Record<string,string>={'单据编号':v[0],'单据日期':v[1],'供应商':v[2],'业务员':v[3],'单据状态':'已审核','关闭状态':v[4],'预计交货日期':v[10],'商品编码':v[5],'商品名称':v[6],'单位':v[8],'数量':v[9],'商品行备注':v[13],'客户订单编号':'','入库状态':orderScope?orderScope.inboundStatus==='A'?'未入库':'部分入库':'','执行状态':orderScope?orderScope.executionStatus==='Z'?'部分执行':'全部执行':'','来源类型':'金蝶 API 当前记录','金蝶账套 ID':record.accountId,'金蝶单据 ID':v[14],'金蝶行 ID':v[15],'行入库状态':v[11],'行关闭状态':v[12],'商品规格':v[7]};
   fields['辅助单位']=auxiliary?.unit||'';
   const noReceipt=v[11]==='未入库'?0:null;
-  const quantities:Record<string,number|string|null>={'辅助数量':auxiliary?.quantity??null,'已入库数量':receivedQty??noReceipt,'已入库辅助数量':auxiliary?.unit?receivedAuxQty??noReceipt:null};
-  const values=headers.map(header=>Object.hasOwn(quantities,header)?quantities[header]:fields[header]??'');
+  const due=dateValue(v[10]);
+  const numericFields:Record<string,number|string|null>={'辅助数量':auxiliary?.quantity??null,'已入库数量':receivedQty??noReceipt,'已入库辅助数量':auxiliary?.unit?receivedAuxQty??noReceipt:null,'剩余备货天数':due?(Date.parse(due)-todayMs)/86400000:null};
+  const values=headers.map(header=>Object.hasOwn(numericFields,header)?numericFields[header]:fields[header]??'');
   rows.push({sourceRow:++sourceRow,values,displayValues:values.map(value=>String(value??'')),rowType:'data'});
  }
  const last=records.at(-1),timestamp=latest?.createdAt||last?.updatedAt||last?.createdAt||now();
