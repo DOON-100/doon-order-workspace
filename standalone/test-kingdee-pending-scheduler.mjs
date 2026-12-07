@@ -8,7 +8,13 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'lan-dist'),dir=await mkdtemp(path.resolve('test-output/pending-scheduler-server-'));
-const probe=createServer();await new Promise((resolve,reject)=>probe.once('error',reject).listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
+let port;
+do{
+ const probe=createServer();
+ await new Promise((resolve,reject)=>probe.once('error',reject).listen(0,'127.0.0.1',resolve));
+ port=probe.address().port;
+ await new Promise(resolve=>probe.close(resolve));
+}while(port===8787||port===8797);
 const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_/i.test(name)));
 Object.assign(env,{DOON_DATA_DIR:dir,DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_NO_AUTO_BACKUP:'1',DOON_SYNTHETIC_ONLY:'1',DOON_KINGDEE_READONLY_ENABLED:'0'});
 async function start(extra={},headers={}){

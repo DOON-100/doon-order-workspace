@@ -5,6 +5,8 @@ import {AppError,database} from './store';
 import {sha} from './workbooks';
 import {kingdeeConfig,kingdeeRead,kingdeeDetails,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
 import {kingdeeDetailRows} from './kingdee-readonly-api';
+import {kingdeePendingListQuery,kingdeePendingOrderCandidates,kingdeePendingWindow,type KingdeePendingWindow} from './kingdee-pending-scope';
+import {kingdeePendingReceiptLookups,resolveKingdeePendingReceipts} from './kingdee-pending-receipts';
 import {planKingdeeCurrent,commitKingdeeCurrent,kingdeeCurrentVersion} from './kingdee-current';
 import type {KingdeeQueryRow} from './kingdee-readonly-types';
 
@@ -28,28 +30,32 @@ async function leaseValid(lease:Lease){
  if(!valid)throw new AppError('采购定时任务租约已失效，本次未写入。',409);
 }
 /** Full pending window, not the manual button's latest-30 window. No upstream writes. */
-async function scan(c:KingdeeConfig,signal:AbortSignal,lease:Lease){
- const cutoff=Date.now(),rows:KingdeeQueryRow[]=[],orders=new Set<string>();let count:number|undefined,unknown=0;
+async function scan(c:KingdeeConfig,signal:AbortSignal,lease:Lease,cutoff:number,window:KingdeePendingWindow){
+ const rows:KingdeeQueryRow[]=[],orders=new Set<string>();let count:number|undefined;
+ const receiptLookups:ReturnType<typeof kingdeePendingReceiptLookups>=[];
  for(let page=1;page<=1000;page++){
   await leaseValid(lease);
-  const data=await kingdeeRead(c,'list',{page:String(page),page_size:'30',bill_status:'C',create_end_time:String(cutoff)},signal);
+  const data=await kingdeeRead(c,'list',kingdeePendingListQuery(page,30,cutoff,window),signal);
   if(!Number.isSafeInteger(data.count)||Number(data.count)<0||Number(data.count)>30000||data.page!==page||data.page_size!==30||!Array.isArray(data.rows)||data.current_page_size!==data.rows.length||data.rows.length!==Math.min(30,Math.max(0,Number(data.count)-(page-1)*30)))throw new AppError('金蝶采购分页不完整或超过全量范围上限，本次未写入。',502);
   if(count!==undefined&&count!==data.count)throw new AppError('金蝶采购分页期间总数变化，本次未写入。',409);count=Number(data.count);
   const summaries=data.rows.map(object);
   for(const s of summaries){const id=sourceId(s.id);if(orders.has(id)||s.bill_status!=='C')throw new AppError('金蝶采购身份或审核状态异常。',409);orders.add(id);}
-  const pending=summaries.filter(s=>s.real_io_status!=='C');
+  const {candidates:pending,unknownOrders}=kingdeePendingOrderCandidates(summaries,window);
+  if(unknownOrders)throw new AppError('金蝶存在整单入库或执行状态不明的采购单，全量同步未执行，当前表保持原样。',409);
   for(let offset=0;offset<pending.length;offset+=3){
    await leaseValid(lease);
-   const batch=pending.slice(offset,offset+3),details=await kingdeeDetails(c,batch.map(s=>sourceId(s.id)),signal);
+   const batch=pending.slice(offset,offset+3),details=await kingdeeDetails(c,batch.map(({summary})=>sourceId(summary.id)),signal);
    for(let i=0;i<batch.length;i++){
-    const s=batch[i],d=details[i];if(['bill_no','supplier_id'].some(k=>sourceText(s[k])!==sourceText(d[k])))throw new AppError('金蝶采购详情与列表身份不一致。',409);
-    const mapped=kingdeeDetailRows(d,sourceId(s.id));unknown+=mapped.unknown;
-    rows.push(...mapped.rows.filter(r=>!r.uncertain));if(rows.length>100000)throw new AppError('金蝶采购明细超过全量范围上限。',502);
+    const {summary:s,scope}=batch[i],d=details[i];if(['bill_no','supplier_id','bill_date'].some(k=>sourceText(s[k])!==sourceText(d[k])))throw new AppError('金蝶采购详情与列表身份或单据日期不一致。',409);
+    const mapped=kingdeeDetailRows(d,sourceId(s.id),scope);
+    rows.push(...mapped.rows);if(rows.length>100000)throw new AppError('金蝶采购明细超过全量范围上限。',502);
+    receiptLookups.push(...kingdeePendingReceiptLookups(s,d,mapped.rows));
    }
   }
   if(page*30>=count){
-   if(unknown)throw new AppError('金蝶存在入库状态不明的明细，全量同步未执行，当前表保持原样。',409);
-   return {rows,unknown,sourceAsOf:new Date(cutoff).toISOString()};
+   await leaseValid(lease);
+   await resolveKingdeePendingReceipts(c,receiptLookups,signal,true,()=>leaseValid(lease));
+   return {rows,sourceAsOf:new Date(cutoff).toISOString()};
   }
  }throw new AppError('金蝶采购全量分页未完成。',502);
 }
@@ -63,11 +69,12 @@ export async function runKingdeePendingWorker(input:{requestId:string;lease:Leas
  const c=configuration(),sourceBinding=binding(c),id='kingdee_pending_schedule_receipt_'+await sha(JSON.stringify([sourceBinding,parsed.requestId]));
  await leaseValid(parsed.lease);
  const initial=await state(),prior=initial.records.find(r=>r.id===id);if(prior){if(prior.kind!=='kingdee_pending_schedule_receipt'||prior.binding!==sourceBinding)throw new AppError('采购定时批次冲突。',409);return checked(initial,prior);}
- const source=await scan(c,AbortSignal.timeout(900000),parsed.lease),current=await state();
+ const cutoff=Date.now(),window=kingdeePendingWindow(initial,c,cutoff);
+ const source=await scan(c,AbortSignal.timeout(900000),parsed.lease,cutoff,window),current=await state();
  if(await kingdeeCurrentVersion(current,c)!==await kingdeeCurrentVersion(initial,c))throw new AppError('全量读取期间采购来源已变化，本次未同步，请重新执行。',409);
  if(binding(configuration())!==sourceBinding)throw new AppError('金蝶账套配置已变化，本次未写入。',409);
  const previous=current.records.find(r=>r.id===id);if(previous){if(previous.kind!=='kingdee_pending_schedule_receipt'||previous.binding!==sourceBinding)throw new AppError('采购定时批次冲突。',409);return checked(current,previous);}
- const plan=await planKingdeeCurrent(current,c,source.rows,{full:true,sourceAsOf:source.sourceAsOf,actorId,batchId:id}),createdAt=String(plan.marker.createdAt);
+ const plan=await planKingdeeCurrent(current,c,source.rows,{full:true,window,sourceAsOf:source.sourceAsOf,actorId,batchId:id}),createdAt=String(plan.marker.createdAt);
  const {inserted,updated:changed,removed,unchanged:existing,held}=plan.result;
  const receipt:Entity={id,kind:'kingdee_pending_schedule_receipt',binding:sourceBinding,actorId,createdAt,sourceAsOf:source.sourceAsOf,inserted,existing,held,changed,removed,total:source.rows.length};
  const audit:Entity={id:newId('audit'),kind:'audit',targetId:id,lineId:'',actorId,actor:'金蝶采购未上货定时同步',action:'全量同步金蝶当前未上货明细',source:'固定程序定时任务',before:null,after:plan.result,createdAt};

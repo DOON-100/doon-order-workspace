@@ -1,18 +1,21 @@
 import {type Entity,type State,newId,now} from './domain';
 import {AppError,database,invalidateSnapshotCache} from './store';
 import {sha} from './workbooks';
-import {apiRecordId,apiRecords,type KingdeeApiRecord} from './kingdee-sync-records';
+import {apiRecordId,apiRecords,KINGDEE_SYNC_RULE,type KingdeeApiRecord} from './kingdee-sync-records';
 import type {KingdeeConfig} from './kingdee-client';
 import type {KingdeeQueryRow} from './kingdee-readonly-types';
+import {matchesKingdeePendingBillDate,type KingdeePendingWindow} from './kingdee-pending-scope';
 
 export function validPendingRow(row:KingdeeQueryRow){
- return !row.uncertain&&['未入库','部分入库'].includes(row.values[11])&&[0,2,5,8,9,14,15].every(i=>!!row.values[i]?.trim())&&/^\d+(?:\.\d+)?$/.test(row.values[9])&&Number.isFinite(Number(row.values[9]));
+ return !row.uncertain&&(row.orderScope?.inboundStatus==='A'||row.orderScope?.inboundStatus==='Z')&&
+  (row.orderScope.executionStatus==='Z'||row.orderScope.executionStatus==='C')&&
+  [0,2,5,8,9,14,15].every(i=>!!row.values[i]?.trim())&&/^\d+(?:\.\d+)?$/.test(row.values[9])&&Number.isFinite(Number(row.values[9]));
 }
 export async function kingdeeCurrentVersion(s:State,c:KingdeeConfig){
  return sha(JSON.stringify(s.records.filter(r=>['kingdee_pending_api_row','kingdee_pending_sync_state'].includes(r.kind)&&r.accountId===c.accountId).sort((a,b)=>a.id.localeCompare(b.id))));
 }
 /** Mutable source cache only. Purchase ledgers, attachments and business follow-up are not targets. */
-export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQueryRow[],options:{full:boolean;sourceAsOf:string;actorId:string;batchId:string}){
+export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQueryRow[],options:{full:boolean;window:KingdeePendingWindow;sourceAsOf:string;actorId:string;batchId:string}){
  const createdAt=now(),byId=new Map(s.records.map(r=>[r.id,r])),upserts:Entity[]=[],remove:Entity[]=[],seen=new Set<string>();
  const owned=apiRecords(s).filter(r=>r.accountId===c.accountId);
  for(const old of owned){
@@ -21,7 +24,7 @@ export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQue
  let inserted=0,updated=0,unchanged=0,held=0;
  for(const row of rows){
   const id=await apiRecordId(c.accountId,row);if(seen.has(id))throw new AppError('金蝶商品行标识重复，本次未同步。',409);seen.add(id);
-  if(!validPendingRow(row)){if(options.full)throw new AppError('金蝶明细状态或必要字段不完整，全量同步未执行，当前表保持原样。',409);held++;continue;}
+  if(!validPendingRow(row)||!matchesKingdeePendingBillDate(row.values[1],options.window)){if(options.full)throw new AppError('金蝶明细状态或必要字段不完整，全量同步未执行，当前表保持原样。',409);held++;continue;}
   const old=byId.get(id) as KingdeeApiRecord|undefined,sourceHash=await sha(JSON.stringify(row));
   if(old&&(old.kind!=='kingdee_pending_api_row'||old.accountId!==c.accountId))throw new AppError('金蝶来源标识冲突。',409);
   if(old?.sourceHash===sourceHash){unchanged++;continue;}
@@ -29,14 +32,15 @@ export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQue
   upserts.push(record);if(old)updated++;else inserted++;
  }
  if(options.full){
-  remove.push(...owned.filter(r=>!seen.has(r.id)));
-  const ownedIds=new Set(owned.map(r=>r.id));
+  const inScope=options.window.initial?owned:owned.filter(r=>matchesKingdeePendingBillDate(r.row.values[1],options.window));
+  remove.push(...inScope.filter(r=>!seen.has(r.id)));
+  const ownedIds=new Set(inScope.map(r=>r.id));
   // Retire the former per-row change copies as this cache now keeps current values only.
   remove.push(...s.records.filter(r=>r.kind==='kingdee_pending_schedule_issue'&&ownedIds.has(r.recordId)));
  }
  const id='kingdee_pending_sync_state_'+await sha(c.accountId),previous=byId.get(id);
  if(previous&&(previous.kind!=='kingdee_pending_sync_state'||previous.accountId!==c.accountId))throw new AppError('金蝶同步状态标识冲突。',409);
- const marker:Entity={id,kind:'kingdee_pending_sync_state',accountId:c.accountId,clientId:c.clientId,instanceId:c.instanceId,createdAt,sourceAsOf:options.sourceAsOf,mode:options.full?'full':'latest30',fullSyncedAt:options.full?createdAt:previous?.fullSyncedAt||'',committedRevision:s.revision+1};
+ const marker:Entity={id,kind:'kingdee_pending_sync_state',accountId:c.accountId,clientId:c.clientId,instanceId:c.instanceId,createdAt,sourceAsOf:options.sourceAsOf,mode:options.full?'full':'latest30',windowFrom:options.window.start,windowTo:options.window.end,fullSyncedAt:options.full?createdAt:previous?.fullSyncedAt||'',fullSyncRule:options.full?KINGDEE_SYNC_RULE:previous?.fullSyncRule||'',committedRevision:s.revision+1};
  const removed=remove.filter(r=>r.kind==='kingdee_pending_api_row').length;
  return {upserts,remove,marker,result:{inserted,updated,removed,unchanged,held}};
 }

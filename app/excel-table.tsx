@@ -670,6 +670,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         const {col,cell}=visualOrder[pos];
         if(hiddenSet.has(col))continue;
         if(!cell||cell.colSpan>1)break;
+        if(cell.hasAttribute('data-excel-no-freeze'))continue;
         stickyLeft.set(col,offset);
         offset+=cell.getBoundingClientRect().width||cell.offsetWidth||0;
         lastFrozenCol=col;

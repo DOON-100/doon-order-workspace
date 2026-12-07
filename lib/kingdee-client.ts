@@ -4,7 +4,7 @@ import {AppError} from './store';
 type Json=Record<string,unknown>;
 export type KingdeeConfig={clientId:string;clientSecret:string;instanceId:string;accountId:string};
 const gateway='https://api.kingdee.com';
-const paths={authorize:'/jdyconnector/app_management/push_app_authorize',token:'/jdyconnector/app_management/kingdee_auth_token',list:'/jdy/v2/scm/pur_order',detail:'/jdy/v2/scm/pur_order_detail',supplierList:'/jdy/v2/bd/supplier'} as const;
+const paths={authorize:'/jdyconnector/app_management/push_app_authorize',token:'/jdyconnector/app_management/kingdee_auth_token',list:'/jdy/v2/scm/pur_order',detail:'/jdy/v2/scm/pur_order_detail',receiptList:'/jdy/v2/scm/pur_inbound',receiptDetail:'/jdy/v2/scm/pur_inbound_detail',supplierList:'/jdy/v2/bd/supplier'} as const;
 const salesPaths={customer:'/jdy/v2/bd/customer_detail',material:'/jdy/v2/bd/material_detail',unit:'/jdy/v2/bd/measure_unit',currency:'/jdy/v2/bd/currency',employee:'/jdy/v2/bd/emp',salesList:'/jdy/v2/scm/sal_order',salesSave:'/jdy/v2/scm/sal_order',salesDetail:'/jdy/v2/scm/sal_order_detail'} as const;
 const encoder=new TextEncoder();
 export function kingdeeConfig():KingdeeConfig|null{
@@ -47,8 +47,7 @@ export function sourceId(value:unknown){
  if(typeof value!=='string'||!value||value.length>100)throw new AppError('金蝶返回标识缺失或不精确，本次查询未完成。',502);
  return value;
 }
-// Only these four fixed operations exist. POST is used solely for obtaining authorization;
-// both business endpoints are GET. No save/audit/delete API or arbitrary destination.
+// POST is used solely for obtaining authorization. Business queries use fixed GET endpoints.
 async function gatewayRequest(config:KingdeeConfig,operation:keyof typeof paths,query:Record<string,string>,signal:AbortSignal,auth?:{token:string;domain:string}){
  const method=operation==='authorize'?'POST':'GET',path=paths[operation];
  const signed=await kingdeeSignature(config,method,path,query);
@@ -115,10 +114,10 @@ export async function kingdeeSalesRequest(config:KingdeeConfig,operation:keyof t
   return object(result.data);
  }catch(error){if(error instanceof AppError)throw error;throw new AppError('金蝶销售接口连接中断或响应无效；上传结果须核查，不能重复提交。',502);}
 }
-export async function kingdeeRead(config:KingdeeConfig,operation:'list'|'detail',query:Record<string,string>,signal:AbortSignal){
+export async function kingdeeRead(config:KingdeeConfig,operation:'list'|'detail'|'receiptList'|'receiptDetail',query:Record<string,string>,signal:AbortSignal){
  const auth=await authorization(config);
  try{return object(await gatewayRequest(config,operation,query,signal,auth));}
- catch(error){if(error instanceof AppError&&error.status===502)authCache.cached=undefined;throw error;}
+ catch(error){if((operation==='list'||operation==='detail')&&error instanceof AppError&&error.status===502)authCache.cached=undefined;throw error;}
 }
 
 /** Fixed first page only, no caller-controlled filters or sensitive contacts. */

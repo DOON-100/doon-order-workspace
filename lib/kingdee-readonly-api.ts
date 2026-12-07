@@ -2,7 +2,7 @@ import {broad,strictDate,type Member} from './domain';
 import {AppError,json} from './store';
 import {businessTeamHeader} from './business-team-scope';
 import {kingdeeConfig,kingdeeRead,kingdeeDetails,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
-import type {KingdeeQueryPage,KingdeeQueryRow} from './kingdee-readonly-types';
+import type {KingdeePendingOrderScope,KingdeeQueryPage,KingdeeQueryRow} from './kingdee-readonly-types';
 import {kingdeeSupplierDiagnosticGet} from './kingdee-supplier-diagnostic';
 
 const pageSize=5;
@@ -24,19 +24,25 @@ function pagination(data:Record<string,unknown>,page:number){
 }
 function fingerprint(rows:Record<string,unknown>[]){return JSON.stringify(rows.map(row=>Object.fromEntries(Object.keys(row).sort().map(key=>[key,row[key]]))));}
 
-export function kingdeeDetailRows(detail:Record<string,unknown>,orderId:string){
+export function kingdeeDetailRows(detail:Record<string,unknown>,orderId:string,orderScope?:KingdeePendingOrderScope){
  if(sourceId(detail.id)!==orderId||detail.bill_status!=='C')throw new AppError('金蝶订单身份或审核状态已变化，请重新同步。',409);
  const rows:KingdeeQueryRow[]=[];let excludedComplete=0,unknown=0;
  if(!Array.isArray(detail.material_entity)||!detail.material_entity.length||detail.material_entity.length>2000)throw new AppError('金蝶商品行缺失或数量异常，本次查询未完成。',502);
  const lineIds=new Set<string>();
  for(const raw of detail.material_entity){
   const line=object(raw),lineId=sourceId(line.id);if(lineIds.has(lineId))throw new AppError('金蝶商品行标识重复，本次查询未完成。',409);lineIds.add(lineId);
-  if(line.entry_realio_status==='C'){excludedComplete++;continue;}
-  const uncertain=!['A','Z'].includes(sourceText(line.entry_realio_status));if(uncertain)unknown++;
+  if(!orderScope&&line.entry_realio_status==='C'){excludedComplete++;continue;}
+  const uncertain=!orderScope&&!['A','Z'].includes(sourceText(line.entry_realio_status));if(uncertain)unknown++;
   // qty is the source order quantity, never inferred as remaining quantity.
   // due_date is a settlement date; only delivery_date is shown as delivery date.
   const values=[text(detail.bill_no),text(detail.bill_date),text(detail.supplier_name),text(detail.emp_name),label(detail.bill_close_state,closeLabels),text(line.material_number),text(line.material_name),text(line.material_model),text(line.unit_name),text(line.qty),text(line.delivery_date),label(line.entry_realio_status,stateLabels),label(line.close_state,lineCloseLabels),text(line.comment),orderId,lineId];
-  rows.push({id:orderId+':'+lineId,values,uncertain});
+  const row:KingdeeQueryRow={id:orderId+':'+lineId,values,uncertain};
+  if(orderScope){
+   row.orderScope=orderScope;
+   const unit=text(line.aux_unit_name),quantity=typeof line.aux_qty==='number'?line.aux_qty:text(line.aux_qty)||null;
+   if(unit||quantity!==null)row.auxiliary={unit,quantity};
+  }
+  rows.push(row);
  }
  return {rows,excludedComplete,unknown};
 }

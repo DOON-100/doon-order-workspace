@@ -224,6 +224,7 @@ execFileSync(process.execPath,['tests/kingdee-supplier-catalog-ui.mjs'],{stdio:'
 execFileSync(process.execPath,['tests/kingdee-supplier-catalog.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/kingdee-supplier-scheduler.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/kingdee-pending-scheduler.mjs'],{stdio:'inherit',windowsHide:true});
+await import('./kingdee-pending-dashboard.mjs');
 execFileSync(process.execPath,['tests/fixed-schedule.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/outsourcing-catalog-cases.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/outsourcing-workbook-cases.mjs'],{stdio:'inherit',windowsHide:true});

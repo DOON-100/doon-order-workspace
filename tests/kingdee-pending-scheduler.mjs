@@ -24,39 +24,84 @@ class Statement{constructor(sql,args=[]){this.sql=sql;this.args=args}bind(...arg
 let failCommit='',calls=0,mode='ok';const blobs=new Map();
 const batch=async statements=>{if(failCommit==='revision')db.exec("UPDATE workspace_revision SET revision=revision+1");if(failCommit==='lease')db.exec("UPDATE kingdee_pending_schedule_lease SET expires_at=0");db.exec('BEGIN');try{for(const s of statements){if(failCommit==='readback'&&s.sql.startsWith('UPDATE transaction_guards'))db.exec("DELETE FROM records WHERE kind='kingdee_pending_api_row'");db.prepare(s.sql).run(...s.args)}if(failCommit==='storage')throw Error('synthetic storage failure');db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}};
 globalThis.__pendingTestEnv={...settings,DB:{prepare:sql=>new Statement(sql),batch},BUCKET:{get:async key=>({body:blobs.get(key)})}};
-await build({stdin:{contents:"export * from './lib/kingdee-pending-worker';export {appendKingdeeView} from './lib/kingdee-sync-records';",resolveDir:process.cwd(),loader:'ts'},outfile:'test-output/kingdee-pending-worker-test.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'synthetic',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},a=>({path:a.path,namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:a.path==='cloudflare:workers'?'export const env=globalThis.__pendingTestEnv':'export async function getChatGPTUser(){return null}'}))}}]});
-const {runKingdeePendingWorker:run,appendKingdeeView}=await import('../test-output/kingdee-pending-worker-test.mjs');
+await build({stdin:{contents:"export * from './lib/kingdee-pending-worker';export {appendKingdeeView} from './lib/kingdee-sync-records';export {kingdeePendingWindow} from './lib/kingdee-pending-scope';",resolveDir:process.cwd(),loader:'ts'},outfile:'test-output/kingdee-pending-worker-test.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'synthetic',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},a=>({path:a.path,namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},a=>({contents:a.path==='cloudflare:workers'?'export const env=globalThis.__pendingTestEnv':'export async function getChatGPTUser(){return null}'}))}}]});
+const {runKingdeePendingWorker:run,appendKingdeeView,kingdeePendingWindow}=await import('../test-output/kingdee-pending-worker-test.mjs');
+assert.deepEqual(kingdeePendingWindow({revision:0,records:[]},{accountId:'synthetic-account'},Date.parse('2024-02-28T16:00:00Z')),{start:'2023-02-28',end:'2024-02-29',initial:true});
 const lease={workerId:'synthetic-worker',fence:1};
 const renew=()=>db.prepare("INSERT INTO kingdee_pending_schedule_lease VALUES('scheduler',?,?,?) ON CONFLICT(id) DO UPDATE SET worker=excluded.worker,fence=excluded.fence,expires_at=excluded.expires_at").run(lease.workerId,lease.fence,Date.now()+120000);
 const rows=()=>db.prepare('SELECT data FROM records ORDER BY id').all().map(x=>JSON.parse(x.data));const insert=r=>db.prepare('INSERT INTO records VALUES(?,?,?)').run(r.id,r.kind,JSON.stringify(r));
+const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),[year,month,day]=today.split('-').map(Number);
+const anniversary=`${year-1}-${today.slice(5,7)}-${String(Math.min(day,new Date(Date.UTC(year-1,month,0)).getUTCDate())).padStart(2,'0')}`;
+const dayAtOffset=days=>new Date(Date.parse(today+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
+const latestStart=dayAtOffset(-29),dateWindows=[];
 const legacy={id:'legacy',kind:'purchase',po:'PO-30',itemCode:'MAT',supplier:'Synthetic supplier',unit:'件',note:'preserve'};insert(legacy);
 const originals=JSON.stringify(rows());let count=91;const oldFetch=globalThis.fetch;
-const summary=i=>({id:String(i),bill_no:'PO-'+i,bill_status:'C',supplier_id:'SUP',supplier_name:'Synthetic supplier',real_io_status:i<30||mode==='whole-complete'&&i===30?'C':'A'});
+const order30Statuses={'whole-complete':['C','Z'],'whole-unexecuted':['Z','A'],'unknown-inbound':['?','Z'],'unknown-execution':['Z','?']};
+const summary=i=>{
+ let inbound=i<15?'C':'A',execution=i<15?'Z':i<30?'A':'Z';
+ if(i===0)execution='?';
+ if(i===30)[inbound,execution]=order30Statuses[mode]??['Z','Z'];
+ if(i===31)execution='C';
+ const billDate=i===32?dayAtOffset(-60):i===30?latestStart:today;
+ return {id:String(i),bill_no:'PO-'+i,bill_date:billDate,bill_status:mode==='unapproved'&&i===30?'Z':'C',supplier_id:'SUP',supplier_number:'SYN-SUP-CODE',supplier_name:'Synthetic supplier',real_io_status:inbound,io_status:execution};
+};
+const linkedReceipt={id:'linked-inbound',bill_no:'SYN-INBOUND',bill_date:today,bill_status:'C',supplier_id:'SUP',supplier_number:'SYN-SUP-CODE'};
 globalThis.fetch=async(input,init)=>{
  calls++;const u=new URL(input);
  if(u.pathname.endsWith('push_app_authorize'))return Response.json({code:200,data:[{clientId:settings.DOON_KINGDEE_CLIENT_ID,outerInstanceId:settings.DOON_KINGDEE_INSTANCE_ID,accountId:settings.DOON_KINGDEE_ACCOUNT_ID,status:1,appKey:'key',appSecret:'secret',domain:'https://tf.jdy.com'}]});
  if(u.pathname.endsWith('kingdee_auth_token'))return Response.json({errcode:0,data:{'app-token':'synthetic-token'}});
  assert.equal(init.method,'GET');
- if(u.pathname.endsWith('/pur_order')){assert.equal(u.searchParams.get('page_size'),'30');assert.equal(u.searchParams.get('bill_status'),'C');const page=Number(u.searchParams.get('page')),rs=Array.from({length:count},(_,i)=>summary(i)).slice((page-1)*30,page*30);if(mode==='short'&&page===2)rs.pop();if(mode==='duplicate'&&page===2)rs[0].id='0';
+ if(u.pathname.endsWith('/pur_order')){assert.equal(u.searchParams.get('page_size'),'30');assert.equal(u.searchParams.get('bill_status'),'C');assert.equal(u.searchParams.get('io_status'),null);assert.equal(u.searchParams.get('real_io_status'),null);
+  const start=u.searchParams.get('start_bill_date'),end=u.searchParams.get('end_bill_date');dateWindows.push([start,end]);
+  const page=Number(u.searchParams.get('page')),eligible=Array.from({length:count},(_,i)=>summary(i)).filter(row=>row.bill_date>=start&&row.bill_date<=end),rs=eligible.slice((page-1)*30,page*30);
+  if(mode==='short'&&page===2)rs.pop();if(mode==='duplicate'&&page===2)rs[0].id='0';
   if(mode==='source-race'&&page===1){const marker=rows().find(r=>r.kind==='kingdee_pending_sync_state');marker.otherWriter='synthetic-newer-sync';db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(marker),marker.id);db.exec('UPDATE workspace_revision SET revision=revision+1')}
-  return Response.json({errcode:0,data:{count,page,page_size:30,current_page_size:rs.length,rows:rs}});}
- assert.equal(u.pathname,'/jdy/v2/scm/pur_order_detail');const id=Number(u.searchParams.get('id'));assert(id>=30);const s=summary(id);
- return Response.json({errcode:0,data:{...s,id:mode==='identity'&&id===30?'wrong':s.id,bill_date:'2026-01-01',bill_close_state:'C',material_entity:[{id:'line-'+id,material_number:'MAT',material_name:'Synthetic item',unit_name:mode==='missing-field'&&id===30?'':'件',qty:mode==='changed'&&id===30?20:10,delivery_date:'2026-01-05',entry_realio_status:mode==='line-complete'&&id===30?'C':mode==='unknown'&&id===30?'UNKNOWN':'A',close_state:'1'}]}});
+  return Response.json({errcode:0,data:{count:eligible.length,page,page_size:30,current_page_size:rs.length,rows:rs}});}
+ if(u.pathname.endsWith('/pur_inbound')){
+  assert.equal(u.searchParams.get('material_number'),'BL-SYN');assert.equal(u.searchParams.get('supplier_number'),'SYN-SUP-CODE');assert.equal(u.searchParams.get('start_bill_date'),latestStart);
+  return Response.json({errcode:0,data:{count:mode==='receipt-incomplete'?2:1,total_page:1,page:1,page_size:Number(u.searchParams.get('page_size')),current_page_size:1,rows:[linkedReceipt]}});
+ }
+ if(u.pathname.endsWith('/pur_inbound_detail')){
+  assert.equal(u.searchParams.get('id'),linkedReceipt.id);
+  const material_entity=[{id:'linked-row',src_bill_type_id:'pur_bill_order',src_inter_id:'30',src_entry_id:'line-30',material_number:'BL-SYN',qty:9.6,return_qty:0,unit_id:'main-unit',aux_qty:19.05,aux_unit_id:'aux-unit'}];
+  return Response.json({errcode:0,data:{...linkedReceipt,material_entity}});
+ }
+ assert.equal(u.pathname,'/jdy/v2/scm/pur_order_detail');const id=Number(u.searchParams.get('id'));assert(id>=30);const s=summary(id);assert.notEqual(s.io_status,'A');
+ const linked=id===30&&['receipt-linked','receipt-incomplete'].includes(mode);
+ return Response.json({errcode:0,data:{...s,id:mode==='identity'&&id===30?'wrong':s.id,bill_close_state:'C',material_entity:[{
+  id:'line-'+id,material_number:'MAT',material_name:'Synthetic item',unit_name:mode==='missing-field'&&id===30?'':'件',qty:mode==='changed'&&id===30?20:10,delivery_date:'2026-01-05',
+  entry_realio_status:id===31||mode==='line-complete'&&id===30?'C':mode==='unknown-line-inbound'&&id===30?'UNKNOWN':id===30?'Z':'A',entry_ios_tatus:id===31?'A':'C',close_state:'1',
+  ...(linked?{material_number:'BL-SYN',in_qty:9.6,return_qty:0,return_qty_unit:0,unit_id:'main-unit',aux_unit_name:'箱',aux_qty:20,aux_unit_id:'aux-unit'}:{}),
+ }]}});
 };
 try{
  globalThis.__pendingTestEnv.DOON_KINGDEE_PENDING_SYNC_ENABLED='0';await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(calls,0);globalThis.__pendingTestEnv.DOON_KINGDEE_PENDING_SYNC_ENABLED='1';renew();
- const requestId=randomUUID(),first=await run({requestId,lease});assert.deepEqual(first,{inserted:61,existing:0,held:0,changed:0,removed:0,total:61});assert.equal(rows().filter(r=>r.kind==='kingdee_pending_api_row').length,61);assert.deepEqual(rows().find(r=>r.id==='legacy'),legacy);
+ const requestId=randomUUID(),first=await run({requestId,lease});assert.deepEqual(first,{inserted:61,existing:0,held:0,changed:0,removed:0,total:61});const firstRows=rows().filter(r=>r.kind==='kingdee_pending_api_row');assert.equal(firstRows.length,61);assert.equal(firstRows.find(r=>r.row.values[14]==='30').row.values[11],'部分入库');assert.equal(firstRows.find(r=>r.row.values[14]==='31').row.values[11],'全部入库');assert.deepEqual(rows().find(r=>r.id==='legacy'),legacy);
+ assert.deepEqual(dateWindows,Array.from({length:4},()=>[anniversary,today]));
+ const olderRow=firstRows.find(r=>r.row.values[14]==='32');assert.equal(olderRow.row.values[1],dayAtOffset(-60));
  const beforeRepeat=JSON.stringify(rows()),beforeCalls=calls;assert.deepEqual(await run({requestId,lease}),first);assert.equal(calls,beforeCalls);assert.equal(JSON.stringify(rows()),beforeRepeat);
- assert.equal((await run({requestId:randomUUID(),lease})).inserted,0);
+ const beforeRolling=dateWindows.length,rolling=await run({requestId:randomUUID(),lease});assert.equal(rolling.inserted,0);assert.equal(rolling.total,60);assert.equal(rolling.removed,0);assert.deepEqual(dateWindows.slice(beforeRolling),Array.from({length:3},()=>[latestStart,today]));
+ assert.deepEqual(rows().find(r=>r.id===olderRow.id),olderRow);
+ mode='receipt-linked';assert.equal((await run({requestId:randomUUID(),lease})).changed,1);
+ const linkedAmounts=()=>{
+  const view=appendKingdeeView({revision:0,records:rows()},undefined,[]),line=view.rows.find(r=>r.values[view.headers.indexOf('金蝶单据 ID')]==='30');
+  return ['已入库数量','已入库辅助数量'].map(header=>line.displayValues[view.headers.indexOf(header)]);
+ };
+ assert.deepEqual(linkedAmounts(),['9.6','19.05']);
+ mode='receipt-incomplete';const unresolved=await run({requestId:randomUUID(),lease});assert.equal(unresolved.removed,0);assert.equal(unresolved.changed,1);assert.deepEqual(linkedAmounts(),['','']);assert.deepEqual(rows().find(r=>r.id===olderRow.id),olderRow);
+ mode='receipt-linked';assert.equal((await run({requestId:randomUUID(),lease})).changed,1);assert.deepEqual(linkedAmounts(),['9.6','19.05']);
  mode='changed';assert.equal((await run({requestId:randomUUID(),lease})).changed,1);assert.equal(rows().find(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='30').row.values[9],'20');assert.equal(rows().filter(r=>r.kind==='kingdee_pending_schedule_issue').length,0);assert.equal((await run({requestId:randomUUID(),lease})).changed,0);
  const copiedRow=rows().find(r=>r.kind==='kingdee_pending_api_row');insert({id:'kingdee_pending_schedule_issue_old_copy',kind:'kingdee_pending_schedule_issue',recordId:copiedRow.id,row:copiedRow.row});await run({requestId:randomUUID(),lease});assert(!rows().some(r=>r.kind==='kingdee_pending_schedule_issue'));
  const marker=rows().find(r=>r.kind==='kingdee_pending_sync_state'),collision={...marker,kind:'unrelated'};db.prepare('UPDATE records SET kind=?,data=? WHERE id=?').run(collision.kind,JSON.stringify(collision),marker.id);const collisionState=JSON.stringify(rows());await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(rows()),collisionState);db.prepare('UPDATE records SET kind=?,data=? WHERE id=?').run(marker.kind,JSON.stringify(marker),marker.id);
- for(const completion of ['whole-complete','line-complete']){
-  mode=completion;assert.equal((await run({requestId:randomUUID(),lease})).removed,1);assert(!rows().some(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='30'));
+ for(const excluded of ['whole-unexecuted','whole-complete']){
+  mode=excluded;assert.equal((await run({requestId:randomUUID(),lease})).removed,1);assert(!rows().some(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='30'));
   const beforeReplay=calls;assert.deepEqual(await run({requestId,lease}),first);assert.equal(calls,beforeReplay);
   mode='ok';assert.equal((await run({requestId:randomUUID(),lease})).inserted,1);
  }
- for(const failure of ['short','duplicate','identity','unknown','missing-field']){mode=failure;const before=JSON.stringify(rows());await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(rows()),before);}mode='ok';count++;
+ for(const [lineStatus,shown] of [['line-complete','全部入库'],['unknown-line-inbound','待核查（UNKNOWN）']]){
+  mode=lineStatus;const result=await run({requestId:randomUUID(),lease});assert.equal(result.removed,0);assert.equal(result.changed,1);assert.equal(rows().find(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='30').row.values[11],shown);
+ }
+ for(const failure of ['short','duplicate','unapproved','identity','unknown-execution','unknown-inbound','missing-field']){mode=failure;const before=JSON.stringify(rows());await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(rows()),before);}mode='ok';count++;
  const beforeRace=rows().filter(r=>r.kind!=='kingdee_pending_sync_state');mode='source-race';await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.deepEqual(rows().filter(r=>r.kind!=='kingdee_pending_sync_state'),beforeRace);assert.equal(rows().find(r=>r.kind==='kingdee_pending_sync_state').otherWriter,'synthetic-newer-sync');mode='ok';
  for(const failure of ['revision','lease','storage','readback']){renew();failCommit=failure;const before=JSON.stringify(rows());await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(rows()),before);}failCommit='';renew();
  assert.equal((await run({requestId:randomUUID(),lease})).inserted,1);
@@ -65,8 +110,8 @@ try{
  assert.equal((await run({requestId:randomUUID(),lease})).inserted,1);assert.equal(JSON.stringify(rows().filter(r=>r.id==='legacy')),originals);
  count--;assert.equal((await run({requestId:randomUUID(),lease})).removed,1);assert(!rows().some(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='92'));
  const foreign={...rows().find(r=>r.kind==='kingdee_pending_api_row'),id:'foreign-cache',accountId:'other-account'};insert(foreign);
- count=0;assert.equal((await run({requestId:randomUUID(),lease})).removed,62);assert.deepEqual(rows().filter(r=>r.kind==='kingdee_pending_api_row'),[foreign]);assert(rows().some(r=>r.id==='snapshot'));assert.equal(JSON.stringify(rows().filter(r=>r.id==='legacy')),originals);
- const emptyView=appendKingdeeView({revision:0,records:rows()},rows().find(r=>r.id==='snapshot'),JSON.parse(text));assert.equal(emptyView.rows.length,0);assert.equal(emptyView.metadata.rowCount,0);assert.equal(emptyView.metadata.syncMode,'full');assert.equal(emptyView.metadata.importedAt,rows().find(r=>r.kind==='kingdee_pending_sync_state').createdAt);assert(emptyView.metadata.fullSyncedAt);
+ count=0;assert.equal((await run({requestId:randomUUID(),lease})).removed,61);assert.deepEqual(rows().filter(r=>r.kind==='kingdee_pending_api_row'),[foreign,olderRow]);assert(rows().some(r=>r.id==='snapshot'));assert.equal(JSON.stringify(rows().filter(r=>r.id==='legacy')),originals);
+ const retainedView=appendKingdeeView({revision:0,records:rows()},rows().find(r=>r.id==='snapshot'),JSON.parse(text));assert.equal(retainedView.rows.length,1);assert.equal(retainedView.rows[0].values[retainedView.headers.indexOf('单据编号')],'PO-32');assert.equal(retainedView.metadata.rowCount,1);assert.equal(retainedView.metadata.syncMode,'full');assert.equal(retainedView.metadata.importedAt,rows().find(r=>r.kind==='kingdee_pending_sync_state').createdAt);assert(retainedView.metadata.fullSyncedAt);
  const beforeExpired=calls;db.exec("UPDATE kingdee_pending_schedule_lease SET expires_at=0");await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(calls,beforeExpired);
 }finally{globalThis.fetch=oldFetch;db.close()}
-console.log('PASS pending scheduler: existing schedule, full replacement, updated values, completed/deleted/empty source cleanup, account isolation, legacy preservation, replay after deletion and failure rollback');
+console.log('PASS pending scheduler: whole-order scope, year bootstrap, 30-day reconciliation, older rows retained, account isolation, replay and failure rollback');

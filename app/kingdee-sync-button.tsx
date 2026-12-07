@@ -7,7 +7,7 @@ import {clientId} from '@/lib/client-id';
 import {request} from './ui';
 import {getBusinessTeamScope} from './business-team-client';
 
-type Result={inserted:number;updated?:number;skipped:number;held:number;selected?:number;excludedComplete?:number;excludedUnknown?:number};
+type Result={inserted:number;updated?:number;skipped:number;held:number;selected?:number;excludedUnknown?:number;excludedUnknownOrders?:number};
 export function KingdeeSyncButton({onSynchronized}:{onSynchronized:()=>void}){
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState<{tone:'success'|'error'|'info';message:string}|null>(null);
  const pending=useRef(''),running=useRef(false),generation=useRef(0),scope=getBusinessTeamScope();
@@ -18,7 +18,7 @@ export function KingdeeSyncButton({onSynchronized}:{onSynchronized:()=>void}){
  async function synchronize(){
   if(running.current)return;running.current=true;setBusy(true);setNotice({tone:'info',message:'正在同步最新 30 条未上货明细，核对已有记录的变化…'});
   const current=generation.current;
-  function complete(value:Result){if(current!==generation.current)return;pending.current='';setNotice({tone:'success',message:`本次新增 ${value.inserted} 条，更新 ${value.updated||0} 条，无变化 ${value.skipped} 条，待核查 ${value.held} 条。${value.excludedUnknown?`入库状态不明 ${value.excludedUnknown} 条未纳入。`:''}仅同步最新 ${value.selected??30} 条未上货明细，范围外数据由定时全量同步更新。`});onSynchronized();}
+  function complete(value:Result){if(current!==generation.current)return;pending.current='';setNotice({tone:'success',message:`本次新增 ${value.inserted} 条，更新 ${value.updated||0} 条，无变化 ${value.skipped} 条，待核查 ${value.held} 条。${value.excludedUnknown?`入库状态不明 ${value.excludedUnknown} 条未纳入。`:''}${value.excludedUnknownOrders?`整单入库或执行状态不明 ${value.excludedUnknownOrders} 张未纳入。`:''}仅同步最新 ${value.selected??30} 条未上货明细，定时全量同步会核对当前单据日期范围。`});onSynchronized();}
   try{
    // A lost response reuses the same idempotency key, after checking its receipt.
    if(pending.current){const check=await request('kingdee-sync-result?requestId='+pending.current);if(check.status==='complete'){complete(check.receipt);return;}}

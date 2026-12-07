@@ -6,7 +6,7 @@ import {KINGDEE_PENDING_QUANTITY_MEANING,pendingCounts,type KingdeePendingRow,ty
 import type {KingdeeQueryRow} from './kingdee-readonly-types';
 
 export const KINGDEE_SYNC_LIMIT=30;
-export const KINGDEE_SYNC_RULE='kingdee-purchase-current-v2';
+export const KINGDEE_SYNC_RULE='kingdee-purchase-tracking-v3';
 export type KingdeeApiRecord=Entity&{kind:'kingdee_pending_api_row';accountId:string;instanceId:string;clientId:string;row:KingdeeQueryRow;sourceHash:string;createdAt:string;actorId:string;batchId:string};
 export async function savedKingdeeRows(source:KingdeePendingSnapshot|KingdeePendingImport){
  const blob=await bucket().get(source.rowsKey);if(!blob)throw new AppError('金蝶源表快照暂不可用，请重试。',503);
@@ -45,17 +45,21 @@ export function classifyKingdeeRow(row:KingdeeQueryRow,id:string,index:Awaited<R
 export function appendKingdeeView(s:State,selected:KingdeePendingSnapshot|undefined,originalRows:KingdeePendingRow[]){
  const latest=all(s,'kingdee_pending_sync_state').slice().sort((a,b)=>b.committedRevision-a.committedRevision)[0];
  const records=apiRecords(s).filter(r=>!latest||r.accountId===latest.accountId&&r.instanceId===latest.instanceId&&r.clientId===latest.clientId).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
- const baseHeaders=purchaseHeaders;
- const extras=['来源类型','金蝶账套 ID','金蝶单据 ID','金蝶行 ID','行入库状态','行关闭状态','商品规格'];
+ const baseHeaders=purchaseHeaders.flatMap(header=>header==='数量'?[header,'辅助单位','辅助数量','已入库数量','已入库辅助数量']:[header]);
+ const extras=['入库状态','执行状态','来源类型','金蝶账套 ID','金蝶单据 ID','金蝶行 ID','行入库状态','行关闭状态','商品规格'];
  const headers=[...baseHeaders,...extras.filter(header=>!baseHeaders.includes(header))];
  const rows:KingdeePendingRow[]=[];
  let sourceRow=0;
  for(const record of records){
-  const v=record.row.values;
-  const fields:Record<string,string>={'单据编号':v[0],'单据日期':v[1],'供应商':v[2],'业务员':v[3],'单据状态':'已审核','关闭状态':v[4],'预计交货日期':v[10],'商品编码':v[5],'商品名称':v[6],'单位':v[8],'数量':v[9],'商品行备注':v[13],'剩余备货天数':'','客户订单编号':'','来源类型':'金蝶 API 当前记录','金蝶账套 ID':record.accountId,'金蝶单据 ID':v[14],'金蝶行 ID':v[15],'行入库状态':v[11],'行关闭状态':v[12],'商品规格':v[7]};
-  const values=headers.map(header=>fields[header]??'');rows.push({sourceRow:++sourceRow,values,displayValues:values,rowType:'data'});
+  const {values:v,orderScope,auxiliary,receivedQty,receivedAuxQty}=record.row;
+  const fields:Record<string,string>={'单据编号':v[0],'单据日期':v[1],'供应商':v[2],'业务员':v[3],'单据状态':'已审核','关闭状态':v[4],'预计交货日期':v[10],'商品编码':v[5],'商品名称':v[6],'单位':v[8],'数量':v[9],'商品行备注':v[13],'剩余备货天数':'','客户订单编号':'','入库状态':orderScope?orderScope.inboundStatus==='A'?'未入库':'部分入库':'','执行状态':orderScope?orderScope.executionStatus==='Z'?'部分执行':'全部执行':'','来源类型':'金蝶 API 当前记录','金蝶账套 ID':record.accountId,'金蝶单据 ID':v[14],'金蝶行 ID':v[15],'行入库状态':v[11],'行关闭状态':v[12],'商品规格':v[7]};
+  fields['辅助单位']=auxiliary?.unit||'';
+  const noReceipt=v[11]==='未入库'?0:null;
+  const quantities:Record<string,number|string|null>={'辅助数量':auxiliary?.quantity??null,'已入库数量':receivedQty??noReceipt,'已入库辅助数量':auxiliary?.unit?receivedAuxQty??noReceipt:null};
+  const values=headers.map(header=>Object.hasOwn(quantities,header)?quantities[header]:fields[header]??'');
+  rows.push({sourceRow:++sourceRow,values,displayValues:values.map(value=>String(value??'')),rowType:'data'});
  }
  const last=records.at(-1),timestamp=latest?.createdAt||last?.updatedAt||last?.createdAt||now();
- const metadata:KingdeePendingMetadata={filename:'金蝶当前未上货明细',hash:'',sourceAsOf:latest?.sourceAsOf||timestamp,sourceFilter:'已审核采购订单的未入库、部分入库商品行。定时全量同步；手动同步最近30条，窗口外明细等待定时核对。',sourceAccount:'已核验的金蝶账套',sourceSheet:'采购订单 API',headerRow:0,importedAt:timestamp,importedBy:'',quantityMeaning:KINGDEE_PENDING_QUANTITY_MEANING,...pendingCounts(headers,rows),apiAddedCount:records.length,syncMode:latest?.mode,fullSyncedAt:latest?.fullSyncedAt||''};
+ const metadata:KingdeePendingMetadata={filename:'金蝶当前未上货明细',hash:'',sourceAsOf:latest?.sourceAsOf||timestamp,sourceFilter:'整单已审核、未入库或部分入库、部分执行或全部执行。显示符合条件采购单的全部商品行。',sourceAccount:'已核验的金蝶账套',sourceSheet:'采购订单 API',headerRow:0,importedAt:timestamp,importedBy:'',quantityMeaning:KINGDEE_PENDING_QUANTITY_MEANING,...pendingCounts(headers,rows),apiAddedCount:records.length,syncMode:latest?.mode,fullSyncedAt:latest?.fullSyncedAt||'',fullSyncPending:latest?.fullSyncRule!==KINGDEE_SYNC_RULE,windowFrom:latest?.windowFrom,windowTo:latest?.windowTo};
  return {id:'kingdee_api_current',headers,rows,metadata};
 }

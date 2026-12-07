@@ -1,9 +1,22 @@
 export type PendingCloseScope = 'open' | 'closed' | 'all';
 export type PendingTimeRange = '3m' | '6m' | '1y' | 'all';
+export type PendingHealthBucket = 'complete' | 'severe' | 'warn' | 'soon' | 'normal' | 'noDate';
+export type PendingReceiptProgress = {
+  inStatus: string;
+  itemCode?: string;
+  orderedQuantity?: unknown;
+  receivedQuantity?: unknown;
+  orderedAuxQuantity?: unknown;
+  receivedAuxQuantity?: unknown;
+  auxiliaryUnit?: string;
+  receivedAuxUnit?: string;
+};
 
 export type PendingDashboardPreset =
-  | {kind: 'health'; bucket: 'severe' | 'warn' | 'soon' | 'normal' | 'noDate'}
-  | {kind: 'inStatus'; status: string}
+  | {kind: 'health'; bucket: PendingHealthBucket}
+  | {kind: 'inStatus'; status: string; incompleteOnly?: boolean}
+  | {kind: 'incomplete'}
+  | {kind: 'alert'}
   | {kind: 'unit'; unit: string}
   | {kind: 'month'; month: string; earlierCutoff?: string}
   | {kind: 'po'; po: string};
@@ -69,10 +82,48 @@ export function consumePendingDashboardHandoff(): PendingDashboardHandoff | null
   return item;
 }
 
+function pendingQuantity(value: unknown) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const match = /^\+?(?:(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(String(value).trim());
+  if (!match) return null;
+  const exponent = Number(match[4] || 0);
+  if (Math.abs(exponent) > 324) return null;
+  const fraction = match[2] || match[3] || '';
+  const digits = BigInt((match[1] || '0').replaceAll(',', '') + fraction);
+  return {digits, exponent: exponent - fraction.length};
+}
+
+function reachesPendingReceiptThreshold(orderedQuantity: unknown, receivedQuantity: unknown): boolean {
+  const ordered = pendingQuantity(orderedQuantity);
+  const received = pendingQuantity(receivedQuantity);
+  if (!ordered || !received || ordered.digits === BigInt(0)) return false;
+  // Compare decimal values exactly so a quantity equal to 95% meets the threshold.
+  const scale = Math.min(ordered.exponent, received.exponent);
+  const orderedUnits = ordered.digits * BigInt(10) ** BigInt(ordered.exponent - scale);
+  const receivedUnits = received.digits * BigInt(10) ** BigInt(received.exponent - scale);
+  return receivedUnits * BigInt(100) >= orderedUnits * BigInt(95);
+}
+
+export function isPendingReceiptComplete(progress: PendingReceiptProgress): boolean {
+  if (progress.itemCode?.trim().toUpperCase().startsWith('BL')) {
+    const unit = progress.auxiliaryUnit?.trim();
+    // If no separate unit is supplied, the source already matched the received quantity to this unit.
+    const receivedUnit = progress.receivedAuxUnit?.trim() ?? unit;
+    return Boolean(unit) && receivedUnit === unit && reachesPendingReceiptThreshold(progress.orderedAuxQuantity, progress.receivedAuxQuantity);
+  }
+  return progress.inStatus === '全部入库' || reachesPendingReceiptThreshold(progress.orderedQuantity, progress.receivedQuantity);
+}
+
+export function isPendingHealthAlert(health: PendingHealthBucket): boolean {
+  return health === 'severe' || health === 'warn' || health === 'soon';
+}
+
 export function classifyPendingHealth(
   dueIso: string,
   todayStr: string,
-): 'severe' | 'warn' | 'soon' | 'normal' | 'noDate' {
+  progress?: PendingReceiptProgress,
+): PendingHealthBucket {
+  if (progress && isPendingReceiptComplete(progress)) return 'complete';
   if (!ISO_DATE_RE.test(dueIso)) return 'noDate';
   if (dueIso < todayStr) {
     const days = Math.round((Date.parse(`${todayStr}T12:00:00Z`) - Date.parse(`${dueIso}T12:00:00Z`)) / 86400000);
@@ -114,10 +165,9 @@ export function matchesPendingTimeRange(dueIso: string, range: PendingTimeRange 
 }
 
 export function matchesPendingDashboardPreset(
-  fields: {
+  fields: PendingReceiptProgress & {
     po: string;
     dueIso: string;
-    inStatus: string;
     unit: string;
     itemName?: string;
     closeStatus: string;
@@ -141,9 +191,13 @@ export function matchesPendingDashboardPreset(
   if (!preset) return true;
   switch (preset.kind) {
     case 'health':
-      return classifyPendingHealth(fields.dueIso, todayStr) === preset.bucket;
+      return classifyPendingHealth(fields.dueIso, todayStr, fields) === preset.bucket;
     case 'inStatus':
-      return (fields.inStatus || '未标注') === preset.status;
+      return (fields.inStatus || '未标注') === preset.status && (!preset.incompleteOnly || !isPendingReceiptComplete(fields));
+    case 'incomplete':
+      return !isPendingReceiptComplete(fields);
+    case 'alert':
+      return isPendingHealthAlert(classifyPendingHealth(fields.dueIso, todayStr, fields));
     case 'unit':
       return (fields.unit || '未填') === preset.unit;
     case 'month': {

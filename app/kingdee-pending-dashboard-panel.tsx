@@ -10,11 +10,13 @@ import {dateValue,today} from '@/lib/ledger';
 import {
   classifyPendingHealth,
   getPendingSoonCutoff,
+  isPendingHealthAlert,
   matchesPendingCloseScope,
   matchesPendingTimeRange,
   setPendingDashboardHandoff,
   type PendingCloseScope,
   type PendingDashboardHandoff,
+  type PendingHealthBucket,
   type PendingTimeRange,
 } from '@/lib/kingdee-pending-handoff';
 import {getBusinessTeamScope} from './business-team-client';
@@ -28,7 +30,6 @@ type Snapshot = {id: string; headers: string[]; rows: SourceRow[]; metadata: Met
 type SourceData = {snapshot: Snapshot | null};
 
 type MetricMode = 'rows' | 'orders';
-type HealthBucket = 'normal' | 'soon' | 'warn' | 'severe' | 'noDate';
 type CardTier = 'severe' | 'warn' | 'soon';
 type WidgetId = 'kpis' | 'month' | 'health' | 'supplier' | 'buyer' | 'inStatus' | 'unit' | 'poWall';
 
@@ -54,7 +55,7 @@ type EnrichedPending = {
   inStatus: string;
   closeStatus: string;
   rowCloseStatus: string;
-  health: HealthBucket;
+  health: PendingHealthBucket;
   overdueDays: number; // >0 overdue, <=0 remaining days (0..-7 for soon)
 };
 
@@ -94,6 +95,7 @@ const DEFAULT_LAYOUT: WidgetLayout[] = [
 
 const LAYOUT_STORAGE_PREFIX = 'doon:pending-dashboard-layout:v1:';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const COMPLETE_COLOR = 'var(--success-fg)';
 
 function loadLayout(key: string): WidgetLayout[] {
   if (typeof window === 'undefined') return DEFAULT_LAYOUT;
@@ -228,6 +230,11 @@ export function KingdeePendingDashboardPanel({
     const iSpec = idx('商品规格');
     const iUnit = idx('单位');
     const iQty = idx('数量');
+    const iReceivedQty = idx('已入库数量');
+    const iAuxUnit = idx('辅助单位');
+    const iAuxQty = idx('辅助数量');
+    const iReceivedAuxQty = idx('已入库辅助数量');
+    const iReceivedAuxUnit = idx('已入库辅助单位');
     const iDue = idx('预计交货日期');
     const iIn = idx('行入库状态');
     const iClose = idx('关闭状态');
@@ -245,8 +252,19 @@ export function KingdeePendingDashboardPanel({
       const rawDue = get(row, iDue);
       const dueIso = dateValue(rawDue) || (iDue >= 0 ? dateValue(row.values[iDue]) : '');
       if (!matchesPendingTimeRange(dueIso, timeRange, todayStr)) continue;
-      const health = classifyPendingHealth(dueIso, todayStr);
-      const overdueDays = ISO_DATE_RE.test(dueIso) ? diffDays(dueIso, todayStr) : 0;
+      const inStatus = get(row, iIn) || '未标注';
+      const itemCode = get(row, iCode);
+      const health = classifyPendingHealth(dueIso, todayStr, {
+        inStatus,
+        itemCode,
+        orderedQuantity: row.values[iQty],
+        receivedQuantity: row.values[iReceivedQty],
+        orderedAuxQuantity: row.values[iAuxQty],
+        receivedAuxQuantity: row.values[iReceivedAuxQty],
+        auxiliaryUnit: get(row, iAuxUnit),
+        receivedAuxUnit: iReceivedAuxUnit >= 0 ? get(row, iReceivedAuxUnit) : undefined,
+      });
+      const overdueDays = health !== 'complete' && ISO_DATE_RE.test(dueIso) ? diffDays(dueIso, todayStr) : 0;
 
       list.push({
         sourceRow: row.sourceRow,
@@ -254,13 +272,13 @@ export function KingdeePendingDashboardPanel({
         supplier: get(row, iSup) || '未标注供应商',
         buyer: get(row, iBuyer) || '未分配',
         itemName: get(row, iName) || get(row, iCode) || '未标注物料',
-        itemCode: get(row, iCode),
+        itemCode,
         spec: get(row, iSpec),
         unit: get(row, iUnit) || '未填',
         qty: get(row, iQty),
         dueIso,
         month: ISO_DATE_RE.test(dueIso) ? dueIso.slice(0, 7) : '未填',
-        inStatus: get(row, iIn) || '未标注',
+        inStatus,
         closeStatus,
         rowCloseStatus,
         health,
@@ -271,14 +289,16 @@ export function KingdeePendingDashboardPanel({
   }, [snapshot, closeScope, timeRange, todayStr]);
 
   const kpiStats = useMemo(() => {
+    const incomplete = enriched.filter(x => x.health !== 'complete');
+    const complete = enriched.filter(x => x.health === 'complete');
     const severe = enriched.filter(x => x.health === 'severe');
     const warn = enriched.filter(x => x.health === 'warn');
     const soon = enriched.filter(x => x.health === 'soon');
-    const unreceived = enriched.filter(x => x.inStatus === '未入库');
-    const partial = enriched.filter(x => x.inStatus === '部分入库');
-    const uniqueSuppliers = new Set(enriched.map(x => x.supplier)).size;
-    const uniquePOs = new Set(enriched.map(x => x.po)).size;
-    return {severe, warn, soon, unreceived, partial, uniqueSuppliers, uniquePOs};
+    const unreceived = incomplete.filter(x => x.inStatus === '未入库');
+    const partial = incomplete.filter(x => x.inStatus === '部分入库');
+    const uniqueSuppliers = new Set(incomplete.map(x => x.supplier)).size;
+    const uniquePOs = new Set(incomplete.map(x => x.po)).size;
+    return {incomplete, complete, severe, warn, soon, unreceived, partial, uniqueSuppliers, uniquePOs};
   }, [enriched]);
 
   // Month buckets: keep latest 9 real months + group earlier into "更早历史"
@@ -286,18 +306,19 @@ export function KingdeePendingDashboardPanel({
     const realMonths = [...new Set(enriched.map(x => x.month).filter(m => m !== '未填'))].sort();
     const keepCount = 9;
     const cutoff = realMonths.length > keepCount ? realMonths[realMonths.length - keepCount] : '';
-    const map = new Map<string, {label: string; okList: EnrichedPending[]; soonList: EnrichedPending[]; lateList: EnrichedPending[]; all: EnrichedPending[]}>();
+    const map = new Map<string, {label: string; completeList: EnrichedPending[]; okList: EnrichedPending[]; soonList: EnrichedPending[]; lateList: EnrichedPending[]; all: EnrichedPending[]}>();
 
     for (const x of enriched) {
       const bucket = x.month !== '未填' && cutoff && x.month < cutoff ? '更早历史' : x.month;
       let b = map.get(bucket);
       if (!b) {
-        b = {label: bucket, okList: [], soonList: [], lateList: [], all: []};
+        b = {label: bucket, completeList: [], okList: [], soonList: [], lateList: [], all: []};
         map.set(bucket, b);
       }
       b.all.push(x);
       if (x.health === 'severe' || x.health === 'warn') b.lateList.push(x);
       else if (x.health === 'soon') b.soonList.push(x);
+      else if (x.health === 'complete') b.completeList.push(x);
       else b.okList.push(x);
     }
 
@@ -316,13 +337,15 @@ export function KingdeePendingDashboardPanel({
         const ok = countMetric(b.okList, metric);
         const soon = countMetric(b.soonList, metric);
         const late = countMetric(b.lateList, metric);
-        return {label: b.label, total: countMetric(b.all, metric), ok, soon, late, rows: b.all.length};
+        const complete = countMetric(b.completeList, metric);
+        return {label: b.label, total: countMetric(b.all, metric), ok, soon, late, complete, rows: b.all.length};
       }),
     };
   }, [enriched, metric]);
 
   const healthBuckets = useMemo(() => {
-    const defs: Array<{key: HealthBucket; label: string; color: string}> = [
+    const defs: Array<{key: PendingHealthBucket; label: string; color: string}> = [
+      {key: 'complete', label: '上货完成', color: COMPLETE_COLOR},
       {key: 'normal', label: '正常在期', color: 'var(--pmc-chart-main)'},
       {key: 'soon', label: '7天内到期（安全期）', color: 'var(--pmc-chart-safe)'},
       {key: 'warn', label: '一般逾期 (1~29天)', color: 'var(--pmc-chart-warn)'},
@@ -337,9 +360,9 @@ export function KingdeePendingDashboardPanel({
       .filter(d => d.rows > 0);
   }, [enriched, metric]);
 
-  function buildRank(pick: (x: EnrichedPending) => string, limit: number) {
+  function buildRank(rows: EnrichedPending[], pick: (x: EnrichedPending) => string, limit: number) {
     const map = new Map<string, {label: string; all: EnrichedPending[]; late: EnrichedPending[]}>();
-    for (const x of enriched) {
+    for (const x of rows) {
       const k = pick(x);
       let b = map.get(k);
       if (!b) {
@@ -355,15 +378,15 @@ export function KingdeePendingDashboardPanel({
       .slice(0, limit);
   }
 
-  const supplierRank = useMemo(() => buildRank(x => x.supplier, 10), [enriched, metric]);
-  const buyerRank = useMemo(() => buildRank(x => x.buyer, 8), [enriched, metric]);
-  const inStatusRank = useMemo(() => buildRank(x => x.inStatus, 6), [enriched, metric]);
-  const unitRank = useMemo(() => buildRank(x => x.unit, 8), [enriched, metric]);
+  const supplierRank = useMemo(() => buildRank(kpiStats.incomplete, x => x.supplier, 10), [kpiStats.incomplete, metric]);
+  const buyerRank = useMemo(() => buildRank(enriched, x => x.buyer, 8), [enriched, metric]);
+  const inStatusRank = useMemo(() => buildRank(enriched, x => x.health === 'complete' ? '上货完成' : x.inStatus, 6), [enriched, metric]);
+  const unitRank = useMemo(() => buildRank(enriched, x => x.unit, 8), [enriched, metric]);
 
   // Alert pool (severe + warn + soon, sorted most urgent first)
   const alertLines = useMemo(() => {
     return enriched
-      .filter(x => x.health === 'severe' || x.health === 'warn' || x.health === 'soon')
+      .filter(x => isPendingHealthAlert(x.health))
       .filter(x => cardTier === 'all' || x.health === cardTier)
       .sort((a, b) => b.overdueDays - a.overdueDays || a.po.localeCompare(b.po));
   }, [enriched, cardTier]);
@@ -556,7 +579,7 @@ export function KingdeePendingDashboardPanel({
               key={item.label}
               type="button"
               className="pmc-dash-hbar"
-              title={`点击查看「${item.label}」对应的 ${fmt(item.total)} ${unit}未上货明细`}
+              title={`点击查看「${item.label}」对应的 ${fmt(item.total)} ${unit}采购明细`}
               onClick={() => onSelect(item.label)}
             >
               <span className="pmc-dash-hbar-name" title={item.label}>{item.label}</span>
@@ -575,11 +598,16 @@ export function KingdeePendingDashboardPanel({
   function renderWidgetBody(id: WidgetId): ReactNode {
     if (id === 'kpis') {
       return (
-        <div className="pmc-dash-kpis">
-          <button type="button" className="pmc-dash-kpi" title="点击进入采购未上货总表" onClick={() => jumpToTable({label: closeScope === 'open' ? '未关闭明细' : closeScope === 'closed' ? '手动关闭明细' : '全部未上货明细'})}>
+        <div className="pmc-dash-kpis" style={{gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))'}}>
+          <button type="button" className="pmc-dash-kpi" title="点击查看尚未上货完成明细" onClick={() => jumpToTable({label: '尚未上货完成明细', preset: {kind: 'incomplete'}})}>
             <span className="pmc-dash-kpi-label">未上货总计</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(enriched, metric))}<small>{unit}</small></strong>
+            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.incomplete, metric))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.uniquePOs)} 张采购单 · {fmt(kpiStats.uniqueSuppliers)} 家供应商</span>
+          </button>
+          <button type="button" className="pmc-dash-kpi is-safe" title="点击查看上货完成明细" onClick={() => jumpToTable({label: '上货完成', preset: {kind: 'health', bucket: 'complete'}})}>
+            <span className="pmc-dash-kpi-label">上货完成</span>
+            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.complete, metric))}<small>{unit}</small></strong>
+            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.complete.length)} 条明细</span>
           </button>
           <button type="button" className="pmc-dash-kpi is-danger" title="点击查看严重逾期明细" onClick={() => jumpToTable({label: '严重逾期（≥30天）', preset: {kind: 'health', bucket: 'severe'}})}>
             <span className="pmc-dash-kpi-label">严重逾期 (≥30天)</span>
@@ -596,12 +624,12 @@ export function KingdeePendingDashboardPanel({
             <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.soon, metric))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.soon.length)} 条 · 安全期内（{todayStr} ~ {soonCutoff}）</span>
           </button>
-          <button type="button" className="pmc-dash-kpi is-brand" title="点击查看完全未入库明细" onClick={() => jumpToTable({label: '行入库状态：未入库', preset: {kind: 'inStatus', status: '未入库'}})}>
+          <button type="button" className="pmc-dash-kpi is-brand" title="点击查看完全未入库明细" onClick={() => jumpToTable({label: '行入库状态：未入库', preset: {kind: 'inStatus', status: '未入库', incompleteOnly: true}})}>
             <span className="pmc-dash-kpi-label">完全未入库</span>
             <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.unreceived, metric))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.unreceived.length)} 条 · 尚未有任何到货记录</span>
           </button>
-          <button type="button" className="pmc-dash-kpi" title="点击查看部分入库待补尾明细" onClick={() => jumpToTable({label: '行入库状态：部分入库', preset: {kind: 'inStatus', status: '部分入库'}})}>
+          <button type="button" className="pmc-dash-kpi" title="点击查看部分入库待补尾明细" onClick={() => jumpToTable({label: '部分入库待补尾', preset: {kind: 'inStatus', status: '部分入库', incompleteOnly: true}})}>
             <span className="pmc-dash-kpi-label">部分入库待补尾</span>
             <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.partial, metric))}<small>{unit}</small></strong>
             <span className="pmc-dash-kpi-sub">{fmt(kpiStats.partial.length)} 条 · 已到部分，待追尾数</span>
@@ -616,10 +644,8 @@ export function KingdeePendingDashboardPanel({
           <div className="pmc-dash-bars" style={{gridTemplateColumns: `repeat(${monthBuckets.length}, minmax(0, 1fr))`}}>
             {monthBuckets.map(m => {
               const h = Math.max(8, Math.round((m.total / monthMax) * 130));
-              const sum = Math.max(1, m.ok + m.soon + m.late);
-              const okH = Math.round((m.ok / sum) * h);
-              const soonH = Math.round((m.soon / sum) * h);
-              const lateH = Math.max(0, h - okH - soonH);
+              const sum = Math.max(1, m.ok + m.soon + m.late + m.complete);
+              const share = (count: number) => `${count / sum * 100}%`;
               return (
                 <button
                   key={m.label}
@@ -630,9 +656,10 @@ export function KingdeePendingDashboardPanel({
                 >
                   <span className="pmc-dash-bar-val">{fmt(m.total)}</span>
                   <span className="pmc-dash-bar-stack" style={{height: h}}>
-                    <span className="seg-ok" style={{height: okH}} />
-                    <span className="seg-soon" style={{height: soonH}} />
-                    <span className="seg-late" style={{height: lateH}} />
+                    <span style={{height: share(m.complete), background: COMPLETE_COLOR}} />
+                    <span className="seg-ok" style={{height: share(m.ok)}} />
+                    <span className="seg-soon" style={{height: share(m.soon)}} />
+                    <span className="seg-late" style={{height: share(m.late)}} />
                   </span>
                   <span className="pmc-dash-bar-lbl">{m.label.replace(/^20/, '')}</span>
                 </button>
@@ -640,6 +667,7 @@ export function KingdeePendingDashboardPanel({
             })}
           </div>
           <div className="pmc-dash-legend">
+            <span><i style={{background: COMPLETE_COLOR}} />上货完成</span>
             <span><i className="seg-ok" />正常在期</span>
             <span><i className="seg-soon" />7天内到期（安全期）</span>
             <span><i className="seg-late" />已逾期</span>
@@ -709,13 +737,15 @@ export function KingdeePendingDashboardPanel({
     }
 
     if (id === 'supplier') {
-      return renderRankList(supplierRank, label => jumpToTable({label: `供应商：${label}`, supplier: label}), true);
+      return renderRankList(supplierRank, label => jumpToTable({label: `供应商：${label} · 未上货`, supplier: label, preset: {kind: 'incomplete'}}), true);
     }
     if (id === 'buyer') {
       return renderRankList(buyerRank, label => jumpToTable({label: `采购员：${label}`, buyer: label}));
     }
     if (id === 'inStatus') {
-      return renderRankList(inStatusRank, label => jumpToTable({label: `行入库状态：${label}`, preset: {kind: 'inStatus', status: label}}));
+      return renderRankList(inStatusRank, label => jumpToTable(label === '上货完成'
+        ? {label, preset: {kind: 'health', bucket: 'complete'}}
+        : {label: `行入库状态：${label}`, preset: {kind: 'inStatus', status: label, incompleteOnly: true}}));
     }
     if (id === 'unit') {
       return renderRankList(unitRank, label => jumpToTable({label: `计量单位：${label}`, preset: {kind: 'unit', unit: label}}));
@@ -758,7 +788,7 @@ export function KingdeePendingDashboardPanel({
                     buyer: wallBuyer || undefined,
                     supplier: wallSupplier || undefined,
                     itemName: wallItem || undefined,
-                    preset: cardTier !== 'all' ? {kind: 'health', bucket: cardTier} : undefined,
+                    preset: cardTier !== 'all' ? {kind: 'health', bucket: cardTier} : {kind: 'alert'},
                   });
                 }}
               >

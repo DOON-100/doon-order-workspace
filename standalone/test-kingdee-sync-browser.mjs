@@ -50,7 +50,7 @@ try{
  mode='slow';await page.getByRole('button',{name:'同步金蝶总表',exact:true}).click();
  assert(await syncButton.isDisabled());assert.equal(await syncButton.getAttribute('aria-busy'),'true');await stationary();await topToast();
  for(let i=0;i<50&&!release;i++)await new Promise(r=>setTimeout(r,20));assert(release);release();
- await page.getByRole('status').filter({hasText:'本次新增 1 条，更新 0 条，无变化 29 条，待核查 0 条'}).waitFor();assert.equal(runs,1);assert.equal(await page.getByRole('dialog').count(),0);assert.match(await page.getByRole('status').innerText(),/仅同步最新 30 条未上货明细，范围外数据由定时全量同步更新/);assert.doesNotMatch(await page.getByRole('status').innerText(),/下一页|继续|1263/);
+ await toast.filter({hasText:'本次新增 1 条，更新 0 条，无变化 29 条，待核查 0 条'}).waitFor();assert.equal(runs,1);assert.equal(await page.getByRole('dialog').count(),0);assert.match(await toast.innerText(),/仅同步最新 30 条未上货明细，定时全量同步会核对当前单据日期范围/);assert.doesNotMatch(await toast.innerText(),/下一页|继续|1263/);
  await stationary();await topToast();await page.screenshot({path:path.join(dir,'kingdee-sync-desktop.png'),fullPage:true});await expires();await stationary();
  mode='lost';await page.getByRole('button',{name:'同步金蝶总表',exact:true}).click();
  await page.getByRole('status').filter({hasText:'本次新增 1 条'}).waitFor();assert.equal(runs,2);assert(checks>=1);
@@ -60,6 +60,55 @@ try{
  const box=await page.locator('.kingdee-sync-action').boundingBox();assert(box&&box.width<=390&&box.x>=0&&box.x+box.width<=390);
  const mobileBaseline=await bounds();await syncButton.click();await toast.filter({hasText:'本次新增 1 条'}).waitFor();await stationary(mobileBaseline);await topToast();
  await page.screenshot({path:path.join(dir,'kingdee-sync-mobile.png')});await expires();await stationary(mobileBaseline);
+ await page.setViewportSize({width:1440,height:1000});
+ const overdueDate=new Date(Date.now()-2*86400000).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+ const rows=[
+  ['SYN-A','部分入库','部分执行','全部入库','箱',1.25,null,'BL-A',null,100,''],
+  ['SYN-B','未入库','全部执行','未入库','箱',0,0,'BL-B',0,100,''],
+  ['SYN-C','部分入库','部分执行','部分入库','',null,null,'SYN-C',null,100,''],
+  ['SYN-D','部分入库','部分执行','部分入库','',null,95,'SYN-D',null,100,overdueDate],
+  ['SYN-E','部分入库','部分执行','部分入库','箱',10,40,'BL-E',9.5,100,overdueDate],
+  ['SYN-F','部分入库','部分执行','部分入库','箱',10,99,'BL-F',9.4999,100,overdueDate],
+ ];
+ await page.route('**/api/workspace/kingdee-pending-data',route=>route.fulfill({json:{canImport:true,canDownloadOriginal:false,history:[],snapshot:{id:'synthetic-tracking',headers:['单据编号','入库状态','执行状态','行入库状态','辅助单位','辅助数量','已入库数量','商品编码','已入库辅助数量','数量','预计交货日期'],metadata:{filename:'合成采购表',sourceSheet:'采购订单 API',importedAt:'2026-12-07T04:00:00Z',sourceAsOf:'2026-12-07T04:00:00Z',windowFrom:'2026-11-08',windowTo:'2026-12-07'},rows:rows.map((values,index)=>({sourceRow:index+1,values,displayValues:values.map(value=>String(value??'')),rowType:'data'}))}}}));
+ await page.getByRole('button',{name:'刷新中台',exact:true}).click();
+ await page.getByText('最近同步的单据日期范围 2026-11-08 至 2026-12-07').waitFor();
+ await page.getByText('已入库数量或 BL 商品的已入库辅助数量为空时，等待金蝶入库明细核对。').waitFor();
+ const table=page.locator('table.supplier-source-table');
+ for(const [po,value] of [['SYN-A','1.25'],['SYN-B','0'],['SYN-C','—']])await table.getByRole('row').filter({hasText:po}).getByRole('cell',{name:value,exact:true}).last().waitFor();
+ for(const [po,value] of [['SYN-A','—'],['SYN-B','0'],['SYN-C','—']])assert.equal(await table.getByRole('row').filter({hasText:po}).getByRole('cell').nth(7).innerText(),value);
+ await table.getByRole('button',{name:'筛选辅助数量',exact:true}).click();
+ await page.getByRole('checkbox',{name:'（空白）',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ const positions=await table.evaluate(element=>{
+  const scrollBox=element.closest('.supplier-source-table-wrap');
+  const limit=scrollBox.scrollWidth-scrollBox.clientWidth;
+  const measure=cells=>Array.from(cells,cell=>{const rect=cell.getBoundingClientRect();return {x:rect.x,width:rect.width};});
+  return [0,Math.floor(limit/2),limit].map(position=>{
+   scrollBox.scrollLeft=position;
+   return {scroll:scrollBox.scrollLeft,headers:measure(element.tHead.rows[0].cells),cells:measure(element.querySelector('tbody tr:not([aria-hidden])').cells)};
+  });
+ });
+ assert(positions.at(-1).scroll>0);
+ for(const {headers,cells} of positions){
+  assert.equal(headers.length,cells.length);
+  headers.forEach((header,index)=>{assert(Math.abs(header.x-cells[index].x)<1);assert(Math.abs(header.width-cells[index].width)<1);});
+ }
+ for(const position of positions.slice(1)){
+  assert(Math.abs(positions[0].headers.at(-1).x-position.headers.at(-1).x-position.scroll)<1);
+ }
+ await table.getByRole('button',{name:'查看详情',exact:true}).first().click();
+ await page.getByRole('dialog').getByRole('row').filter({hasText:'辅助数量'}).getByRole('cell',{name:'数字',exact:true}).waitFor();
+ await page.getByRole('button',{name:'关闭采购原始明细详情'}).click();
+ await page.getByRole('button',{name:'查看采购看板',exact:true}).click();
+ const complete=page.getByTitle('点击查看上货完成明细',{exact:true});
+ await complete.waitFor();
+ assert.equal(await complete.locator('strong').innerText(),'2条');
+ assert.equal(await page.getByTitle('点击查看一般逾期明细',{exact:true}).locator('strong').innerText(),'1条');
+ await complete.click();
+ await table.getByRole('row').filter({hasText:'SYN-E'}).waitFor();
+ assert.equal(await table.getByRole('row').filter({hasText:'SYN-D'}).count(),1);
+ assert.equal(await table.getByRole('row').filter({hasText:'SYN-F'}).count(),0);
  assert.deepEqual(await api('workspace/data').then(({asOf,...rest})=>rest),(({asOf,...rest})=>rest)(before));
  assert.deepEqual(errors,[]);console.log('PASS 一键无预览、桌面手机按钮位置尺寸不变、顶部 Toast 5 秒消失、运行中禁用、断线回执及提示消失后仍沿用批次重试');console.log('Synthetic screenshots: '+dir);
 }finally{await browser?.close();server.kill();}
