@@ -15,14 +15,14 @@ await fs.mkdir(base,{recursive:true});
 const dir=await fs.mkdtemp(path.join(base,'mes-scheduler-'));
 const originalEnv={...process.env},originalFetch=globalThis.fetch;
 for(const name of Object.keys(process.env))if(/^DOON_|^IE_MAIL_|^SMTP_/i.test(name))delete process.env[name];
-Object.assign(process.env,{DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-scheduler-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-scheduler-secret',DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60'});
+Object.assign(process.env,{DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-scheduler-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-scheduler-secret',DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60'});
 const {mesConfigurationFor,mesConfigurationReadiness}=await import(pathToFileURL(path.join(dist,'mes-configuration.mjs')));
 const {mesDashboardScheduleConfig,createMesDashboardScheduler}=await import(pathToFileURL(path.join(dist,'mes-dashboard-job.mjs')));
 const runtime=await import(pathToFileURL(path.join(dist,'runtime.mjs'))),api=await import(pathToFileURL(path.join(dist,'workspace-api.mjs')));
 const {db}=runtime;
 let scheduler,calls=0,coreCalls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
 const coreEndpoints=new Set(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime']);
-const optionalEndpoints=new Set(['getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
+const optionalEndpoints=new Set(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
 const jobs=new Map(),messages=[];
 const timers={setTimeout(fn,delay){const timer={id:++timerId,at:clock+delay,fn,unref(){}};jobs.set(timer.id,timer);return timer;},clearTimeout(timer){jobs.delete(timer.id);}};
 const logger={info:message=>messages.push(message),error:message=>messages.push(message)};
@@ -74,7 +74,7 @@ const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^
 for(const mode of ['disabled','missing-keys','review','supplier','ready']){
  const dataDir=await fs.mkdtemp(path.join(base,'mes-mode-'+mode+'-'));
  const probe=createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port;await new Promise(resolve=>probe.close(resolve));
- const env={...safeEnv,DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1',DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_MES_SYNC_ENABLED:mode==='disabled'?'0':'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-id',DOON_MES_ACCESS_KEY_SECRET:mode==='missing-keys'?'':'synthetic-secret',DOON_MES_WORKORDER_STATUSES:'[3]'};
+ const env={...safeEnv,DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1',DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_MES_SYNC_ENABLED:mode==='disabled'?'0':'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-id',DOON_MES_ACCESS_KEY_SECRET:mode==='missing-keys'?'':'synthetic-secret',DOON_MES_WORKORDER_STATUSES:'[3]'};
  const init=spawnSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});assert.equal(init.status,0);
  if(mode==='review')env.DOON_REVIEW_MODE='1';
  if(mode==='supplier'){env.DOON_SERVER_MODE='supplier';env.DOON_SUPPLIER_PUBLIC_ORIGIN='https://synthetic.test';}

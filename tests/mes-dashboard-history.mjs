@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const bundled=await build({entryPoints:['lib/mes-dashboard-history.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {mesHistoryPolicy,mesHistoryBatch,mesMergeRows,historySources}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+const policy=mesHistoryPolicy({DOON_MES_HISTORY_START:'2026-12-01',DOON_MES_PROCEDURE_HISTORY_START:'2026-11-01',DOON_MES_HISTORY_BATCH_DAYS:'2'});
+assert.equal(policy.recentDays,7);assert.equal(policy.errorDays,14);
+for(const invalid of [{DOON_MES_HISTORY_START:'2026-02-30'},{DOON_MES_HISTORY_START:'2026-06-01 trailing'},{DOON_MES_RECENT_RECHECK_DAYS:'0'},{DOON_MES_ERROR_RECHECK_DAYS:'91'},{DOON_MES_HISTORY_BATCH_DAYS:'32'}])assert.throws(()=>mesHistoryPolicy(invalid));
+let history,reads=[];
+const read=async(...args)=>reads.push(args);
+history=await mesHistoryBatch(history,policy,'2026-12-08',read);
+assert.deepEqual(reads,[['procedures','2026-12-06','2026-12-07']]);
+assert.equal(history.sources.procedures.nextDay,'2026-12-05');
+// A process restart receives only the persisted JSON, not in-memory task state.
+history=JSON.parse(JSON.stringify(history));
+history=await mesHistoryBatch(history,policy,'2026-12-08',()=>{throw Error('synthetic secret is never persisted');});
+assert.equal(history.sources.schedules.nextDay,'2026-12-07');assert.equal(history.sources.schedules.through,'');assert.equal(history.sources.schedules.state,'stale');assert(!JSON.stringify(history).includes('synthetic secret'));
+for(let i=0;i<historySources.length;i++)history=await mesHistoryBatch(history,policy,'2026-12-08',read);
+assert.equal(history.sources.schedules.nextDay,'2026-12-06');
+assert(reads.some(([name,start,end])=>name==='schedules'&&start==='2026-12-07'&&end==='2026-12-07'));
+const previous=[{wopid:'9223372036854775806',completedQty:null},{wopid:'2',completedQty:4}];
+assert.deepEqual(mesMergeRows(previous,[],['wopid']),previous);
+assert.deepEqual(mesMergeRows(previous,[{wopid:'2',completedQty:0}],['wopid']),[previous[0],{wopid:'2',completedQty:0}]);
+assert.throws(()=>mesMergeRows(previous,[{completedQty:9}],['wopid']));
+// A changed start date resets only that source's scan and preserves unrelated progress.
+const reset=await mesHistoryBatch({...history,nextSource:0},{...policy,procedureStart:'2026-10-01'},'2026-12-08',read);
+assert.equal(reset.sources.procedures.start,'2026-10-01');assert.deepEqual(reset.sources.schedules,history.sources.schedules);
+for(let i=0;i<200;i++)history=await mesHistoryBatch(history,policy,'2026-12-08',read);
+assert(historySources.every(name=>history.sources[name].state==='current'));
+reads=[];history=await mesHistoryBatch(history,policy,'2026-12-08',read);assert.deepEqual(reads,[]);
+history=await mesHistoryBatch(history,policy,'2026-12-09',read);assert.equal(reads.length,1);assert.equal(reads[0][1],'2026-12-08');
+console.log('PASS MES history: bounded fair batches, persisted restart/resume, failed-window retry, valid dates, stable IDs, unknown/zero, empty-day preservation and next-day catch-up.');

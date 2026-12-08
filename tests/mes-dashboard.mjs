@@ -37,7 +37,7 @@ const fakeFetch=async(url,init)=>{
  assert.match(String(url),/^https:\/\/mes\.test\/lightmesapi\/open\//);
  assert.equal(init.method,'POST');assert.equal(init.redirect,'error');assert.equal(init.headers.AccessKeyId,'synthetic-key-id');assert.equal(init.headers.AccessKeySecret,'synthetic-key-secret');
  const body=JSON.parse(init.body),name=String(url).split('/').at(-1);calls.push({name,body});
- assert(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics','getMachineList','getTrilightCurrentColorList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial'].includes(name));
+ assert(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics','getMachineList','getTrilightCurrentColorList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial'].includes(name));
  if(mode==='network')throw Error('synthetic-key-secret must never appear');
  if(mode==='hold'&&name==='filterWorkorder')await new Promise(resolve=>{blockedResolve=resolve;});
  if(deniedSources.has(name))return new Response('synthetic upstream text must not escape',{status:403});
@@ -55,6 +55,8 @@ const fakeFetch=async(url,init)=>{
  const materialUse={id:'MU-A',useTime:new Date(summaryInstant).toISOString(),workorderNo:'SYN-MES-000',departmentName:'CNC线',procedureName:'包装',useMaterial:'SYN-MAT-A',useMaterialName:'Synthetic material',useQty:0,unit:'kg',batchNo:'SYN-BATCH',userName:'Synthetic operator'};
  const materialUseRows=[materialUse,{...materialUse,id:'MU-B',workorderNo:'SYN-MES-010',batchNo:'SYN-OTHER-BATCH'},{...materialUse,id:'MU-U',workorderNo:null,batchNo:'SYN-UNLINKED-BATCH'}];
  let rows=name==='filterWorkorder'?workorders:name==='selectWorkorderProcedure'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}]:name==='selectProductionBackParamsByTime'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid:'S1',workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',planQty:90,workDate:'2026-12-06',estimatedStartTime:'2026-12-06 08:00:00',estimatedEndTime:'2026-12-06 18:00:00'}]}]:name==='getMachineList'?machines:name==='getTrilightCurrentColorList'?trilights:name==='selectComplishReport'?complishRows:name==='selectOeeReport'?oeeRows:name==='selectErrorReport'?errorRows:name==='andonApiController'?andonRows:name==='queryCraftHours'?craftRows:[{wtaid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,approveStatus:'1'},{wtaid:2,workorderNo:'SYN-MES-000',procedureNo:'P2',procedureName:'焊接',unit:'PCS',goodQty:20,approveStatus:'0'}];
+ if(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime'].includes(name))rows=mode==='history-results'?[{wtaid:'SYN-RESULT',workorderNo:'SYN-MES-000',procedureNo:'P1',unit:'副',goodQty:6,taskEndTime:body.startTime,workDate:body.startTime.slice(0,10)}]:[];
+ if(mode==='empty-detail'&&['selectWorkorderProcedure','selectProductionBackParamsByTime'].includes(name))rows=[];
  if(name==='selectTaskUseMaterial')rows=materialUseRows;
  let total=rows.length;if(name==='filterWorkorder'&&mode==='changing'&&body.pageNum>1)total++;
  if(name!=='getTrilightCurrentColorList')rows=rows.slice((body.pageNum-1)*100,body.pageNum*100);
@@ -70,7 +72,7 @@ try{
  for(const user of [viewer,supplier,production,sales])assert.equal((await call('mes-dashboard-data',undefined,user)).status,403);
  const disconnected=await ok('mes-dashboard-data');assert.equal(disconnected.configured,false);assert.deepEqual(disconnected.workorders,[]);assert.equal(calls.length,0);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);assert.equal(calls.length,0);pass('Missing credentials expose an honest disconnected state and make no network or business writes.');
- Object.assign(settings,{DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-key-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-key-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00',DOON_MES_MEMBER_SCOPES:JSON.stringify({'mes-sales':['A']})});
+ Object.assign(settings,{DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-key-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-key-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00',DOON_MES_MEMBER_SCOPES:JSON.stringify({'mes-sales':['A']})});
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-02-30'})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:123})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06',url:'https://evil.test'})).status,400);
@@ -156,6 +158,14 @@ try{
  pass('Changing/duplicate pagination and network failure never publish partial data or disclose upstream secrets.');
  mode='hold';const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});while(!blockedResolve)await new Promise(r=>setTimeout(r,10));assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);mode='';blockedResolve();assert.equal((await inFlight).status,200);pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
  settings.DOON_MES_DEPARTMENT_ID='';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.reports.length,0);assert.match(data.reportMessage,/尚未启用/);pass('Unverified report-line/shift configuration is shown as unavailable, never as verified zero production.');
+ mode='empty-detail';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);mode='';pass('Empty recent change windows preserve previously acquired tasks and schedules.');
+ Object.assign(settings,{DOON_MES_HISTORY_START:'2026-12-05',DOON_MES_PROCEDURE_HISTORY_START:'2026-12-05',DOON_MES_HISTORY_BATCH_DAYS:'1'});
+ const bindingBefore=JSON.parse(cacheBytes()).binding;
+ mode='history-results';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
+ assert.equal(JSON.parse(cacheBytes()).binding,bindingBefore);assert.equal(data.history.sources.procedures.through,'2026-12-05');
+ assert.equal(data.orderResults.length,1);assert.equal(data.procedureResults.length,1);assert.equal(data.orderResults[0].goodQty,6);assert.equal(data.workorders[0].completedQty,12);
+ const limitedResults=await ok('mes-dashboard-data',undefined,sales);assert.equal(limitedResults.history,undefined);assert.equal(limitedResults.orderResults.length,1);
+ assert.equal(data.reports.length,0);mode='';pass('History configuration retains the source binding; independent report-result views preserve source identity, permissions and workorder quantities without double counting.');
  settings.DOON_MES_BASE_URL='http://mes.test/lightmesapi';assert.equal((await ok('mes-dashboard-data')).configured,false);pass('Plain HTTP credentials require an explicit controlled-network setting.');
  assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assertBoundedStorage();
  const storage={cacheRecords:1,statusRecords:1,currentCacheBytes:Buffer.byteLength(cacheBytes()),statusBytes:Buffer.byteLength(db.prepare("SELECT data FROM records WHERE id='mes_dashboard_status_current'").get().data),newSourceFiles:files.size-originalFiles.size,newBatchRecords:db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_batch'").get().n-1};

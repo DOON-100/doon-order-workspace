@@ -82,7 +82,7 @@ function objectName(key){return createHash('sha256').update(String(key)).digest(
 function objectPath(key){return path.join(objectDir,objectName(key));}
 // Server-only credentials: never included in the browser build or stored in business records.
 const kingdeeReadonlyEnv=Object.fromEntries(['READONLY_ENABLED','SALES_WRITE_ENABLED','SUPPLIER_SYNC_ENABLED','PENDING_SYNC_ENABLED','CLIENT_ID','CLIENT_SECRET','INSTANCE_ID','ACCOUNT_ID'].map(key=>['DOON_KINGDEE_'+key,process.env['DOON_KINGDEE_'+key]]));
-const mesReadonlyEnv=Object.fromEntries(['READONLY_ENABLED','BASE_URL','ACCESS_KEY_ID','ACCESS_KEY_SECRET','ALLOW_HTTP','WORKORDER_STATUSES','DEPARTMENT_ID','SHIFT_START','SHIFT_END','MEMBER_SCOPES','SYNC_ENABLED','SYNC_INTERVAL_SECONDS'].map(key=>['DOON_MES_'+key,process.env['DOON_MES_'+key]]));
+const mesReadonlyEnv=Object.fromEntries(['READONLY_ENABLED','BASE_URL','ACCESS_KEY_ID','ACCESS_KEY_SECRET','ALLOW_HTTP','WORKORDER_STATUSES','DEPARTMENT_ID','SHIFT_START','SHIFT_END','MEMBER_SCOPES','SYNC_ENABLED','SYNC_INTERVAL_SECONDS','HISTORY_START','PROCEDURE_HISTORY_START','RECENT_RECHECK_DAYS','ERROR_RECHECK_DAYS','HISTORY_BATCH_DAYS'].map(key=>['DOON_MES_'+key,process.env['DOON_MES_'+key]]));
 export const env={...kingdeeReadonlyEnv,...mesReadonlyEnv,IE_MAIL:createIeMailAdapter(),DB:{prepare:sql=>new Statement(sql),drawingRequesters,readSnapshot,batch:async statements=>transaction(()=>statements.map(s=>db.prepare(s.sql).run(...s.args)))},BUCKET:{
  async delete(key){await fs.rm(objectPath(key),{force:true});},
  async put(key,value){const target=objectPath(key),temp=target+'.'+randomUUID()+'.tmp';const bytes=typeof value==='string'?Buffer.from(value):Buffer.from(value);await fs.writeFile(temp,bytes);await fs.rename(temp,target);},

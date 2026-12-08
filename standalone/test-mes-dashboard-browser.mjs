@@ -15,7 +15,10 @@ let server,serverDone,browser,db,logs='',cookie='',syntheticHttpRequests=0;
 const fixtures=Array.from({length:61},(_,i)=>({woid:String(100+i),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i%2?'A':'B',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'SYN',unit:'副',planQty:i===1?null:100,completedQty:i===1?0:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:i===2?'2026-12-02 00:00:00':'2020-01-01 00:00:00',actualCompleteTime:i===2?'2026-12-01 12:00:00':null,remark:i===60?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
 const schedule=(workorderNo,wtid)=>({wopid:1,workorderNo,procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid,workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',departmentName:'装配车间 / 包装线',planQty:90,workDate:syncDay,estimatedStartTime:syncDay+' 08:00:00',estimatedEndTime:syncDay+' 18:00:00'}]});
 const stopNote='SYNTHETIC STOP DETAILS\n'+('完整停机说明\n'.repeat(80));
+const resultRows=({startTime})=>[{wtaid:'SYN-RESULT',workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:6,badQtyManufacturing:0,badQtyIncoming:0,taskEndTime:startTime,workDate:syncDay,taskActionRemark:'SYN-RESULT-DETAIL '+('完整结果备注\n'.repeat(40)),approverName:'SYN-QA'}];
 const fixtureRows={
+ selectWorkorderReportDataByTime:resultRows,
+ selectProceduresReportDataByTime:resultRows,
  filterWorkorder:()=>fixtures,
  selectWorkorderProcedure:()=>[{wopid:1,workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}],
  selectProductionBackParamsByTime:()=>[schedule('SYN-MES-059','T1'),schedule('SYN-MES-060','T2')],
@@ -39,7 +42,7 @@ const fake=http.createServer(async(req,res)=>{
 });
 await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));const fakePort=fake.address().port;
 const probe=http.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port,origin='http://127.0.0.1:'+port;await new Promise(resolve=>probe.close(resolve));
-const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(name))),DOON_BUILD_DIR:dist,DOON_DATA_DIR:root,DOON_PORT:String(port),DOON_HOST:'127.0.0.1',DOON_SERVER_MODE:'internal',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',DOON_MES_BASE_URL:`http://127.0.0.1:${fakePort}/lightmesapi`,DOON_MES_ACCESS_KEY_ID:'synthetic-browser-key',DOON_MES_ACCESS_KEY_SECRET:'synthetic-browser-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00'};
+const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(name))),DOON_BUILD_DIR:dist,DOON_DATA_DIR:root,DOON_PORT:String(port),DOON_HOST:'127.0.0.1',DOON_SERVER_MODE:'internal',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',DOON_MES_BASE_URL:`http://127.0.0.1:${fakePort}/lightmesapi`,DOON_MES_ACCESS_KEY_ID:'synthetic-browser-key',DOON_MES_ACCESS_KEY_SECRET:'synthetic-browser-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00'};
 const checks=[];const pass=m=>{checks.push(m);console.log('PASS '+m);};
 async function api(route,body){const response=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];const result=await response.json();assert.equal(response.status,200,route+' '+JSON.stringify(result));return result;}
 try{
@@ -97,6 +100,12 @@ try{
   if(detail==='停机记录')assert.match(await record.innerText(),/完整停机说明\s+完整停机说明/);
   await page.keyboard.press('Escape');await record.waitFor({state:'hidden'});assert(await button.evaluate(el=>document.activeElement===el));
  }
+ for(const label of ['工单报工结果','工序报工结果']){
+  await tab(new RegExp(label)).click();const resultTable=sourceTable('MES '+label);await resultTable.getByRole('button',{name:'查看'+label+'详情',exact:true}).click();
+  const resultDialog=page.getByRole('dialog',{name:label+'详情',exact:true});await resultDialog.getByText('SYN-QA',{exact:true}).waitFor();assert.match(await resultDialog.innerText(),/SYN-RESULT-DETAIL/);
+  await page.keyboard.press('Escape');await resultDialog.waitFor({state:'hidden'});assert.equal(await resultTable.getByRole('button',{name:'查看'+label+'详情',exact:true}).evaluate(el=>document.activeElement===el),true);
+ }
+ pass('Both report-result source views open complete read-only details and restore focus without combining their quantities.');
  assert.deepEqual(fingerprint(),beforeDetail);pass('Six source ledgers open read-only record details, preserve long text and return keyboard focus.');
  await page.getByRole('button',{name:/机器状态与实效/}).click();await page.getByRole('button',{name:'查看设备详情',exact:true}).click();const deviceCardDetail=page.getByRole('dialog',{name:'设备详情',exact:true});await deviceCardDetail.getByText('Synthetic machine',{exact:true}).waitFor();await page.keyboard.press('Escape');await deviceCardDetail.waitFor({state:'hidden'});pass('The equipment board opens the read-only detail from the device card.');
  await ledger.click();

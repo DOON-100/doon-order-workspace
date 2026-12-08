@@ -1,4 +1,5 @@
 import {mesText,mesNumber} from './mes-dashboard';
+import {mesHistoryPolicy} from './mes-dashboard-history';
 
 export type MesConfig={baseUrl:string;keyId:string;secret:string;statuses:number[];departmentId:number|null;shiftStart:string;shiftEnd:string};
 export type MesSettings=Record<string,unknown>;
@@ -6,6 +7,7 @@ export type MesSettings=Record<string,unknown>;
 export function mesConfigurationFor(e:MesSettings):{config:MesConfig|null;message:string}{
  if(e.DOON_MES_READONLY_ENABLED!=='1'||!mesText(e.DOON_MES_ACCESS_KEY_ID)||!mesText(e.DOON_MES_ACCESS_KEY_SECRET))return {config:null,message:'尚未配置 MES 只读凭证。请由管理员在服务端私有配置中设置 AccessKeyId、AccessKeySecret。'};
  try{
+  try{mesHistoryPolicy(e);}catch(error){return {config:null,message:(error as Error).message};}
   const url=new URL(mesText(e.DOON_MES_BASE_URL));
   if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname.replace(/\/$/,'')!=='/lightmesapi')throw Error();
   if(url.protocol==='http:'&&e.DOON_MES_ALLOW_HTTP!=='1')return {config:null,message:'MES 地址使用 HTTP，须先确认 HTTPS 或明确配置受控网络通道。'};

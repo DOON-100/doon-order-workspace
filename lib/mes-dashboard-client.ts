@@ -1,6 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
-import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns} from './mes-dashboard';
+import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesResultColumns} from './mes-dashboard';
 import {mesConfigurationFor,type MesConfig} from './mes-dashboard-config';
 export type {MesConfig} from './mes-dashboard-config';
 
@@ -11,7 +11,7 @@ export async function mesHash(value:unknown){return Array.from(new Uint8Array(aw
 export function mesBinding(config:MesConfig){return mesHash(config);}
 /** Preserve int64 identifiers before JSON.parse can round them; do not alter string tokens. */
 export function parseMesJson(raw:string):any{return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>token[0]!=='"'&&/^-?\d+$/.test(token)&&!Number.isSafeInteger(Number(token))?JSON.stringify(token):token));}
-const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours',materialUses:'/open/workorderController/selectTaskUseMaterial'} as const;
+const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',orderResults:'/open/workorderController/selectWorkorderReportDataByTime',procedureResults:'/open/workorderController/selectProceduresReportDataByTime',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours',materialUses:'/open/workorderController/selectTaskUseMaterial'} as const;
 export type MesCollection=keyof typeof paths;
 let nextRequestAt=0;
 async function reserveRequest(deadline:number){
@@ -50,8 +50,8 @@ export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<
  }
  throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
 }
-const numeric=new Set(['status',...[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns].filter(c=>c.type==='number').map(c=>c.key)]);
-const dateFields=new Set([...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns].filter(c=>c.type==='date').map(c=>c.key));
+const numeric=new Set(['status',...[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns].filter(c=>c.type==='number').map(c=>c.key)]);
+const dateFields=new Set([...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns].filter(c=>c.type==='date').map(c=>c.key));
 export function mesFormatTimestamp(value:unknown,dateOnly=false):string|null{
  const day=mesDate(value);
  if(dateOnly)return day||null;

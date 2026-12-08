@@ -257,7 +257,7 @@ function rangeStart(range: MesTimeRange, asOf: string): string {
   return addDays(asOf, 1 - days);
 }
 
-function inTimeRange(day: string, range: MesTimeRange, asOf: string): boolean {
+export function inTimeRange(day: string, range: MesTimeRange, asOf: string): boolean {
   return Boolean(day && day <= asOf && day >= rangeStart(range, asOf));
 }
 
@@ -866,7 +866,7 @@ export function buildMesAnalytics(
   const otdBuckets = ([
     {key: 'onTimeDone', label: '按期完工', color: 'var(--pmc-chart-safe)', count: ordersForCharts.filter(o => o.otdBucket === 'onTimeDone').length},
     {key: 'lateDone', label: '逾期完工', color: 'var(--pmc-chart-late)', count: ordersForCharts.filter(o => o.otdBucket === 'lateDone').length},
-    {key: 'unknownDone', label: '完工时效待核实', color: 'var(--pmc-chart-muted)', count: ordersForCharts.filter(o => o.otdBucket === 'unknownDone').length},
+    {key: 'unknownDone', label: 'MES 未提供完工时间', color: 'var(--pmc-chart-muted)', count: ordersForCharts.filter(o => o.otdBucket === 'unknownDone').length},
     {key: 'normalWip', label: '正常在制', color: 'var(--pmc-chart-main)', count: ordersForCharts.filter(o => o.otdBucket === 'normalWip').length},
     {key: 'soonWip', label: '7天内到期', color: 'var(--pmc-chart-warn)', count: soonOrders.length},
     {key: 'overdueWip', label: '已逾期', color: 'var(--pmc-chart-late)', count: overdueOrders.length},
@@ -1023,7 +1023,7 @@ export function buildMesAnalytics(
 
   const launchKitMetrics = [
     {key: 'confirmed', label: '订单已确认投产率', ready: confirmedCount, missing: ordersForCharts.length - confirmedCount, pct: Math.round((confirmedCount / totalO) * 100)},
-    {key: 'material', label: '物料齐套待核实', ready: 0, missing: shortageAlertCount, unknown: ordersForCharts.length - shortageAlertCount, pct: null},
+    {key: 'material', label: 'MES 未提供齐套结论', ready: 0, missing: shortageAlertCount, unknown: ordersForCharts.length - shortageAlertCount, pct: null},
     {key: 'route', label: '已提供工艺路线订单率', ready: routeReadyCount, missing: ordersForCharts.length - routeReadyCount, pct: Math.round((routeReadyCount / totalO) * 100)},
     {key: 'arranged', label: '有排产记录的订单率', ready: arrangedOrderCount, missing: ordersForCharts.length - arrangedOrderCount, pct: Math.round((arrangedOrderCount / totalO) * 100)},
   ];
@@ -1040,7 +1040,7 @@ export function buildMesAnalytics(
     {key: 'normal', label: '已见工序进展订单', ready: matchingCounts.normal, missing: ordersForCharts.length - matchingCounts.normal, pct: Math.round((matchingCounts.normal / totalO) * 100)},
     {key: 'pending', label: '待排产下发订单', ready: matchingCounts.pendingSchedule, missing: 0, pct: Math.round((matchingCounts.pendingSchedule / totalO) * 100)},
     {key: 'lagging', label: '工序滞后订单', ready: matchingCounts.lagging, missing: 0, pct: Math.round((matchingCounts.lagging / totalO) * 100)},
-    {key: 'unknown', label: '工序进度待核实', ready: matchingCounts.unknown, missing: 0, pct: Math.round((matchingCounts.unknown / totalO) * 100)},
+    {key: 'unknown', label: '未取得工序进度', ready: matchingCounts.unknown, missing: 0, pct: Math.round((matchingCounts.unknown / totalO) * 100)},
   ];
 
   const pipelineSteps = [

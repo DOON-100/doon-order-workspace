@@ -19,8 +19,10 @@ import {
   mesOrderColumns,
   mesProcedureColumns,
   mesReportColumns,
+  mesResultColumns,
   mesScheduleColumns,
   mesText,
+  mesDate,
   mesValue,
   type MesColumn,
   type MesDashboardData,
@@ -29,12 +31,14 @@ import {
 } from '@/lib/mes-dashboard';
 import {
   buildMesAnalytics,
+  inTimeRange,
   type EnrichedMesOrder,
   type MesOrderGroup,
   type MesPlanGranularity,
   type MesTimeRange,
   type MesTrendGranularity,
 } from '@/lib/mes-dashboard-analytics';
+import {mesHistoryLabels} from '@/lib/mes-dashboard-history';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {getBusinessTeamScope} from './business-team-client';
 import {request,dateTime,Field} from './ui';
@@ -122,7 +126,7 @@ function fmt(n: number | null | undefined): string {
 }
 
 function quantity(n: number | null | undefined, unit: string): string {
-  return n == null ? '待核实' : `${fmt(n)}${unit ? ` ${unit}` : ''}`;
+  return n == null ? '未提供' : `${fmt(n)}${unit ? ` ${unit}` : ''}`;
 }
 
 function rate(n: number | null | undefined): string {
@@ -141,10 +145,12 @@ const SOURCE_LABELS = {
 } satisfies Record<keyof MesDashboardData['sourceStatus'], string>;
 
 type Source = keyof typeof SOURCE_LABELS;
-type RecordSource = Exclude<Source, 'trilights' | 'craft'>;
+type RecordSource = Exclude<Source, 'trilights' | 'craft'> | 'orderResults' | 'procedureResults';
 type OpenRow = (row: MesRow, trigger: HTMLElement) => void;
 
 const RECORD_SOURCES = {
+  orderResults: {label: '工单报工结果', key: 'workorderNo', columns: mesResultColumns, rows: (data: MesDashboardData) => data.orderResults, identity: ['wtaid','procedureNo']},
+  procedureResults: {label: '工序报工结果', key: 'workorderNo', columns: mesResultColumns, rows: (data: MesDashboardData) => data.procedureResults, identity: ['wtaid','procedureNo']},
   machines: {label: '设备', key: 'machineName', columns: mesMachineColumns, rows: (data: MesDashboardData) => data.machines, identity: ['mid']},
   complish: {label: '达成率记录', key: 'workDate', columns: mesComplishColumns, rows: (data: MesDashboardData) => data.complishReports, identity: ['sid', 'workDate', 'dimension', 'departmentName', 'shiftName', 'unit']},
   oee: {label: 'OEE 记录', key: 'machineNo', columns: mesOeeColumns, rows: (data: MesDashboardData) => data.oeeReports, identity: ['mid', 'simDate', 'machineNo', 'departmentName', 'shiftName']},
@@ -186,7 +192,7 @@ function TimeRangeCoverage({range, coverage}: {
         {coverage?.requestedStart && <span>报表筛选 {sourceWindow(coverage.requestedStart, coverage.requestedEnd)}</span>}
         {coverage?.earliestDay && <span>缓存最早记录日期 {coverage.earliestDay}</span>}
         {coverage?.reportWindow.start
-          ? <span>工序、排产和已配置报工仅查询 {coverage.reportWindow.start}</span>
+          ? <span>本轮查询基准 {coverage.reportWindow.start}；工序、排产保留历史缓存，报工明细按配置查询</span>
           : <span>暂无工序、排产及报工快照</span>}
         {restrictedByCache && <strong className="mes-time-coverage-warning">所选时段超出部分报表的缓存查询范围</strong>}
       </div>
@@ -199,7 +205,7 @@ function TimeRangeCoverage({range, coverage}: {
               {report.state === 'stale' && <span>沿用上次快照</span>}
               {report.state === 'unavailable'
                 ? <span>暂无可用快照</span>
-                : <span>{window ? `查询 ${window}` : '查询范围待核实'}</span>}
+                : <span>{window ? `查询 ${window}` : '未提供查询范围'}</span>}
               {windowClipsSelection(report) && <span className="mes-time-coverage-warning">已确认查询范围有限</span>}
             </li>
           );
@@ -759,13 +765,15 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     void openDetail({kind: 'order', groupKey: wo.groupKey, workorderId: mesText(wo.woid)}, trigger);
   }
 
+  const resultRows = (source: 'orderResults' | 'procedureResults') => (visible?.[source] || []).filter(row => filteredNumbers.has(row.workorderNo) && inTimeRange(mesDate(row.workDate) || mesDate(row.queryDay), timeRange, analytics?.reportAsOf || ''));
+
   function openSourceRecord(source: RecordSource): OpenRow {
     return (row, trigger) => {
       void openDetail({kind: 'record', source, identity: recordIdentity(source, row), submittedRow: JSON.stringify(row)}, trigger);
     };
   }
 
-  function renderSourceTable(source: RecordSource, rows: MesRow[], label: string, onOpen?: OpenRow) {
+  function renderSourceTable(source: Exclude<RecordSource,'orderResults'|'procedureResults'>, rows: MesRow[], label: string, onOpen?: OpenRow) {
     const sourceStatus = visible?.sourceStatus?.[source];
     return (
       <>
@@ -896,7 +904,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             <span className="pmc-dash-kpi-sub">在制共 {fmt(kpis.wipOrderCount)} 订单（含 {fmt(kpis.totalWorkorders)} 工单）</span>
           </button>
           <button type="button" className={`pmc-dash-kpi ${kpis.overdueOrderCount > 0 ? 'is-danger' : 'is-safe'}`} onClick={() => jumpToOrdersWall('overdue')}>
-            <span className="pmc-dash-kpi-label">订单 OTD 准时率</span>
+            <span className="pmc-dash-kpi-label" title="按已取得的交期和完工时间计算，分母包含逾期未完工订单">订单 OTD 准时率（计算）</span>
             <strong className="pmc-dash-kpi-val">{rate(kpis.otdRatePct)}</strong>
             <span className="pmc-dash-kpi-sub">纳入 {fmt(kpis.otdSampleCount)} 单 · 逾期未完工 {fmt(kpis.overdueOrderCount)} 单</span>
           </button>
@@ -926,7 +934,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
               }
               return (
                 <>
-                  <strong className="pmc-dash-kpi-val">待核实</strong>
+                  <strong className="pmc-dash-kpi-val">未提供</strong>
                   <span className="pmc-dash-kpi-sub">总计划 {quantity(kpis.wipPlanQty, kpis.wipUnit)}</span>
                 </>
               );
@@ -1050,7 +1058,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
                       <div>
                         <div className="mes-order-progress-row">
-                          <span>{o.qtyPct !== null ? `数量进度（完工 ${quantity(o.doneQty, o.unit)} / 计划 ${quantity(o.planQty, o.unit)}）` : o.totalSteps > 0 ? '查询窗口内工序进度' : '进度待核实'}</span>
+                          <span>{o.qtyPct !== null ? `数量进度（完工 ${quantity(o.doneQty, o.unit)} / 计划 ${quantity(o.planQty, o.unit)}）` : o.totalSteps > 0 ? '已取工序进度' : '数量见子工单原值'}</span>
                           <strong>{rate(showPct)}</strong>
                         </div>
                         <div className="pmc-dash-hbar-track" style={{height: 7}}>
@@ -1060,7 +1068,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
                       <div className="mes-order-meta">
                         <span>欠数 <strong className={o.shortageQty == null ? 'muted' : (o.shortageQty > 0 ? 'is-danger' : 'is-safe')}>{quantity(o.shortageQty, o.unit)}</strong></span>
-                        <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · 在制 {o.cycleDays}天</span>
+                        <span>工序 {o.totalSteps ? `${o.completedSteps}/${o.totalSteps}` : '未取得'} · 在制 {o.cycleDays}天</span>
                       </div>
 
                       <div className="mes-order-tags">
@@ -1912,7 +1920,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
               >
                 <div className="pmc-dash-kit-top">
                   <span>{k.label}</span>
-                  <strong>{k.pct === null ? '待核实' : rate(k.pct)}
+                  <strong>{k.pct === null ? '未提供' : rate(k.pct)}
                     <small>{k.key === 'material'
                       ? hasErrors ? `已记录断料预警 ${fmt(k.missing)} 单` : '异常数据暂无可用记录'
                       : `已核得 ${fmt(k.ready)} · 待核对 ${fmt(k.missing)} 单`}</small>
@@ -1959,11 +1967,11 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
         <div className="pmc-dash-bar-left">
           <div className="pmc-dash-seg" role="group" aria-label="看板分屏切换">
             {([
-              ['orders', '① 订单进度'],
+              ['orders', '① 订单进度（计算）'],
               ['workshop', '② 车间与产量'],
               ['plan', '③ 计划与齐套'],
               ['machines', '④ 机器状态与实效'],
-              ['ledger', '⑤ 明细台账'],
+              ['ledger', '⑤ MES 明细台账'],
             ] as Array<[MesViewMode, string]>).map(([k, lbl]) => (
               <button key={k} type="button" className={viewMode === k ? 'is-active' : ''} onClick={() => setViewMode(k)}>{lbl}</button>
             ))}
@@ -2039,6 +2047,14 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
           </Button>
         </div>
         <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />
+        {visible?.history && <section className="mes-source-status" aria-label="MES 历史回补进度">
+          <strong>MES 历史回补与近期重查</strong>
+          <span>回补完成前，图表仅反映当前缓存；未取得记录不能视作实际产量为零。</span>
+          {Object.entries(visible.history.sources).map(([source, progress]) => progress && <span key={source}>
+            {mesHistoryLabels[source as keyof typeof mesHistoryLabels]}：{progress.start} 起，{progress.through ? `已回补 ${progress.coveredFrom || progress.start} 至 ${progress.through}` : '尚未完成首批'} · {progress.state === 'current' ? '已追平历史' : progress.state === 'stale' ? '本批未完成，将重试' : '继续回补'}
+          </span>)}
+          {Object.entries(visible.history.recent || {}).map(([source, status]) => status && <span key={'recent-'+source}>{mesHistoryLabels[source as keyof typeof mesHistoryLabels]}近期重查：{status.state === 'current' ? `已更新至 ${status.through}` : status.message}</span>)}
+        </section>}
       </section>
 
       {error && <p role="alert" className="error notice">{error}</p>}
@@ -2077,7 +2093,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
           {viewMode === 'ledger' ? (
             <article className="pmc-dash-card space-y-3">
-              {['orders', 'procedures', 'schedules', 'reports'].includes(ledgerTab) && <div className="filterbar metric-detail-filters">
+              {['orders', 'procedures', 'schedules', 'reports','orderResults','procedureResults'].includes(ledgerTab) && <div className="filterbar metric-detail-filters">
                 <Field label="搜索订单号或工单">
                   <Input aria-label="搜索 MES 订单或工单" placeholder="订单号、工单号、产品、备注…" value={search} onChange={e => setSearch(e.target.value)} />
                 </Field>
@@ -2113,6 +2129,8 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                       ['errors', `异常停机 (${sourceHasRows(visible.sourceStatus?.errors) ? analytics.errorScoped.length : '—'})`],
                       ['andon', `安灯记录 (${sourceHasRows(visible.sourceStatus?.andon) ? analytics.andonScoped.length : '—'})`],
                       ['reports', `报工明细 (${filteredReports.length})`],
+                      ['orderResults', `工单报工结果 (${resultRows('orderResults').length})`],
+                      ['procedureResults', `工序报工结果 (${resultRows('procedureResults').length})`],
                       ['materialUses', `投料明细 (${sourceHasRows(visible.sourceStatus?.materialUses) ? analytics.materialUsesScoped.length : '—'})`],
                       ['machines', `设备三色灯 (${sourceHasRows(visible.sourceStatus?.machines) ? analytics.machinesScoped.length : '—'})`],
                     ].map(([tid, lbl]) => (
@@ -2122,7 +2140,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 </div>
                 <TabsContent value="orders"><MesTable key={scope + ':orders'} rows={filteredWorkorders} columns={mesOrderColumns} label="MES 子工单总览" onOpen={openWorkorderFromTable} /></TabsContent>
                 <TabsContent value="procedures">
-                  <p className="subtitle px-2 pb-2">仅显示查询窗口内有变化的工序。</p>
+                  <p className="subtitle px-2 pb-2">显示近期重查与历史回补取得的工序；没有工序记录表示尚未取得，不代表没有工序。</p>
                   <MesTable key={scope + ':procedures'} rows={filteredProcedures} columns={mesProcedureColumns} label="MES 工序进度" onOpen={openWorkorderFromTable} />
                 </TabsContent>
                 <TabsContent value="schedules"><MesTable key={scope + ':schedules'} rows={filteredSchedules} columns={mesScheduleColumns} label="MES 排产情况" onOpen={openWorkorderFromTable} /></TabsContent>
@@ -2130,6 +2148,10 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 <TabsContent value="oee">{renderSourceTable('oee', analytics.oeeScoped, 'MES 设备 OEE 报表')}</TabsContent>
                 <TabsContent value="errors">{renderSourceTable('errors', analytics.errorScoped, 'MES 异常停机记录', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="andon">{renderSourceTable('andon', analytics.andonScoped, 'MES 安灯报表')}</TabsContent>
+                {(['orderResults','procedureResults'] as const).map(source => <TabsContent value={source} key={source}>
+                  <p className="subtitle px-2 pb-2">{RECORD_SOURCES[source].label}为独立来源视角，可能与另一报工结果接口重合，不跨接口累加，也不代替工单完工数量。</p>
+                  <MesTable key={scope+':'+source} rows={resultRows(source)} columns={mesResultColumns} label={'MES '+RECORD_SOURCES[source].label} onOpen={openSourceRecord(source)} rowDetail={{source,onOpen:openSourceRecord(source)}} />
+                </TabsContent>)}
                 <TabsContent value="reports">
                   <p className="subtitle px-2 pb-2">{visible.reportMessage}</p>
                   <MesTable key={scope + ':reports'} rows={filteredReports} columns={mesReportColumns} label="MES 报工明细" onOpen={openWorkorderFromTable} />
@@ -2289,7 +2311,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             <p role="alert" className="error notice">{activeDetail?.error || '该记录在当前快照或授权范围内不可用。'}</p>
           ) : recordTarget && selectedRecord ? (
             <div className="min-h-0 overflow-auto space-y-3">
-              <SourceStatus source={recordTarget.source} status={visible?.sourceStatus?.[recordTarget.source]} />
+              {recordTarget.source !== 'orderResults' && recordTarget.source !== 'procedureResults' && <SourceStatus source={recordTarget.source} status={visible?.sourceStatus?.[recordTarget.source]} />}
               {recordTarget.source === 'machines' && <SourceStatus source="trilights" status={visible?.sourceStatus?.trilights} />}
               <MesFields row={selectedRecord} columns={RECORD_SOURCES[recordTarget.source].columns} />
             </div>
@@ -2320,7 +2342,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 <div className="mes-plan-stat"><span>子工单投产</span><strong>{selectedOrderGroup.confirmedWos} / {selectedOrderGroup.workorderCount} 张</strong></div>
                 <div className="mes-plan-stat"><span>总计划 / 已完工</span><strong>{quantity(selectedOrderGroup.planQty, selectedOrderGroup.unit)} / {quantity(selectedOrderGroup.doneQty, selectedOrderGroup.unit)}</strong></div>
                 <div className="mes-plan-stat"><span>总欠数</span><strong>{quantity(selectedOrderGroup.shortageQty, selectedOrderGroup.unit)}</strong></div>
-                <div className="mes-plan-stat"><span>窗口内工序进度</span><strong>{selectedOrderGroup.completedSteps} / {selectedOrderGroup.totalSteps || '—'}</strong></div>
+                <div className="mes-plan-stat"><span>窗口内工序进度</span><strong>{selectedOrderGroup.totalSteps ? `${selectedOrderGroup.completedSteps} / ${selectedOrderGroup.totalSteps}` : '未取得'}</strong></div>
                 <div className="mes-plan-stat"><span>交期 / 在制周期</span><strong>{selectedOrderGroup.earliestDueDate || '未填'} · {selectedOrderGroup.cycleDays}天</strong></div>
               </div>
 
@@ -2351,7 +2373,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                         <div>
                           <div className="mes-order-progress-row">
                             <span>计划 {quantity(wo.planNum, unit)} · 完工 {quantity(wo.doneNum, unit)} · 欠 {quantity(wo.shortageNum, unit)}</span>
-                            <strong>工序 {wo.completedSteps}/{wo.totalSteps || '—'}</strong>
+                            <strong>工序 {wo.totalSteps ? `${wo.completedSteps}/${wo.totalSteps}` : '未取得'}</strong>
                           </div>
                           <div className="pmc-dash-hbar-track" style={{height: 6}}>
                             <span className={wo.overdueDays > 0 ? 'seg-late' : 'seg-ok'} style={{width: `${stepPct}%`}} />
