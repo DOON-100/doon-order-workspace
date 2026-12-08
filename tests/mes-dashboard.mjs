@@ -167,7 +167,7 @@ try{
  assert.equal(JSON.parse(cacheBytes()).binding,bindingBefore);assert.equal(data.history.sources.procedures.through,'2026-12-05');
  assert.equal(data.orderResults.length,2);assert.equal(data.procedureResults.length,2);assert.equal(data.orderResults[0].goodQty,6);assert.equal(data.workorders[0].completedQty,12);
  const limitedResults=await ok('mes-dashboard-data',undefined,sales);assert.equal(limitedResults.history,undefined);assert.equal(limitedResults.orderResults.length,1);
- assert.equal(data.reports.length,0);mode='';pass('History configuration retains the source binding; independent report-result views preserve source identity, permissions and workorder quantities without double counting.');
+ assert.equal(data.reports.length,2);assert.equal(limitedResults.reports.length,1);mode='';pass('History configuration retains the source binding; independent report-result views preserve source identity, permissions and workorder quantities without double counting.');
  settings.DOON_MES_BASE_URL='http://mes.test/lightmesapi';assert.equal((await ok('mes-dashboard-data')).configured,false);pass('Plain HTTP credentials require an explicit controlled-network setting.');
  assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assertBoundedStorage();
  const storage={cacheRecords:1,statusRecords:1,currentCacheBytes:Buffer.byteLength(cacheBytes()),statusBytes:Buffer.byteLength(db.prepare("SELECT data FROM records WHERE id='mes_dashboard_status_current'").get().data),newSourceFiles:files.size-originalFiles.size,newBatchRecords:db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_batch'").get().n-1};

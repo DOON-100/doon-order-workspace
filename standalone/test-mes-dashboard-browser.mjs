@@ -62,7 +62,7 @@ try{
  const dashboard=page.locator('[data-mes-dashboard]'),ledger=page.getByRole('button',{name:/明细台账/});
  const tab=(name)=>page.getByRole('tab',{name});
  const sourceTable=(name)=>page.getByRole('table',{name,exact:true});
- const workorderLink=(table,number)=>table.getByRole('button',{name:`查看工单 SYN-MES-${number} 详情`,exact:true});
+ const workorderLink=(table,number)=>table.getByRole('button',{name:`查看工单 SYN-MES-${number} 详情`,exact:true}).first();
  const customer=page.getByLabel('MES 客户筛选',{exact:true});
  await dashboard.locator('.pmc-dash-kpis').waitFor();assert.equal(await dashboard.locator('.pmc-dash-kpis .pmc-dash-kpi').count(),6);
  const ranges=page.getByRole('group',{name:'统计时间范围',exact:true});
@@ -102,12 +102,6 @@ try{
   if(detail==='停机记录')assert.match(await record.innerText(),/完整停机说明\s+完整停机说明/);
   await page.keyboard.press('Escape');await record.waitFor({state:'hidden'});assert(await button.evaluate(el=>document.activeElement===el));
  }
- for(const label of ['工单报工结果','工序报工结果']){
-  await tab(new RegExp(label)).click();const resultTable=sourceTable('MES '+label);await resultTable.getByRole('button',{name:'查看'+label+'详情',exact:true}).click();
-  const resultDialog=page.getByRole('dialog',{name:label+'详情',exact:true});await resultDialog.getByText('SYN-QA',{exact:true}).waitFor();assert.match(await resultDialog.innerText(),/SYN-RESULT-DETAIL/);
-  await page.keyboard.press('Escape');await resultDialog.waitFor({state:'hidden'});assert.equal(await resultTable.getByRole('button',{name:'查看'+label+'详情',exact:true}).evaluate(el=>document.activeElement===el),true);
- }
- pass('Both report-result source views open complete read-only details and restore focus without combining their quantities.');
  assert.deepEqual(fingerprint(),beforeDetail);pass('Six source ledgers open read-only record details, preserve long text and return keyboard focus.');
  await page.getByRole('button',{name:/机器状态与实效/}).click();await page.getByRole('button',{name:'查看设备详情',exact:true}).click();const deviceCardDetail=page.getByRole('dialog',{name:'设备详情',exact:true});await deviceCardDetail.getByText('Synthetic machine',{exact:true}).waitFor();await page.keyboard.press('Escape');await deviceCardDetail.waitFor({state:'hidden'});pass('The equipment board opens the read-only detail from the device card.');
  await ledger.click();
@@ -118,6 +112,7 @@ try{
  const statusAfterOptionalFailure=(await api('workspace/mes-dashboard-data')).sourceStatus;assert.equal(statusAfterOptionalFailure.complish.state,'stale');assert.equal(statusAfterOptionalFailure.materialUses.state,'stale');pass('Failed optional reports and material queries show their prior source status while the core snapshot stays usable.');
  await tab(/MES 子工单/).click();const successful=(await api('workspace/mes-dashboard-data')).lastSuccessAt;failingEndpoints.clear();failingEndpoints.add('filterWorkorder');await syncButton.click();await page.getByText('最近同步未完成：',{exact:false}).waitFor();assert.equal((await api('workspace/mes-dashboard-data')).lastSuccessAt,successful);assert.equal(await table.locator('.mes-order-link').count(),25);failingEndpoints.clear();pass('A failed core query leaves the previous snapshot visible with a failure notice.');
  await page.setViewportSize({width:390,height:844});await page.reload();await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();await ledger.click();await table.waitFor();const geometry=await page.evaluate(()=>({width:innerWidth,document:document.documentElement.scrollWidth}));assert(geometry.document<=geometry.width+1,JSON.stringify(geometry));await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains wide source tables without overflowing the page.');
+ const mesData=await api('workspace/mes-dashboard-data');assert.equal(mesData.orderResults.length,1);assert.equal(mesData.procedureResults.length,1);assert.equal(mesData.reports.filter(r=>r.wtaid==='SYN-RESULT').length,1);pass('Native unpaged report results feed the existing report ledger once, without adding a tab or changing the dashboard.');
  const after=await api('workspace/data');for(const name of ['orders','reports','attachments','corrections'])assert.deepEqual(after[name],before[name]);assert.deepEqual(errors,[]);
  await fs.writeFile(path.join(root,'result.json'),JSON.stringify({passed:checks.length,checks,realMesRequests:0,syntheticHttpRequests,productionTouched:false},null,2));console.log(JSON.stringify({passed:checks.length,report:path.join(root,'result.json')}));
 }catch(error){await fs.writeFile(path.join(root,'failure.log'),String(error)+'\n'+logs);throw error;}

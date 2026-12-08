@@ -5,10 +5,10 @@ export const mesOrderColumns:MesColumn[]=[
  {key:'workorderNo',label:'工单号'},{key:'customerNo',label:'客户代码'},{key:'salesorderNo',label:'销售单号'},
  {key:'materialNo',label:'产品编码'},{key:'materialDesc',label:'品名'},{key:'materialSpec',label:'规格'},
  {key:'unit',label:'单位'},{key:'planQty',label:'计划数量',type:'number'},{key:'completedQty',label:'MES 完工数量',type:'number'},
- {key:'status',label:'MES 状态码',type:'number'},{key:'statusLabel',label:'工单状态'},{key:'currentProcedure',label:'当前工序'},{key:'nextProcedure',label:'下一工序'},
+ {key:'statusLabel',label:'工单状态'},{key:'currentProcedure',label:'当前工序'},{key:'nextProcedure',label:'下一工序'},
  {key:'endTime',label:'MES 工单交期',type:'date'},{key:'estimatedEndTime',label:'预计完工时间',type:'date'},
  {key:'actualCompleteTime',label:'实际完工时间',type:'date'},{key:'createTime',label:'创建时间',type:'date'},
- {key:'productionState',label:'生产情况（按字段计算）'},{key:'overdueLabel',label:'交期情况（计算）'},
+ {key:'productionState',label:'生产情况'},{key:'overdueLabel',label:'交期情况'},
  {key:'projectNumber',label:'项目号'},{key:'orderNumber',label:'订单号'},{key:'customizationNo',label:'客制代码'},
  {key:'allProcedure',label:'工艺路线'},{key:'customerRequirement',label:'客户定制说明'},{key:'remark',label:'工单备注'},{key:'errorInfo',label:'异常信息'},
  {key:'woid',label:'MES 工单 ID'},
@@ -66,8 +66,8 @@ export function mesFinished(row:MesRow){return row.status===9||!!mesDate(row.act
 export function mesOverdue(row:MesRow,day=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})){const date=mesDate(row.endTime);return !!date&&date<day&&!mesFinished(row);}
 export function mesOrderView(row:MesRow,day?:string):MesRow{
  const status=mesText(row.status),qty=mesNumber(row.completedQty);
- return {...row,statusLabel:({'1':'待确认','2':'异常','3':'已确认','5':'部分确认','9':'已结产'} as Record<string,string>)[status]||(status?'状态码 '+status:'未提供'),
- productionState:mesFinished(row)?'已完成':row.currentProcedure||qty!==null&&qty>0?'生产中':'待生产',overdueLabel:mesOverdue(row,day)?'已逾期':mesDate(row.endTime)?'未逾期':mesText(row.endTime)?'MES 原交期格式未识别':'交期未提供'};
+ return {...row,statusLabel:({'1':'待确认','2':'异常','3':'已确认','5':'部分确认','9':'已结产'} as Record<string,string>)[status]||(status?'待核实（'+status+'）':'未提供'),
+ productionState:mesFinished(row)?'已完成':row.currentProcedure||qty!==null&&qty>0?'生产中':'待生产',overdueLabel:mesOverdue(row,day)?'已逾期':mesDate(row.endTime)?'未逾期':mesText(row.endTime)?'交期待核实':'交期未提供'};
 }
 export function mesMetrics(rows:MesRow[],day?:string){return {total:rows.length,inProgress:rows.filter(r=>!mesFinished(r)&&(!!r.currentProcedure||(mesNumber(r.completedQty)||0)>0)).length,completed:rows.filter(mesFinished).length,exception:rows.filter(r=>r.status===2||!!r.errorInfo).length,overdue:rows.filter(r=>mesOverdue(r,day)).length};}
 export function mesMachineView(row:MesRow):MesRow{
@@ -77,8 +77,8 @@ export function mesMachineView(row:MesRow):MesRow{
  const lightUpdatedAt=stamp&&!Number.isNaN(stamp.getTime())?stamp.toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}):mesDate(raw)?mesText(raw):'';
  const on=mesText(online);
  return {...row,
-  statusLabel:status==='1'?'启用':status==='0'?'停用':status?'状态码 '+status:'未提供',
-  lightLabel:!sim?'未绑定三色灯':light?lightNames[light]||('灯码 '+light):'无实时回传',
+  statusLabel:status==='1'?'启用':status==='0'?'停用':status?'待核实（'+status+'）':'未提供',
+  lightLabel:!sim?'未绑定三色灯':light?lightNames[light]||('待核实（'+light+'）'):'无实时回传',
   onlineLabel:!sim?'—':on==='true'||on==='1'?'在线':on==='false'||on==='0'?'离线':'无实时回传',
   lightUpdatedAt};
 }

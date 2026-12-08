@@ -43,6 +43,16 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  const workorders=viewRows(s,m,saved?.workorders||[],req),numbers=new Set(workorders.map(r=>r.workorderNo));
  const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo));
  const fullScope=m.role==='admin'&&!clean(req.headers.get('X-Workspace-Team'));
+ const combinedReports=new Map<string,MesRow>();
+ // Two MES result endpoints can return the very same execution. Retain one row;
+ // an explicit task-action detail supplies its own approval status when available.
+ for(const rows of [saved?.orderResults||[],saved?.procedureResults||[],saved?.reports||[]])for(const row of rows as MesRow[]){
+  const key=JSON.stringify([mesText(row.wtaid),mesText(row.procedureNo),mesText(row.workorderNo)]);
+  combinedReports.set(key,{...combinedReports.get(key),...row});
+ }
+ const reportRows=[...combinedReports.values()];
+ const visibleReports=fullScope?reportRows:scoped(reportRows);
+
  const machines=(saved?.machines||[]) as MesRow[];
  const savedErrors=(saved?.errorReports||[]) as MesRow[];
  const day=mesDate(saved?.windowStart);
@@ -68,7 +78,7 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  if(!fullScope)for(const source of ['errors','materialUses'] as const){
   sourceStatus[source]={...sourceStatus[source],message:[sourceStatus[source].message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
  }
- return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:scoped(saved?.reports||[]),machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses};
+ return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:reportRows.length?'MES 报工来源记录；按任务执行 ID、工序和工单去重，已配置的报工明细优先保留其审批状态。':saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses};
 }
 const sourceWindow={windowStart:'',windowEnd:''};
 const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
@@ -334,7 +344,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
      incoming.push(...scheduleRows(result.rows));
     }else if(name==='orderResults'||name==='procedureResults'){
      const result=await pages(name,dayWindow(d));
-     incoming.push(...mesUnique(result.rows.map(r=>{const row=mesPick({...r,startTime:r.taskStartTime,endTime:r.taskEndTime,departmentName:r.workshopName,queryDay:d},mesResultColumns);row.approvalLabel='来源审批信息见详情（不等同于报工明细审批状态）';return row;}),['wtaid','procedureNo']));
+     incoming.push(...mesUnique(result.rows.map(r=>{const row=mesPick({...r,startTime:r.taskStartTime,endTime:r.taskEndTime,departmentName:r.workshopName,queryDay:d},mesResultColumns);row.approvalLabel='未提供';return row;}),['wtaid','procedureNo']));
     }else if(name==='errors'){
      const result=await pages(name,{date:d});
      incoming.push(...result.rows.map(r=>({lwlId:mesText(r.lwlId)||JSON.stringify([d,r.machineNo,r.waitStartTime,r.waitReason,r.workorderNo]),workDate:dateInWindow(r.workDate??d,d,d),machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,waitReason:mesText(r.waitReason)||'未分类',reasonClassification:mesText(r.reasonClassification)||null,duration:mesNumber(r.duration),workorderNo:mesText(r.workorderNo)||null,materialNo:mesText(r.materialNo)||null,userName:mesText(r.userName)||null,description:mesText(r.description)||null})));
