@@ -12,7 +12,7 @@ import {supplierGatewayConfig,supplierEndpoint} from './supplier-gateway.mjs';
 import {employeeGatewayConfig,employeeEndpoint} from './employee-gateway.mjs';
 import {scheduleBridgeConfig,createScheduleBridge} from './agent-schedules.mjs';
 
-const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'client');
+const bundledClientRoot=path.join(path.dirname(fileURLToPath(import.meta.url)),'client');
 const compress=promisify(gzip);
 const reviewMode=process.env.DOON_REVIEW_MODE==='1';
 const supplierOnly=process.env.DOON_SERVER_MODE==='supplier',gateway=supplierOnly?supplierGatewayConfig():null;
@@ -33,6 +33,7 @@ if(reviewMode){
 }
 const runtime=await import('./runtime.mjs');
 const {db,context,makeBackup,dataDir}=runtime;
+const frontendReleaseDir=await resolveFrontendReleaseDir(process.env.DOON_FRONTEND_RELEASE_DIR);
 if(reviewMode){
  // Authentication sessions and rate-limit bookkeeping are the only mutable tables.
  const quote=value=>'"'+value.replaceAll('"','""')+'"';
@@ -97,6 +98,55 @@ async function cliRelease(){
 function cliAudit(current,event,endpoint,item){const record={id:'cli_update_'+randomUUID(),kind:'cli_update_event',event,action:event==='download'?'下载CLI安装包':'检查CLI版本',username:current.account.username,accountId:current.account.id,actorId:current.member.id,actor:current.member.name,ip:String(endpoint.ip||'').replace(/^::ffff:/,''),version:item.version,commit:item.commit,sha256:item.sha256,createdAt:new Date().toISOString()};db.prepare('INSERT INTO records VALUES(?,?,?)').run(record.id,record.kind,JSON.stringify(record));}
 const rates=new Map();
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
+async function resolveFrontendReleaseDir(configured){
+ if(!configured)return null;
+ if(!path.isAbsolute(configured))throw Error('前端发布目录必须是独立的绝对路径。');
+ const folder=await fs.realpath(configured);
+ const protectedFolders=await Promise.all([fs.realpath(path.dirname(bundledClientRoot)),fs.realpath(dataDir)]);
+ const contains=(parent,child)=>{
+  const relative=path.relative(parent,child);
+  return !path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep);
+ };
+ if(!(await fs.stat(folder)).isDirectory()||protectedFolders.some(other=>contains(folder,other)||contains(other,folder))){
+  throw Error('前端发布目录必须与服务程序和业务数据目录分开。');
+ }
+ return folder;
+}
+async function checkFrontendReleaseFile(filename,maxBytes=Infinity){
+ const actual=await fs.realpath(filename);
+ const stat=await fs.lstat(filename);
+ if(actual!==filename||!stat.isFile()||stat.size>maxBytes)fail('前端发布文件无效。',503);
+}
+async function activeFrontendVersion(){
+ const pointer=path.join(frontendReleaseDir,'current.json');
+ try{
+  await checkFrontendReleaseFile(pointer,1024);
+  const {version}=JSON.parse(await fs.readFile(pointer,'utf8'));
+  if(typeof version==='string'&&/^[a-z0-9][a-z0-9-]{0,63}$/.test(version))return version;
+ }catch(error){
+  if(error.code==='ENOENT')return 'bundled';
+ }
+ fail('当前前端版本无效。',503);
+}
+async function frontendFile(relative,bundledTarget,versioned){
+ if(!frontendReleaseDir)return {target:bundledTarget};
+ if(versioned){
+  // Keep the bundled files authoritative for their hashes and retain other published assets for open tabs.
+  try{
+   if((await fs.stat(bundledTarget)).isFile())return {target:bundledTarget};
+  }catch(error){
+   if(error.code!=='ENOENT')throw error;
+  }
+  const target=path.join(frontendReleaseDir,relative);
+  await checkFrontendReleaseFile(target);
+  return {target};
+ }
+ const version=await activeFrontendVersion();
+ if(version==='bundled')return {target:bundledTarget,version};
+ const target=path.join(frontendReleaseDir,'releases',version,relative);
+ await checkFrontendReleaseFile(target);
+ return {target,version};
+}
 const reply=(body,status=200,headers={})=>Response.json(body,{status,headers});
 function localIP(ip){return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip.replace(/^::ffff:/,''))||ip==='::1';}
 function throttle(key,limit=60){const now=Date.now();for(const [entry,r] of rates)if(r.until<now)rates.delete(entry);const r=rates.get(key)||{until:now+60000,count:0};r.count++;rates.set(key,r);if(r.count>limit)fail('操作过于频繁，请稍后再试。',429);}
@@ -199,12 +249,20 @@ async function handle(req,res){
   }else{
    let relative=decodeURIComponent(url.pathname).replace(/^\//,'');
    if(!relative||!path.extname(relative))relative='index.html';
-   const target=path.resolve(root,relative);if(!target.startsWith(root+path.sep)||relative.split(/[\\/]/).some(p=>p.startsWith('.')))fail('文件不存在。',404);
-   const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.woff2':'font/woff2'}[path.extname(target)];if(!mime)fail('文件不存在。',404);
-   const versioned=/^assets\/[\w-]+-[\w-]{8,}\.(?:js|css)$/.test(relative);
-   if(versioned)immutableAsset=target;
-   const brandImage=relative.startsWith('brand/')&&['.svg','.png','.jpg','.jpeg'].includes(path.extname(target));
-   try{response=new Response(req.method==='HEAD'?null:await fs.readFile(target),{headers:{'Content-Type':mime,...(versioned?{'Cache-Control':'public, max-age=31536000, immutable'}:brandImage?{'Cache-Control':'private, max-age=3600'}:{})}});}catch(e){if(e.code==='ENOENT')fail('文件不存在。',404);throw e;}
+   const bundledTarget=path.resolve(bundledClientRoot,relative);if(!bundledTarget.startsWith(bundledClientRoot+path.sep)||relative.split(/[\\/]/).some(p=>p.startsWith('.')))fail('文件不存在。',404);
+   const extension=path.extname(bundledTarget);
+   const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.woff2':'font/woff2'}[extension];if(!mime)fail('文件不存在。',404);
+   const versioned=/^assets\/[\w-][\w.-]*-[\w-]{8,}\.(?:js|css)$/.test(relative);
+   const brandImage=relative.startsWith('brand/')&&['.svg','.png','.jpg','.jpeg'].includes(extension);
+   try{
+    const {target,version}=await frontendFile(relative,bundledTarget,versioned);
+    if(versioned)immutableAsset=target;
+    const headers={'Content-Type':mime};
+    if(versioned)headers['Cache-Control']='public, max-age=31536000, immutable';
+    else if(brandImage)headers['Cache-Control']='private, max-age=3600';
+    if(version&&extension==='.html')headers['X-DOON-Frontend-Version']=version;
+    response=new Response(req.method==='HEAD'?null:await fs.readFile(target),{headers});
+   }catch(error){if(error.code==='ENOENT')fail('文件不存在。',404);throw error;}
   }
   const outgoing=new Headers(security);for(const [name,value] of response.headers)outgoing.set(name,value);
   let payload=Buffer.from(await response.arrayBuffer());

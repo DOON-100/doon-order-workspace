@@ -1,13 +1,12 @@
-import {build as viteBuild} from 'vite';
-import react from '@vitejs/plugin-react';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {captureCustomerPriceSourceHashes,writeCustomerPriceBuildEvidence} from '../scripts/customer-price-build-evidence.mjs';
+import {buildStandaloneClient} from './build-client.mjs';
 const root=process.cwd(),dir=path.join(root,'standalone'),out=path.resolve(process.env.DOON_BUILD_DIR||'lan-dist');
 const expectedSources=await captureCustomerPriceSourceHashes();
 await fs.mkdir(out,{recursive:true});
-await viteBuild({configFile:false,root:dir,plugins:[react()],resolve:{alias:{'@':root}},publicDir:path.join(root,'public'),css:{postcss:path.join(root,'postcss.config.mjs')},build:{outDir:path.join(out,'client'),emptyOutDir:true,rolldownOptions:{output:{codeSplitting:{groups:[{name:'vendor-react',test:/node_modules[\\/](react|react-dom|scheduler)[\\/]/,priority:30},{name:'vendor-ui',test:/node_modules[\\/](radix-ui|@radix-ui|@base-ui|lucide-react|sonner|cmdk|vaul)[\\/]/,priority:20},{name:'vendor-data',test:/node_modules[\\/](@tanstack|recharts|date-fns|zod)[\\/]/,priority:15}]}}}}});
+await buildStandaloneClient({root,outDir:path.join(out,'client')});
 await build({entryPoints:['standalone/workspace-api-entry.ts'],outfile:path.join(out,'workspace-api.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'standalone-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
 await build({entryPoints:['lib/mes-dashboard-config.ts'],outfile:path.join(out,'mes-configuration.mjs'),bundle:true,format:'esm',platform:'node',packages:'external'});
 await build({entryPoints:['lib/kingdee-supplier-catalog.ts'],outfile:path.join(out,'supplier-catalog-worker.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'standalone-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
