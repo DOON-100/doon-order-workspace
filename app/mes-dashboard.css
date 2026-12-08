@@ -1,5 +1,9 @@
 /* Visual-first MES Dashboard components (aligned with PMC Dashboard obsidian/light tokens) */
 
+[data-mes-dashboard] > .pmc-dash-bar {
+  border-inline-start: 3px solid var(--brand);
+}
+
 .mes-dept-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
