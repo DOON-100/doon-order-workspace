@@ -36,8 +36,10 @@ const fake=http.createServer(async(req,res)=>{
  try{assert.equal(req.method,'POST');assert.equal(req.headers.accesskeyid,'synthetic-browser-key');assert.equal(req.headers.accesskeysecret,'synthetic-browser-secret');let bytes='';for await(const chunk of req)bytes+=chunk;const body=JSON.parse(bytes),name=req.url.split('/').at(-1);
   assert(Object.hasOwn(fixtureRows,name));syntheticHttpRequests++;
   if(failingEndpoints.has(name)){res.writeHead(name==='filterWorkorder'?503:403);res.end();return;}
-  const rows=fixtureRows[name](body),data=name==='getTrilightCurrentColorList'?rows:rows.slice((body.pageNum-1)*100,body.pageNum*100);
-  res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({success:true,code:1000,totalItems:rows.length,data}));
+  const unpaged=['selectWorkorderReportDataByTime','selectProceduresReportDataByTime'].includes(name);
+  if(unpaged)assert.deepEqual(Object.keys(body).sort(),['endTime','startTime']);
+  const rows=fixtureRows[name](body),data=name==='getTrilightCurrentColorList'||unpaged?rows:rows.slice((body.pageNum-1)*100,body.pageNum*100);
+  res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({success:true,code:1000,totalItems:unpaged?undefined:rows.length,data}));
  }catch{res.writeHead(500);res.end('Synthetic fixture contract failed');}
 });
 await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));const fakePort=fake.address().port;

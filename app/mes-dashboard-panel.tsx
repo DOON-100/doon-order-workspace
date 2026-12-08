@@ -765,7 +765,8 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     void openDetail({kind: 'order', groupKey: wo.groupKey, workorderId: mesText(wo.woid)}, trigger);
   }
 
-  const resultRows = (source: 'orderResults' | 'procedureResults') => (visible?.[source] || []).filter(row => filteredNumbers.has(row.workorderNo) && inTimeRange(mesDate(row.workDate) || mesDate(row.queryDay), timeRange, analytics?.reportAsOf || ''));
+  const knownNumbers = new Set(analytics?.allWorkorders.map(row => row.workorderNo) || []);
+  const resultRows = (source: 'orderResults' | 'procedureResults') => (visible?.[source] || []).filter(row => (filteredNumbers.has(row.workorderNo) || !knownNumbers.has(row.workorderNo) && !search && !customerFilter && stateFilter === 'all' && !dept) && inTimeRange(mesDate(row.workDate) || mesDate(row.queryDay), timeRange, analytics?.reportAsOf || ''));
 
   function openSourceRecord(source: RecordSource): OpenRow {
     return (row, trigger) => {

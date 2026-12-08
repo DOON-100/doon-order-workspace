@@ -22,19 +22,20 @@ async function reserveRequest(deadline:number){
  if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
 }
 export async function mesQuery(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,deadline=Infinity){
+ const unpaged=collection==='orderResults'||collection==='procedureResults';
  await reserveRequest(deadline);
  const timeout=Math.min(15000,deadline-Date.now());
  if(timeout<=0)throw new AppError('MES 查询已达到本轮时间上限。',504);
  let response:Response;
- try{response=await fetch(c.baseUrl+paths[collection],{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(timeout)});}catch{throw new AppError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
+ try{response=await fetch(c.baseUrl+paths[collection],{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(unpaged?{startTime:body.startTime,endTime:body.endTime}:body),redirect:'error',signal:AbortSignal.timeout(timeout)});}catch{throw new AppError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
  if(!response.ok)throw new AppError('MES 查询未成功（HTTP '+response.status+'）；请核对连接和只读权限。',502);
  const length=Number(response.headers.get('Content-Length')||0);if(length>8*1024*1024)throw new AppError('MES 单页响应超过安全读取范围，请缩小查询范围。',502);
  let raw='';const reader=response.body?.getReader();if(!reader)throw new AppError('MES 未返回完整查询结果。',502);
  const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>8*1024*1024){await reader.cancel();throw Error();}chunks.push(part.value);}const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.length;}raw=new TextDecoder().decode(bytes);}catch{throw new AppError('MES 响应读取失败或超过限制，上次数据仍保留。',502);}
  let result:any;try{result=parseMesJson(raw);}catch{throw new AppError('MES 响应不是有效 JSON。',502);}
- if(result?.success!==true||!Array.isArray(result.data)||!Number.isSafeInteger(result.totalItems)||result.totalItems<0||result.data.some((row:unknown)=>!row||typeof row!=='object'||Array.isArray(row)))throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
- return {rows:result.data as Record<string,unknown>[],total:result.totalItems as number,bytes:size};
+ if(result?.success!==true||!Array.isArray(result.data)||!unpaged&&(!Number.isSafeInteger(result.totalItems)||result.totalItems<0)||result.data.some((row:unknown)=>!row||typeof row!=='object'||Array.isArray(row)))throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
+ return {rows:result.data as Record<string,unknown>[],total:(unpaged?result.data.length:result.totalItems) as number,bytes:size};
 }
 export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,beforePage?:()=>Promise<void>,deadline=Infinity){
  const rows:Record<string,unknown>[]= [];let total:number|undefined,bytes=0;
