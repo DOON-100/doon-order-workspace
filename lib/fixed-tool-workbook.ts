@@ -19,7 +19,7 @@ export type FixedWorkbookCell = {
  sourceValue: string | null; numberFormat: string | null; arrayFormulaRange: string | null;
 };
 type Box = {s: {r: number; c: number}; e: {r: number; c: number}};
-type RawCell = {type: string; formula: string | null; hasFormula: boolean; cache: string | null; hasCache: boolean};
+type RawCell = {type: string; formula: string | null; hasFormula: boolean; cache: string | null; hasCache: boolean; styleIndex: number};
 type SheetSource = {name: string; state: 'visible' | 'hidden' | 'veryHidden'; declaredDimension: string | null; cells: Map<string, RawCell>; dimension: string | null; box: Box | null};
 function fail(message: string): never { throw new AppError(message); }
 function invalid(): never { return fail('XLSX 压缩包已损坏或使用不支持的格式。'); }
@@ -34,7 +34,7 @@ function crc32(bytes: Uint8Array) {
 function utf8(bytes: Uint8Array) {
  try { return new TextDecoder('utf-8', {fatal: true}).decode(bytes); } catch { return invalid(); }
 }
-function archive(bytes: Uint8Array, checkTime: () => void) {
+function archive(bytes: Uint8Array, checkTime: () => void, zipEntries: number = fixedWorkbookLimits.zipEntries) {
  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
  if (bytes.length < 22 || view.getUint32(0, true) !== 0x04034b50) invalid();
  let end = -1;
@@ -43,7 +43,7 @@ function archive(bytes: Uint8Array, checkTime: () => void) {
  }
  if (end < 0) invalid();
  const count = view.getUint16(end + 10, true), start = view.getUint32(end + 16, true), length = view.getUint32(end + 12, true);
- if (!count || count > fixedWorkbookLimits.zipEntries) fail('XLSX 压缩条目数超过 256 或没有内容。');
+ if (!count || count > zipEntries) fail(`XLSX 压缩条目数超过 ${zipEntries} 或没有内容。`);
  if (view.getUint16(end + 4, true) || view.getUint16(end + 6, true) || view.getUint16(end + 8, true) !== count || start + length !== end) invalid();
  type Entry = {name: string; offset: number; dataStart: number; dataEnd: number; size: number; method: number; crc: number};
  const entries: Entry[] = [], names = new Set<string>(); let p = start, declaredTotal = 0;
@@ -127,24 +127,29 @@ function limitedRange(value: string) {
  if (rows > fixedWorkbookLimits.rows || columns > fixedWorkbookLimits.columns || rows * columns > fixedWorkbookLimits.cells) fail('每次范围最多 1000 行、100 列、10000 格，请明确缩小范围。');
  return box;
 }
-function xmlFiles(files: Map<string, Uint8Array>, checkTime: () => void) {
- const texts = new Map<string, string>();
- for (const [name, bytes] of files) if (/\.(?:xml|rels)$/.test(name)) {
-  checkTime();
-  const text = utf8(bytes);
-  if (/<!DOCTYPE|<!ENTITY|<!\[CDATA\[/i.test(text)) fail('XLSX 含不支持的 XML 内容，请另存为普通 XLSX。');
-  texts.set(name, text.replace(/<!--[\s\S]*?-->/g, ''));
-  checkTime();
- }
- const types = texts.get('[Content_Types].xml') || '';
+function xmlPart(bytes: Uint8Array, checkTime: () => void) {
+ checkTime();
+ const text = utf8(bytes);
+ if (/<!DOCTYPE|<!ENTITY|<!\[CDATA\[/i.test(text)) fail('XLSX 含不支持的 XML 内容，请另存为普通 XLSX。');
+ checkTime();
+ return text.replace(/<!--[\s\S]*?-->/g, '');
+}
+function requireXlsxType(types: string, files: Map<string, Uint8Array>) {
  const overrides = [...types.matchAll(/<(?:\w+:)?Override\b[^>]*>/g)].map(tag => attributes(tag[0]));
  const workbookType = overrides.find(type => type.PartName === '/xl/workbook.xml')?.ContentType;
  // SheetJS declares a default .bin MIME type even in ordinary XLSX files.
  if (workbookType !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml' || overrides.some(type => /macroEnabled|vbaProject|sheet\.binary/i.test(type.ContentType || '')) || [...files.keys()].some(name => /(?:vbaProject\.bin|workbook\.bin)$/i.test(name))) fail('只支持未加密、无宏的 XLSX 工作簿。');
+}
+function xmlFiles(files: Map<string, Uint8Array>, checkTime: () => void) {
+ const texts = new Map<string, string>();
+ for (const [name, bytes] of files) if (/\.(?:xml|rels)$/.test(name)) {
+  texts.set(name, xmlPart(bytes, checkTime));
+ }
+ requireXlsxType(texts.get('[Content_Types].xml') || '', files);
  if (!texts.has('xl/workbook.xml') || !texts.has('xl/_rels/workbook.xml.rels')) fail('XLSX 工作簿结构不受支持。');
  return texts;
 }
-function sheetSources(texts: Map<string, string>, checkTime: () => void) {
+function sheetSources(texts: Pick<Map<string, string>, 'get'|'has'>, checkTime: () => void, selected?: string) {
  const rels = new Map<string, string>();
  for (const tag of texts.get('xl/_rels/workbook.xml.rels')!.matchAll(/<(?:\w+:)?Relationship\b[^>]*\/?\s*>/g)) {
   checkTime();
@@ -159,10 +164,11 @@ function sheetSources(texts: Map<string, string>, checkTime: () => void) {
  for (const tag of texts.get('xl/workbook.xml')!.matchAll(/<(?:\w+:)?sheet\b[^>]*\/?\s*>/g)) {
   checkTime();
   const a = attributes(tag[0]), target = rels.get(a['r:id']);
-  if (!a.name || a.name.length > 31 || names.has(a.name.toLowerCase()) || !target) fail('工作表名称、类型或引用无效；只支持普通工作表。');
+  if (!a.name || a.name.length > 31 || names.has(a.name.toLowerCase()) || !target && (!selected || a.name === selected)) fail('工作表名称、类型或引用无效；只支持普通工作表。');
   names.add(a.name.toLowerCase()); if (names.size > fixedWorkbookLimits.sheets) fail('工作簿最多允许 64 张工作表。');
+  if (selected && a.name !== selected) continue;
   const state = a.state || 'visible'; if (!['visible', 'hidden', 'veryHidden'].includes(state)) invalid();
-  const xml = texts.get(target)!, dimensionTag = xml.match(/<(?:\w+:)?dimension\b[^>]*>/)?.[0];
+  const xml = texts.get(target!)!, dimensionTag = xml.match(/<(?:\w+:)?dimension\b[^>]*>/)?.[0];
   const declaredDimension = dimensionTag ? attributes(dimensionTag).ref || null : null;
   if (declaredDimension) rangeBox(declaredDimension);
   const cells = new Map<string, RawCell>(); let box: Box | null = null;
@@ -181,12 +187,12 @@ function sheetSources(texts: Map<string, string>, checkTime: () => void) {
    if (!['n', 's', 'str', 'inlineStr', 'b', 'e', 'd', 'z'].includes(type)) fail('工作表含不支持的单元格类型。');
    if (rawCache !== null && rawCache !== '' && (type === 'n' && (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawCache) || !Number.isFinite(Number(rawCache))) || type === 'b' && !['0', '1', 'true', 'false'].includes(rawCache) || type === 's' && !/^\d+$/.test(rawCache))) fail('单元格原值与声明类型不符，不能可靠转换。');
    cells.set(address, {type, formula: formula ? unxml(formula[1] || '') : null, hasFormula: !!formula,
-    cache: rawCache, hasCache: !!cache && (rawCache !== '' || type === 'str')});
+    cache: rawCache, hasCache: !!cache && (rawCache !== '' || type === 'str'), styleIndex: Number(attrs.s || 0)});
   }
   if (cells.size !== starts) fail('工作表 XML 不完整，不能可靠提取。');
   sources.push({name: a.name, state: state as SheetSource['state'], declaredDimension, cells, box, dimension: box ? XLSX.utils.encode_range(box) : null});
  }
- if (!sources.length) fail('工作簿没有可检查的工作表。');
+ if (!sources.length) fail(selected ? `工作簿中没有“${selected}”工作表。` : '工作簿没有可检查的工作表。');
  return sources;
 }
 function scalar(value: unknown): Scalar {
@@ -202,6 +208,79 @@ function reportCell(sheet: XLSX.WorkSheet, source: SheetSource, row: number, col
   formula: isFormula ? raw?.formula || cell?.f || null : null, rawFormula: raw?.formula ?? null, cachedValue,
   cacheStatus: isFormula ? hasCache ? 'present' : 'missing' : 'not-formula', unknown: unknownReason !== null, unknownReason,
   sourceValue: raw?.cache ?? null, numberFormat: typeof cell?.z === 'string' ? cell.z : null, arrayFormulaRange: cell?.F || null};
+}
+
+export const fixedWorkbookArchiveBytes = 20 * 1024 * 1024;
+type SheetColor = {rgb?: string; theme?: number};
+const cssColor = (value: string | undefined) => value && /^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)
+ ? '#' + value.slice(-6).toUpperCase() : null;
+
+/** Bounded field extraction for a single tab of an archived, unmodified XLSX. */
+export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
+ const deadline = Date.now() + fixedWorkbookLimits.parseBudgetMs;
+ const checkTime = () => { if (Date.now() > deadline) fail('工作簿处理超时，未导入任何记录。'); };
+ if (!bytes.byteLength || bytes.byteLength > fixedWorkbookArchiveBytes) fail('请提供非空且不超过 20 MiB 的 XLSX 工作簿。');
+ try {
+  const data = new Uint8Array(bytes), files = archive(data, checkTime, 512), texts = new Map<string, string>();
+  const parts = {has: (name: string) => files.has(name), get(name: string) {
+   const input = files.get(name);
+   if (!input) return undefined;
+   if (!texts.has(name)) texts.set(name, xmlPart(input, checkTime));
+   return texts.get(name);
+  }};
+  requireXlsxType(parts.get('[Content_Types].xml') || '', files);
+  if (!parts.has('xl/workbook.xml') || !parts.has('xl/_rels/workbook.xml.rels')) invalid();
+  const [source] = sheetSources(parts, checkTime, sheetName);
+  // Validate inspected dependencies without decoding unrelated worksheet XML.
+  for (const name of files.keys()) if (/^(?:xl\/(?:sharedStrings|styles)\.xml|xl\/theme\/[^/]+\.xml)$/.test(name)) parts.get(name);
+  if (!source.dimension) fail('工作表没有可导入的单元格。');
+  const box = limitedRange(source.dimension);
+  if(source.declaredDimension){
+   const end = rangeBox(source.declaredDimension).e.r;
+   const width = box.e.c - box.s.c + 1;
+   const height = end - box.s.r + 1;
+   // Some workbooks advertise an entire sheet. Extend the original row span
+   // only when it fits the same bounded field projection.
+   if(end > box.e.r && height <= fixedWorkbookLimits.rows && height * width <= fixedWorkbookLimits.cells)box.e.r = end;
+  }
+  const book = XLSX.read(data, {type: 'array', sheets: [sheetName], cellFormula: true, cellNF: true,
+   cellDates: false, cellText: false, cellHTML: false, cellStyles: true, sheetStubs: true, nodim: true, xlfn: true});
+  const sheet = book.Sheets[sheetName];
+  if (!sheet || Object.keys(book.Sheets).length !== 1) fail('工作表解析结果与来源不一致。');
+  for (const address of source.cells.keys()) if (!sheet[address]) fail('解析器遗漏工作表单元格，未导入不完整记录。');
+  const {Styles: styles} = book as XLSX.WorkBook & {Styles?: {
+   CellXf?: {fontId?: number}[]; Fonts?: {color?: SheetColor}[];
+  }};
+  const date1904 = !!book.Workbook?.WBProps?.date1904;
+  let textSize = 0;
+  const rows = Array.from({length: box.e.r - box.s.r + 1}, (_, offset) => {
+   const row = box.s.r + offset + 1;
+   const cells = Array.from({length: box.e.c - box.s.c + 1}, (_, columnOffset) => {
+    checkTime();
+    const cell = reportCell(sheet, source, row, box.s.c + columnOffset + 1);
+    const fill = sheet[cell.address]?.s as {patternType?: string; fgColor?: SheetColor} | undefined;
+    const style = styles?.CellXf?.[source.cells.get(cell.address)?.styleIndex ?? 0];
+    const font = styles?.Fonts?.[style?.fontId ?? 0]?.color;
+    const value = cell.cacheStatus === 'not-formula' ? cell.value : cell.cachedValue;
+    let sourceDisplay = value;
+    if(typeof value === 'number' && cell.numberFormat){
+     try {sourceDisplay=XLSX.SSF.format(cell.numberFormat,value,{date1904});} catch { /* Raw value and native format are retained. */ }
+    }
+    const display = cell.cacheStatus === 'missing' ? '〔公式缓存缺失〕' : String(sourceDisplay ?? '');
+    for (const value of Object.values(cell)) if (typeof value === 'string') textSize += value.length;
+    textSize += display.length;
+    if (textSize > fixedWorkbookLimits.resultText) fail('工作表文本超过网页查询上限，未导入不完整记录。');
+    return {...cell, display, fillColor: fill?.patternType === 'solid' ? cssColor(fill.fgColor?.rgb) : null,
+     fontColor: cssColor(font?.rgb)};
+   });
+   return {row, hidden: !!sheet['!rows']?.[row - 1]?.hidden, cells};
+  });
+  return {rows, date1904, hiddenColumns: (sheet['!cols'] || []).map(col => !!col?.hidden),
+   range: XLSX.utils.encode_range(box), merges: (sheet['!merges'] || []).map(XLSX.utils.encode_range)};
+ } catch (error) {
+  if (error instanceof AppError) throw error;
+  throw new AppError('无法可靠读取所选工作表，请核对 XLSX 格式和完整性。');
+ }
 }
 
 /** Pure in-memory read: no paths, filesystem, business records or formula evaluation. */

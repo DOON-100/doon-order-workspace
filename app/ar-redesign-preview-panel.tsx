@@ -26,9 +26,10 @@ import {downloadCustomerStatementPdf} from './ar-statement-pdf-export';
 import {LocalFilePickedCard,RemoteArFilePreviewDialog,renameFileToDocNumber,type RemoteArAttachmentRef} from './ar-file-preview';
 
 type Row = Record<string, any>;
-type ArTab = 'board' | 'pi' | 'ivy' | 'recon';
+type ArTab = 'board' | 'pi' | 'ivy' | 'recon' | 'history-maintenance';
 type AgingKey = 'all' | 'pending_start' | 'due_soon' | 'late_1_7' | 'late_8_30' | 'late_31';
 const ArInvoiceLedgerPanel = lazy(() => import('./ar-invoice-ledger-panel').then(module => ({default:module.ArInvoiceLedgerPanel})));
+const ArHistoryMaintenancePanel = lazy(() => import('./ar-history-maintenance-panel').then(module => ({default:module.ArHistoryMaintenancePanel})));
 
 const ENTITY_MAP: Record<string, string> = {
   doon_cn: '深圳度昂',
@@ -140,7 +141,16 @@ export function ArRedesignPreviewPanel({
     retry: false,
   });
 
-  const [tab, setTab] = useState<ArTab>(() => (isAdmin && !data.arModuleAccess?.readOnly ? 'ivy' : 'board'));
+  const [tab, setTab] = useState<ArTab>(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('tab') === 'history-maintenance') return 'history-maintenance';
+    return isAdmin && !data.arModuleAccess?.readOnly ? 'ivy' : 'board';
+  });
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (tab === 'history-maintenance') url.searchParams.set('tab', tab);
+    else if (url.searchParams.get('tab') === 'history-maintenance') url.searchParams.delete('tab');
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url);
+  }, [tab]);
   const [invoiceHistoryOpen, setInvoiceHistoryOpen] = useState(false);
   const [aging, setAging] = useState<AgingKey>('all');
   const [search, setSearch] = useState('');
@@ -1250,13 +1260,12 @@ export function ArRedesignPreviewPanel({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [actionError, reportPi, detailPi]);
 
-  if (piQuery.isPending && !piQuery.data) {
+  if (tab !== 'history-maintenance' && piQuery.isPending && !piQuery.data) {
     return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner" /></div>;
   }
 
   return (
     <div className="ar-preview-shell">
-      {/* Clean 4-Tab Bar (no step numbers, no nested selects) */}
       <div className="ar-preview-nav">
         <div className="ar-preview-tabs" role="tablist">
           <button type="button" className={`ar-preview-tab${tab === 'board' ? ' is-active' : ''}`} onClick={() => setTab('board')}>
@@ -1271,9 +1280,12 @@ export function ArRedesignPreviewPanel({
           <button type="button" className={`ar-preview-tab${tab === 'recon' ? ' is-active' : ''}`} onClick={() => setTab('recon')}>
             客户对账与核销
           </button>
+          <button type="button" className={`ar-preview-tab${tab === 'history-maintenance' ? ' is-active' : ''}`} aria-pressed={tab === 'history-maintenance'} aria-controls="ar-history-maintenance" onClick={() => setTab('history-maintenance')}>
+            历史应收维护
+          </button>
         </div>
 
-        <div className="ar-preview-nav-right">
+        {tab !== 'history-maintenance' && <div className="ar-preview-nav-right">
           <label className="ar-preview-search">
             <Search size={14} />
             <input placeholder="搜索 PI、客户、金蝶订单…" value={search} onChange={e => setSearch(e.target.value)} />
@@ -1284,7 +1296,7 @@ export function ArRedesignPreviewPanel({
           {isAdmin && (
             <Button size="sm" variant="outline" onClick={() => onNavigate('payment-terms')}>付款条件库</Button>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* TAB: 应收看板与催收（全站统一 PMC 可拖拽/可调大小看板风格） */}
@@ -2471,6 +2483,12 @@ export function ArRedesignPreviewPanel({
             </ExcelTable>
           </div>
         </section></>
+      )}
+
+      {tab === 'history-maintenance' && (
+        <Suspense fallback={<p role="status">正在加载历史应收维护…</p>}>
+          <ArHistoryMaintenancePanel key={scopeKey} scopeKey={scopeKey} teamId={teamId} companyAccess={isAdmin} revision={data.revision}/>
+        </Suspense>
       )}
 
       {/* PI Detail Modal (Pending Review Lock / Approved Supplementary Docs & Notes) */}

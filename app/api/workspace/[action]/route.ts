@@ -60,6 +60,7 @@ import {arOrderPiFileGet,arOrderPiFilePost} from '@/lib/ar-order-pi-files';
 import {arOrderPiPaymentsGet,arOrderPiPaymentsPost} from '@/lib/ar-order-pi-payments';
 import {arInvoiceLedgerGet,arInvoiceLedgerPost} from '@/lib/ar-invoice-ledger-api';
 import {arCustomerProfilesGet,arCustomerProfilesPost} from '@/lib/ar-customer-profiles-api';
+import {arHistoryMaintenanceGet,arHistoryMaintenanceKinds,arHistoryMaintenancePost,arHistoryMaintenanceReads,arHistoryMaintenanceWrite} from '@/lib/ar-history-maintenance-api';
 import {arMasterLedgerGet,arMasterLedgerPost} from '@/lib/ar-master-ledger-api';
 import {paymentTermsGet,paymentTermsPost} from '@/lib/payment-terms-api';
 import {kingdeePendingGet,kingdeePendingPost} from '@/lib/kingdee-pending-api';
@@ -312,6 +313,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
  if(action==='read-version')return json(await readVersion());
+ if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
  if(action==='order-detail'){
   const id=orderReadId(req);
@@ -374,7 +376,9 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
  return await scopeBusinessTeamResponse(action,req,s,m,response);
 }
 export async function POST(req:Request,ctx:Context){try{
- sameOrigin(req);const {action}=await ctx.params;let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
+ sameOrigin(req);const {action}=await ctx.params;
+ if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
+ let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}
  const m=await actor(s);requireArAction(s,m,action);
  const mesDashboard=await mesDashboardPost(action,req,s,m);if(mesDashboard)return mesDashboard;

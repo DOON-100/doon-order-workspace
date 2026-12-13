@@ -24,7 +24,7 @@ const built = await build({
 // This unit bundle has no runtime, database, filesystem or legacy-script imports.
 assert(Object.values(built.metafile.outputs).every(value => value.imports.length === 0));
 assert(!Object.keys(built.metafile.inputs).some(name => /(?:standalone|scripts\/data-tools|lib\/store\.ts)/.test(name)));
-const {inspectFixedWorkbook: inspect, fixedWorkbookLimits: limits} = await import(pathToFileURL(outfile));
+const {inspectFixedWorkbook: inspect, fixedWorkbookLimits: limits, readFixedWorkbookSheet} = await import(pathToFileURL(outfile));
 const ab = bytes => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 const book = XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['header'], ['synthetic']]), 'Data');
@@ -68,6 +68,31 @@ test('rows preserves scalar values, source positions, formulas, empty caches and
  assert.equal(cells[7].value, null); assert.equal(cells[7].unknownReason, 'blank');
  assert.equal(result.rows[1].cells[7].value, 0);
  assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+});
+test('single-tab archive extraction keeps types and formula caches without inspecting other worksheets', () => {
+ const bytes=fixture({'xl/worksheets/sheet2.xml':strToU8('<!DOCTYPE not-supported><not-a-sheet/>')});
+ const result=readFixedWorkbookSheet(bytes,'Data');
+ const cells=result.rows[1].cells;
+ assert.equal(result.range,'A1:H4');
+ assert.equal(result.rows.length,4);
+ assert.equal(cells[1].formula,'1+2');assert.equal(cells[1].cachedValue,3);assert.equal(cells[1].display,'3');
+ assert.equal(cells[2].cacheStatus,'missing');assert.notEqual(cells[2].display,'');
+ assert.equal(cells[4].value,false);assert.equal(cells[5].display,'#DIV/0!');
+ assert.throws(()=>readFixedWorkbookSheet(bytes,'Hidden'),/XML/);
+ assert.throws(()=>readFixedWorkbookSheet(bytes,'Missing'),/没有/);
+});
+test('single-tab extraction keeps physical blank rows and bounded declared row tails', () => {
+ const source='<row r="1"><c r="A1"><v>1</v></c></row><row r="3" hidden="1"/><row r="4"><c r="A4"><v>0</v></c></row>';
+ const xml=worksheet(source);
+ const withRange=range=>fixture({'xl/worksheets/sheet1.xml':strToU8(strFromU8(xml).replace('A1:H4',range))});
+ const result=readFixedWorkbookSheet(withRange('A1:H8'),'Data');
+ assert.equal(result.range,'A1:A8');
+ assert.deepEqual(result.rows.map(row=>row.row),[1,2,3,4,5,6,7,8]);
+ assert.equal(result.rows[1].cells[0].unknownReason,'blank');
+ assert.equal(result.rows[2].hidden,true);
+ assert.equal(result.rows[3].cells[0].value,0);
+ assert.equal(result.rows[7].cells[0].unknownReason,'blank');
+ assert.equal(readFixedWorkbookSheet(withRange('A1:XFD1048576'),'Data').range,'A1:A4');
 });
 test('explicit range, header outside range, no-header and empty-row choices are honored', () => {
  const result = inspect(fixture(), {operation: 'rows', sheet: 'Data', range: 'A2:H4', headerRow: 1, includeEmpty: true});

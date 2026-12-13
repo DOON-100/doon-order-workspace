@@ -1,0 +1,216 @@
+.ar-history-panel {
+  display: grid;
+  gap: 12px;
+}
+
+.ar-history-panel > .ar-preview-card-head {
+  margin: 0;
+}
+
+.ar-history-table-toolbar {
+  min-width: 0;
+}
+
+.ar-history-panel > .ar-history-grid-scroll {
+  position: relative;
+  isolation: isolate;
+  max-height: min(68dvh, 680px);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: 44px;
+}
+
+body .handoff-shell .ar-history-grid-scroll > table.excel-table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  background-color: var(--tbl-head-bg);
+}
+
+.ar-history-source,
+.ar-history-legend,
+.ar-history-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.ar-history-source,
+.ar-history-legend,
+.ar-history-options {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.ar-history-link {
+  height: auto;
+  min-height: 24px;
+  padding: 0;
+}
+
+.ar-history-source .ar-history-link {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.ar-history-legend > span,
+.ar-history-group,
+.ar-history-options > label,
+.ar-history-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ar-history-versions {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.ar-history-versions select {
+  max-width: 100%;
+}
+
+.ar-history-swatch {
+  display: inline-block;
+  flex: 0 0 11px;
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+}
+
+.ar-history-panel table td,
+.ar-history-panel table th {
+  white-space: nowrap;
+}
+
+.ar-history-panel table .ar-history-ordinal {
+  width: 1%;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+body .handoff-shell .ar-history-panel table.excel-table > tbody > tr[data-source-status-tint] > td[data-history-source-field]:where(:not([data-source-cell-fill])) {
+  background-color: color-mix(in srgb, var(--ar-history-status-fill) 25%, var(--tbl-cell-bg));
+}
+
+body .handoff-shell .ar-history-panel table.excel-table > tbody > tr[data-row-kind] > td[data-source-cell-fill] {
+  background-color: var(--ar-history-source-fill);
+  color: var(--ar-history-source-ink);
+}
+
+.ar-history-panel td[data-source-cell-fill] .ar-history-link {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.ar-history-panel td[data-source-cell-fill] .ar-history-cell-value[data-source-font] {
+  color: color-mix(in srgb, var(--ar-history-cell-font) 20%, var(--ar-history-source-ink));
+}
+
+.ar-history-panel td[data-source-cell-fill] .ar-history-cell-value sup {
+  color: inherit;
+}
+
+.ar-history-cell-value {
+  display: inline-block;
+  vertical-align: middle;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ar-history-panel td .ar-history-cell-value {
+  max-width: 230px;
+}
+
+.ar-history-panel [data-excel-wrap="1"] td .ar-history-cell-value {
+  max-width: none;
+}
+
+.ar-history-dialog .ar-history-cell-value[data-source-fill] {
+  border-inline-start: 3px solid var(--ar-history-cell-fill);
+  padding-inline-start: 5px;
+}
+
+.ar-history-cell-value[data-source-font] {
+  color: color-mix(in srgb, var(--ar-history-cell-font) 58%, var(--text));
+}
+
+.ar-history-cell-value sup {
+  margin-inline-start: 3px;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.ar-history-panel tr[data-row-kind="subtotal"],
+.ar-history-panel tr[data-row-kind="total"] {
+  font-weight: 600;
+}
+
+.ar-history-dialog {
+  width: min(720px, calc(100% - 2rem));
+  max-width: none;
+  max-height: 86vh;
+  overflow-y: auto;
+}
+
+.ar-history-description,
+.ar-history-field-list dd {
+  overflow-wrap: anywhere;
+}
+
+.ar-history-field-list {
+  margin: 0;
+  border-top: 1px solid var(--border);
+}
+
+.ar-history-field-list > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr);
+  gap: 6px 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ar-history-field-list dt {
+  font-weight: 600;
+}
+
+.ar-history-field-list small,
+.ar-history-formula {
+  display: block;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: normal;
+}
+
+.ar-history-field-list dd {
+  margin: 0;
+}
+
+.ar-history-formula code {
+  margin-inline-start: 6px;
+  white-space: pre-wrap;
+}
+
+.ar-history-dialog-foot,
+.ar-history-upload {
+  display: grid;
+  gap: 8px;
+}
+
+.ar-history-dialog-foot > p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+@media (max-width: 520px) {
+  .ar-history-field-list > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
