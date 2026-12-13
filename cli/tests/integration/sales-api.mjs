@@ -34,13 +34,11 @@ import {verifyProductionWrites} from './production-writes.mjs';
 import {verifyFinishedWrites} from './finished-writes.mjs';
 import {verifyDeliveryWrites} from './delivery-writes.mjs';
 import {verifyLogisticsWrites} from './logistics-writes.mjs';
-import {temporary, root, testCodec} from '../helpers.mjs';
+import {stageNativeRuntime, temporary, root, testCodec} from '../helpers.mjs';
 import {verifyQuoteFiles} from './quote-files.mjs';
 import {verifyPriceArchive} from './price-archive.mjs';
 
-const dir=await temporary(), runtime=path.join(dir,'runtime');await fs.mkdir(path.join(runtime,'client'),{recursive:true});
-for(const name of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','agent-schedules.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs'])await fs.copyFile(path.join(root,'standalone',name),path.join(runtime,name));
-await fs.cp(path.join(root,'standalone/schedule-engine'),path.join(runtime,'schedule-engine'),{recursive:true});
+const dir=await temporary(), runtime=path.join(dir,'runtime');await stageNativeRuntime(runtime);
 await fs.writeFile(path.join(runtime,'client/index.html'),'Synthetic sales CLI integration');
 await build({absWorkingDir:root,entryPoints:['app/api/workspace/[action]/route.ts'],outfile:path.join(runtime,'workspace-api.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'native-cli-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
 await fs.writeFile(path.join(runtime,'seed.mjs'), `
@@ -572,6 +570,6 @@ try{
   if(!exited)child.kill();await done;
   const base=path.resolve(root,'test-output'),target=path.resolve(dir);
   if(path.dirname(target)!==base||!path.basename(target).startsWith('cli-test-'))throw Error('Refusing cleanup outside the generated test directory');
-  await fs.rm(target,{recursive:true,force:true});assert.equal(await fs.stat(target).then(()=>true,()=>false),false);
+  await fs.rm(target,{recursive:true,force:true,maxRetries:4});assert.equal(await fs.stat(target).then(()=>true,()=>false),false);
 }
 console.log(JSON.stringify({...(capacity?{capacity}:{}),passed:checks,syntheticOnly:true,productionRequests:0,unrelatedBusinessRecordsAndOriginalBytesPreserved:true,testDirectoryRemoved:true,commandExecution:process.platform==='win32'&&!process.argv.includes('--in-process-commands')&&!process.argv.includes('--development-cli')?'native-cli-processes':'in-process-commander-with-real-native-server',deferredCommands:process.argv.includes('--skip-kingdee')?commands.filter(row=>row.name.startsWith('sales kingdee ')).map(row=>row.name):[],testedCommands:[...new Set(testedCommands)]}));

@@ -1,22 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import {existsSync} from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import {spawn, execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {DatabaseSync} from 'node:sqlite';
 import {StateStore} from '../dist/state.js';
 import {FoundationService} from '../dist/service.js';
-import {temporary, root, testCodec} from './helpers.mjs';
+import {stageNativeRuntime, temporary, testCodec, withFixtureDatabase} from './helpers.mjs';
 
 test('native CLI auth persists across idle days and preserves browser expiry and account revocation', async t => {
-  const dir = await temporary(), build = path.join(dir, 'runtime'); await fs.mkdir(path.join(build, 'client'), {recursive: true});
-  for (const name of ['runtime.mjs', 'ie-mail.mjs', 'auth.mjs', 'personnel.mjs', 'server.mjs', 'supplier-gateway.mjs', 'employee-gateway.mjs', 'agent-schedules.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs']) await fs.copyFile(path.join(root, 'standalone', name), path.join(build, name));
-  const cliAudit = path.join(root, 'standalone/cli-audit.mjs');
-  if (existsSync(cliAudit)) await fs.copyFile(cliAudit, path.join(build, 'cli-audit.mjs'));
-  await fs.cp(path.join(root, 'standalone/schedule-engine'), path.join(build, 'schedule-engine'), {recursive: true});
+  const dir = await temporary(), build = path.join(dir, 'runtime'); await stageNativeRuntime(build);
   await fs.writeFile(path.join(build, 'client/index.html'), 'Synthetic CLI auth test');
   await fs.writeFile(path.join(build, 'workspace-api.mjs'), "export async function GET(){throw Error('Business API must not be called');} export const POST=GET;\n");
   await fs.writeFile(path.join(build, 'seed.mjs'), `import {db,saveRecords} from './runtime.mjs';import {createAccount} from './auth.mjs';const allowed=new Set(['DOON_KINGDEE_READONLY_ENABLED','DOON_KINGDEE_SUPPLIER_SYNC_ENABLED']);if(Object.keys(process.env).some(k=>/^DOON_KINGDEE_/i.test(k)&&!allowed.has(k))||process.env.DOON_KINGDEE_READONLY_ENABLED!=='0'||process.env.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED!=='0')throw Error('Synthetic runtime inherited Kingdee configuration');await createAccount({username:'synthetic',name:'Synthetic CLI Employee',role:'viewer',password:'Synthetic-Only-2026!'},null,{owner:true});await createAccount({username:'admin',name:'Synthetic Admin',role:'admin',password:'Synthetic-Only-2026!'},null);db.prepare('UPDATE local_accounts SET must_change=0').run();await createAccount({username:'initial',name:'Synthetic Initial',role:'viewer',password:'Synthetic-Only-2026!'},null);saveRecords([{id:'synthetic_business',kind:'synthetic_fixture',value:'unchanged'}]);db.close();`);
@@ -34,7 +28,7 @@ test('native CLI auth persists across idle days and preserves browser expiry and
   for (let i = 0; i < 80; i++) { try { if ((await fetch(origin + '/health')).ok) { ready = true; break; } } catch {} await new Promise(r => setTimeout(r, 100)); }
   assert(ready, 'Synthetic native server starts on its own port');
   const codec = testCodec(), state = new StateStore(path.join(dir, 'client'), codec); await state.setup(origin, true);
-  const withDatabase = work => { const db = new DatabaseSync(path.join(dir, 'data/workspace.sqlite')); try { return work(db); } finally { db.close(); } };
+  const withDatabase = work => withFixtureDatabase(path.join(dir, 'data/workspace.sqlite'), work);
   const digest = cookie => {
     const [name, value] = cookie.split('=');
     return createHash('sha256').update(name === 'doon_session' ? value : name + '|' + value).digest('hex');

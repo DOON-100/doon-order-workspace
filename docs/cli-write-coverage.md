@@ -15,6 +15,7 @@
 | sales | `process-rfq` | 有相关命令 | `sales inquiries` | 按命令帮助核对 |
 | sales | `sales` | 有相关命令 | `sales orders`、`sales sources` | 按命令帮助核对 |
 | sales | `customer-quotes` | 有相关命令 | `sales quotes` | 按命令帮助核对 |
+| sales | `sales-order-entry` | 仅网页操作 | 无 | 销售在网页审核、归档、修订和下载三张表。CLI 不提供开单或修改历史版本的命令 |
 | sales | `customer-price-archive` | 有相关命令 | `sales prices` | 按命令帮助核对 |
 | sales | `mail` | 部分操作受限 | `management communications`、`sales followups` | 人工邮件与历史档案；没有真实外发SMTP授权 |
 | sales | `whatsapp` | 部分操作受限 | `management communications` | 人工WhatsApp登记，canSend=false；不伪装支持真实发送 |

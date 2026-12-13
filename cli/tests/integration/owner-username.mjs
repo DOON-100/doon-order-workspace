@@ -8,11 +8,9 @@ import {DatabaseSync} from 'node:sqlite';
 import {build} from 'esbuild';
 import {FoundationService} from '../../dist/service.js';
 import {StateStore} from '../../dist/state.js';
-import {temporary,root,testCodec} from '../helpers.mjs';
+import {stageNativeRuntime, temporary,root,testCodec} from '../helpers.mjs';
 
-const dir=await temporary(),runtime=path.join(dir,'runtime');await fs.mkdir(path.join(runtime,'client'),{recursive:true});
-for(const name of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','agent-schedules.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs'])await fs.copyFile(path.join(root,'standalone',name),path.join(runtime,name));
-await fs.cp(path.join(root,'standalone/schedule-engine'),path.join(runtime,'schedule-engine'),{recursive:true});
+const dir=await temporary(),runtime=path.join(dir,'runtime');await stageNativeRuntime(runtime);
 await fs.writeFile(path.join(runtime,'client/index.html'),'Synthetic CLI owner account integration');
 await build({absWorkingDir:root,entryPoints:['app/api/workspace/[action]/route.ts'],outfile:path.join(runtime,'workspace-api.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'native-cli-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_/i.test(key)));Object.assign(env,{DOON_DATA_DIR:path.join(dir,'data'),DOON_HOST:'127.0.0.1',DOON_NO_AUTO_BACKUP:'1',DOON_SYNTHETIC_ONLY:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0'});

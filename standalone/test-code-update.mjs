@@ -62,6 +62,9 @@ for(const folder of ['app','lib','components','build','public','scripts','standa
  await fs.mkdir(path.join(source,folder),{recursive:true});
  await fs.writeFile(path.join(source,folder,'synthetic.txt'),'synthetic '+folder);
 }
+const cliSource=path.join(source,'cli','src'),cliFiles=['routes.ts','synthetic-write-catalog.ts'];
+await fs.mkdir(cliSource,{recursive:true});
+for(const name of cliFiles)await fs.writeFile(path.join(cliSource,name),'export const commands = ["synthetic"];');
 for(const name of ['package.json','tsconfig.json','postcss.config.mjs'])await fs.writeFile(path.join(source,name),'synthetic '+name);
 await fs.mkdir(path.join(stage,'client'),{recursive:true});
 for(const name of ['workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','client/index.html'])await fs.writeFile(path.join(stage,name),'synthetic artifact '+name);
@@ -88,6 +91,14 @@ await fs.writeFile(sourceFile,'changed source');
 await assert.rejects(()=>verifyStage(stage,isolatedManifest,source),/Source or build changed/);
 assert.equal(process.cwd(),originalDirectory);
 await fs.writeFile(sourceFile,'synthetic app');passed++;
+for(const name of cliFiles){
+ const file=path.join(cliSource,name),original=await fs.readFile(file);
+ await fs.writeFile(file,'export const commands = ["changed"];');
+ await assert.rejects(()=>verifyStage(stage,isolatedManifest,source),/Source or build changed/);
+ await fs.writeFile(file,original);
+ passed++;
+}
+assert.equal((await verifyStage(stage,isolatedManifest,source)).manifestSha256,isolatedManifest);
 await fs.writeFile(artifactFile,'changed artifact');
 await assert.rejects(()=>verifyStage(stage,isolatedManifest,source),/Source or build changed/);
 await fs.writeFile(artifactFile,'synthetic artifact server.mjs');passed++;

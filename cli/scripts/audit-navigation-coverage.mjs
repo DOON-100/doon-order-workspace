@@ -14,6 +14,7 @@ const map={
  reports:linked(['system workspace']),customers:linked(['sales customers','sales customer-tasks','sales attachments','finance payment-terms']),
  'customer-projects':linked(['sales projects','sales followups','sales attachments','engineering projects','finance project','system collaboration']),
  sales:linked(['sales orders','sales sources']), 'customer-quotes':linked(['sales quotes']), 'customer-price-archive':linked(['sales prices']),
+ 'sales-order-entry':boundary([],'销售开单仅在网页审核、归档和下载三张表，CLI 不提供开单或修改历史版本的命令'),
  mail:boundary(['management communications','sales followups'],'人工邮件与历史档案；没有真实外发SMTP授权'),whatsapp:boundary(['management communications'],'人工WhatsApp登记，canSend=false；不伪装支持真实发送'),communications:linked(['management communications','sales followups']),
  service:linked(['sales orders','service documents','service records']), 'service-workspace':linked(['service records','service shipments','finance receivables']), 'service-followups':linked(['service records']),
  'order-confirmations':linked(['service documents','service pi']), 'factory-orders':linked(['purchasing factory-orders']), 'kingdee-sales':deferred('12条金蝶命令保留但按用户指示暂缓，不纳入本期成品动作'),

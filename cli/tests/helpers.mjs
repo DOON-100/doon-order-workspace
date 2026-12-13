@@ -1,3 +1,4 @@
+import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -29,3 +30,18 @@ export const token = 'X'.repeat(43);
 export const signed = (value = user, secure = true) => Response.json({user: value}, {headers: {'Set-Cookie': `${secure ? 'doon_employee_session' : 'doon_session'}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure ? '; Secure' : ''}`}});
 export const cliSigned = (value = user, secure = true) => Response.json({user: value, sessionPolicy: {kind: 'cli', maxAgeSeconds: 7776000, idleTimeoutSeconds: null}}, {headers: {'Set-Cookie': `${secure ? 'doon_employee_cli_session' : 'doon_cli_session'}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=7776000${secure ? '; Secure' : ''}`}});
 export const session = origin => ({origin, cookie: `${origin.startsWith('https:') ? 'doon_employee_session' : 'doon_session'}=${token}`, expiresAt: Date.now() + 3600000});
+
+export function withFixtureDatabase(file, work) {
+  const db = new DatabaseSync(file, {timeout: 5000});
+  try { return work(db); } finally { db.close(); }
+}
+
+export async function stageNativeRuntime(target, builtRuntime) {
+  const source = builtRuntime ?? path.join(root, 'standalone');
+  const modules = ['runtime', 'ie-mail', 'auth', 'personnel', 'server', 'cli-audit', 'supplier-gateway',
+    'employee-gateway', 'agent-schedules', 'supplier-catalog-job', 'fixed-scheduler', 'fixed-schedule'];
+  if (builtRuntime) modules.push('workspace-api');
+  await fs.mkdir(path.join(target, 'client'), {recursive: true});
+  for (const name of modules) await fs.copyFile(path.join(source, name + '.mjs'), path.join(target, name + '.mjs'));
+  await fs.cp(path.join(source, 'schedule-engine'), path.join(target, 'schedule-engine'), {recursive: true});
+}
