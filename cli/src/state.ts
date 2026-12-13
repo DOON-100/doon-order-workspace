@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {createHmac, randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {CliInvocation} from './client.js';
@@ -12,6 +12,9 @@ export type SavedSession = {origin: string; cookie: string; expiresAt: number; u
 export type Codec = {protect: (text: string) => Promise<string>; unprotect: (text: string) => Promise<string>};
 
 const operationLog = 'operations.jsonl';
+const actorFile = 'operation-actor.json';
+const actorTag = (saved: SavedSession, username: string) =>
+  createHmac('sha256', saved.cookie).update(JSON.stringify(['cli-operation-actor-v1',saved.origin,username])).digest('hex');
 
 export const cliSessionMaxAge = 90 * 24 * 60 * 60;
 export function sessionCookieName(config: Config, cli = false) {
@@ -156,9 +159,22 @@ export class StateStore {
     if (!saved || typeof saved !== 'object' || saved.origin !== config.origin || typeof saved.cookie !== 'string' ||
       !validSessionCookie(saved.cookie, config) || !Number.isSafeInteger(saved.expiresAt) || Math.abs(saved.expiresAt) > 8.64e15) throw new CliError('INVALID_SESSION', '本机会话与服务器不匹配，请清除后重新登录。', 3);
     if (saved.expiresAt <= Date.now()) { await this.clearSession(); return null; }
+    if (!saved.username) {
+      try {
+        const actor = JSON.parse(await this.read(actorFile) || 'null');
+        if (typeof actor?.username === 'string' && actor.tag === actorTag(saved, actor.username)) saved.username = actor.username;
+      } catch {}
+    }
     return saved;
   }
+  async rememberActor(saved: SavedSession, username: string) {
+    if (!/^[a-z][a-z0-9._-]{2,31}$/.test(username)) return;
+    await this.write(actorFile, JSON.stringify({username, tag: actorTag(saved, username)})).catch(() => {});
+  }
   async saveSession(value: SavedSession) { await this.write('session.dpapi', await this.codec.protect(JSON.stringify(value))); }
-  async clearSession() { await fs.rm(await this.file('session.dpapi'), {force: true}); }
+  async clearSession() {
+    await fs.rm(await this.file('session.dpapi'), {force: true});
+    await this.file(actorFile).then(file => fs.rm(file, {force: true})).catch(() => {});
+  }
   async checkCredentialStore() { const sample = 'doon-cli-credential-check'; if (await this.codec.unprotect(await this.codec.protect(sample)) !== sample) throw new CliError('CREDENTIAL_STORE_FAILED', '凭据存储检查失败。', 3); }
 }

@@ -20,6 +20,8 @@ export class CliInvocation {
     if (typeof name === 'string' && /^[a-z][a-z0-9._-]{2,31}$/.test(name)) this.username = name;
   }
 
+  clearActor() { this.username = undefined; }
+
   recordRequest(route: Route, write: boolean, download: boolean) {
     const action = route.startsWith('/api/auth/') ? 'auth' :
       /(?:-|\/)(preview|inspect|validate)$/.test(route) ? 'preview' :

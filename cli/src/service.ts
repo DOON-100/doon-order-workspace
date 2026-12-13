@@ -1,4 +1,5 @@
 import {FollowupBackupService} from './followup-backup.js';
+import {UpdateService} from './update.js';
 import {BusinessFollowupWriteService} from './business-followup-write.js';
 import {ProjectCollaborationWriteService} from './project-collaboration-write.js';
 import {AdminWriteService} from './admin-write.js';
@@ -59,6 +60,7 @@ export class FoundationService {
  arWrite(){return new ArWriteService(this.store,this.transport);}
  collectionWrite(){return new CollectionWriteService(this.store,this.transport);}
   constructor(public store = new StateStore(), private transport: typeof fetch = fetch) {}
+  update() { return new UpdateService(this.store, this.transport); }
   sales() { return new SalesService(this.store, this.transport); }
   salesWrite() { return new SalesWriteService(this.store, this.transport); }
   projectEntries() { return new ProjectEntryService(this.store, this.transport); }
@@ -104,6 +106,7 @@ export class FoundationService {
       const user = userFrom((await new ApiClient(config, this.transport).request('/api/auth/session', saved)).data);
       if (!user) throw new CliError('AUTH_REQUIRED', '登录已过期或被撤销，请重新登录。', 4);
       cliInvocation.getStore()?.actor(user.username);
+      if (!saved.username) await this.store.rememberActor(saved, user.username);
       return user;
     } catch (error) {
       if (error instanceof CliError && error.code === 'AUTH_REQUIRED') await this.store.clearSession();
@@ -118,6 +121,7 @@ export class FoundationService {
       try { return {user: await this.whoami(), reused: true, ...sessionStatus(existing, config)}; }
       catch (error) { if (!(error instanceof CliError) || error.code !== 'AUTH_REQUIRED') throw error; }
     }
+    cliInvocation.getStore()?.clearActor();
     await this.store.checkCredentialStore();
     const api = new ApiClient(config, this.transport);
     const input = await credentials(config.origin);

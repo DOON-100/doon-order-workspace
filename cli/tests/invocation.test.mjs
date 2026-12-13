@@ -6,7 +6,7 @@ import path from 'node:path';
 import {main} from '../dist/program.js';
 import {commands, version} from '../dist/catalog.js';
 import {FoundationService} from '../dist/service.js';
-import {CliInvocation} from '../dist/client.js';
+import {CliInvocation, cliInvocation} from '../dist/client.js';
 import {store, session, user, token} from './helpers.mjs';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -67,6 +67,39 @@ test('doctor shares one invocation across clients and does not add audit fields 
   }
   await run(['whoami']);
   assert.notEqual(requests.at(-1)['X-Doon-CLI-Invocation'],entry.invocation);
+});
+
+test('whoami binds the verified actor to an old session without rewriting credentials or carrying it to another session',async()=>{
+  const {state,run}=await fixture(async url=>url.endsWith('/api/auth/session')?Response.json({user}):Response.json({}, {status:403}));
+  const config=await state.config(), file=path.join(state.directory,'session.dpapi'), before=await fs.readFile(file);
+  assert.equal((await run(['whoami'])).code,0);
+  assert.deepEqual(await fs.readFile(file),before);
+  assert.equal((await state.session(config)).username,user.username);
+  const tagFile=path.join(state.directory,'operation-actor.json');
+  const tag=await fs.readFile(tagFile,'utf8');
+  assert.ok(!tag.includes(token));
+  assert.equal((await run(['update','check'])).output.error.code,'FORBIDDEN');
+  assert.equal((await readLog(state)).at(-1).username,user.username);
+  await fs.writeFile(tagFile,tag.replace(user.username,'different'));
+  assert.equal((await state.session(config)).username,undefined);
+  await fs.writeFile(tagFile,tag);
+  const other=session(config.origin);
+  await state.saveSession({...other,cookie:other.cookie.replace(token,'Y'.repeat(43))});
+  assert.equal((await state.session(config)).username,undefined);
+  await state.clearSession();
+  await assert.rejects(fs.stat(tagFile), {code:'ENOENT'});
+});
+
+test('a refused login after a revoked session cannot be attributed to the previous user',async()=>{
+  const {state}=await fixture(async()=>Response.json({user}));
+  const config=await state.config();
+  await state.saveSession({...session(config.origin),username:'previous'});
+  const service=new FoundationService(state,async(url,init)=>init.headers.Cookie||!url.endsWith('/session')
+    ? Response.json({}, {status:401}):Response.json({user:null,cliSessionSupported:true}));
+  const invocation=new CliInvocation();
+  invocation.select('login');
+  await assert.rejects(cliInvocation.run(invocation,()=>service.login(async()=>({username:'next',password:'synthetic'}))),{code:'AUTH_REQUIRED'});
+  assert.equal(invocation.entry(4,false).username,undefined);
 });
 
 test('a nested command logs only its fixed name, phase and valid server UUID on error',async()=>{
