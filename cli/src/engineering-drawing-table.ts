@@ -1,4 +1,3 @@
-// Table values are projected without rewriting legacy records or exposing source columns.
 export const drawingTypes=['改图','新款画图','印字资料','配件图','3D图','图纸确认，发图'];
 export const drawingPeople=['邓铠','杨林峰','黄智翔'];
 export const drawingTableColumns=[
@@ -11,7 +10,7 @@ export const drawingTableColumns=[
  {header:'需求者',field:'requester',options:'references.requesters'},
  {header:'款号',field:'modelNo'},
  {header:'画图备注',field:'drawingNotes'},
- {header:'画图人员',field:'assignee',options:'references.assignees'},
+ {header:'画图人员',field:'assignee',options:'references.assignees',multipleField:'assignees',multipleOptions:'references.assignmentMembers'},
  {header:'截止日期',field:'deadline',format:'YYYY-MM-DD'},
  {header:'完成日期',field:'completedDate',format:'YYYY-MM-DD'},
  {header:'老郑审批确认',field:'approval',action:'approval-toggle',inputField:'checked'},

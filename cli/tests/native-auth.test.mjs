@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {existsSync} from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import {spawn, execFileSync} from 'node:child_process';
@@ -13,6 +14,8 @@ import {temporary, root, testCodec} from './helpers.mjs';
 test('native CLI auth persists across idle days and preserves browser expiry and account revocation', async t => {
   const dir = await temporary(), build = path.join(dir, 'runtime'); await fs.mkdir(path.join(build, 'client'), {recursive: true});
   for (const name of ['runtime.mjs', 'ie-mail.mjs', 'auth.mjs', 'personnel.mjs', 'server.mjs', 'supplier-gateway.mjs', 'employee-gateway.mjs', 'agent-schedules.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs']) await fs.copyFile(path.join(root, 'standalone', name), path.join(build, name));
+  const cliAudit = path.join(root, 'standalone/cli-audit.mjs');
+  if (existsSync(cliAudit)) await fs.copyFile(cliAudit, path.join(build, 'cli-audit.mjs'));
   await fs.cp(path.join(root, 'standalone/schedule-engine'), path.join(build, 'schedule-engine'), {recursive: true});
   await fs.writeFile(path.join(build, 'client/index.html'), 'Synthetic CLI auth test');
   await fs.writeFile(path.join(build, 'workspace-api.mjs'), "export async function GET(){throw Error('Business API must not be called');} export const POST=GET;\n");
@@ -57,7 +60,6 @@ test('native CLI auth persists across idle days and preserves browser expiry and
   const saved = await state.session(await state.config()); assert.match(saved.cookie, /^doon_cli_session=/);
   ageSession(saved.cookie, 72, 90 * 24 - 72);
   const restored = new FoundationService(new StateStore(state.directory, codec));
-  // Reuse the same synthetic codec, as DPAPI in the real client is tied to the Windows account.
   assert.equal((await restored.whoami()).username, 'synthetic');
   const browserIdle = await webLogin('synthetic'); ageSession(browserIdle, 3, 9);
   assert.equal(await sessionUser(browserIdle), null, 'Browser still expires after two hours idle');

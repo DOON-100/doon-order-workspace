@@ -3,11 +3,15 @@ import path from 'node:path';
 import os from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import type {CliInvocation} from './client.js';
 import {CliError} from './errors.js';
 
 export type Config = {format: 'doon-cli-config-v1'; origin: string; localHttp: boolean};
-export type SavedSession = {origin: string; cookie: string; expiresAt: number};
+export type SavedSession = {origin: string; cookie: string; expiresAt: number; username?: string};
 export type Codec = {protect: (text: string) => Promise<string>; unprotect: (text: string) => Promise<string>};
+
+const operationLog = 'operations.jsonl';
 
 export const cliSessionMaxAge = 90 * 24 * 60 * 60;
 export function sessionCookieName(config: Config, cli = false) {
@@ -46,8 +50,6 @@ export function stateDirectory() {
     : path.join(os.homedir(), '.config', 'doon-cli'));
 }
 
-// Secrets travel through stdin, never process arguments. Windows DPAPI binds the
-// ciphertext to this Windows user. It is not isolation from that user's agents.
 async function dpapi(text: string, decrypt: boolean): Promise<string> {
   if (process.platform !== 'win32') throw new CliError('CREDENTIAL_STORE_UNSUPPORTED', '首版仅支持 Windows 加密会话保存；当前系统可使用帮助与连接检查。', 3);
   const binary = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -79,7 +81,7 @@ export class StateStore {
     await fs.mkdir(this.directory, {recursive: true, mode: 0o700});
     if (!(await fs.lstat(this.directory)).isDirectory() || (await fs.lstat(this.directory)).isSymbolicLink()) throw new CliError('UNSAFE_CONFIG', '客户端配置目录不能是符号链接。', 3);
     const filename = path.join(this.directory, name);
-    try { const stat = await fs.lstat(filename); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new CliError('UNSAFE_CONFIG', '客户端配置文件无效。', 3); }
+    try { const stat = await fs.lstat(filename); if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536 || (name === operationLog && stat.nlink !== 1)) throw new CliError('UNSAFE_CONFIG', '客户端配置文件无效。', 3); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return filename;
   }
@@ -94,6 +96,35 @@ export class StateStore {
     const file = await this.file(name), temporary = file + '.' + randomUUID() + '.tmp';
     try { await fs.writeFile(temporary, text, {flag: 'wx', mode: 0o600}); await fs.rename(temporary, file); }
     finally { await fs.rm(temporary, {force: true}); }
+  }
+
+  private logTail = Promise.resolve();
+  logOperation(invocation: CliInvocation, exitCode: number, uncertain = false) {
+    const entry = JSON.stringify(invocation.entry(exitCode, uncertain));
+    const append = this.logTail.then(() => this.appendOperation(entry));
+    this.logTail = append.catch(() => {});
+    return append;
+  }
+
+  private async appendOperation(entry: string) {
+    const lock = (await this.file(operationLog)) + '.lock';
+    for (let attempt = 0; ; attempt++) {
+      try { await fs.mkdir(lock, {mode: 0o700}); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= 32) throw error;
+        const stat = await fs.lstat(lock).catch(() => null);
+        if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw error;
+        if (stat && Date.now() - stat.mtimeMs > 60_000) await fs.rmdir(lock).catch(() => {});
+        else await delay(10 + attempt * 2);
+      }
+    }
+    try {
+      const entries = (await this.read(operationLog) || '').split('\n').filter(Boolean).slice(-199);
+      entries.push(entry);
+      let size = entries.reduce((bytes, entry) => bytes + Buffer.byteLength(entry) + 1, 0);
+      while (size > 65536) size -= Buffer.byteLength(entries.shift()!) + 1;
+      await this.write(operationLog, entries.join('\n') + '\n');
+    } finally { await fs.rmdir(lock); }
   }
 
   async config(): Promise<Config> {

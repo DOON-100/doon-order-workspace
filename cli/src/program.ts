@@ -18,6 +18,8 @@ import {registerSupplierWrites} from './supplier-write-program.js';
 import {registerEngineeringWrites} from './engineering-write-program.js';
 import {registerOrderWrites} from './order-write-program.js';
 import {Command, CommanderError} from 'commander';
+import {CliInvocation, cliInvocation} from './client.js';
+import {StateStore} from './state.js';
 import {UpdateService} from './update.js';
 import {commands, foundationCommands, salesCommands, salesWriteCommands, orderCommands, engineeringCommands, planningCommands, operationsCommands, financeCommands, modules, outputSchema, version} from './catalog.js';
 import type {Action, Resource} from './sales.js';
@@ -32,7 +34,6 @@ import {ask} from './prompt.js';
 import type {CustomerTransferAction} from './project-child-write.js';
 
 const clean = (text: unknown) => String(text).replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ');
-// ASCII JSON survives legacy Windows PowerShell's native-process code page.
 const machineJson = (value: unknown) => JSON.stringify(value).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')) + '\n';
 export async function main(argv = process.argv.slice(2), service?: FoundationService) {
   const json = argv.includes('--json');
@@ -272,17 +273,36 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
   registerAdminWrites(program,foundation,result);
   registerCommunicationWrites(program,foundation,result);
   registerWorkspaceTools(program,foundation,result);
+  const invocation = new CliInvocation();
+  function track(group: Command, prefix = '') {
+    group.hook('preSubcommand', (_, child) => invocation.select(prefix + child.name()));
+    for (const child of group.commands) if (child.commands.length) track(child, prefix + child.name() + ' ');
+  }
+  track(program);
+  let exitCode = 0, uncertain = false;
   try {
-    await program.parseAsync(argv.filter(arg=>arg!=='--json'), {from: 'user'});
+    await cliInvocation.run(invocation, () => program.parseAsync(argv.filter(arg=>arg!=='--json'), {from: 'user'}));
     if (json && !emitted) result('help', {version, commands});
     else if (!argv.length) program.outputHelp();
     return 0;
   } catch (error) {
-    if (error instanceof CommanderError && error.exitCode === 0) { if (json && !emitted) result(error.code === 'commander.version' ? 'version' : 'help', {version, commands}); return 0; }
+    if (error instanceof CommanderError && error.exitCode === 0) {
+      const name = error.code === 'commander.version' ? 'version' : 'help';
+      invocation.select(name);
+      if (json && !emitted) result(name, {version, commands});
+      return 0;
+    }
     const failure = error instanceof CommanderError ? new CliError('INVALID_ARGUMENT', '命令或参数无效，请运行 doon --help。', 2) : error;
     const data = publicError(failure);
     if (json) process.stdout.write(machineJson({schema: outputSchema, ok: false, error: data}));
     else process.stderr.write(`${data.code}: ${data.message}\n`);
-    return failure instanceof CliError ? failure.exitCode : 1;
+    exitCode = failure instanceof CliError ? failure.exitCode : 1;
+    uncertain = data.outcomeUnknown === true;
+    return exitCode;
+  } finally {
+    try {
+      const store = service ? service.store : new StateStore();
+      await store.logOperation(invocation, exitCode, uncertain);
+    } catch {}
   }
 }

@@ -1,15 +1,67 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {CliError} from './errors.js';
-import {version} from './catalog.js';
+import {randomUUID} from 'node:crypto';
+import {commands, version} from './catalog.js';
 import type {Config, SavedSession} from './state.js';
 import {cliSessionMaxAge, sessionCookieName, validSessionCookie} from './state.js';
 import {routes, type Route, type RequestOptions} from './routes.js';
+
+const catalogNames = new Set(commands.map(item => item.name).filter(name => /^[a-z0-9-]+(?: [a-z0-9-]+)*$/.test(name)));
+const serverRequestId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export class CliInvocation {
+  readonly id = randomUUID();
+  private name = 'unknown';
+  private requestId?: string;
+  private username?: string;
+  private actions = new Set<string>();
+
+  actor(name?: string) {
+    if (typeof name === 'string' && /^[a-z][a-z0-9._-]{2,31}$/.test(name)) this.username = name;
+  }
+
+  recordRequest(route: Route, write: boolean, download: boolean) {
+    const action = route.startsWith('/api/auth/') ? 'auth' :
+      /(?:-|\/)(preview|inspect|validate)$/.test(route) ? 'preview' :
+      write ? 'change' : download ? 'download' : 'view';
+    this.actions.add(action);
+  }
+
+  select(name: string) {
+    this.name = catalogNames.has(name) || name === 'help' || name === 'version' ? name : 'unknown';
+  }
+
+  private get phase() {
+    if (/[ -]preview$/.test(this.name)) return 'preview';
+    if (/[ -](apply|commit)$/.test(this.name)) return 'apply';
+  }
+
+  headers() {
+    this.requestId = undefined;
+    if (!catalogNames.has(this.name)) throw new CliError('UNSUPPORTED_OPERATION', '当前命令未登记。', 2);
+    const headers: Record<string, string> = {'X-Doon-CLI-Command': this.name, 'X-Doon-CLI-Invocation': this.id};
+    if (this.phase) headers['X-Doon-CLI-Phase'] = this.phase;
+    return headers;
+  }
+
+  received(value: string | null) {
+    if (value && serverRequestId.test(value)) this.requestId = value;
+  }
+
+  entry(exitCode: number, uncertain: boolean) {
+    return {time: new Date().toISOString(), command: this.name, invocation: this.id, phase: this.phase,
+      username: this.username, operations: this.actions.size ? [...this.actions] : ['local'],
+      result: uncertain ? 'unknown' : exitCode ? 'failed' : 'ok', exitCode, requestId: exitCode ? this.requestId : undefined};
+  }
+}
+
+export const cliInvocation = new AsyncLocalStorage<CliInvocation>();
 
 export class ApiClient {
   private tail: Promise<unknown> = Promise.resolve();
   constructor(private config: Config, private transport: typeof fetch = fetch, private timeout = 15000) {}
 
   request(route: Route, session?: SavedSession | null, body?: unknown, options: RequestOptions = {}): Promise<{data: any; headers: Headers}> {
-    // Bound requests from one invocation; no background polling or automatic POST retry.
     const result = this.tail.then(() => this.perform(route, session, body, options));
     this.tail = result.catch(() => {});
     return result;
@@ -45,8 +97,8 @@ export class ApiClient {
       else {try { encoded = JSON.stringify(body ?? {}); } catch { throw new CliError('INVALID_INPUT', '输入不能转换为 JSON。', 2); }
       if (spec.write && (!encoded || Buffer.byteLength(encoded, 'utf8') > (spec.maxInputBytes||1024 * 1024))) throw new CliError('INVALID_INPUT', '业务输入超过该接口大小限制或格式无效。', 2);}
     }
-    // Public-cloud packages need a longer transfer budget, but a stalled
-    // connection must still fail promptly. Business requests keep their limit.
+    const invocation = cliInvocation.getStore();
+    if (invocation) Object.assign(headers, invocation.headers());
     const download = route === '/api/cli-update/package' ? new AbortController() : null;
     const signal = download?.signal ?? AbortSignal.timeout(this.timeout);
     let totalTimer: ReturnType<typeof setTimeout> | undefined;
@@ -63,7 +115,10 @@ export class ApiClient {
       progress();
     }
     try {
+      invocation?.actor(session?.username);
+      invocation?.recordRequest(route, mutating, !!spec.binary);
       const response = await this.transport(url.href, {method, headers, body: encoded, redirect: 'manual', signal});
+      invocation?.received(response.headers.get('X-Doon-Request-Id'));
       progress();
       if (response.status >= 300 && response.status < 400) { await response.body?.cancel(); throw new CliError('REDIRECT_REFUSED', '服务器返回跳转，请核对公司 HTTPS 地址；客户端未跟随跳转。', 5, mutating ? {outcomeUnknown: true} : {}); }
       if (!response.ok) {

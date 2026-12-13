@@ -152,10 +152,12 @@ test('write coverage inventory tracks all declared department navigation entries
  const section=navigation.split('const departmentRouteOrder:')[1]?.split('};')[0];
  assert(section,'Navigation declaration missing');
  const coverage=await fs.readFile(path.join(root,'docs/cli-write-coverage.md'),'utf8');
- const groups=['overview','sales','service','engineering','planning','purchasing','warehouse','production','quality','finance','management'];
+ const groups=['overview','sales','service','engineering','planning','purchasing','semifinished-outsourcing','plating-outsourcing','warehouse','production','quality','finance','management'];
+ assert.equal([...section.matchAll(/:\[/g)].length,groups.length,'Review new navigation groups');
  for(const group of groups){
-  const entry=section.match(new RegExp('\\b'+group+':\\[([^\\]]+)\\]'));
+  const key=group.includes('-')?"'"+group+"'":group;
+  const entry=section.match(new RegExp('(?:^|\\s)'+key+':\\[([^\\]]+)\\]'));
   assert(entry,`Missing navigation group ${group}`);
-  for(const match of entry[1].matchAll(/'([^']+)'/g))assert(coverage.includes('`'+match[1]+'`'),`Missing coverage entry ${match[1]}`);
+  for(const match of entry[1].matchAll(/'([^']+)'/g))assert(coverage.includes('| `'+match[1]+'` |'),`Missing coverage entry ${match[1]}`);
  }
 });

@@ -15,8 +15,6 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
     await fs.writeFile(path.join(dir, name), text);
   }
   await fs.cp(path.join(root, 'cli/dist'), path.join(dir, 'cli/dist'), {recursive: true});
-  // CI installs CLI dependencies only; the isolated script must not rely on an
-  // unrelated installation in the repository root's node_modules directory.
   const typescript = path.dirname(createRequire(import.meta.url).resolve('typescript/package.json'));
   await fs.cp(typescript, path.join(dir, 'cli/node_modules/typescript'), {recursive: true});
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^DOON_|^NODE_OPTIONS$|^NODE_PATH$/i.test(key)));
@@ -28,6 +26,13 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
     return JSON.parse(await fs.readFile(output, 'utf8'));
   }
   const report = await audit('supported-stage-only', 0);
+  for (const id of ['pmc-dashboard', 'supplier-pending-dashboard', 'mes-dashboard']) {
+    const entry = report.navigation.find(item => item.entryId === id);
+    assert(entry, id);
+    assert.equal(entry.status, id === 'pmc-dashboard' ? 'presentation-with-related-queries' : 'explicit-boundary');
+    assert.deepEqual(entry.families, id === 'pmc-dashboard' ? ['planning pmc', 'planning orders'] : []);
+    assert.match(entry.reason, /不提供看板写入/);
+  }
   assert(!report.navigation.some(entry => entry.entryId === 'service-workspace'));
   const service = report.stages.find(stage => stage.id === 'S13').entries.find(entry => entry.entryId === 'service-workspace');
   assert.equal(service.status, 'family-linked'); assert.equal(service.mappingSource, 'stage-only-route');

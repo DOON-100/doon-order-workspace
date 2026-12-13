@@ -69,10 +69,13 @@ test('JSON help/version and invalid config-home remain machine readable', async 
   assert.equal(result.code, 2);
 });
 
-test('setup writes only local connection metadata and rejects credentials in address', async () => {
+test('setup writes only local connection metadata and a redacted operation, and rejects credentials in address', async () => {
   const home = await temporary();
   const valid = await invoke(['setup', '--server', 'https://employee.test', '--json'], {DOON_CLI_HOME: home}); assert.equal(valid.code, 0);
-  assert.deepEqual(await fs.readdir(home), ['config.json']);
+  assert.deepEqual((await fs.readdir(home)).sort(), ['config.json', 'operations.jsonl']);
+  const log = await fs.readFile(path.join(home,'operations.jsonl'), 'utf8');
+  assert.equal(JSON.parse(log).command, 'setup');
+  assert(!log.includes('employee.test'));
   const bad = await invoke(['setup', '--server', 'https://private:secret@employee.test', '--json']);
   assert.equal(JSON.parse(bad.stdout).error.code, 'INVALID_SERVER'); assert(!bad.stdout.includes('secret'));
 });

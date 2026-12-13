@@ -2,7 +2,7 @@
 
 基线：`2cd873e`，2026-10-27。本页由 `lib/department-workspace-navigation.ts` 的 `departmentRouteOrder` 明确列出的入口逐一登记；动态生成或落入管理组的旧入口仍待逐页扫描。清单是盘点起点，不表示这些页面可见于每个员工，也不表示已完成逐表单/字段/接口/权限核验。字段、动作、角色与范围、依赖和验收均须在对应批次补齐；不能将页面入口数量当作完成数量。页面表中的候选源码是按栏目归集的排查入口，不表示每个源码均适用于该页面，必须逐项核对。
 
-业务接口入口为 `app/api/workspace/[action]/route.ts`；具体限制以各处理器和数据模型为准。已有 CLI 查询和写入以 `cli/src/catalog.ts` 及 [写入阶段计划](cli-write-implementation-plan.md) 为准，W1/W2已完成本地成品验收，W3订单/单据/内部交接已完成208条本地成品与GitHub来源核验；处理器初筛见 [API 源码索引](cli-write-api-index.md)，部分 schema 的顶层字段线索见 [字段源码索引](cli-write-field-index.md)。从界面枚举实际按钮、隐含表单、动态角色入口、附件和外部动作，是后续逐批必须完成的工作。所有空缺必须显式登记，不能由页面名称推断权限或 CRUD。
+业务接口入口为 `app/api/workspace/[action]/route.ts`；具体限制以各处理器和数据模型为准。已有 CLI 查询和写入以 `cli/src/catalog.ts` 及 [写入阶段计划](https://github.com/DOON-100/doon-order-workspace/blob/6e2ce13c78ce1882c7b69bf80a7949b0f9dfd224/docs/cli-write-implementation-plan.md) 为准，W1/W2已完成本地成品验收，W3订单/单据/内部交接已完成208条本地成品与GitHub来源核验；处理器初筛见 [API 源码索引](cli-write-api-index.md)，部分 schema 的顶层字段线索见 [字段源码索引](cli-write-field-index.md)。从界面枚举实际按钮、隐含表单、动态角色入口、附件和外部动作，是后续逐批必须完成的工作。所有空缺必须显式登记，不能由页面名称推断权限或 CRUD。
 
 ### W1 表单与动作对应（本地成品验收通过）
 
@@ -47,7 +47,6 @@
 | 工作总览 | `workbench` | W10 | 待核验 | 候选源码：app/workspace.tsx | 待核验 | 待核验 |
 | 工作总览 | `business-process` | W10 | 待核验 | 候选源码：app/workspace.tsx | 待核验 | 待核验 |
 | 工作总览 | `personal-tasks` | W10 | 待核验 | 候选源码：app/workspace.tsx | 待核验 | 待核验 |
-| 工作总览 | `dashboard` | W10 | 待核验 | 候选源码：app/workspace.tsx | 待核验 | 待核验 |
 | 工作总览 | `reports` | W10 | 待核验 | 候选源码：app/workspace.tsx | 待核验 | 待核验 |
 | 业务部 | `customers` | W1–W3 | 待核验 | 候选源码：lib/customer-project-api.ts、lib/customer-workflow-api.ts、lib/customer-quote-api.ts | 待核验 | 待核验 |
 | 业务部 | `customer-projects` | W1–W3 | 待核验 | 候选源码：lib/customer-project-api.ts、lib/customer-workflow-api.ts、lib/customer-quote-api.ts | 待核验 | 待核验 |
@@ -77,25 +76,35 @@
 | PMC 计划 | `pmc-handoff` | W5–W6 | 待核验 | 候选源码：lib/pmc-api.ts、lib/planning-control-api.ts | 待核验 | 待核验 |
 | PMC 计划 | `process-material-kit` | W5–W6 | 已接入schema/form及保存字段，见下方流程矩阵 | `warehouse records`；固定process-data/history/save | 沿用原流程角色、客户/业务组、版本及状态规则 | 所属W1/W4/W6/W7/W8/W9合成及成品验证已记录；不代表隐藏按钮逐一验收 |
 | PMC 计划 | `pmc` | W5–W6 | 待核验 | 候选源码：lib/pmc-api.ts、lib/planning-control-api.ts | 待核验 | 待核验 |
+| PMC 计划 | `pmc-dashboard` | W5–W6 | 网页看板 | `planning pmc` 和 `planning orders` 可查相关数据 | 沿用总表和订单权限 | 无 CLI 看板写入或布局同步 |
+| PMC 计划 | `dashboard` | W10 | 网页统计 | `planning orders` 和 `system workspace` 可查相关记录与报告 | 沿用原权限 | 无独立 CLI 图表接口 |
 | PMC 计划 | `planning-control` | W5–W6 | 待核验 | 候选源码：lib/pmc-api.ts、lib/planning-control-api.ts | 待核验 | 待核验 |
 | PMC 计划 | `orders` | W5–W6 | 待核验 | 候选源码：lib/pmc-api.ts、lib/planning-control-api.ts | 待核验 | 待核验 |
 | PMC 计划 | `mine` | W5–W6 | 待核验 | 候选源码：lib/pmc-api.ts、lib/planning-control-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-workspace` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-pending` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-directory` | W5–W6/W8 | 待核验（补登记现有导航入口） | 待核验 | 待核验 | 本次仅补清单，不代表已接入CLI |
-| 采购与外协 | `supplier-followup` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-samples` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-kit` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-outsourcing` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `finished-outsourcing` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
-| 采购与外协 | `supplier-risk` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `acetate-materials` | W5–W6 | 板料库 | 无对应 CLI 命令 | 原料和报价命令不覆盖板料库 | 未接入 |
+| 采购 | `supplier-workspace` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `supplier-pending` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `supplier-pending-dashboard` | W5–W6/W8 | 供应商待交看板 | 无对应 CLI 命令 | 保留网页权限，金蝶源表同步暂缓 | 无 CLI 看板写入 |
+| 采购 | `supplier-directory` | W5–W6/W8 | 待核验（补登记现有导航入口） | 待核验 | 待核验 | 本次仅补清单，不代表已接入CLI |
+| 采购 | `supplier-followup` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `supplier-samples` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `supplier-kit` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 采购 | `supplier-risk` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 半成品外发 | `supplier-semifinished` | W5–W6 | 半成品外发工作台 | `purchasing outsource` 仅处理既有外协动作 | 沿用原外协权限 | 工作台字段与联动未完整接入 |
+| 半成品外发 | `supplier-semifinished-plastic` | W5–W6 | 塑料半成品外发 | `purchasing outsource` 仅处理既有外协动作 | 沿用原外协权限 | 原表与独立联动未完整接入 |
+| 半成品外发 | `process-packaging` | W6–W7 | 已接入schema/form及保存字段，见下方流程矩阵 | `warehouse records`；固定process-data/history/save | 沿用原流程角色、客户/业务组、版本及状态规则 | 所属W1/W4/W6/W7/W8/W9合成及成品验证已记录；不代表隐藏按钮逐一验收 |
+| 半成品外发 | `outsourcing-catalog` | W5–W6 | 共享外发资料 | 未登记 CLI 读写接口 | 保留网页权限 | 未接入 |
+| 半成品外发 | `outsourcing-workbooks` | W5–W6 | 原表和字段查询 | 无对应 CLI 命令 | 保留网页和工作簿权限 | 未接入 |
+| 电镀外发 | `supplier-plating` | W5–W6 | 电镀外发工作台 | `purchasing outsource` 仅处理既有外协动作 | 沿用原外协权限 | 原表与独立联动未完整接入 |
 | 仓储物流 | `receiving` | W6–W7 | 待核验 | 候选源码：lib/purchase-api.ts、lib/service-workspace-api.ts、lib/process-workspace-api.ts | 待核验 | 待核验 |
 | 仓储物流 | `process-warehouse` | W6–W7 | 已接入schema/form及保存字段，见下方流程矩阵 | `warehouse records`；固定process-data/history/save | 沿用原流程角色、客户/业务组、版本及状态规则 | 所属W1/W4/W6/W7/W8/W9合成及成品验证已记录；不代表隐藏按钮逐一验收 |
-| 仓储物流 | `process-packaging` | W6–W7 | 已接入schema/form及保存字段，见下方流程矩阵 | `warehouse records`；固定process-data/history/save | 沿用原流程角色、客户/业务组、版本及状态规则 | 所属W1/W4/W6/W7/W8/W9合成及成品验证已记录；不代表隐藏按钮逐一验收 |
 | 仓储物流 | `production-shipments` | W6–W7 | 待核验 | 候选源码：lib/purchase-api.ts、lib/service-workspace-api.ts、lib/process-workspace-api.ts | 待核验 | 待核验 |
 | 仓储物流 | `logistics-waybills` | W6–W7 | 待核验 | 候选源码：lib/purchase-api.ts、lib/service-workspace-api.ts、lib/process-workspace-api.ts | 待核验 | 待核验 |
 | 仓储物流 | `shipment-followups` | W6–W7 | 待核验 | 候选源码：lib/purchase-api.ts、lib/service-workspace-api.ts、lib/process-workspace-api.ts | 待核验 | 待核验 |
 | 生产车间 | `department` | W6 | 待核验 | 候选源码：lib/operations.ts、lib/loss-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 生产车间 | `supplier-outsourcing` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 生产车间 | `finished-outsourcing` | W5–W6/W8 | 待核验 | 候选源码：lib/purchase-api.ts、lib/supplier-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
+| 生产车间 | `mes-dashboard` | W6 | MES 看板 | 无对应 CLI 命令 | 报工与原件命令不覆盖看板或 MES 同步 | 无 CLI 看板写入 |
 | 生产车间 | `mes` | W6 | 待核验 | 候选源码：lib/operations.ts、lib/loss-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
 | 生产车间 | `losses` | W6 | 待核验 | 候选源码：lib/operations.ts、lib/loss-api.ts、lib/finished-supplier-api.ts | 待核验 | 待核验 |
 | 品质部 | `process-iqc` | W6–W7 | 已接入schema/form及保存字段，见下方流程矩阵 | `quality records`；固定process-data/history/save | 沿用原流程角色、客户/业务组、版本及状态规则 | 所属W1/W4/W6/W7/W8/W9合成及成品验证已记录；不代表隐藏按钮逐一验收 |
@@ -261,11 +270,11 @@ PMC `pmc-save` 批量变更字段需 id、version、col、value，并按同一�
 
 本批仅复用已有有鉴权API，不增加物理删除、隐式外发或新的CLI确认；全局账号/模板/邮件与其他共用维护继续按W10。金蝶既有12条命令保留但本批暂停操作，成品验收明确排除并列明；不将金蝶命令目录存在称为已继续联调。
 
-W4最终证据见[W4验收](cli-write-w4-acceptance.md)：0.33.0共232条登记命令，本期执行220条、跳过12条金蝶；72组合成链路通过，测试数据和安装已清理，未部署。
+W4最终证据见[W4验收](https://github.com/DOON-100/doon-order-workspace/blob/6e2ce13c78ce1882c7b69bf80a7949b0f9dfd224/docs/cli-write-w4-acceptance.md)：0.33.0共232条登记命令，本期执行220条、跳过12条金蝶；72组合成链路通过，测试数据和安装已清理，未部署。
 
 ## W5 计划、采购与供应商表单对应
 
-CLI 0.34.0新增42条命令；字段以各schema命令和CLI白名单为准。集中检查及成品证据见[W5验收](cli-write-w5-acceptance.md)。
+CLI 0.34.0新增42条命令；字段以各schema命令和CLI白名单为准。集中检查及成品证据见[W5验收](https://github.com/DOON-100/doon-order-workspace/blob/6e2ce13c78ce1882c7b69bf80a7949b0f9dfd224/docs/cli-write-w5-acceptance.md)。
 
 | 页面/表单 | 命令与接口 | 权限、版本与副作用 | 合成验证 |
 | --- | --- | --- | --- |
@@ -284,7 +293,7 @@ CLI 0.34.0新增42条命令；字段以各schema命令和CLI白名单为准。�
 
 ## W6 生产、质量、仓储与成品收发对应
 
-新增40条及2条既有入口扩展；字段来自production-write.ts、process-schemas.ts、supplier-schemas.ts及schema命令，验收见[W6记录](cli-write-w6-acceptance.md)。
+新增40条及2条既有入口扩展；字段来自production-write.ts、process-schemas.ts、supplier-schemas.ts及schema命令，验收见[W6记录](https://github.com/DOON-100/doon-order-workspace/blob/6e2ce13c78ce1882c7b69bf80a7949b0f9dfd224/docs/cli-write-w6-acceptance.md)。
 
 | 页面/表单 | CLI/接口 | 边界 | 合成检查 |
 | --- | --- | --- | --- |
@@ -309,7 +318,7 @@ CLI 0.34.0新增42条命令；字段以各schema命令和CLI白名单为准。�
 | 生产出货资料 | service documents type=production_shipment | 精确发运id/version可引用，保留原人工登记；来源数量/版本、原件、来源变化拦提交通过 |
 | 物流单据 | documents generate/save/action | packing/waybill无价格，Invoice当前PI及行价/累计数量，负责销售核对；超量、过期、管理员代签拒绝通过 |
 
-BF/BG入仓复用W6，成品协作保留专用入口；内容checked、发运登记、承运商接收和客户签收分别表达，不用样办签收冒充大货。字段和当前结果见[W7验收](cli-write-w7-acceptance.md)。
+BF/BG入仓复用W6，成品协作保留专用入口；内容checked、发运登记、承运商接收和客户签收分别表达，不用样办签收冒充大货。字段和当前结果见[W7验收](https://github.com/DOON-100/doon-order-workspace/blob/6e2ce13c78ce1882c7b69bf80a7949b0f9dfd224/docs/cli-write-w7-acceptance.md)。
 
 ### W8 财务、应收和结算对应矩阵（合并开发通过，阶段待验）
 

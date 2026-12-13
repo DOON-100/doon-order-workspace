@@ -32,7 +32,7 @@ import {engineeringWriteCommands} from './engineering-write-catalog.js';
 export {engineeringWriteCommands} from './engineering-write-catalog.js';
 import {orderWriteCommands} from './order-write-catalog.js';
 export {orderWriteCommands} from './order-write-catalog.js';
-export const version = '0.46.0';
+export const version = '0.47.0';
 export const outputSchema = 'doon-cli-output-v1';
 export const foundationCommands = [
   {name: 'setup', usage: 'setup --server <origin> [--allow-local-http]', description: '保存公司 HTTPS 地址；HTTP 仅供显式启用的本机测试', effect: 'local-config'},
@@ -168,7 +168,6 @@ export const quoteWriteCommands=['sales quotes','engineering ie-quotes'].flatMap
 ]);
 export const commands = [...foundationCommands,...followupBackupCommands,...businessFollowupWriteCommands,...projectCollaborationWriteCommands,...serviceRecordWriteCommands,...adminWriteCommands,...communicationWriteCommands,...workspaceToolsCommands,...complaintWriteCommands,...projectFinanceWriteCommands,...arWriteCommands,...collectionWriteCommands, ...deliveryWriteCommands, ...processWriteCommands, ...productionWriteCommands, ...supplierWriteCommands, ...planningWriteCommands, ...purchaseWriteCommands, ...engineeringWriteCommands, ...orderWriteCommands, ...priceArchiveCommands, ...quoteFileCommands, ...quoteReferenceCommands, ...quoteWriteCommands, ...salesCommands, ...salesWriteCommands, ...developmentReadCommands, ...attachmentCommands, ...transferCommands, ...customerTaskCommands, ...orderCommands, ...engineeringCommands, ...planningCommands, ...operationsCommands, ...financeCommands];
 
-// Match the middle-platform navigation; presentation order never grants permission.
 export const modules = [
   ['overview', '工作总览'], ['sales', '业务部'], ['service', '客服与单证'],
   ['engineering', '工程部'], ['planning', 'PMC 计划'], ['purchasing', '采购与外协'],
