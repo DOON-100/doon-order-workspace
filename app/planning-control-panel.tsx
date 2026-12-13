@@ -1,15 +1,16 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 import {clientId} from '@/lib/client-id';
 
 import {cloneElement,useEffect,useId,useRef,useState,type FormEvent,type ReactElement,type ReactNode} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ArrowUpRight,CheckCircle2,ChevronRight,ClipboardList,Download,History,Plus,RefreshCw,Search,X} from 'lucide-react';
-import {planningScenarios,type PlanningField,type PlanningModule,type PlanningScenario as Scenario,type PlanningRecordDto as PlanningRecord,type PlanningCalculationDto as Calculation,type PlanningFeed as Feed,type PlanningWindowDto as CapacityWindow,type PlanningAllocationDto as Allocation} from '@/lib/planning-control';
+import {planningScenarios,type PlanningModule,type PlanningScenario as Scenario,type PlanningRecordDto as PlanningRecord,type PlanningCalculationDto as Calculation,type PlanningFeed as Feed,type PlanningWindowDto as CapacityWindow,type PlanningAllocationDto as Allocation} from '@/lib/planning-control';
 import {businessTeamFetch} from './business-team-client';
 import type {Data} from './workspace';
 import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
-import './planning-control.css';
+import './styles/planning-control.css';
 
 type ToolId='capacityGap'|'setupVariance';
 type HistoryEntry={id:string;version:number;action:string;reason:string;actor:string;createdAt:string;snapshot?:{scenarioId?:string;moduleId?:string}};
@@ -40,7 +41,7 @@ const originalLinks:Record<string,{id:string;label:string}[]>={
  '09':[{id:'engineering-drawings',label:'工程画图部门'},{id:'department',label:'部门录入工作台'}],
  '10':[{id:'orders',label:'动态订单总表'},{id:'mes',label:'MES 核对'},{id:'completed',label:'已完成订单档案'}],
 };
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+
 const shiftDate=(date:string,days:number)=>new Date(new Date(date+'T12:00:00Z').getTime()+days*86400000).toISOString().slice(0,10);
 const fmt=(value:number)=>value.toLocaleString('zh-CN',{maximumFractionDigits:3});
 const dateTime=(value:string)=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';

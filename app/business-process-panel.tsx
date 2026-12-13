@@ -4,7 +4,7 @@ import {ArrowRight,ArrowUpRight,GitBranch,ShieldCheck,Wallet} from 'lucide-react
 import {Button} from '@/components/ui/button';
 import {departmentNavigationContext,type WorkspaceNavigate,type WorkspaceNavigationContext} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
-import './process-workspace.css';
+import './styles/process-workspace.css';
 
 type Entry={label:string;view:string;tab?:string};
 type Stage={id:string;title:string;department:string;input:string;output:string;gate:string;entries:Entry[];parallel?:boolean};

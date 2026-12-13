@@ -56,19 +56,16 @@ export async function testFactoryOrderTable({ok,call,state,pass,admin,clerk}){
  assert.equal((await call('factory-order-table-preview',form(bytes))).status,409);assert.equal((await call('factory-order-table-export?lineId='+order.id,undefined,clerk)).status,403);
  pass('032R2旧模板兼容，整单拆为中文/英文两个子表；16条合并回传不重复明细或数量');
 
- // Each language sheet contributes its own editable process cells to one draft.
  bytes=await exported(orders);let changed=XLSX.read(bytes);changed.Sheets['中文订单'].H21={t:'s',v:'中框测试色'};changed.Sheets['英文订单'].G21={t:'s',v:'Blue TEST'};
  job=await ok('factory-order-table-preview',form(write(changed)));const edited=job.rows.find(r=>r.drawing===order.drawing);assert.match(edited.sourceEnglish,/Blue TEST/);assert.match(edited.chineseProcess,/中框测试色/);await ok('factory-order-table-commit',{id:job.id});let latest=await latestFor(order.id);assert.match(latest.sourceEnglish,/Blue TEST/);assert.match(latest.chineseProcess,/中框测试色/);assert.match(latest.platingSpec,/中框测试色/);assert.equal(latest.status,'待客服确认');
  pass('两个语言子表分别编辑工艺后合并成同一待确认草稿');
 
- // Either exported sheet is usable on its own, still carrying the other language.
  for(const name of ['中文订单','英文订单']){const single=XLSX.read(await exported(orders));single.SheetNames=[name];single.Sheets={[name]:single.Sheets[name]};job=await ok('factory-order-table-preview',form(write(single)));assert.equal(job.rows.length,count);const first=job.rows.find(r=>r.drawing===order.drawing);assert.match(first.sourceEnglish,/Blue TEST/);assert.match(first.chineseProcess,/中框测试色/);await ok('factory-order-table-commit',{id:job.id});}
  pass('中文或英文子表单独回传仍可导入并保留另一语言');
 
  changed=XLSX.read(await exported(orders));for(const name of changed.SheetNames)for(let r=21;r<21+count;r++)delete changed.Sheets[name]['AH'+r];job=await ok('factory-order-table-preview',form(write(changed)));assert.equal(job.rows.length,count);assert.equal(job.rows.reduce((n,r)=>n+r.quantity,0),total);await ok('factory-order-table-commit',{id:job.id});assert.equal((await state()).orders.filter(o=>o.orderNo==='TABLE-NEW').length,count);
  pass('没有隐藏明细ID的双子表按业务身份合并，不新增重复订单');
 
- // Disagreement between copies of identity/source fields is rejected before any write.
  bytes=await exported(orders);changed=XLSX.read(bytes);changed.Sheets['英文订单'].W21={t:'n',v:999};const before=(await items()).length;assert.equal((await call('factory-order-table-preview',form(write(changed)))).status,400);assert.equal((await items()).length,before);
  changed=XLSX.read(bytes);changed.Sheets['英文订单'].S21={t:'s',v:'L9001'};assert.equal((await call('factory-order-table-preview',form(write(changed)))).status,400);assert.equal((await items()).length,before);
  changed=XLSX.read(bytes);changed.Sheets['英文订单'].AJ21={t:'n',v:999};assert.equal((await call('factory-order-table-preview',form(write(changed)))).status,400);
@@ -77,7 +74,6 @@ export async function testFactoryOrderTable({ok,call,state,pass,admin,clerk}){
 
  job=await ok('factory-order-table-preview',form(bytes));await ok('factory-order-save',{lineId:order.id,sourceEnglish:'fresh',chineseProcess:'fresh',materialSpec:'',platingSpec:'',lensSpec:'白片',materialImageConfirmed:false,action:'draft'});assert.equal((await call('factory-order-table-commit',{id:job.id})).status,409);
  const other=(await state()).orders.find(o=>o.orderNo!==order.orderNo);assert.equal((await call('factory-order-table-export?lineId='+order.id+'&lineId='+other.id)).status,400);
- // Spreadsheet status text cannot approve or release either language sheet.
  changed=XLSX.read(await exported(orders));for(const name of changed.SheetNames)changed.Sheets[name].AK21={t:'s',v:'已下发工厂'};job=await ok('factory-order-table-preview',form(write(changed)));await ok('factory-order-table-commit',{id:job.id});assert.equal((await latestFor(order.id)).status,'待客服确认');assert.equal((await latestFor(order.id)).materialImageConfirmed,false);
  pass('双子表保留预览/提交版本及权限拦截，状态伪造不能通过Excel下发订单');
 }

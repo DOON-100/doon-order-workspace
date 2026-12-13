@@ -21,6 +21,5 @@ export async function arFieldCatalogPost(action:string,req:Request,s:State,m:Mem
  if(input.previewHash!==previewHash||!input.token)throw new AppError('候选清单预览已变化，请重新预览。',409);
  const existing=all(s,'ar_field_catalog').find(c=>c.catalogHash===previewHash);if(existing)return json({ok:true,idempotent:true,id:existing.id});
  const catalogRow:Entity={...catalog,id:'ar_field_catalog_'+previewHash,kind:'ar_field_catalog',status:'active',catalogHash:previewHash,createdAt:now(),createdById:m.id,sourceVerification:'prepared-reference'};
- // Only option metadata is added; no customer/order/money or authorization records are rewritten.
  await commit(s.revision,[catalogRow,audit(m,catalogRow,null,action,'原表字段及选项维护'),{id:newId('ar_field_catalog_import'),kind:'ar_field_catalog_import',catalogId:catalogRow.id,actorId:m.id,createdAt:now()}]);return json({ok:true,id:catalogRow.id});
 }

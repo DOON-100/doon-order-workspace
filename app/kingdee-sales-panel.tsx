@@ -9,7 +9,7 @@ import {useBusinessTeamScope} from './business-team-context';
 import type {Data} from './workspace';
 import type {KingdeeSalesData,KingdeeSalesInputs,KingdeeSalesLineInput,KingdeeSalesPublicDraft,KingdeeSalesStatus} from '@/lib/kingdee-sales-types';
 import type {SalesOrderSource} from '@/lib/sales-order-sources';
-import './kingdee-sales-panel.css';
+import './styles/kingdee-sales-panel.css';
 
 const statusLabels:Record<KingdeeSalesStatus,string>={draft:'待补充核对',validated:'校验通过 · 待客服确认',confirmed:'客服已确认 · 待上传',uploading:'上传中 · 待回读',unknown:'结果待核查',uploaded:'已上传金蝶'};
 const headFields:{key:Exclude<keyof KingdeeSalesInputs,'lines'|'taxMode'>;label:string;type?:string;placeholder?:string}[]=[

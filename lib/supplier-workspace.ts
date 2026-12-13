@@ -23,10 +23,8 @@ export type SupplierWorkspaceView=typeof SUPPLIER_WORKSPACE_ID|typeof supplierWo
 const supplierIds=new Set<string>(supplierWorkspaceSpaces.map(item=>item.id));
 export function isSupplierWorkspaceView(view:string):view is SupplierWorkspaceView{return view===SUPPLIER_WORKSPACE_ID||supplierIds.has(view);}
 export function supplierWorkspaceTitle(view:string){return view===SUPPLIER_WORKSPACE_ID?SUPPLIER_WORKSPACE_TITLE:supplierWorkspaceSpaces.find(item=>item.id===view)?.label;}
-/** Internal members use the existing receiving entry and its server-enforced record scope. */
 export function canSeeSupplierWorkspace(member?:Member){return !!member?.active&&member.role!=='supplier';}
 const containsReceiving=(item:PlanningNavigationItem):boolean=>item.id==='receiving'||!!item.children?.some(containsReceiving);
-/** Add a separate hierarchy without moving or repurposing any legacy receiving destination. */
 export function supplierWorkspaceNavigation(items:readonly PlanningNavigationItem[],member?:Member):PlanningNavigationItem[]{
  const result=items.filter(item=>!isSupplierWorkspaceView(item.id));
  if(!canSeeSupplierWorkspace(member)||!result.some(containsReceiving))return result;

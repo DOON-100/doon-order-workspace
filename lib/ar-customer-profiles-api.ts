@@ -1,5 +1,6 @@
+import {sha256Json as fingerprint} from './sha256';
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {arAccess,arDay} from './ar-workspace';
 import {arInvoiceRequire} from './ar-invoice-ledger';
@@ -15,7 +16,7 @@ const linkSchema=z.discriminatedUnion('action',[
 const extraSchema=z.object({invoiceId:id,invoiceVersion:z.number().int().positive(),version,profileVersion:z.number().int().positive(),token,values:z.record(z.union([z.string().max(3000),z.number().finite().min(-1e12).max(1e12),z.null()]))}).strict();
 function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.infer<T>{const r=schema.safeParse(value);if(!r.success)throw new AppError(r.error.issues.slice(0,5).map(e=>e.path.join('.')+'：'+e.message).join('；'));return r.data;}
 function writer(s:State,m:Member){if(!arAccess(s,m).canConfigure)throw new AppError('仅现有有权管理员可维护客户模板、发票扩展资料及来源关联；只读授权不可写入。',403);}
-function customer(s:State,m:Member,customerId:string){const c=all(s,'customer_account').find(c=>c.id===customerId);if(!c||!arProfileCustomerReadable(s,m,customerId))throw new AppError('客户不存在或没有该客户的应收访问权限。',403);return c;}
+function customer(s:State,m:Member,customerId:string){const c=recordOfKind(s,'customer_account',customerId);if(!c||!arProfileCustomerReadable(s,m,customerId))throw new AppError('客户不存在或没有该客户的应收访问权限。',403);return c;}
 function current(row:Entity|null,expected:number){if((row?.version||0)!==expected)throw new AppError('资料版本已变化，请刷新后重试。',409);}
 function validateProfile(input:z.infer<typeof profileSchema>){
  const keys=input.customFields.map(f=>f.key),labels=input.customFields.flatMap(f=>[f.labelZh.toLowerCase(),f.labelEn.toLowerCase()]),core=arProfileCoreColumns.map(c=>c.key),allowed=[...core,...arProfileOptionalColumns.map(c=>c.key),...keys];
@@ -30,7 +31,7 @@ function validateValues(fields:ArProfileField[],values:Record<string,string|numb
   if(field.type==='text'&&typeof value!=='string'||field.type==='number'&&typeof value!=='number'||field.type==='date'&&(typeof value!=='string'||!arDay(value)))throw new AppError('扩展字段类型或日期不符：'+field.labelZh);
  }
 }
-async function fingerprint(input:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(input))))).map(n=>n.toString(16).padStart(2,'0')).join('');}
+
 function repeated(s:State,m:Member,action:string,value:string,fp:string){const r=s.records.find(r=>r.id==='ar_customer_profile_request_'+value);if(!r)return null;if(r.kind!=='ar_customer_profile_request'||r.actorId!==m.id||r.action!==action||r.fingerprint!==fp)throw new AppError('请求标识已用于不同内容。',409);const item=r.result?.item;if(item?.kind==='ar_invoice_source_link'&&!arProfileTarget(s,m,item.customerId,item.targetKind,item.targetId))throw new AppError('原关联来源目前不可读取，请刷新查看关联历史。',403);return json({...r.result,idempotent:true});}
 async function save(s:State,m:Member,action:string,value:string,fp:string,item:Entity,result:Record<string,unknown>,before:Entity|null=null){
  const response={ok:true,...result},history:Entity={id:newId('ar_customer_profile_history'),kind:'ar_customer_profile_history',customerId:item.customerId,targetId:item.id,action,actorId:m.id,createdAt:now(),before:before?structuredClone(before):null,after:structuredClone(item)};

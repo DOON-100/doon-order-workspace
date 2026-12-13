@@ -1,4 +1,3 @@
-// Test environment, synthetic data only; no real ERP credentials or network requests.
 import {spawn} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtemp} from 'node:fs/promises';

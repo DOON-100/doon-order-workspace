@@ -1,4 +1,3 @@
-// Actual workspace handlers, synthetic in-memory SQLite and a fixed fake MES only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
@@ -15,13 +14,34 @@ await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:'test-o
 const api=await import('../test-output/mes-dashboard-api-test.mjs');
 const admin={userId:'mes-admin'},sales={userId:'mes-sales'},viewer={userId:'mes-viewer'},supplier={userId:'mes-supplier'},production={userId:'mes-production'};
 const insert=r=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)').run(r.id,r.kind,JSON.stringify(r));
-for(const [id,role] of [['mes-admin','admin'],['mes-sales','sales'],['mes-viewer','viewer'],['mes-supplier','supplier'],['mes-production','production']])insert({id,kind:'member',userId:id,name:'Synthetic '+role,email:id+'@test.invalid',role,customers:[],active:true,personnelType:'internal',createdAt:'2026-01-01'});
+for(const [id,role] of [['mes-admin','admin'],['mes-sales','sales'],['mes-viewer','viewer'],['mes-supplier','supplier'],['mes-production','production']])insert({id,kind:'member',userId:id,username:id,name:'Synthetic '+role,email:id+'@test.invalid',role,customers:[],active:true,personnelType:'internal',createdAt:'2026-01-01'});
 insert({id:'mes-customer-a',kind:'customer_account',customer:'Synthetic A',customerCode:'A',active:true,salesMemberIds:['mes-sales']});
 insert({id:'mes-customer-b',kind:'customer_account',customer:'Synthetic B',customerCode:'B',active:true,salesMemberIds:[]});
 insert({id:'mes-team-a',kind:'customer_project_team',name:'Synthetic team A',active:true,customerIds:['mes-customer-a'],leaderIds:[],salesMemberIds:['mes-sales'],serviceMemberIds:[]});
 insert({id:'existing-order',kind:'order',version:7,customer:'Synthetic A',orderNo:'OLD',quantity:23,ledger:{columns:{BF:'4'},sourceHash:'synthetic'}});
 insert({id:'existing-report',kind:'report',version:2,lineId:'existing-order',quantity:9,approval:'已审批'});
 insert({id:'existing-original',kind:'attachment',lineId:'existing-order',hash:'synthetic-original-hash',fileKey:'synthetic-original'});
+const pmcKit={AC:'2025-12-01',AD:'-',AE:'2025-12-02'};
+function insertPmc(id,orderNo,columns,overrides={}){
+ const {customerCode='A',...order}=overrides;
+ insert({id:'existing-pmc-'+id,kind:'order',version:1,customer:'Synthetic '+customerCode,orderNo,quantity:10,
+  lifecycle:'active',sourceStatus:'正式订单',plannedDate:'2025-12-05',
+  ledger:{columns:{A:'度昂',C:customerCode,...columns},sourceHash:'synthetic-pmc'},...order});
+}
+insertPmc('shared-1','SYN-MES-000',{BF:'0',...pmcKit},{drawing:'SYN-DRAWING-1',ownerUsername:'mes-sales'});
+insertPmc('shared-2','SYN-MES-000',{BF:'4'},{drawing:'SYN-DRAWING-2',quantity:3,lifecycle:'archived'});
+insertPmc('coded','2026-A-001-01',{BF:'10',BG:'2025-12-05',...pmcKit},{ownerUsername:'mes-sales'});
+insertPmc('outsource','2026-A-001-01',{A:'Synthetic outside factory',BF:'0'});
+insertPmc('cancelled','2026-A-001-01',{BF:'0'},{sourceStatus:'已取消'});
+insertPmc('blank','SYN-MES-002',{BF:'',BG:'2025-12-03',AC:'2025-02-30'});
+insertPmc('late','SYN-MES-003',{BF:'10',BG:'2025-12-06',...pmcKit});
+insertPmc('conflict-1','SYN-MES-005',{BF:'10'});
+insertPmc('conflict-2','SYN-MES-006',{BF:'10'});
+insertPmc('customer-po','PMC-SYN-007',{BF:'10',BG:'2099-01-01',...pmcKit},{customerPO:'PO-SYN-007'});
+insertPmc('archive-conflict-1','SYN-MES-008',{BF:'10',BG:'2025-12-05',...pmcKit},{drawing:'SYN-DUPLICATE'});
+insertPmc('archive-conflict-2','SYN-MES-008',{BF:'10',BG:'2025-12-05',...pmcKit},{drawing:'SYN-DUPLICATE',lifecycle:'archived'});
+insertPmc('other-customer','SYN-MES-010',{C:'',BF:'10',BG:'2025-12-05',...pmcKit},{customerCode:'B'});
+insertPmc('wrong-customer','SYN-MES-011',{BF:'10'},{customerCode:'B'});
 files.set('synthetic-original',Buffer.from('Synthetic immutable original attachment bytes.'));
 const legacyRaw=JSON.stringify({synthetic:'Historical MES source retained without new archives'});
 files.set('mes-dashboard/legacy.json',legacyRaw);
@@ -33,6 +53,15 @@ const before=original();let calls=[],mode='',blockedResolve;
 const deniedSources=new Set(),removedErrors=new Set();
 const realNow=Date.now;
 const workorders=Array.from({length:131},(_,i)=>({woid:i===0?'BIG_ID':String(i+100),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i===10?'B':'A',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'Synthetic spec',unit:i===2?'PCS':'副',planQty:i===1?null:100,completedQty:i===1?0:i===2?100:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:'2020-01-01 00:00:00',actualCompleteTime:i===2?'2026-12-01 12:00:00':null,remark:i===130?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
+workorders[0].planFollowWordNo='SYN-FOLLOW-000';
+for(const [i,row] of workorders.entries()){
+  if(i===1){row.workorderNo='2026-A-001-01-1';row.remark='2026-A-001-01';continue;}
+  row.orderNumber=row.workorderNo;
+}
+workorders[4].orderNumber=workorders[0].orderNumber;
+workorders[5].remark=workorders[6].orderNumber;
+workorders[7].orderNumber=null;
+workorders[7].remark='PO-SYN-007';
 const fakeFetch=async(url,init)=>{
  assert.match(String(url),/^https:\/\/mes\.test\/lightmesapi\/open\//);
  assert.equal(init.method,'POST');assert.equal(init.redirect,'error');assert.equal(init.headers.AccessKeyId,'synthetic-key-id');assert.equal(init.headers.AccessKeySecret,'synthetic-key-secret');
@@ -82,6 +111,8 @@ try{
  deniedSources.add('getMachineList');deniedSources.add('selectComplishReport');deniedSources.add('selectTaskUseMaterial');
  const partial=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
  assert.equal(partial.workorders.length,131);assert(partial.lastSuccessAt);assert.equal(partial.lastError,'');
+ assert.equal(partial.workorders[0].planFollowWordNo,'SYN-FOLLOW-000');
+ assert.equal(partial.workorders[0].remark,'Synthetic note');
  assert.equal(partial.sourceStatus.machines.state,'unavailable');assert.equal(partial.sourceStatus.trilights.state,'unavailable');
  assert.equal(partial.sourceStatus.complish.state,'unavailable');assert.equal(partial.sourceStatus.complish.lastSuccessAt,'');
  assert(partial.sourceStatus.complish.lastAttemptAt);assert.equal(partial.sourceStatus.oee.state,'current');
@@ -97,6 +128,32 @@ try{
  assert.deepEqual(calls.find(r=>r.name==='selectTaskUseMaterial')?.body,{startTime:'2026-11-07 00:00:00',endTime:'2026-12-06 23:59:59',pageNum:1,pageSize:100});
  assert.deepEqual(data.materialUses.map(r=>r.id),['MU-A','MU-B','MU-U']);assert.equal(data.materialUses[0].useTime,'2026-12-06 00:30:00');assert.equal(data.materialUses[0].useQty,0);
  assert.deepEqual(calls.filter(r=>r.name==='filterWorkorder').map(r=>r.body.pageNum),[1,2]);assert.equal(data.windowEnd,'2026-12-07 00:00:00');assert(!JSON.stringify(data).includes('synthetic-key'));assert(!JSON.stringify(data).includes('rawKey'));pass('Complete paginated snapshots preserve int64 IDs, unknown vs zero, dated tasks, schedules and individual reports.');
+ const pmcFor=(feed,workorderNo)=>feed.pmc.orders.find(order=>order.key===feed.pmc.links[workorderNo]);
+ const sharedPmc=pmcFor(data,'SYN-MES-000');
+ assert.equal(pmcFor(data,'SYN-MES-004'),sharedPmc);
+ assert.deepEqual([sharedPmc.lineCount,sharedPmc.inboundShortage,sharedPmc.inboundTimeliness,sharedPmc.kitRecordedLines],[2,10,null,1]);
+ const codedPmc=pmcFor(data,'2026-A-001-01-1');
+ assert.deepEqual([codedPmc.lineCount,codedPmc.inboundShortage,codedPmc.inboundTimeliness,codedPmc.kitRecordedLines],[1,0,'on_time',1]);
+ const blankPmc=pmcFor(data,'SYN-MES-002');
+ assert.deepEqual([blankPmc.inboundShortage,blankPmc.inboundTimeliness,blankPmc.kitRecordedLines],[null,null,0]);
+ assert.equal(pmcFor(data,'SYN-MES-003').inboundTimeliness,'late');
+ assert.equal(pmcFor(data,'SYN-MES-005'),undefined);
+ const poPmc=pmcFor(data,'SYN-MES-007');
+ assert.deepEqual([poPmc.orderNo,poPmc.inboundShortage,poPmc.inboundTimeliness],['PMC-SYN-007',0,null]);
+ const duplicatePmc=pmcFor(data,'SYN-MES-008');
+ assert.deepEqual([duplicatePmc.lineConflict,duplicatePmc.inboundShortage,duplicatePmc.inboundTimeliness],[true,null,null]);
+ assert.equal(pmcFor(data,'SYN-MES-011'),undefined);
+ assert.equal(pmcFor(data,'SYN-MES-010').customerCode,'B');
+ const writesBeforePmcRead=persisted.length,mesCallsBeforePmcRead=calls.length;
+ const pmcSales=await ok('mes-dashboard-data',undefined,sales);
+ const pmcTeam=await ok('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'mes-team-a'});
+ assert.equal(pmcFor(pmcSales,'SYN-MES-000'),undefined);
+ assert.equal(pmcFor(pmcSales,'2026-A-001-01-1').inboundTimeliness,'on_time');
+ assert.equal(pmcFor(pmcTeam,'SYN-MES-000').inboundShortage,10);
+ for(const feed of [pmcSales,pmcTeam])assert(!feed.pmc.orders.some(row=>row.customerCode==='B'));
+ assert.equal(persisted.length,writesBeforePmcRead);
+ assert.equal(calls.length,mesCallsBeforePmcRead);
+ pass('PMC metrics use complete authorized order groups, distinct MES and warehouse quantities, and read-only scoped source facts.');
  assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='report'").get().n,1);pass('Orders, original attachments, legacy reports, versions and BF warehouse quantities remain byte-for-byte unchanged.');
  const cacheBytes=()=>db.prepare("SELECT data FROM records WHERE id='mes_dashboard_snapshot_current'").get().data;
  const assertBoundedStorage=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_snapshot'").get().n,1);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_status'").get().n,1);assert.deepEqual(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_batch'").all().map(row=>row.data),[JSON.stringify(legacyBatch)]);assert.deepEqual(files,originalFiles);};

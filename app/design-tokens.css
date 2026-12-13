@@ -1,16 +1,10 @@
-/* DOON 订单中台 · Apple 极简白主题（macOS / iCloud 官方配色体系）
-   特征：纯白主画布 #FFFFFF + 苹果浅灰侧栏 #F5F5F7 + 柔和深炭灰字 #1D1D1F + 苹果蓝 #0071E3 + 严控警示色 */
-
 :root,
 .dark {
-  /* 品牌与交互主色（Apple Blue） */
   --brand: #0071e3;
   --brand-h: #005bb5;
   --brand-50: #ebf5ff;
   --brand-100: #cce5ff;
   --on-brand: #ffffff;
-
-  /* 纯白主底 + 苹果柔和浅灰 + 苹果深炭灰文字 */
   --canvas: #ffffff;
   --surface: #ffffff;
   --subtle: #f5f5f7;
@@ -19,19 +13,13 @@
   --text-3: #86868b;
   --border-default: #e5e5ea;
   --border-strong: #d2d2d7;
-
-  /* 苹果浅灰侧栏 + 纯白浮起当前项 */
-  --sidebar-bg: #f5f5f7;
-  --sidebar-text: #515154;
-  --sidebar-active: #ffffff;
-  --sidebar-active-text: #0071e3;
-  --sidebar-bar: #0071e3;
-
-  /* 表格 */
-  --excel-head: #f5f5f7;
+  --sidebar-bg: var(--subtle);
+  --sidebar-text: var(--text-2);
+  --sidebar-active: var(--surface);
+  --sidebar-active-text: var(--brand);
+  --sidebar-bar: var(--brand);
+  --excel-head: var(--subtle);
   --row-hover: #f9f9fb;
-
-  /* 克制语义状态色（1 主色 + 严控警示，绝不五颜六色） */
   --success: #248a3d;
   --success-bg: #effaf2;
   --success-fg: #1d7432;
@@ -44,17 +32,15 @@
   --danger-bg: #fff2f2;
   --danger-fg: #c20013;
   --danger-border: #ffd1d4;
-  --info: #0071e3;
-  --info-bg: #ebf5ff;
-  --info-fg: #005bb5;
-  --info-border: #cce5ff;
-  --purple-bg: #f5f5f7;
-  --purple-fg: #515154;
-  --purple-border: #e5e5ea;
-  --neutral-bg: #f5f5f7;
-  --neutral-fg: #515154;
-
-  /* 苹果招牌柔和圆角与轻盈阴影 */
+  --info: var(--brand);
+  --info-bg: var(--brand-50);
+  --info-fg: var(--brand-h);
+  --info-border: var(--brand-100);
+  --purple-bg: var(--subtle);
+  --purple-fg: var(--text-2);
+  --purple-border: var(--border-default);
+  --neutral-bg: var(--subtle);
+  --neutral-fg: var(--text-2);
   --r-sm: 6px;
   --r-md: 10px;
   --r-lg: 14px;
@@ -64,8 +50,6 @@
   --sh-lg: 0 20px 48px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.05);
   --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-
-  /* 同步映射到 shadcn/ui 标准变量，彻底消除暗色媒体查询漏色 */
   --background: var(--canvas);
   --foreground: var(--text);
   --card: var(--surface);
@@ -92,28 +76,25 @@
   --sidebar-accent: var(--sidebar-active);
   --sidebar-accent-foreground: var(--sidebar-active-text);
   --sidebar-border: var(--border-default);
-  --sidebar-ring: #6eb4ff;
+  --sidebar-ring: var(--ring);
   --chart-1: #0a66c2;
   --chart-2: #2d8a56;
   --chart-3: #d0831a;
   --chart-4: #b8c4d4;
   --chart-5: #d64545;
-  /* PMC 看板 P3 柔雾蓝商务色板（7天内到期归为安全绿） */
-  --pmc-chart-main: #0a66c2;
+  --pmc-chart-main: var(--chart-1);
   --pmc-chart-main-soft: #ebf4fc;
-  --pmc-chart-warn: #d0831a;
+  --pmc-chart-warn: var(--chart-3);
   --pmc-chart-warn-soft: #fff7ea;
   --pmc-chart-warn-bd: #edc58a;
-  --pmc-chart-late: #d64545;
+  --pmc-chart-late: var(--chart-5);
   --pmc-chart-late-soft: #fdf0f0;
   --pmc-chart-late-bd: #eea6a6;
-  --pmc-chart-safe: #2d8a56;
+  --pmc-chart-safe: var(--chart-2);
   --pmc-chart-safe-soft: #eef9f2;
   --pmc-chart-safe-bd: #b6e0c6;
-  --pmc-chart-muted: #b8c4d4;
+  --pmc-chart-muted: var(--chart-4);
 }
-
-/* 通用微交互动效 */
 @keyframes doon-check-draw {
   from {
     stroke-dashoffset: 24;
@@ -134,25 +115,6 @@
   }
 }
 
-@keyframes doon-row-flash {
-  0%,
-  30% {
-    background-color: var(--success-bg);
-  }
-  100% {
-    background-color: transparent;
-  }
-}
-
-@keyframes doon-skeleton {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 .doon-save-check path {
   stroke-dasharray: 24;
   stroke-dashoffset: 24;
@@ -169,77 +131,13 @@
   animation: doon-save-shake 0.3s ease-in-out;
 }
 
-.doon-row-saved,
-tr.doon-row-saved > td {
-  animation: doon-row-flash 0.9s ease-in-out;
-}
-
-.doon-skeleton {
-  height: 12px;
-  border-radius: 4px;
-  background: linear-gradient(90deg, var(--subtle) 25%, var(--border-default) 50%, var(--subtle) 75%);
-  background-size: 200% 100%;
-  animation: doon-skeleton 1.3s infinite;
-}
-
-/* 统一语义状态徽章 */
-.doon-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 20px;
-  padding: 0 8px;
-  border-radius: 99px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.doon-badge::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.doon-badge.neutral {
-  background: var(--neutral-bg);
-  color: var(--neutral-fg);
-}
-
-.doon-badge.info {
-  background: var(--info-bg);
-  color: var(--info-fg);
-}
-
-.doon-badge.warning {
-  background: var(--warning-bg);
-  color: var(--warning-fg);
-}
-
-.doon-badge.success {
-  background: var(--success-bg);
-  color: var(--success-fg);
-}
-
-.doon-badge.danger {
-  background: var(--danger-bg);
-  color: var(--danger-fg);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .doon-save-check path,
-  .doon-save-shake,
-  .doon-row-saved,
-  tr.doon-row-saved > td,
-  .doon-skeleton {
+  .doon-save-shake {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
 }
-
-/* 顶部居中轻提示（跟随文本自适应宽度、居中、无多余关闭按钮） */
 [data-sonner-toaster].doon-toaster {
   --width: auto;
   z-index: 10002 !important;

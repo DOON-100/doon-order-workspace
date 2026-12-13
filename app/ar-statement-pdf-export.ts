@@ -5,114 +5,73 @@ import {request} from './ui';
 
 type Row = Record<string, any>;
 
-function fmtNum(cents: unknown): string {
-  const n = typeof cents === 'number' && Number.isFinite(cents) ? cents : 0;
-  return (n / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const decimals = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+function fmtNum(cents: number) {
+  return decimals.format(Number.isFinite(cents) ? cents / 100 : 0);
 }
 
-function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
-  const rawParagraphs = String(text || '').split(/\r?\n/);
+function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number) {
   const out: string[] = [];
-  for (const para of rawParagraphs) {
-    const trimmed = para.trimEnd();
-    if (!trimmed) {
-      out.push('');
-      continue;
-    }
+  for (const paragraph of String(text).split(/\r?\n/)) {
     let line = '';
-    for (const ch of Array.from(trimmed)) {
-      const test = line + ch;
-      if (line && ctx.measureText(test).width > maxWidth) {
+    for (const ch of paragraph.trimEnd()) {
+      if (line && ctx.measureText(line + ch).width > maxWidth) {
         out.push(line);
-        line = ch;
-      } else {
-        line = test;
+        line = '';
       }
+      line += ch;
     }
-    if (line) out.push(line);
+    out.push(line);
   }
-  return out.length ? out : [''];
+  return out;
 }
 
-function dataUrlToBytes(dataUrl: string): Uint8Array {
-  const base64 = dataUrl.split(',')[1] || '';
-  const bin = atob(base64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-function buildPdfFromJpegPages(pages: Array<{jpeg: Uint8Array; widthPx: number; heightPx: number}>): Blob {
-  const pageW = 595.28;
-  const pageH = 841.89;
-  const enc = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  const offsets: number[] = [0];
+async function buildPdfFromJpegPages(canvases: HTMLCanvasElement[]): Promise<Blob> {
+  const chunks: BlobPart[] = [];
+  const offsets = [0];
+  const encoder = new TextEncoder();
   let cursor = 0;
-
-  const pushStr = (s: string) => {
-    const b = enc.encode(s);
-    chunks.push(b);
-    cursor += b.byteLength;
-  };
-  const pushBytes = (b: Uint8Array) => {
-    chunks.push(b);
-    cursor += b.byteLength;
-  };
-
-  pushStr('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
-
-  // Object 1: Catalog, Object 2: Pages
-  // For each page i (0..N-1):
-  //   pageObj = 3 + i * 3
-  //   contentObj = 4 + i * 3
-  //   imgObj = 5 + i * 3
-  const pageObjIds = pages.map((_, i) => 3 + i * 3);
-
-  offsets[1] = cursor;
-  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
-
-  offsets[2] = cursor;
-  pushStr(`2 0 obj\n<< /Type /Pages /Count ${pages.length} /Kids [${pageObjIds.map(id => `${id} 0 R`).join(' ')}] >>\nendobj\n`);
-
-  pages.forEach((p, idx) => {
-    const pageId = 3 + idx * 3;
-    const contentId = 4 + idx * 3;
-    const imgId = 5 + idx * 3;
-    const imgName = `/Im${idx + 1}`;
-    const contentStream = `q\n${pageW.toFixed(2)} 0 0 ${pageH.toFixed(2)} 0 0 cm\n${imgName} Do\nQ\n`;
-    const contentBytes = enc.encode(contentStream);
-
-    offsets[pageId] = cursor;
-    pushStr(
-      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] /Resources << /XObject << ${imgName} ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`,
-    );
-
-    offsets[contentId] = cursor;
-    pushStr(`${contentId} 0 obj\n<< /Length ${contentBytes.byteLength} >>\nstream\n`);
-    pushBytes(contentBytes);
-    pushStr('\nendstream\nendobj\n');
-
-    offsets[imgId] = cursor;
-    pushStr(
-      `${imgId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.widthPx} /Height ${p.heightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpeg.byteLength} >>\nstream\n`,
-    );
-    pushBytes(p.jpeg);
-    pushStr('\nendstream\nendobj\n');
-  });
-
-  const totalObjs = 2 + pages.length * 3;
-  const xrefOffset = cursor;
-  pushStr(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
-  for (let id = 1; id <= totalObjs; id++) {
-    pushStr(`${String(offsets[id] || 0).padStart(10, '0')} 00000 n \n`);
+  function push(part: string | Blob) {
+    const bytes = typeof part === 'string' ? encoder.encode(part) : part;
+    chunks.push(bytes);
+    cursor += bytes instanceof Blob ? bytes.size : bytes.byteLength;
   }
-  pushStr(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF`);
+  function object(id: number, dictionary: string, stream?: Blob) {
+    offsets[id] = cursor;
+    push(`${id} 0 obj\n<<${dictionary ? ' ' + dictionary : ''}`);
+    if (stream) {
+      push(` /Length ${stream.size} >>\nstream\n`);
+      push(stream);
+      push('\nendstream');
+    } else {
+      push(' >>');
+    }
+    push('\nendobj\n');
+  }
 
-  return new Blob(chunks as BlobPart[], {type: 'application/pdf'});
+  push('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n');
+  const pageIds = canvases.map((_, i) => 3 + i * 3);
+  object(1, '/Type /Catalog /Pages 2 0 R');
+  object(2, `/Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map(id => id + ' 0 R').join(' ')}]`);
+  const width = 595.28, height = 841.89;
+  for (const [idx, canvas] of canvases.entries()) {
+    const id = pageIds[idx];
+    const image = `/Im${idx + 1}`;
+    const jpeg = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('对账单图片生成失败。')), 'image/jpeg', 0.92);
+    });
+    object(id, `/Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << ${image} ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R`);
+    object(id + 1, '', new Blob([`q\n${width} 0 0 ${height} 0 0 cm\n${image} Do\nQ\n`]));
+    object(id + 2, `/Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`, jpeg);
+  }
+  const xref = cursor;
+  push(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);
+  for (const offset of offsets.slice(1)) push(`${String(offset).padStart(10, '0')} 00000 n \n`);
+  push(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+  return new Blob(chunks, {type: 'application/pdf'});
 }
 
-function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number; heightPx: number}> {
+function renderStatementPages(d: Row) {
   const W = 1488;
   const H = 2105;
   const M = 96;
@@ -121,12 +80,40 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
   const fontSans = '"Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif';
 
   const canvases: HTMLCanvasElement[] = [];
-  let canvas = document.createElement('canvas');
-  let ctx = canvas.getContext('2d')!;
+  let ctx!: CanvasRenderingContext2D;
   let y = M;
 
+  function font(spec: string, color: string) {
+    ctx.font = spec + 'px ' + fontSans;
+    ctx.fillStyle = color;
+  }
+  function lineRule(color: string, width: number) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(M, y);
+    ctx.lineTo(W - M, y);
+    ctx.stroke();
+    y += 28;
+  }
+  function box(height: number, background: string, border: string, width = 1.5) {
+    if (background) {
+      ctx.fillStyle = background;
+      ctx.fillRect(M, y, contentW, height);
+    }
+    ctx.strokeStyle = border;
+    ctx.lineWidth = width;
+    ctx.strokeRect(M, y, contentW, height);
+  }
+  function paragraph(text: string, width: number, lineHeight: number, omitEmpty = false) {
+    for (const line of wrapTextLines(ctx, text, width)) {
+      if (!line && omitEmpty) continue;
+      ctx.fillText(line, M, y);
+      y += lineHeight;
+    }
+  }
   const newPage = (isContinuation: boolean) => {
-    canvas = document.createElement('canvas');
+    const canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
     ctx = canvas.getContext('2d')!;
@@ -136,88 +123,50 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
     canvases.push(canvas);
     y = M;
     if (isContinuation) {
-      ctx.font = `600 22px ${fontSans}`;
-      ctx.fillStyle = '#475569';
+      font('600 22', '#475569');
       ctx.fillText(`STATEMENT OF ACCOUNT — ${d.number || ''} (Continued)`, M, y);
       y += 42;
-      ctx.strokeStyle = '#CBD5E1';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(M, y);
-      ctx.lineTo(W - M, y);
-      ctx.stroke();
-      y += 28;
+      lineRule('#CBD5E1', 2);
     }
   };
 
   newPage(false);
 
-  // Header: Issuer & Title
-  ctx.font = `700 38px ${fontSans}`;
-  ctx.fillStyle = '#0F172A';
-  const issuerLines = wrapTextLines(ctx, d.issuerName || 'STATEMENT OF ACCOUNT', contentW - 380);
-  for (const line of issuerLines) {
-    ctx.fillText(line, M, y);
-    y += 48;
-  }
+  font('700 38', '#0F172A');
+  paragraph(d.issuerName || 'STATEMENT OF ACCOUNT', contentW - 380, 48);
 
-  // Right-aligned badge title
-  ctx.font = `700 32px ${fontSans}`;
-  ctx.fillStyle = '#0071E3';
+  font('700 32', '#0071E3');
   ctx.textAlign = 'right';
   ctx.fillText('STATEMENT OF ACCOUNT', W - M, M + 4);
   ctx.textAlign = 'left';
 
   if (d.issuerAddress || d.issuerContact) {
-    ctx.font = `400 21px ${fontSans}`;
-    ctx.fillStyle = '#475569';
+    font('400 21', '#475569');
     const sub = [d.issuerAddress, d.issuerContact].filter(Boolean).join('\n');
-    for (const line of wrapTextLines(ctx, sub, contentW - 260)) {
-      if (!line) continue;
-      ctx.fillText(line, M, y);
-      y += 30;
-    }
+    paragraph(sub, contentW - 260, 30, true);
   }
 
   y = Math.max(y + 18, M + 96);
-  ctx.strokeStyle = '#0F172A';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(M, y);
-  ctx.lineTo(W - M, y);
-  ctx.stroke();
-  y += 28;
+  lineRule('#0F172A', 3);
 
-  // Two-column metadata: Bill To (left) | Statement Info (right)
   const metaStartY = y;
   const leftW = Math.floor(contentW * 0.56);
   const rightX = M + leftW + 36;
   const rightW = contentW - leftW - 36;
 
-  ctx.font = `700 20px ${fontSans}`;
-  ctx.fillStyle = '#64748B';
+  font('700 20', '#64748B');
   ctx.fillText('BILL TO', M, y);
-  let leftY = y + 32;
-  ctx.font = `700 26px ${fontSans}`;
-  ctx.fillStyle = '#0F172A';
-  for (const line of wrapTextLines(ctx, d.customerName || '—', leftW)) {
-    ctx.fillText(line, M, leftY);
-    leftY += 36;
-  }
+  y += 32;
+  font('700 26', '#0F172A');
+  paragraph(d.customerName || '—', leftW, 36);
   if (d.customerReference) {
-    ctx.font = `400 21px ${fontSans}`;
-    ctx.fillStyle = '#334155';
-    ctx.fillText(`Account Ref: ${d.customerReference}`, M, leftY);
-    leftY += 30;
+    font('400 21', '#334155');
+    ctx.fillText(`Account Ref: ${d.customerReference}`, M, y);
+    y += 30;
   }
   if (d.customerAddress) {
-    ctx.font = `400 21px ${fontSans}`;
-    ctx.fillStyle = '#475569';
-    for (const line of wrapTextLines(ctx, d.customerAddress, leftW)) {
-      if (!line) continue;
-      ctx.fillText(line, M, leftY);
-      leftY += 30;
-    }
+    font('400 21', '#475569');
+    paragraph(d.customerAddress, leftW, 30, true);
   }
 
   let rightY = metaStartY;
@@ -227,20 +176,17 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
     ['Currency:', String(d.currency || 'USD')],
   ];
   for (const [k, v] of metaRows) {
-    ctx.font = `600 21px ${fontSans}`;
-    ctx.fillStyle = '#64748B';
+    font('600 21', '#64748B');
     ctx.fillText(k, rightX, rightY);
-    ctx.font = `700 22px ${fontSans}`;
-    ctx.fillStyle = '#0F172A';
+    font('700 22', '#0F172A');
     ctx.textAlign = 'right';
     ctx.fillText(v, rightX + rightW, rightY);
     ctx.textAlign = 'left';
     rightY += 36;
   }
 
-  y = Math.max(leftY, rightY) + 28;
+  y = Math.max(y, rightY) + 28;
 
-  // Table columns
   const cols: Array<{label: string; w: number; align: 'left' | 'right'}> = [
     {label: 'Date', w: 145, align: 'left'},
     {label: 'PI / Invoice No.', w: 255, align: 'left'},
@@ -251,27 +197,25 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
     {label: 'Requested', w: contentW - (145 + 255 + 250 + 145 + 165 + 155), align: 'right'},
   ];
 
+  let columnX = M;
+  const anchors = cols.map(col => {
+    const x = columnX + (col.align === 'right' ? col.w - 14 : 14);
+    columnX += col.w;
+    return x;
+  });
+  function drawCells(cells: string[][], header = false) {
+    cols.forEach(({align}, index) => {
+      ctx.textAlign = align;
+      if (!header) font(index === 1 || index === 6 ? '600 20' : '400 20', '#0F172A');
+      cells[index].forEach((line, i) => ctx.fillText(line, anchors[index], y + (header ? 15 : 14) + i * 28));
+    });
+    ctx.textAlign = 'left';
+  }
   const drawTableHeader = () => {
-    const h = 52;
-    ctx.fillStyle = '#F1F5F9';
-    ctx.fillRect(M, y, contentW, h);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(M, y, contentW, h);
-    let cx = M;
-    ctx.font = `700 20px ${fontSans}`;
-    ctx.fillStyle = '#1E293B';
-    for (const col of cols) {
-      if (col.align === 'right') {
-        ctx.textAlign = 'right';
-        ctx.fillText(col.label, cx + col.w - 14, y + 15);
-        ctx.textAlign = 'left';
-      } else {
-        ctx.fillText(col.label, cx + 14, y + 15);
-      }
-      cx += col.w;
-    }
-    y += h;
+    box(52, '#F1F5F9', '#CBD5E1');
+    font('700 20', '#1E293B');
+    drawCells(cols.map(col => [col.label]), true);
+    y += 52;
   };
 
   drawTableHeader();
@@ -302,16 +246,8 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
       drawTableHeader();
     }
 
-    if (idx % 2 === 1) {
-      ctx.fillStyle = '#FAFCFF';
-      ctx.fillRect(M, y, contentW, rowH);
-    }
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(M, y, contentW, rowH);
-
-    let cx = M;
-    const cellValues = [
+    box(rowH, idx % 2 ? '#FAFCFF' : '', '#E2E8F0');
+    drawCells([
       [String(l.issueDate || '—')],
       piWrapped,
       refWrapped,
@@ -319,54 +255,25 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
       [fmtNum(charge)],
       [fmtNum(paid)],
       [fmtNum(req)],
-    ];
-
-    cols.forEach((col, ci) => {
-      ctx.font = ci === 1 || ci === 6 ? `600 20px ${fontSans}` : `400 20px ${fontSans}`;
-      ctx.fillStyle = '#0F172A';
-      const arr = cellValues[ci];
-      arr.forEach((txt, li) => {
-        const ty = y + 14 + li * 28;
-        if (col.align === 'right') {
-          ctx.textAlign = 'right';
-          ctx.fillText(txt, cx + col.w - 14, ty);
-          ctx.textAlign = 'left';
-        } else {
-          ctx.fillText(txt, cx + 14, ty);
-        }
-      });
-      cx += col.w;
-    });
+    ]);
 
     y += rowH;
   }
 
-  // Total Footer Row
   if (y + 120 > bottomLimit) newPage(true);
-  const totalRowH = 58;
-  ctx.fillStyle = '#EFF6FF';
-  ctx.fillRect(M, y, contentW, totalRowH);
-  ctx.strokeStyle = '#93C5FD';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(M, y, contentW, totalRowH);
-
-  ctx.font = `700 22px ${fontSans}`;
-  ctx.fillStyle = '#0F172A';
+  box(58, '#EFF6FF', '#93C5FD', 2);
+  font('700 22', '#0F172A');
   ctx.fillText(`TOTAL (${d.currency || 'USD'})`, M + 16, y + 17);
 
-  let tx = M + cols[0].w + cols[1].w + cols[2].w + cols[3].w;
   ctx.textAlign = 'right';
-  ctx.fillText(fmtNum(sumCharge), tx + cols[4].w - 14, y + 17);
-  tx += cols[4].w;
-  ctx.fillText(fmtNum(sumPaid), tx + cols[5].w - 14, y + 17);
-  tx += cols[5].w;
+  ctx.fillText(fmtNum(sumCharge), anchors[4], y + 17);
+  ctx.fillText(fmtNum(sumPaid), anchors[5], y + 17);
   ctx.fillStyle = '#0071E3';
   ctx.font = `700 24px ${fontSans}`;
-  ctx.fillText(`${d.currency || ''} ${fmtNum(d.totalCents ?? sumReq)}`.trim(), tx + cols[6].w - 14, y + 16);
+  ctx.fillText(`${d.currency || ''} ${fmtNum(d.totalCents ?? sumReq)}`.trim(), anchors[6], y + 16);
   ctx.textAlign = 'left';
-  y += totalRowH + 36;
+  y += 94;
 
-  // Payment Instructions Block
   const bank = d.bank || {};
   const bankPairs = [
     ['Beneficiary', bank.beneficiary],
@@ -378,27 +285,20 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
   const estBankHeight = 160 + bankPairs.length * 36 + (d.customerNote ? 90 : 0);
   if (y + estBankHeight > bottomLimit) newPage(true);
 
-  ctx.font = `700 24px ${fontSans}`;
-  ctx.fillStyle = '#0F172A';
+  font('700 24', '#0F172A');
   ctx.fillText('Payment Instructions', M, y);
   y += 38;
 
   if (bankPairs.length > 0) {
     const boxPad = 22;
     const boxLinesHeight = bankPairs.length * 36 + boxPad * 2 - 6;
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillRect(M, y, contentW, boxLinesHeight);
-    ctx.strokeStyle = '#CBD5E1';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(M, y, contentW, boxLinesHeight);
+    box(boxLinesHeight, '#F8FAFC', '#CBD5E1');
 
     let by = y + boxPad;
     for (const [label, val] of bankPairs) {
-      ctx.font = `600 21px ${fontSans}`;
-      ctx.fillStyle = '#475569';
+      font('600 21', '#475569');
       ctx.fillText(`${label}:`, M + 24, by);
-      ctx.font = `700 21px ${fontSans}`;
-      ctx.fillStyle = '#0F172A';
+      font('700 21', '#0F172A');
       ctx.fillText(val, M + 310, by);
       by += 36;
     }
@@ -406,12 +306,10 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
   }
 
   if (d.customerNote) {
-    ctx.font = `600 20px ${fontSans}`;
-    ctx.fillStyle = '#334155';
+    font('600 20', '#334155');
     ctx.fillText('Remarks / Notes:', M, y);
     y += 30;
-    ctx.font = `400 20px ${fontSans}`;
-    ctx.fillStyle = '#475569';
+    font('400 20', '#475569');
     for (const line of wrapTextLines(ctx, String(d.customerNote), contentW)) {
       if (y + 32 > bottomLimit) newPage(true);
       ctx.fillText(line, M, y);
@@ -421,18 +319,9 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
   }
 
   if (y + 70 > bottomLimit) newPage(true);
-  ctx.font = `600 20px ${fontSans}`;
-  ctx.fillStyle = '#334155';
-  for (const line of wrapTextLines(
-    ctx,
-    `Please quote ${d.number || 'this Statement No.'} with your payment and send the remittance advice. Thank you.`,
-    contentW,
-  )) {
-    ctx.fillText(line, M, y);
-    y += 28;
-  }
+  font('600 20', '#334155');
+  paragraph(`Please quote ${d.number || 'this Statement No.'} with your payment and send the remittance advice. Thank you.`, contentW, 28);
 
-  // Page numbers at bottom
   canvases.forEach((c, idx) => {
     const pctx = c.getContext('2d')!;
     pctx.font = `400 18px ${fontSans}`;
@@ -441,29 +330,17 @@ function renderStatementPages(d: Row): Array<{jpeg: Uint8Array; widthPx: number;
     pctx.fillText(`Page ${idx + 1} of ${canvases.length}`, W - M, H - 64);
     pctx.textAlign = 'left';
   });
-
-  return canvases.map(c => ({
-    jpeg: dataUrlToBytes(c.toDataURL('image/jpeg', 0.92)),
-    widthPx: c.width,
-    heightPx: c.height,
-  }));
+  return canvases;
 }
 
 export async function downloadCustomerStatementPdf(statementId: string, teamId = '', preloadedItem?: Row | null): Promise<void> {
   const qs = new URLSearchParams({id: statementId});
   if (teamId) qs.set('teamId', teamId);
 
-  // Enforce server-side export permission & source validation first
   const checkRes = await businessTeamFetch(`/api/workspace/ar-pi-statement-file?${qs.toString()}`);
   if (!checkRes.ok) {
-    let errMsg = '对账单暂不可导出。';
-    try {
-      const errJson = (await checkRes.json()) as any;
-      if (errJson?.error) errMsg = errJson.error;
-    } catch {
-      // ignore json parse failure
-    }
-    throw new Error(errMsg);
+    const error = await checkRes.json().catch(() => null) as {error?: string} | null;
+    throw new Error(error?.error || '对账单暂不可导出。');
   }
 
   let item = preloadedItem;
@@ -473,8 +350,7 @@ export async function downloadCustomerStatementPdf(statementId: string, teamId =
   }
   if (!item) throw new Error('未读取到 Statement 内容。');
 
-  const pages = renderStatementPages(item);
-  const pdfBlob = buildPdfFromJpegPages(pages);
+  const pdfBlob = await buildPdfFromJpegPages(renderStatementPages(item));
   const url = URL.createObjectURL(pdfBlob);
   const a = document.createElement('a');
   a.href = url;

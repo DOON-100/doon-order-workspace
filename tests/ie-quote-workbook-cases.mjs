@@ -1,4 +1,3 @@
-// All fixture content is synthetic. Never add customer workbooks to this test.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import fs from 'node:fs/promises';

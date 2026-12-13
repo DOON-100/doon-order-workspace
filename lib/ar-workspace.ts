@@ -1,6 +1,7 @@
 import {orderPiTypeLabel} from './ar-order-pi-links';
+import {today as arToday} from './business-date';
 import {arModuleAccess,arModuleRecordAllowed} from './ar-module-access';
-import {all,clean,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,type Entity,type Member,type State} from './domain';
 import {projectChargeAmounts,projectAllocationNet,type ProjectCharge} from './customer-project-finance';
 import {serviceReceivedCents} from './service-workspace';
 import {orderPiDue,orderPiReceived,orderPiVisible} from './ar-order-pi';
@@ -17,9 +18,8 @@ export type ArRow={id:string;sourceKind:string;sourceId:string;canonicalKey:stri
 const list=(v:unknown):string[]=>Array.isArray(v)?v.filter((x):x is string=>typeof x==='string'):[];
 const cents=(v:unknown):number|null=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0?v:null;
 export function arDay(v:unknown){const d=typeof v==='string'?v:'';if(!/^\d{4}-\d{2}-\d{2}$/.test(d))return '';const t=new Date(d+'T00:00:00Z');return Number.isFinite(+t)&&t.toISOString().slice(0,10)===d?d:'';}
-export function arToday(){return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+export {arToday};
 export function arReadOnly(s:State,m:Member){return all(s,'ar_access_grant').some(g=>g.active===true&&g.memberId===m.id&&g.readOnly===true);}
-/** Export grants remain scoped independently from read grants. Reading another team never extends export rights. */
 export function arExportAccess(s:State,m:Member){
  const roster=arModuleAccess(s,m),valid=roster.allowed,teams=all(s,'customer_project_team').filter(t=>roster.teamIds.includes(t.id));
  const grants=valid?all(s,'ar_access_grant').filter(g=>g.active===true&&g.memberId===m.id):[];
@@ -31,7 +31,6 @@ export function arExportAccess(s:State,m:Member){
 export function arExportRowsAllowed(s:State,m:Member,rows:Record<string,any>[]){
  const scope=arExportAccess(s,m);return scope.company||rows.length>0&&rows.every(row=>!!row.teamId&&scope.teamIds.includes(row.teamId));
 }
-/** The selected read scope and every exported row must both fit the caller's current export scope. */
 export function arExportAllowed(s:State,m:Member,teamId:string,rows:Record<string,any>[]){
  const scope=arExportAccess(s,m);if(scope.company)return true;
  if(!scope.teamIds.length)return false;
@@ -61,7 +60,6 @@ export function arChargeSchedule(s:State,charge:Entity,receivedCents:number){
  let remaining=receivedCents;for(const p of [...plans].sort((a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999')||a.index-b.index)){if(p.amountCents===null)continue;const applied=Math.min(remaining,p.amountCents);p.receivedCents=applied;p.balanceCents=p.amountCents-applied;remaining-=applied;}
  return plans;
 }
-/** Only explicit snapshots or a historical project version can attribute money. Current customer membership is never an attribution. */
 export function arAttribution(s:State,r:Entity):{teamId:string;basis:string}{
  const binding=arBinding(s,r);if(binding)return {teamId:clean(binding.teamId),basis:'confirmed_binding'};
  for(const key of ['attributionTeamIdSnapshot','attributionTeamId','teamId'])if(Object.hasOwn(r,key))return {teamId:clean(r[key]),basis:'source_snapshot'};
@@ -77,7 +75,7 @@ export function arAttribution(s:State,r:Entity):{teamId:string;basis:string}{
 }
 function canonical(s:State,r:Entity){return clean(arBinding(s,r)?.canonicalKey||r.arCanonicalKey)||`${r.kind}:${r.id}`;}
 function base(s:State,r:Entity,title:string,amount:unknown,currency:unknown,date:unknown):ArRow{
- const attribution=arAttribution(s,r),customer=all(s,'customer_account').find(c=>c.id===r.customerId),team=all(s,'customer_project_team').find(t=>t.id===attribution.teamId);
+ const attribution=arAttribution(s,r),customer=recordOfKind(s,'customer_account',r.customerId),team=recordOfKind(s,'customer_project_team',attribution.teamId);
  const validCurrency=arCurrencies.includes(currency as any),amountCents=cents(amount),issues:string[]=[];
  if(!customer)issues.push('客户待匹配');if(!attribution.teamId)issues.push('原单据所属组待确认');if(attribution.teamId&&!team)issues.push('原所属组目录待确认');if(!validCurrency)issues.push('币种待确认');if(amountCents===null)issues.push('金额待确认');
  return {id:`${r.kind}:${r.id}`,sourceKind:r.kind,sourceId:r.id,canonicalKey:canonical(s,r),customerId:clean(r.customerId),customer:clean(customer?.customer)||'待匹配客户',customerCode:clean(customer?.customerCode),teamId:attribution.teamId,teamName:clean(team?.name)||'未分组 / 待确认',title,currency:validCurrency?String(currency):'',amountCents,date:arDay(date),issues,attributionBasis:attribution.basis};
@@ -101,7 +99,7 @@ export function arReceivables(s:State){
  }
  for(const charge of all(s,'project_charge')){
   let amounts:{amountCents:number;receivedCents:number;balanceCents:number;prepayCents:number}|null=null;
-  try{if(cents(charge.amountCents)!==null)amounts=projectChargeAmounts(s,charge as ProjectCharge);}catch{/* incomplete historical source remains pending */}
+  try{if(cents(charge.amountCents)!==null)amounts=projectChargeAmounts(s,charge as ProjectCharge);}catch{ }
   const row=base(s,charge,clean(charge.title)||'项目收费',amounts?.amountCents,charge.currency,charge.dueDate);
   const valid=!!amounts&&[amounts.amountCents,amounts.receivedCents,amounts.balanceCents].every(n=>cents(n)!==null);
   row.receivedCents=valid?amounts!.receivedCents:null;row.balanceCents=valid?amounts!.balanceCents:null;row.prepayCents=valid?amounts!.prepayCents:null;
@@ -120,7 +118,6 @@ export function arReceivables(s:State){
  for(const r of rows){const original=all(s,r.sourceKind).find(o=>o.id===r.sourceId);r.receivingEntity=clean(original?.receivingEntity);Object.assign(r,arMoneyMetadata(original||{},r.amountCents,r.balanceCents));}
  return deduplicate(rows);
 }
-/** Cash is counted on actual receipt/refund dates. Allocations split attribution; they never create another cash event. */
 export function arCash(s:State){
  const events:ArRow[]=[];
  const push=(row:ArRow)=>{if(!row.date)row.issues.push('实际发生日期待确认');events.push(row);};
@@ -151,7 +148,7 @@ export function arCash(s:State){
   if(event.duplicateConflict||event.amountCents===null){rows.push({...event,teamId:'',teamName:'未分组 / 待确认'});continue;}
   const parts=event.parts as {teamId:string;amountCents:number}[];
   const grouped=new Map<string,number>();for(const p of parts)grouped.set(p.teamId,(grouped.get(p.teamId)||0)+p.amountCents);
-  for(const [teamId,amountCents] of grouped){const team=all(s,'customer_project_team').find(t=>t.id===teamId);rows.push({...event,id:event.id+':'+(teamId||arUngrouped),teamId,teamName:clean(team?.name)||'未分组 / 待确认',amountCents,netCents:amountCents*event.cashSign,issues:event.issues.filter(x=>!teamId||x!=='原单据所属组待确认'),parts:undefined});}
+  for(const [teamId,amountCents] of grouped){const team=recordOfKind(s,'customer_project_team',teamId);rows.push({...event,id:event.id+':'+(teamId||arUngrouped),teamId,teamName:clean(team?.name)||'未分组 / 待确认',amountCents,netCents:amountCents*event.cashSign,issues:event.issues.filter(x=>!teamId||x!=='原单据所属组待确认'),parts:undefined});}
  }
  return {rows,duplicateCount:dedup.duplicateCount};
 }
@@ -159,7 +156,6 @@ export function arShipments(s:State){
  const rows:ArRow[]=[];
  for(const source of s.records.filter(r=>r.kind==='handoff_business_source'&&r.type==='production_shipment'||r.kind==='service_record'&&r.type==='shipment')){
   const isService=source.kind==='service_record',date=isService?source.details?.shipDate:source.fields?.date;
-  // A prepared shipment source is not evidence of an actual shipment. Explicit actual-state evidence is required.
   const actual=source.actualShipped===true||!!arDay(source.actualShipDate)||isService&&source.status==='done';
   let amount:number|null=null,currency=source.currency||source.fields?.currency||source.details?.currency;
   const evidence=arBinding(s,source);if(evidence?.shipmentVerified===true){amount=cents(evidence.shipmentAmountCents);currency=evidence.currency;}
@@ -178,7 +174,7 @@ export function arWorkspaceData(s:State,m:Member,query:ArQuery={}){
  const teamId=clean(query.teamId),customerId=clean(query.customerId),currency=clean(query.currency);
  if(teamId&&!scope.company&&(teamId===arUngrouped||!scope.teamIds.includes(teamId)))throw Object.assign(new Error('没有该组应收数据权限。'),{status:403});
  if(currency&&!arCurrencies.includes(currency as any))throw new Error('币种无效。');
- const period=arPeriod(query.periodType,query.period),today=arToday();
+ const period=arPeriod(query.periodType,query.period);
  const visible=(r:ArRow)=> (scope.company||!!r.teamId&&scope.teamIds.includes(r.teamId))&&(!teamId||(teamId===arUngrouped?!r.teamId:r.teamId===teamId))&&(!customerId||r.customerId===customerId)&&(!currency||r.currency===currency)&&(r.sourceKind!=='ar_order_pi'||orderPiVisible(s,m,{...r,kind:r.sourceKind}))&&(r.sourceKind!=='ar_ledger_document'||arModuleRecordAllowed(s,m,{...r,kind:r.sourceKind}));
  const formal=arReceivables(s),ar=deduplicate([...formal.rows,...arHistoryBalanceRows(s,formal.rows)]),cash=arCash(s),shipped=arShipments(s);
  const receivables=ar.rows.filter(visible),receipts=cash.rows.filter(visible),shipments=shipped.rows.filter(visible);
@@ -194,7 +190,6 @@ export function arWorkspaceData(s:State,m:Member,query:ArQuery={}){
  for(const r of periodRows(receipts))accumulate(r,true);for(const r of periodRows(shipments).filter(r=>r.status==='actual'))accumulate(r,false);
  const allVisible=[...receivables,...receipts,...shipments],customerIds=new Set(allVisible.map(r=>r.customerId));
  const pending:{id:string;sourceKind:string;sourceId:string;customerId:string;customer:string;teamId:string;title:string;issues:string[];currency?:string;sourceAmountCents?:number|null;sourceReceivedCents?:number|null;sourceBalanceCents?:number|null;raw?:{paymentTermsRaw:string;originalAmountDecimal:string;invoiceDateRaw:string;dueDateRaw:string;remarkRaw:string;poPlRaw:string;sourceSheet:string;sourceRow:number|null};confirmed?:boolean;contributesToProductionBalance?:boolean}[]=allVisible.filter(r=>r.issues.length).map(r=>({id:r.id,sourceKind:r.sourceKind,sourceId:r.sourceId,customerId:r.customerId,customer:r.customer,teamId:r.teamId,title:r.title,issues:r.issues}));
- // Registration is tracked independently; immutable legacy rows remain source evidence.
  const registeredLegacy=new Set(all(s,'ar_master_entry').flatMap(r=>[
   ...(r.sourceKind==='ar_legacy_pending'?[r.sourceId]:[]),
   ...(Array.isArray(r.additionalSources)?r.additionalSources.filter((v:Entity)=>v.kind==='ar_legacy_pending').map((v:Entity)=>v.id):[]),

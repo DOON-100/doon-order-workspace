@@ -29,7 +29,6 @@ Copy-Item -LiteralPath (Join-Path $live 'client') -Destination $rollback -Recurs
 if ($LASTEXITCODE -ne 0) { throw '部署前只读校验失败。' }
 $ready = $false
 try {
-    # Keep old hashed assets for open browser tabs. Only code/static resources change.
     Get-ChildItem -LiteralPath (Join-Path $stage 'client\assets') -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $live 'client\assets') -Force }
     Copy-Item -LiteralPath (Join-Path $stage 'workspace-api.mjs') -Destination (Join-Path $live 'workspace-api.mjs') -Force
     Copy-Item -LiteralPath (Join-Path $stage 'client\index.html') -Destination (Join-Path $live 'client\index.html') -Force

@@ -1,5 +1,6 @@
+import {sha256Json} from './sha256';
 import {z} from 'zod';
-import {all,now,newId,type State,type Member,type Entity} from './domain';
+import {recordById,all,now,newId,type State,type Member,type Entity} from './domain';
 import {AppError,commit,json} from './store';
 
 export const changeBasisSchema=z.object({
@@ -11,7 +12,7 @@ function parse<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>{
  const result=schema.safeParse(input);if(!result.success)throw new AppError('请核对变更参数：'+result.error.issues.slice(0,4).map(issue=>issue.path.join('.')).join('、'));return result.data;
 }
 const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical((value as Record<string,unknown>)[key])])):value;
-export async function changeHash(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(canonical(value)))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
+export async function changeHash(value:unknown){return sha256Json(canonical(value));}
 export function schemaSignature(schema:z.ZodTypeAny):unknown{
  const d=schema._def;
  if(d.typeName==='ZodDiscriminatedUnion'||d.typeName==='ZodUnion')return{type:d.typeName,options:d.options.map(schemaSignature)};
@@ -24,7 +25,6 @@ export function schemaSignature(schema:z.ZodTypeAny):unknown{
 }
 export type ChangePlan={payload:Record<string,any>;before:Entity|null;record:Entity;updates:Entity[];idempotent?:boolean;effects?:Record<string,unknown>};
 export type ChangeAdapter={prefix:string;kind:string;protocol:string;payloadSchema:z.ZodTypeAny;types:readonly string[];rules:()=>Promise<string>;authorize:(s:State,m:Member,payload:Record<string,any>)=>void;sources:(s:State,m:Member,payload:Record<string,any>)=>Entity[];build:(req:Request,s:State,m:Member,payload:Record<string,any>,requestId?:string)=>Promise<ChangePlan>|ChangePlan;describe:(payload:Record<string,any>)=>Record<string,unknown>};
-// Only server-registered adapters are accepted. No client-selected URLs or code.
 export function createConfirmedChangeApi(adapter:ChangeAdapter){
  const {prefix,kind,protocol}=adapter;
  const previewSchema=z.object({requestId:z.string().uuid(),rulesVersion:z.string().length(64),payload:adapter.payloadSchema,basis:changeBasisSchema}).strict();
@@ -56,7 +56,7 @@ async function get(action:string,req:Request,s:State,m:Member):Promise<Response|
  if(!m.active||m.role==='supplier')throw new AppError('此身份不能访问流程变更。',403);
  if(action===prefix+'-contract')return json({protocol,rulesVersion:await rules(),expiresInSeconds:1800,types:adapter.types});
  const row=getChange(s,m,exactQuery(req,'id'));await verified(row);
- const current=row.receipt?s.records.find(record=>record.id===row.receipt!.recordId):undefined;
+ const current=row.receipt?recordById(s,row.receipt!.recordId):undefined;
  if(current)adapter.authorize(s,m,current);
  return json(publicChange(row,current));
 }
@@ -79,7 +79,6 @@ async function post(action:string,req:Request,s:State,m:Member):Promise<Response
   const sources=adapter.sources(s,m,payload),references=Object.fromEntries(sources.filter(record=>record.kind!=='purchase_event').map(record=>[record.id,String(record.po?[record.po,record.supplier,record.itemCode,record.itemName,record.unit,'源行 '+record.sourceRow].filter(Boolean).join(' · '):record.orderNo?[record.orderNo,record.drawing].filter(Boolean).join(' · '):record.name||record.customerCode||record.title||record.id)]));
   const createdAt=now(),row:Change={id:kind+'_'+input.requestId,kind,requestId:input.requestId,ownerId:m.id,status:'pending',createdAt,expiresAt:new Date(Date.parse(createdAt)+1800000).toISOString(),rulesVersion,digest:'',requestHash,sourceHash:await changeHash(sources),references,payload,basis:input.basis,before:plan.before||null,...(plan.effects?{effects:plan.effects}:{})};
   row.digest=await changeHash(bound(row));
-  // Preview is an independent record. No business row, history or original file is changed.
   await commit(s.revision,[row]);
   return json({id:row.requestId,status:row.status,executed:false},201);
  }
@@ -92,7 +91,7 @@ async function post(action:string,req:Request,s:State,m:Member):Promise<Response
   return json({id:input.id,status:'cancelled',executed:false});
  }
  if(row.status==='confirmed'){
-  const current=s.records.find(record=>record.id===row.receipt?.recordId);
+  const current=recordById(s,row.receipt?.recordId);
   if(!current)throw new AppError('结果不存在，请人工核查。',403);adapter.authorize(s,m,current);
   return json({...publicChange(row,current),executed:true,idempotent:true});
  }

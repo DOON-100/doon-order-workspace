@@ -1,13 +1,11 @@
 import {z} from 'zod';
 import {env} from 'cloudflare:workers';
-import {all,broad,newId,now,type Entity,type Member,type State} from './domain';
+import {recordById,recordOfKind,all,broad,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,database,json} from './store';
 import {businessTeamHeader} from './business-team-scope';
 import {kingdeeConfig,kingdeeSupplierCatalogPage,object,sourceId,type KingdeeConfig} from './kingdee-client';
 import {sha} from './workbooks';
 
-// Independent source catalog. Nothing here updates the existing supplier masters,
-// external-portal bindings, Excel snapshots, or name-based outsourcing records.
 const rule='kingdee-supplier-catalog-v1', pageSize=100, maxRows=10000;
 const catalogPrefix='kingdee_supplier_catalog_', receiptPrefix='kingdee_supplier_catalog_receipt_';
 const running=new Set<string>();
@@ -46,8 +44,6 @@ async function checkedReceipt(s:State,receipt:Entity,includeAdded=false){
  return result;
 }
 
-/** Capture only the required source projection. Compare two complete scans; this
- * detects many paging races, but does not imply an atomic upstream snapshot. */
 async function scan(c:KingdeeConfig,signal:AbortSignal,window?:{start:number;end:number}):Promise<Source[]>{
  const rows:Source[]=[],ids=new Set<string>(),codes=new Set<string>();let total=-1,pages=-1;
  for(let page=1;page<=100;page++){
@@ -71,7 +67,6 @@ async function completeSource(c:KingdeeConfig,signal:AbortSignal,window?:{start:
  return first;
 }
 
-/** Include prefix collisions of any kind so even a corrupt/foreign ID is never overwritten. */
 export async function kingdeeSupplierCatalogState():Promise<State>{
  const db=database();for(let retry=0;retry<3;retry++){
   const start=await db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").first<{revision:number}>();
@@ -105,7 +100,7 @@ export async function kingdeeSupplierCatalogGet(action:string,req:Request,s:Stat
  const c=configuration(),params=new URL(req.url).searchParams;
  if(action==='kingdee-supplier-catalog-result'){
   if([...params.keys()].some(k=>k!=='requestId')||params.getAll('requestId').length!==1)throw new AppError('请求编号无效。');
-  const requestId=z.string().uuid().parse(params.get('requestId')),id=await receiptId(m.id,requestId),receipt=s.records.find(r=>r.id===id);
+  const requestId=z.string().uuid().parse(params.get('requestId')),id=await receiptId(m.id,requestId),receipt=recordById(s,id);
   if(!receipt)return json({status:'not-completed'});if(receipt.kind!=='kingdee_supplier_catalog_receipt'||receipt.actorId!==m.id||receipt.binding!==binding(c))throw new AppError('批次与当前账套不一致。',409);
   return json({status:'complete',receipt:await checkedReceipt(s,receipt,true)});
  }
@@ -123,14 +118,14 @@ export async function kingdeeSupplierCatalogGet(action:string,req:Request,s:Stat
 async function runCatalog(requestId:string,s:State,m:Member,signal:AbortSignal,req?:Request,lease?:Lease):Promise<Result>{
  const startedAt=Date.now();
  const c=configuration(),bound=binding(c),id=await receiptId(m.id,requestId);
- const previous=s.records.find(r=>r.id===id);if(previous){if(previous.kind!=='kingdee_supplier_catalog_receipt'||previous.actorId!==m.id||previous.binding!==bound)throw new AppError('请求编号已用于其他批次。',409);return checkedReceipt(s,previous,true);}
+ const previous=recordById(s,id);if(previous){if(previous.kind!=='kingdee_supplier_catalog_receipt'||previous.actorId!==m.id||previous.binding!==bound)throw new AppError('请求编号已用于其他批次。',409);return checkedReceipt(s,previous,true);}
  if(running.has(bound))throw new AppError('该账套的供应商读取正在进行。',429);running.add(bound);
  try{
   const baseline=all(s,'kingdee_supplier_catalog_receipt').some(r=>r.binding===bound&&(r.scope==='baseline'||r.scope===undefined));
   const end=Date.now(),window=baseline?{start:end-86400000,end}:undefined;
-  const captured=await completeSource(c,AbortSignal.any([signal,AbortSignal.timeout(120000)]),window),current=await kingdeeSupplierCatalogState(),member=req?all(current,'member').find(r=>r.id===m.id) as Member|undefined:m;
+  const captured=await completeSource(c,AbortSignal.any([signal,AbortSignal.timeout(120000)]),window),current=await kingdeeSupplierCatalogState(),member=req?recordOfKind<Member>(current,'member',m.id):m;
   if(!member)throw new AppError('当前账号已失效。',403);if(req)access(req,member);if(binding(configuration())!==bound)throw new AppError('金蝶账套配置已变化，请重新读取。',409);
-  const repeated=current.records.find(r=>r.id===id);if(repeated){if(repeated.kind!=='kingdee_supplier_catalog_receipt'||repeated.actorId!==m.id||repeated.binding!==bound)throw new AppError('请求编号已用于其他批次。',409);return checkedReceipt(current,repeated,true);}
+  const repeated=recordById(current,id);if(repeated){if(repeated.kind!=='kingdee_supplier_catalog_receipt'||repeated.actorId!==m.id||repeated.binding!==bound)throw new AppError('请求编号已用于其他批次。',409);return checkedReceipt(current,repeated,true);}
   const existing=all(current,'kingdee_supplier_catalog').filter(r=>r.accountId===c.accountId&&r.instanceId===c.instanceId&&r.clientId===c.clientId),byCode=new Map<string,Entity>();
   for(const old of existing){if(typeof old.code!=='string'||typeof old.name!=='string'||typeof old.sourceId!=='string')throw new AppError('已保存的供应商来源格式无效，请先核查。',409);const k=normalized(old.code);if(byCode.has(k)&&byCode.get(k)?.sourceId!==old.sourceId)throw new AppError('已保存的供应商编码对应多个来源，请先核查。',409);byCode.set(k,old);}
   const created:Entity[]=[],issues:Entity[]=[],issueRefs:Entity[]=[];let already=0,changed=0;const completedAt=now(),currentById=new Map(current.records.map(r=>[r.id,r]));
@@ -151,9 +146,6 @@ async function runCatalog(requestId:string,s:State,m:Member,signal:AbortSignal,r
    created.push({id:recordId,kind:'kingdee_supplier_catalog',accountId:c.accountId,instanceId:c.instanceId,clientId:c.clientId,sourceId:row.id,code:row.code,name:row.name,groupName:row.groupName,taxRate:row.taxRate,firstSeen:completedAt,batchId:id});
   }
   if(current.records.some(r=>r.id===id))throw new AppError('批次标识冲突，本次未写入。',409);
-  // Scheduled reads with no change do not add permanent receipts/audits every
-  // interval. The scheduler separately records its last successful attempt.
-  // A changed total or issue set is a new observable source fact and is saved.
   if(!req&&created.length===0&&issues.length===0){
    const latest=all(current,'kingdee_supplier_catalog_receipt').filter(r=>r.binding===bound).reverse().sort((a,b)=>b.completedAt.localeCompare(a.completedAt))[0];
    const oldIssueIds=Array.isArray(latest?.issueRefs)?latest.issueRefs.map((r:{id:string})=>r.id).sort():null,newIssueIds=issueRefs.map(r=>r.id).sort();
@@ -168,7 +160,7 @@ async function runCatalog(requestId:string,s:State,m:Member,signal:AbortSignal,r
   const receipt={id,kind:'kingdee_supplier_catalog_receipt',actorId:m.id,binding:bound,scope:window?'last-24-hours':'baseline',...(window?{windowStart:new Date(window.start).toISOString(),windowEnd:new Date(window.end).toISOString()}:{}),inserted:created.length,existing:already,changed,total:captured.length,completedAt,durationMs:Date.now()-startedAt,records:receiptRecords,issueRefs:receiptIssues};
   const auditEntry=audit(member,receipt,null,'读取金蝶供应商来源档案','金蝶只读 API',{inserted:created.length,existing:already,changed,total:captured.length,batchId:id});
   await append(current.revision,[...created,...issues,receipt,auditEntry],lease);
-  const readback=await kingdeeSupplierCatalogState(),saved=readback.records.find(r=>r.id===id),byId=new Map(readback.records.map(r=>[r.id,r]));
+  const readback=await kingdeeSupplierCatalogState(),saved=recordById(readback,id),byId=new Map(readback.records.map(r=>[r.id,r]));
   if(!saved||saved.kind!=='kingdee_supplier_catalog_receipt'||saved.binding!==bound||[...created,...issues].some(r=>{const v=byId.get(r.id);return !v||v.kind!==r.kind||v.batchId!==id||v.code!==r.code||v.name!==r.name;}))throw new AppError('批次已提交但回读未通过，请核查原批次，不要使用新编号重试。',409);
   return checkedReceipt(readback,saved,true);
  }finally{running.delete(bound);}
@@ -180,8 +172,6 @@ export async function kingdeeSupplierCatalogPost(action:string,req:Request,s:Sta
  try{return json(await runCatalog(requestId,s,m,req.signal,req,lease));}
  finally{await releaseLease(lease);}
 }
-/** Native scheduler only. It has an explicit service identity and a fenced lease;
- * never exposed as an HTTP action or as a real employee. */
 export async function runKingdeeSupplierCatalogWorker(input:{requestId:string;lease:Lease}):Promise<Result>{
  if((env as unknown as Record<string,unknown>).DOON_KINGDEE_SUPPLIER_SYNC_ENABLED!=='1')throw new AppError('金蝶供应商定时同步未启用。',503);
  const parsed=z.object({requestId:z.string().uuid(),lease:z.object({workerId:z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),fence:z.number().int().positive().safe()}).strict()}).strict().parse(input);

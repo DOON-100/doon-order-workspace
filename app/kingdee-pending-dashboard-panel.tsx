@@ -1,14 +1,13 @@
 'use client';
 
-import {useCallback,useEffect,useMemo,useRef,useState,type DragEvent,type MouseEvent as ReactMouseEvent,type ReactNode} from 'react';
+import {useCallback,useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {ArrowUpRight,EyeOff,LayoutGrid,MoreHorizontal,RefreshCw,RotateCcw} from 'lucide-react';
-import {Popover as PopoverPrimitive} from 'radix-ui';
-import {Popover,PopoverTrigger} from '@/components/ui/popover';
+import {ArrowUpRight,RefreshCw,RotateCcw} from 'lucide-react';
+import {DashboardGrid, Kpi, MonthChart, fmt, useDashboardLayout, dashboardWidgets, HealthChart, rankList} from './dashboard-grid';
 import {Button} from '@/components/ui/button';
 import {dateValue,today} from '@/lib/ledger';
 import {
-  classifyPendingHealth,
+  classifyPendingHealth, pendingColumns, type SourceData,
   getPendingSoonCutoff,
   isPendingHealthAlert,
   matchesPendingCloseScope,
@@ -21,24 +20,14 @@ import {
 } from '@/lib/kingdee-pending-handoff';
 import {getBusinessTeamScope} from './business-team-client';
 import {request} from './ui';
+import {useDirtyChange} from './use-dirty-change';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
 
-type SourceRow = {sourceRow: number; values: (string | number | boolean | null)[]; displayValues: string[]; rowType: 'data' | 'summary' | 'blank'};
-type Metadata = {filename: string; sourceAsOf: string; importedAt: string; rowCount: number; orderCount: number; supplierCount: number};
-type Snapshot = {id: string; headers: string[]; rows: SourceRow[]; metadata: Metadata};
-type SourceData = {snapshot: Snapshot | null};
-
 type MetricMode = 'rows' | 'orders';
 type CardTier = 'severe' | 'warn' | 'soon';
-type WidgetId = 'kpis' | 'month' | 'health' | 'supplier' | 'buyer' | 'inStatus' | 'unit' | 'poWall';
+type WidgetId = keyof typeof widgets.labels;
 
-type WidgetLayout = {
-  id: WidgetId;
-  span: number;
-  height?: number;
-  hidden?: boolean;
-};
 
 type EnrichedPending = {
   sourceRow: number;
@@ -53,10 +42,8 @@ type EnrichedPending = {
   dueIso: string;
   month: string;
   inStatus: string;
-  closeStatus: string;
-  rowCloseStatus: string;
   health: PendingHealthBucket;
-  overdueDays: number; // >0 overdue, <=0 remaining days (0..-7 for soon)
+  overdueDays: number;
 };
 
 type PoCard = {
@@ -71,69 +58,21 @@ type PoCard = {
   tier: CardTier;
 };
 
-const WIDGET_LABELS: Record<WidgetId, string> = {
-  kpis: '核心健康指标 KPI',
-  month: '预计交货月负荷分布',
-  health: '交期健康占比',
-  supplier: '供应商未上货 Top 10',
-  buyer: '采购员负荷与逾期',
-  inStatus: '入库进度结构',
-  unit: '计量单位分布 Top 8',
-  poWall: '在途订单交期分级',
-};
+const widgets = dashboardWidgets({
+  kpis: ['核心健康指标 KPI', 12],
+  month: ['预计交货月负荷分布', 7],
+  health: ['交期健康占比', 5],
+  supplier: ['供应商未上货 Top 10', 6],
+  buyer: ['采购员负荷与逾期', 6],
+  inStatus: ['入库进度结构', 6],
+  unit: ['计量单位分布 Top 8', 6],
+  poWall: ['在途订单交期分级', 12],
+});
 
-const DEFAULT_LAYOUT: WidgetLayout[] = [
-  {id: 'kpis', span: 12},
-  {id: 'month', span: 7},
-  {id: 'health', span: 5},
-  {id: 'supplier', span: 6},
-  {id: 'buyer', span: 6},
-  {id: 'inStatus', span: 6},
-  {id: 'unit', span: 6},
-  {id: 'poWall', span: 12},
-];
 
 const LAYOUT_STORAGE_PREFIX = 'doon:pending-dashboard-layout:v1:';
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const COMPLETE_COLOR = 'var(--success-fg)';
-
-function loadLayout(key: string): WidgetLayout[] {
-  if (typeof window === 'undefined') return DEFAULT_LAYOUT;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return DEFAULT_LAYOUT;
-    const parsed = JSON.parse(raw) as WidgetLayout[];
-    if (!Array.isArray(parsed)) return DEFAULT_LAYOUT;
-    const validIds = new Set<WidgetId>(DEFAULT_LAYOUT.map(w => w.id));
-    const seen = new Set<WidgetId>();
-    const merged: WidgetLayout[] = [];
-    for (const item of parsed) {
-      if (!item || !validIds.has(item.id) || seen.has(item.id)) continue;
-      seen.add(item.id);
-      const def = DEFAULT_LAYOUT.find(d => d.id === item.id)!;
-      merged.push({
-        id: item.id,
-        span: typeof item.span === 'number' ? Math.max(3, Math.min(12, Math.round(item.span))) : def.span,
-        height: typeof item.height === 'number' && item.height >= 140 && item.height <= 960 ? Math.round(item.height) : undefined,
-        hidden: Boolean(item.hidden),
-      });
-    }
-    for (const def of DEFAULT_LAYOUT) {
-      if (!seen.has(def.id)) merged.push({...def});
-    }
-    return merged;
-  } catch {
-    return DEFAULT_LAYOUT;
-  }
-}
-
-function isDefaultLayout(layout: WidgetLayout[]): boolean {
-  return JSON.stringify(layout) === JSON.stringify(DEFAULT_LAYOUT);
-}
-
-function fmt(n: number): string {
-  return n.toLocaleString('zh-CN');
-}
 
 function diffDays(fromIso: string, toIso: string): number {
   return Math.round((Date.parse(`${toIso}T12:00:00Z`) - Date.parse(`${fromIso}T12:00:00Z`)) / 86400000);
@@ -144,6 +83,16 @@ function countMetric(list: EnrichedPending[], mode: MetricMode): number {
   const set = new Set<string>();
   for (const x of list) set.add(x.po || `row:${x.sourceRow}`);
   return set.size;
+}
+
+function useWallFilter(rows: EnrichedPending[], field: 'buyer'|'supplier'|'itemName', selected: string) {
+  const pills = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of rows) counts.set(row[field], (counts.get(row[field]) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [rows, field]);
+  const visible = useMemo(() => selected ? rows.filter(row => row[field] === selected) : rows, [rows, field, selected]);
+  return [pills, visible] as const;
 }
 
 export function KingdeePendingDashboardPanel({
@@ -174,37 +123,9 @@ export function KingdeePendingDashboardPanel({
   const [showAllItems, setShowAllItems] = useState(false);
   const [showAllCards, setShowAllCards] = useState(false);
 
-  const [layout, setLayout] = useState<WidgetLayout[]>(() => loadLayout(storageKey));
-  const [draggingId, setDraggingId] = useState<WidgetId | null>(null);
-  const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
-  const [resizingId, setResizingId] = useState<WidgetId | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const dragAllowedRef = useRef(false);
+  const dashboard = useDashboardLayout(storageKey, widgets.defaults, widgets.labels);
 
-  useEffect(() => {
-    onDirtyChange(false);
-    return () => onDirtyChange(false);
-  }, [onDirtyChange]);
-
-  useEffect(() => {
-    setLayout(loadLayout(storageKey));
-  }, [storageKey]);
-
-  const updateLayout = useCallback(
-    (updater: (prev: WidgetLayout[]) => WidgetLayout[]) => {
-      setLayout(prev => {
-        const next = updater(prev);
-        try {
-          if (isDefaultLayout(next)) window.localStorage.removeItem(storageKey);
-          else window.localStorage.setItem(storageKey, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors.
-        }
-        return next;
-      });
-    },
-    [storageKey],
-  );
+  useDirtyChange(false, onDirtyChange);
 
   const jumpToTable = useCallback(
     (handoff: Omit<PendingDashboardHandoff, 'createdAt'>) => {
@@ -220,67 +141,37 @@ export function KingdeePendingDashboardPanel({
 
   const enriched = useMemo<EnrichedPending[]>(() => {
     if (!snapshot) return [];
-    const headers = snapshot.headers || [];
-    const idx = (name: string) => headers.indexOf(name);
-    const iPo = idx('单据编号');
-    const iSup = idx('供应商');
-    const iBuyer = idx('业务员');
-    const iName = idx('商品名称');
-    const iCode = idx('商品编码');
-    const iSpec = idx('商品规格');
-    const iUnit = idx('单位');
-    const iQty = idx('数量');
-    const iReceivedQty = idx('已入库数量');
-    const iAuxUnit = idx('辅助单位');
-    const iAuxQty = idx('辅助数量');
-    const iReceivedAuxQty = idx('已入库辅助数量');
-    const iReceivedAuxUnit = idx('已入库辅助单位');
-    const iDue = idx('预计交货日期');
-    const iIn = idx('行入库状态');
-    const iClose = idx('关闭状态');
-    const iRowClose = idx('行关闭状态');
-
-    const get = (row: SourceRow, i: number) => (i >= 0 ? String(row.displayValues[i] ?? '').trim() : '');
+    const {index, cell, receipt} = pendingColumns(snapshot.headers || []);
+    const iDue = index('预计交货日期');
     const list: EnrichedPending[] = [];
 
     for (const row of snapshot.rows) {
       if (row.rowType !== 'data') continue;
-      const closeStatus = get(row, iClose);
-      const rowCloseStatus = get(row, iRowClose);
+      const closeStatus = cell(row, '关闭状态');
+      const rowCloseStatus = cell(row, '行关闭状态');
       if (!matchesPendingCloseScope(closeStatus, rowCloseStatus, closeScope)) continue;
 
-      const rawDue = get(row, iDue);
+      const rawDue = cell(row, '预计交货日期');
       const dueIso = dateValue(rawDue) || (iDue >= 0 ? dateValue(row.values[iDue]) : '');
       if (!matchesPendingTimeRange(dueIso, timeRange, todayStr)) continue;
-      const inStatus = get(row, iIn) || '未标注';
-      const itemCode = get(row, iCode);
-      const health = classifyPendingHealth(dueIso, todayStr, {
-        inStatus,
-        itemCode,
-        orderedQuantity: row.values[iQty],
-        receivedQuantity: row.values[iReceivedQty],
-        orderedAuxQuantity: row.values[iAuxQty],
-        receivedAuxQuantity: row.values[iReceivedAuxQty],
-        auxiliaryUnit: get(row, iAuxUnit),
-        receivedAuxUnit: iReceivedAuxUnit >= 0 ? get(row, iReceivedAuxUnit) : undefined,
-      });
+      const inStatus = cell(row, '行入库状态') || '未标注';
+      const progress = receipt(row);
+      const health = classifyPendingHealth(dueIso, todayStr, {...progress, inStatus});
       const overdueDays = health !== 'complete' && ISO_DATE_RE.test(dueIso) ? diffDays(dueIso, todayStr) : 0;
 
       list.push({
         sourceRow: row.sourceRow,
-        po: get(row, iPo) || '未标注单号',
-        supplier: get(row, iSup) || '未标注供应商',
-        buyer: get(row, iBuyer) || '未分配',
-        itemName: get(row, iName) || get(row, iCode) || '未标注物料',
-        itemCode,
-        spec: get(row, iSpec),
-        unit: get(row, iUnit) || '未填',
-        qty: get(row, iQty),
+        po: cell(row, '单据编号') || '未标注单号',
+        supplier: cell(row, '供应商') || '未标注供应商',
+        buyer: cell(row, '业务员') || '未分配',
+        itemName: cell(row, '商品名称') || progress.itemCode || '未标注物料',
+        itemCode: progress.itemCode,
+        spec: cell(row, '商品规格'),
+        unit: cell(row, '单位') || '未填',
+        qty: cell(row, '数量'),
         dueIso,
         month: ISO_DATE_RE.test(dueIso) ? dueIso.slice(0, 7) : '未填',
         inStatus,
-        closeStatus,
-        rowCloseStatus,
         health,
         overdueDays,
       });
@@ -301,7 +192,6 @@ export function KingdeePendingDashboardPanel({
     return {incomplete, complete, severe, warn, soon, unreceived, partial, uniqueSuppliers, uniquePOs};
   }, [enriched]);
 
-  // Month buckets: keep latest 9 real months + group earlier into "更早历史"
   const {monthBuckets, earlierCutoff} = useMemo(() => {
     const realMonths = [...new Set(enriched.map(x => x.month).filter(m => m !== '未填'))].sort();
     const keepCount = 9;
@@ -383,48 +273,16 @@ export function KingdeePendingDashboardPanel({
   const inStatusRank = useMemo(() => buildRank(enriched, x => x.health === 'complete' ? '上货完成' : x.inStatus, 6), [enriched, metric]);
   const unitRank = useMemo(() => buildRank(enriched, x => x.unit, 8), [enriched, metric]);
 
-  // Alert pool (severe + warn + soon, sorted most urgent first)
   const alertLines = useMemo(() => {
     return enriched
-      .filter(x => isPendingHealthAlert(x.health))
-      .filter(x => cardTier === 'all' || x.health === cardTier)
+      .filter(x => isPendingHealthAlert(x.health) && (cardTier === 'all' || x.health === cardTier))
       .sort((a, b) => b.overdueDays - a.overdueDays || a.po.localeCompare(b.po));
   }, [enriched, cardTier]);
 
-  const wallBuyerPills = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const x of alertLines) map.set(x.buyer, (map.get(x.buyer) || 0) + 1);
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [alertLines]);
+  const [wallBuyerPills, linesAfterBuyer] = useWallFilter(alertLines, 'buyer', wallBuyer);
+  const [wallSupplierPills, linesAfterSupplier] = useWallFilter(linesAfterBuyer, 'supplier', wallSupplier);
+  const [wallItemPills, wallFilteredLines] = useWallFilter(linesAfterSupplier, 'itemName', wallItem);
 
-  const linesAfterBuyer = useMemo(
-    () => (wallBuyer ? alertLines.filter(x => x.buyer === wallBuyer) : alertLines),
-    [alertLines, wallBuyer],
-  );
-
-  const wallSupplierPills = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const x of linesAfterBuyer) map.set(x.supplier, (map.get(x.supplier) || 0) + 1);
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [linesAfterBuyer]);
-
-  const linesAfterSupplier = useMemo(
-    () => (wallSupplier ? linesAfterBuyer.filter(x => x.supplier === wallSupplier) : linesAfterBuyer),
-    [linesAfterBuyer, wallSupplier],
-  );
-
-  const wallItemPills = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const x of linesAfterSupplier) map.set(x.itemName, (map.get(x.itemName) || 0) + 1);
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [linesAfterSupplier]);
-
-  const wallFilteredLines = useMemo(
-    () => (wallItem ? linesAfterSupplier.filter(x => x.itemName === wallItem) : linesAfterSupplier),
-    [linesAfterSupplier, wallItem],
-  );
-
-  // Merged PO alert cards (from wallFilteredLines)
   const poCards = useMemo<PoCard[]>(() => {
     const map = new Map<string, EnrichedPending[]>();
     for (const x of wallFilteredLines) {
@@ -481,259 +339,46 @@ export function KingdeePendingDashboardPanel({
     setShowAllCards(false);
   };
 
-  function onDragStart(id: WidgetId, event: DragEvent) {
-    if (!dragAllowedRef.current) {
-      event.preventDefault();
-      return;
-    }
-    setDraggingId(id);
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', id);
-  }
-  function onDragOver(id: WidgetId, event: DragEvent) {
-    if (!draggingId || draggingId === id) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    if (dragOverId !== id) setDragOverId(id);
-  }
-  function onDrop(targetId: WidgetId, event: DragEvent) {
-    event.preventDefault();
-    if (!draggingId || draggingId === targetId) {
-      setDraggingId(null);
-      setDragOverId(null);
-      return;
-    }
-    updateLayout(prev => {
-      const from = prev.findIndex(w => w.id === draggingId);
-      const to = prev.findIndex(w => w.id === targetId);
-      if (from < 0 || to < 0) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      return next;
-    });
-    setDraggingId(null);
-    setDragOverId(null);
-  }
-
-  function startResize(widget: WidgetLayout, mode: 'x' | 'y' | 'xy', event: ReactMouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const cardEl = (event.currentTarget as HTMLElement).closest('.pmc-dash-widget') as HTMLElement | null;
-    const gridEl = gridRef.current;
-    if (!cardEl || !gridEl) return;
-
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const startRect = cardEl.getBoundingClientRect();
-    const gridW = Math.max(360, gridEl.getBoundingClientRect().width);
-    const colW = gridW / 12;
-    let latestSpan = widget.span;
-    let latestHeight = widget.height ?? Math.round(startRect.height);
-
-    setResizingId(widget.id);
-
-    const onMove = (e: MouseEvent) => {
-      if (mode === 'x' || mode === 'xy') {
-        const nextW = Math.max(colW * 3, startRect.width + (e.clientX - startX));
-        latestSpan = Math.max(3, Math.min(12, Math.round(nextW / colW)));
-      }
-      if (mode === 'y' || mode === 'xy') {
-        latestHeight = Math.max(150, Math.min(920, Math.round(startRect.height + (e.clientY - startY))));
-      }
-      updateLayout(prev =>
-        prev.map(w =>
-          w.id === widget.id
-            ? {...w, span: mode === 'y' ? w.span : latestSpan, height: mode === 'x' ? w.height : latestHeight}
-            : w,
-        ),
-      );
-    };
-
-    const onUp = () => {
-      setResizingId(null);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }
-
   const unit = metric === 'rows' ? '条' : '单';
-  const monthMax = Math.max(...monthBuckets.map(m => m.total), 1);
-  const healthTotal = healthBuckets.reduce((s, h) => s + h.value, 0) || 1;
-  const donutRadius = 58;
-  const donutCirc = 2 * Math.PI * donutRadius;
-  const hiddenCount = layout.filter(w => w.hidden).length;
-  const customized = !isDefaultLayout(layout);
-
-  function renderRankList(rank: Array<{label: string; total: number; late: number}>, onSelect: (label: string) => void, stacked = false) {
-    const max = Math.max(...rank.map(x => x.total), 1);
-    return (
-      <div className={`pmc-dash-hbars${stacked ? ' is-stacked' : ''}`}>
-        {rank.map(item => {
-          const okW = (Math.max(0, item.total - item.late) / max) * 100;
-          const lateW = (item.late / max) * 100;
-          return (
-            <button
-              key={item.label}
-              type="button"
-              className="pmc-dash-hbar"
-              title={`点击查看「${item.label}」对应的 ${fmt(item.total)} ${unit}采购明细`}
-              onClick={() => onSelect(item.label)}
-            >
-              <span className="pmc-dash-hbar-name" title={item.label}>{item.label}</span>
-              <span className="pmc-dash-hbar-track">
-                <span className="seg-ok" style={{width: `${okW}%`}} />
-                <span className="seg-late" style={{width: `${lateW}%`}} />
-              </span>
-              <span className="pmc-dash-hbar-val">{fmt(item.total)}{item.late > 0 && <small>逾{fmt(item.late)}</small>}</span>
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
+  const renderRankList = rankList(unit, true);
 
   function renderWidgetBody(id: WidgetId): ReactNode {
     if (id === 'kpis') {
       return (
         <div className="pmc-dash-kpis" style={{gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 140px), 1fr))'}}>
-          <button type="button" className="pmc-dash-kpi" title="点击查看尚未上货完成明细" onClick={() => jumpToTable({label: '尚未上货完成明细', preset: {kind: 'incomplete'}})}>
-            <span className="pmc-dash-kpi-label">未上货总计</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.incomplete, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.uniquePOs)} 张采购单 · {fmt(kpiStats.uniqueSuppliers)} 家供应商</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-safe" title="点击查看上货完成明细" onClick={() => jumpToTable({label: '上货完成', preset: {kind: 'health', bucket: 'complete'}})}>
-            <span className="pmc-dash-kpi-label">上货完成</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.complete, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.complete.length)} 条明细</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-danger" title="点击查看严重逾期明细" onClick={() => jumpToTable({label: '严重逾期（≥30天）', preset: {kind: 'health', bucket: 'severe'}})}>
-            <span className="pmc-dash-kpi-label">严重逾期 (≥30天)</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.severe, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.severe.length)} 条 · 预计交期已超 30 天</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-warn" title="点击查看一般逾期明细" onClick={() => jumpToTable({label: '一般逾期（1~29天）', preset: {kind: 'health', bucket: 'warn'}})}>
-            <span className="pmc-dash-kpi-label">一般逾期 (1~29天)</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.warn, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.warn.length)} 条 · 近期已过预计交期</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-safe" title="点击查看 7 天内到期明细" onClick={() => jumpToTable({label: `7 天内到期（${todayStr} ~ ${soonCutoff}）`, preset: {kind: 'health', bucket: 'soon'}})}>
-            <span className="pmc-dash-kpi-label">7 天内到期</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.soon, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.soon.length)} 条 · 安全期内（{todayStr} ~ {soonCutoff}）</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-brand" title="点击查看完全未入库明细" onClick={() => jumpToTable({label: '行入库状态：未入库', preset: {kind: 'inStatus', status: '未入库', incompleteOnly: true}})}>
-            <span className="pmc-dash-kpi-label">完全未入库</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.unreceived, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.unreceived.length)} 条 · 尚未有任何到货记录</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi" title="点击查看部分入库待补尾明细" onClick={() => jumpToTable({label: '部分入库待补尾', preset: {kind: 'inStatus', status: '部分入库', incompleteOnly: true}})}>
-            <span className="pmc-dash-kpi-label">部分入库待补尾</span>
-            <strong className="pmc-dash-kpi-val">{fmt(countMetric(kpiStats.partial, metric))}<small>{unit}</small></strong>
-            <span className="pmc-dash-kpi-sub">{fmt(kpiStats.partial.length)} 条 · 已到部分，待追尾数</span>
-          </button>
+          <Kpi label="未上货总计" value={fmt(countMetric(kpiStats.incomplete, metric))} unit={unit} hint="点击查看尚未上货完成明细"
+            summary={`${fmt(kpiStats.uniquePOs)} 张采购单 · ${fmt(kpiStats.uniqueSuppliers)} 家供应商`}
+            onClick={() => jumpToTable({label: '尚未上货完成明细', preset: {kind: 'incomplete'}})} />
+          <Kpi label="上货完成" tone="safe" value={fmt(countMetric(kpiStats.complete, metric))} unit={unit} hint="点击查看上货完成明细"
+            summary={`${fmt(kpiStats.complete.length)} 条明细`}
+            onClick={() => jumpToTable({label: '上货完成', preset: {kind: 'health', bucket: 'complete'}})} />
+          <Kpi label="严重逾期 (≥30天)" tone="danger" value={fmt(countMetric(kpiStats.severe, metric))} unit={unit} hint="点击查看严重逾期明细"
+            summary={`${fmt(kpiStats.severe.length)} 条 · 预计交期已超 30 天`}
+            onClick={() => jumpToTable({label: '严重逾期（≥30天）', preset: {kind: 'health', bucket: 'severe'}})} />
+          <Kpi label="一般逾期 (1~29天)" tone="warn" value={fmt(countMetric(kpiStats.warn, metric))} unit={unit} hint="点击查看一般逾期明细"
+            summary={`${fmt(kpiStats.warn.length)} 条 · 近期已过预计交期`}
+            onClick={() => jumpToTable({label: '一般逾期（1~29天）', preset: {kind: 'health', bucket: 'warn'}})} />
+          <Kpi label="7 天内到期" tone="safe" value={fmt(countMetric(kpiStats.soon, metric))} unit={unit} hint="点击查看 7 天内到期明细"
+            summary={`${fmt(kpiStats.soon.length)} 条 · 安全期内（${todayStr} ~ ${soonCutoff}）`}
+            onClick={() => jumpToTable({label: `7 天内到期（${todayStr} ~ ${soonCutoff}）`, preset: {kind: 'health', bucket: 'soon'}})} />
+          <Kpi label="完全未入库" tone="brand" value={fmt(countMetric(kpiStats.unreceived, metric))} unit={unit} hint="点击查看完全未入库明细"
+            summary={`${fmt(kpiStats.unreceived.length)} 条 · 尚未有任何到货记录`}
+            onClick={() => jumpToTable({label: '行入库状态：未入库', preset: {kind: 'inStatus', status: '未入库', incompleteOnly: true}})} />
+          <Kpi label="部分入库待补尾" value={fmt(countMetric(kpiStats.partial, metric))} unit={unit} hint="点击查看部分入库待补尾明细"
+            summary={`${fmt(kpiStats.partial.length)} 条 · 已到部分，待追尾数`}
+            onClick={() => jumpToTable({label: '部分入库待补尾', preset: {kind: 'inStatus', status: '部分入库', incompleteOnly: true}})} />
         </div>
       );
     }
 
     if (id === 'month') {
-      return monthBuckets.length ? (
-        <>
-          <div className="pmc-dash-bars" style={{gridTemplateColumns: `repeat(${monthBuckets.length}, minmax(0, 1fr))`}}>
-            {monthBuckets.map(m => {
-              const h = Math.max(8, Math.round((m.total / monthMax) * 130));
-              const sum = Math.max(1, m.ok + m.soon + m.late + m.complete);
-              const share = (count: number) => `${count / sum * 100}%`;
-              return (
-                <button
-                  key={m.label}
-                  type="button"
-                  className="pmc-dash-bar-col"
-                  title={`点击查看预计交货月「${m.label}」的 ${m.rows} 条明细`}
-                  onClick={() => jumpToTable({label: `预计交货月：${m.label}`, preset: {kind: 'month', month: m.label, earlierCutoff}})}
-                >
-                  <span className="pmc-dash-bar-val">{fmt(m.total)}</span>
-                  <span className="pmc-dash-bar-stack" style={{height: h}}>
-                    <span style={{height: share(m.complete), background: COMPLETE_COLOR}} />
-                    <span className="seg-ok" style={{height: share(m.ok)}} />
-                    <span className="seg-soon" style={{height: share(m.soon)}} />
-                    <span className="seg-late" style={{height: share(m.late)}} />
-                  </span>
-                  <span className="pmc-dash-bar-lbl">{m.label.replace(/^20/, '')}</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="pmc-dash-legend">
-            <span><i style={{background: COMPLETE_COLOR}} />上货完成</span>
-            <span><i className="seg-ok" />正常在期</span>
-            <span><i className="seg-soon" />7天内到期（安全期）</span>
-            <span><i className="seg-late" />已逾期</span>
-          </div>
-        </>
-      ) : (
-        <p className="pmc-dash-empty">当前范围暂无采购未上货数据</p>
-      );
+      return <MonthChart buckets={monthBuckets} unit={unit} completeColor={COMPLETE_COLOR}
+        onSelect={month => jumpToTable({label: `预计交货月：${month}`, preset: {kind: 'month', month, earlierCutoff}})} />;
     }
 
     if (id === 'health') {
-      return (
-        <div className="pmc-dash-donut-wrap">
-          <div className="pmc-dash-donut-box">
-            <svg viewBox="0 0 156 156" width="150" height="150" role="img" aria-label="交期健康占比">
-              {(() => {
-                let offset = 0;
-                return healthBuckets.map(h => {
-                  const len = (h.value / healthTotal) * donutCirc;
-                  const el = (
-                    <circle
-                      key={h.key}
-                      cx="78"
-                      cy="78"
-                      r={donutRadius}
-                      fill="none"
-                      stroke={h.color}
-                      strokeWidth="18"
-                      strokeDasharray={`${len} ${Math.max(0, donutCirc - len)}`}
-                      strokeDashoffset={-offset}
-                      transform="rotate(-90 78 78)"
-                      className="pmc-dash-donut-seg"
-                      onClick={() => jumpToTable({label: `交期健康：${h.label}`, preset: {kind: 'health', bucket: h.key}})}
-                    >
-                      <title>{`点击查看「${h.label}」明细`}</title>
-                    </circle>
-                  );
-                  offset += len;
-                  return el;
-                });
-              })()}
-            </svg>
-            <div className="pmc-dash-donut-center">
-              <strong>{fmt(countMetric(enriched, metric))}</strong>
-              <small>{unit}</small>
-            </div>
-          </div>
-          <div className="pmc-dash-donut-list">
-            {healthBuckets.map(h => {
-              const pct = ((h.value / healthTotal) * 100).toFixed(1);
-              return (
-                <button
-                  key={h.key}
-                  type="button"
-                  className="pmc-dash-donut-item"
-                  title={`点击查看「${h.label}」对应明细`}
-                  onClick={() => jumpToTable({label: `交期健康：${h.label}`, preset: {kind: 'health', bucket: h.key}})}
-                >
-                  <span className="pmc-dash-donut-left"><i style={{background: h.color}} />{h.label}</span>
-                  <span className="pmc-dash-donut-right">{fmt(h.value)} {unit}<em>{pct}%</em></span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      );
+      return <HealthChart buckets={healthBuckets} total={countMetric(enriched, metric)} unit={unit}
+        onSelect={h => jumpToTable({label: `交期健康：${h.label}`, preset: {kind: 'health', bucket: h.key}})} />;
     }
 
     if (id === 'supplier') {
@@ -751,7 +396,6 @@ export function KingdeePendingDashboardPanel({
       return renderRankList(unitRank, label => jumpToTable({label: `计量单位：${label}`, preset: {kind: 'unit', unit: label}}));
     }
 
-    // poWall: 在途订单交期分级（供应商 + 品名胶囊联动 + 交期分级卡片墙）
     const shownSuppliers = showAllSuppliers ? wallSupplierPills : wallSupplierPills.slice(0, 18);
     const shownItems = showAllItems ? wallItemPills : wallItemPills.slice(0, 20);
     const tierBadgeText = (t: CardTier) => (t === 'severe' ? '严重超期' : t === 'warn' ? '一般超期' : '7天安全期');
@@ -801,7 +445,7 @@ export function KingdeePendingDashboardPanel({
           )}
         </div>
 
-        {/* Three-row clickable pill cloud: 跟单员 + 供应商 + 品名 */}
+
         <div className="pmc-wall-facets">
           <div className="pmc-wall-facet-row">
             <span className="pmc-wall-facet-label">跟单员</span>
@@ -886,7 +530,7 @@ export function KingdeePendingDashboardPanel({
           </div>
         </div>
 
-        {/* Card wall: per-line (default) or merged PO */}
+
         {wallMode === 'line' ? (
           visibleWallLines.items.length ? (
             <>
@@ -1010,40 +654,7 @@ export function KingdeePendingDashboardPanel({
             ))}
           </div>
 
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="outline">
-                <LayoutGrid size={13} />看板模块{hiddenCount > 0 ? ` (${layout.length - hiddenCount}/${layout.length})` : ''}
-              </Button>
-            </PopoverTrigger>
-            <PopoverPrimitive.Portal>
-              <PopoverPrimitive.Content className="excel-view-popover" align="start" sideOffset={6} collisionPadding={12}>
-                <div className="excel-view-popover-head">
-                  <strong>显示看板模块</strong>
-                  {hiddenCount > 0 && <button type="button" onClick={() => updateLayout(prev => prev.map(w => ({...w, hidden: false})))}>全部显示</button>}
-                </div>
-                <div className="excel-view-col-list">
-                  {layout.map(w => (
-                    <label key={w.id}>
-                      <input
-                        type="checkbox"
-                        checked={!w.hidden}
-                        onChange={() => updateLayout(prev => prev.map(item => (item.id === w.id ? {...item, hidden: !item.hidden} : item)))}
-                      />
-                      <span>{WIDGET_LABELS[w.id]}</span>
-                    </label>
-                  ))}
-                </div>
-                <small className="excel-filter-hint">按住标题栏或右上角 ⋯ 可拖动换位；拖动边缘可自由改大小，个人布局自动记忆。</small>
-              </PopoverPrimitive.Content>
-            </PopoverPrimitive.Portal>
-          </Popover>
-
-          {customized && (
-            <Button size="sm" variant="outline" onClick={() => updateLayout(() => DEFAULT_LAYOUT)}>
-              <RotateCcw size={13} />恢复默认布局
-            </Button>
-          )}
+          {dashboard.controls}
         </div>
 
         <div className="pmc-dash-bar-right">
@@ -1057,87 +668,7 @@ export function KingdeePendingDashboardPanel({
         </div>
       </section>
 
-      <div ref={gridRef} className="pmc-dash-grid">
-        {layout.filter(w => !w.hidden).map(widget => (
-          <article
-            key={widget.id}
-            draggable
-            onDragStart={e => onDragStart(widget.id, e)}
-            onDragOver={e => onDragOver(widget.id, e)}
-            onDragLeave={() => {if (dragOverId === widget.id) setDragOverId(null);}}
-            onDrop={e => onDrop(widget.id, e)}
-            onDragEnd={() => {dragAllowedRef.current = false; setDraggingId(null); setDragOverId(null);}}
-            className={[
-              'pmc-dash-card',
-              'pmc-dash-widget',
-              draggingId === widget.id && 'is-dragging',
-              dragOverId === widget.id && 'is-drag-over',
-              resizingId === widget.id && 'is-resizing',
-            ].filter(Boolean).join(' ')}
-            style={{
-              gridColumn: `span ${widget.span} / span ${widget.span}`,
-              height: widget.height ? `${widget.height}px` : undefined,
-            }}
-          >
-            <header className="pmc-dash-widget-head" onMouseDown={() => {dragAllowedRef.current = true;}}>
-              <h3 className="pmc-dash-drag-handle" title="按住拖动调整模块位置">{WIDGET_LABELS[widget.id]}</h3>
-              <Popover>
-                <PopoverTrigger asChild>
-                  <button
-                    type="button"
-                    className="pmc-dash-more-btn"
-                    title="点击打开菜单 / 按住拖动换位"
-                    aria-label={WIDGET_LABELS[widget.id] + ' 菜单'}
-                    onClick={e => e.stopPropagation()}
-                  >
-                    <MoreHorizontal size={15} />
-                  </button>
-                </PopoverTrigger>
-                <PopoverPrimitive.Portal>
-                  <PopoverPrimitive.Content className="pmc-dash-widget-menu" align="end" sideOffset={4} collisionPadding={12} onClick={e => e.stopPropagation()}>
-                    <div className="pmc-dash-menu-label">模块宽度</div>
-                    <div className="pmc-dash-span-pills" role="group" aria-label="快捷宽度">
-                      {([[4, '1/3'], [6, '1/2'], [8, '2/3'], [12, '全宽']] as Array<[number, string]>).map(([sp, lbl]) => (
-                        <button
-                          key={sp}
-                          type="button"
-                          className={widget.span === sp ? 'is-active' : ''}
-                          onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, span: sp} : w)))}
-                        >
-                          {lbl}
-                        </button>
-                      ))}
-                    </div>
-                    {widget.height && (
-                      <button
-                        type="button"
-                        className="pmc-dash-menu-item"
-                        onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, height: undefined} : w)))}
-                      >
-                        <RotateCcw size={13} /><span>恢复自适应高度</span>
-                      </button>
-                    )}
-                    <div className="pmc-dash-menu-sep" />
-                    <button
-                      type="button"
-                      className="pmc-dash-menu-item is-danger"
-                      onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, hidden: true} : w)))}
-                    >
-                      <EyeOff size={13} /><span>删除 / 隐藏此看板</span>
-                    </button>
-                  </PopoverPrimitive.Content>
-                </PopoverPrimitive.Portal>
-              </Popover>
-            </header>
-
-            <div className="pmc-dash-widget-body" onMouseDown={() => {dragAllowedRef.current = false;}}>{renderWidgetBody(widget.id)}</div>
-
-            <span className="pmc-dash-resize-e" title="拖动调整宽度" onMouseDown={e => startResize(widget, 'x', e)} />
-            <span className="pmc-dash-resize-s" title="拖动调整高度" onMouseDown={e => startResize(widget, 'y', e)} />
-            <span className="pmc-dash-resize-se" title="拖动自由调整宽高" onMouseDown={e => startResize(widget, 'xy', e)} />
-          </article>
-        ))}
-      </div>
+      <DashboardGrid key={storageKey} dashboard={dashboard} renderWidgetBody={renderWidgetBody} />
     </div>
   );
 }

@@ -1,4 +1,3 @@
-"""Read-only metadata timeline for an operator's saved history, never raw snapshots."""
 import base64
 import collections
 import datetime

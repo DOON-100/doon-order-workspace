@@ -2,7 +2,6 @@ import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
-// Only synthetic bytes and members; private originals never enter test fixtures.
 const at='2026-11-09T00:00:00.000Z';
 const member=(id,role='production')=>({id,kind:'member',userId:id,email:id+'@test.invalid',name:id,role,active:true,customers:[],createdAt:at});
 const admin=member('evidence-admin','admin'),engineer=member('evidence-engineer'),reviewer=member('evidence-reviewer'),manager=member('evidence-manager'),sales=member('evidence-sales','sales'),other=member('evidence-other');
@@ -52,7 +51,6 @@ files.delete(raw.fileKey);await rejected(()=>get('ie-supplier-evidence',first.id
 const policy=s.records.find(r=>r.kind==='ie_quote_policy');policy.engineerMemberId=other.id;await rejected(()=>get('ie-supplier-evidence',first.id,engineer),403);assert.equal((await get('ie-supplier-evidence',first.id,other)).status,200);policy.engineerMemberId=engineer.id;
 const count=s.records.filter(r=>r.kind==='ie_quote_supplier_evidence').length;failCommit=true;await rejected(()=>post(form(png,'synthetic-conflict.png')),409);failCommit=false;assert.equal(s.records.filter(r=>r.kind==='ie_quote_supplier_evidence').length,count);
 assert.equal(s.records.filter(r=>r.kind==='ie_quote_supplier_evidence').length,5);assert.equal(s.records.filter(r=>r.kind==='audit').length,5);
-// Camera metadata after EOI stays in the immutable original, including its hash.
 for(const length of [1,24,256]){
  const original=Buffer.concat([jpeg,Buffer.alloc(length,0x42)]);
  const archived=(await(await post(form(original,`synthetic-camera-${length}.jpg`,'image/jpeg'))).json()).evidence;

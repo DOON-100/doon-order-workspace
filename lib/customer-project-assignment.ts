@@ -12,7 +12,6 @@ const rosterSchema=z.object({
 }).passthrough();
 export type ProjectAssignmentRoster={configured:boolean;valid:boolean;serviceFollowerIds:string[];salesReviewerIds:string[]};
 
-/** Roster membership only narrows assignment choices; it never grants customer access. */
 export function customerProjectAssignmentRoster(s:State):ProjectAssignmentRoster{
  const rows=all(s,'customer_project_assignment_roster');
  if(!rows.length)return {configured:false,valid:true,serviceFollowerIds:[],salesReviewerIds:[]};
@@ -30,7 +29,6 @@ function projectAssignmentScope(s:State,project:Pick<CustomerProject,'teamId'|'c
   const service=[...new Set<string>(team.serviceMemberIds)],sales=[...new Set<string>([...team.salesMemberIds,...team.leaderIds])];
   return {service,sales,all:[...new Set([...service,...sales])]};
  }
- // Projects without a team use actual customer responsibilities, never an administrator's broad access.
  const customers=all(s,'customer_account').filter(customer=>customer.id===project.customerId),customer=customers[0] as CustomerAccount|undefined;
  if(customers.length!==1||!customer?.active)return empty;
  const policy=customerQuoteAccessPolicy(s),members=all(s,'member') as Member[];
@@ -39,7 +37,6 @@ function projectAssignmentScope(s:State,project:Pick<CustomerProject,'teamId'|'c
  return {service,sales,all:[...new Set([...service,...sales])]};
 }
 
-/** The caller supplies members authorized by the current project/customer snapshot. */
 export function projectTaskAssignmentCandidates(s:State,project:Pick<CustomerProject,'teamId'|'customerId'>,roster:ProjectAssignmentRoster,writableMemberIds:string[]){
  if(!roster.configured)return {taskOwnerMemberIds:writableMemberIds,taskServiceReviewerMemberIds:writableMemberIds,taskSalesReviewerMemberIds:writableMemberIds};
  if(!roster.valid)return {taskOwnerMemberIds:[],taskServiceReviewerMemberIds:[],taskSalesReviewerMemberIds:[]};
@@ -48,7 +45,6 @@ export function projectTaskAssignmentCandidates(s:State,project:Pick<CustomerPro
  return {taskOwnerMemberIds:roster.serviceFollowerIds.filter(id=>writable.has(id)&&serviceScope.has(id)),taskServiceReviewerMemberIds:scope.all.filter(id=>writable.has(id)),taskSalesReviewerMemberIds:roster.salesReviewerIds.filter(id=>writable.has(id)&&salesScope.has(id))};
 }
 
-/** Legacy role assignments may remain, but execution must stay in the current customer's group. */
 export function projectTaskParticipantsInScope(s:State,project:Pick<CustomerProject,'teamId'|'customerId'>,memberIds:string[]){
  const roster=customerProjectAssignmentRoster(s);if(!roster.configured)return true;if(!roster.valid)return false;
  const scope=new Set(projectAssignmentScope(s,project).all);

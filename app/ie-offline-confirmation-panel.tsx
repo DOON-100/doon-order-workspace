@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {dateTime} from './ui';
 import {IE_OFFLINE_CONFIRMED_LABEL,isIeOfflineConfirmed,type IeOfflineConfirmation,type IeOfflineConfirmationAttachment} from './ie-quote-confirmation';
-import './ie-offline-confirmation.css';
+import './styles/ie-offline-confirmation.css';
 
 type ConfirmationQuote={id?:string;version?:number;status:string;offlineConfirmation?:IeOfflineConfirmation|null;canRegisterOfflineConfirmation?:boolean;offlineConfirmationAttachments?:IeOfflineConfirmationAttachment[]};
 export function IeOfflineConfirmationPanel({quote,dirty,historical,disabled,onRegister,onDirtyChange}:{quote:ConfirmationQuote;dirty:boolean;historical:boolean;disabled:boolean;onRegister:(values:{attachmentId:string;evidence:string})=>Promise<void>;onDirtyChange:(dirty:boolean)=>void}){

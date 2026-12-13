@@ -39,7 +39,6 @@ function Test-ScriptProcess($Process,[string]$Script) {
  if ([IO.Path]::GetFullPath($Process.ExecutablePath) -ne [IO.Path]::GetFullPath($nodePath)) { return $false }
  $line=$Process.CommandLine.Replace('\','/')
  $target=$Script.Replace('\','/')
- # Only this Node executable with this entry point, with no extra commands or arguments.
  $token='(?:"'+[regex]::Escape($target)+'"'
  if ($target -notmatch '\s') { $token+='|'+[regex]::Escape($target) }
  $token+=')'
@@ -60,7 +59,6 @@ function Assert-Owners {
 }
 function Wait-Stopped {
  for ($attempt=0;$attempt -lt 30;$attempt++) {
-  # Enumerating all listeners avoids the cmdlet error when no row matches a port.
   if (@(Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 8787).Count -eq 0) { return }
   Start-Sleep -Milliseconds 250
  }
@@ -73,8 +71,6 @@ function Stop-OwnedService {
   if ((Test-ScriptProcess $process $hostScript) -or (Test-ScriptProcess $process $serverScript)) {
    try { Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop }
    catch {
-    # Stopping the host can finish its child before this captured row is reached.
-    # A process that still exists is a real failure, not an ignored stop error.
     if (Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue) { throw }
    }
   }
@@ -88,7 +84,6 @@ function Start-OwnedService {
 function Assert-Healthy {
  for ($attempt=0;$attempt -lt 30;$attempt++) {
   try {
-   # Windows PowerShell 5 defaults JSON without charset to a legacy encoding.
    $healthResponse=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8787/health' -TimeoutSec 2
    $health=[Text.Encoding]::UTF8.GetString($healthResponse.RawContentStream.ToArray()) | ConvertFrom-Json
    if ($health.ok -and $health.service -eq '度昂订单协作中台·内网版') {
@@ -137,14 +132,12 @@ $stoppedBackup=$null
 $preserved=$null
 $rollbackState='not-needed'
 try {
- # Recheck after snapshot and before taking the service down.
  $null=Node-Json $stageArguments
  Assert-Owners
  $paused=$true
  Stop-OwnedService
  $stoppedBackup=Node-Json @('backup',$data,(Join-Path $backupRoot ('code-update-stopped-'+$stamp)))
  $null=Node-Json @('before',$data,$checkpoint)
- # All moves stay inside the verified project, and destinations must not exist.
  Assert-PlainPath $live (Join-Path $projectRoot 'lan-dist')
  Assert-PlainPath $release (Join-Path $projectRoot ('test-output\code-update-'+$stamp))
  Assert-PlainPath $candidate (Join-Path $release 'candidate-code')
@@ -157,7 +150,6 @@ try {
  Start-OwnedService
  $paused=$false
  Assert-Healthy
- # This gate is exact. Concurrent business activity requires investigation, not database rollback.
  $preserved=Node-Json @('after',$data,$checkpoint)
  $completed=$true
 } catch {

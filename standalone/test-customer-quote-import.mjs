@@ -1,4 +1,3 @@
-// Synthetic fixtures only. This command never reads production data or credentials.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -67,7 +66,6 @@ pass('interrupted source-less draft is identified with explicit recovery guidanc
 writeFixture({...saved,lines:[{...saved.lines[0],unitPrice:11}]});snapshot=rows();await run(draft,png,'synthetic.png',false);assert.deepEqual(rows(),snapshot);
 pass('manually changed existing draft is never overwritten or reported as the reviewed payload');
 
-// Exercise the actual upload handler, independently of the importer preflight.
 process.env.DOON_DATA_DIR=dataDir;
 const runtime=await import(pathToFileURL(path.join(buildDir,'runtime.mjs'))),api=await import(pathToFileURL(path.join(buildDir,'workspace-api.mjs')));
 const current={identity:{userId:owner.userId,email:owner.email,displayName:owner.name,fullName:owner.name}};

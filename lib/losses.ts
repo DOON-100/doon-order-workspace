@@ -3,7 +3,6 @@ import {active,countValue} from './ledger';
 import {departments} from './departments';
 import {isFinishedOutsource} from './manufacturing';
 
-// A process belongs to one running balance, even when two warehouses may maintain it.
 export const lossProcesses=[
  {id:'welding',name:'钛焊',good:'AG',input:['N'],departments:['titanium']},
  {id:'polishing',name:'打磨 / 出电',good:'AI',input:['AG'],departments:['titanium']},

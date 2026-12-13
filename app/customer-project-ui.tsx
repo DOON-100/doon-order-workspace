@@ -1,4 +1,6 @@
 'use client';
+import {today as cpToday} from '@/lib/business-date';
+export {cpToday};
 import {ExcelTable,type ExcelFilterModel} from './excel-table';
 import {Fragment,useEffect,useRef,useState,type ReactNode} from 'react';
 import {BusinessFollowupSlot} from './business-followup-panel';
@@ -11,7 +13,7 @@ export type CPOption={value:string;label:string};
 export type CPField={key:string;label:string;type?:'text'|'textarea'|'select'|'search-select'|'multi'|'scope'|'order-links'|'payment-plan'|'date'|'datetime-local'|'number'|'checkbox'|'file';required?:boolean;options?:CPOption[];secondaryOptions?:CPOption[];optionsFor?:(values:Record<string,any>)=>CPOption[];placeholder?:string;help?:string;wide?:boolean;disabled?:boolean;min?:number;max?:number;step?:string;accept?:string};
 export type CPForm={title:string;description?:string;action:string;fields:CPField[];initial:Record<string,any>;submitLabel?:string;onFieldChange?:(key:string,values:Record<string,any>)=>Record<string,any>;build?:(values:Record<string,any>)=>unknown;afterSave?:(result:any)=>void};
 export type CPOpenForm=(form:CPForm)=>void;
-export const cpToday=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 export const cpMoney=(cents:unknown,currency='')=>`${currency} ${(Number(cents||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`.trim();
 export const cpOptions=(rows:CPRow[],label:(row:CPRow)=>string):CPOption[]=>rows.map(row=>({value:row.id,label:label(row)}));
 export const cpEnum=(values:Record<string,string>):CPOption[]=>Object.entries(values).map(([value,label])=>({value,label}));

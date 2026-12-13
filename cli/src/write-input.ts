@@ -2,7 +2,6 @@ import {open} from 'node:fs/promises';
 import {TextDecoder} from 'node:util';
 import {CliError} from './errors.js';
 
-// Infrastructure only: no routes, commands or server-side permissions are registered here.
 export type WriteField = {type: 'string' | 'number' | 'boolean' | 'object' | 'array' | 'json'; required?: boolean; nullable?: boolean; properties?: WriteSchema; items?: WriteField; enum?: readonly (string | number | boolean)[]; integer?: boolean; min?: number; max?: number};
 export type WriteSchema = Readonly<Record<string, WriteField>>;
 export type WriteObject = Record<string, unknown>;
@@ -54,7 +53,6 @@ export async function readWriteInput(file: string, schema: WriteSchema,limit=max
     handle = await open(file, 'r');
     const info = await handle.stat();
     if (!info.isFile() || info.size > limit) throw new CliError('INVALID_INPUT', `输入文件须为不超过 ${limit/1024/1024} MiB 的普通文件。`, 2);
-    // A bounded read also handles files that grow after stat.
     const buffer = Buffer.alloc(limit + 1);
     let size = 0;
     while (size < buffer.length) {

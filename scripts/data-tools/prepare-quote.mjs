@@ -1,4 +1,3 @@
-// Prepare a private, portable maintenance bundle. Never contacts or opens a workspace.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -97,7 +96,6 @@ export async function prepareQuote({config: configPath, output: outputPath}) {
     }
   }
   const output = path.resolve(outputPath);
-  // mkdir without recursive reserves a fresh destination; existing files/directories are never reused.
   await fs.mkdir(path.dirname(output), {recursive: true, mode: 0o700});
   await fs.mkdir(output, {mode: 0o700});
   await fs.mkdir(path.join(output, 'files'), {mode: 0o700});

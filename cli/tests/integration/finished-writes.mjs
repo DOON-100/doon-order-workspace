@@ -1,5 +1,3 @@
-// W6 company-side finished collaboration. Historical supplier facts are synthetic seeds;
-// this test never authenticates a supplier or performs a supplier-only business request.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID,createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';import {DatabaseSync} from 'node:sqlite';import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {main} from '../../dist/program.js';import {testCodec} from '../helpers.mjs';
 const newCommands=['operations finished files','operations finished file-upload','operations finished file-download'];
 export async function verifyFinishedWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32',runtime=path.join(dir,'runtime')}){

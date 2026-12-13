@@ -38,7 +38,7 @@ console.log('PASS Excel filters: blank and zero values, multi-selection, column 
 
 const rulesFile=path.join(output,'rules.mjs');
 await build({entryPoints:['lib/excel-filters.ts'],outfile:rulesFile,bundle:true,platform:'node',format:'esm'});
-const {excelConditionError,excelNumber,excelDate,describeExcelFilter}=await import(pathToFileURL(rulesFile).href);
+const {compileExcelFilters,excelConditionError,excelNumber,excelDate,describeExcelFilter}=await import(pathToFileURL(rulesFile).href);
 const match=(value,filter)=>matchesExcelFilters([value],{0:filter});
 assert.equal(match('  PO-001 黑色 ',{kind:'text',operator:'contains',value:'po-001'}),true);
 assert.equal(match('PO-001 黑色',{kind:'text',operator:'notContains',value:'黑色'}),false);
@@ -101,4 +101,8 @@ assert.equal(match(date1900,{kind:'date',operator:'equals',value:'2026-10-30'}),
 const date1904=workbookFilterValue(cell(44863,'30/10/2026','dd/mm/yyyy'),true);
 assert.equal(match(date1904,{kind:'date',operator:'equals',value:'2026-10-30'}),true,'1904 date system changes the serial conversion.');
 assert.equal(match(date1900,{kind:'number',operator:'equals',value:'46325'}),false,'Dates are not offered as numerical quantities.');
+for(const filters of [{},{0:[]},{0:['0','0.00','',...records.map(row=>String(row.id))],1:['']},{0:['0.00'],1:{kind:'date',operator:'equals',value:'2026-10-30'}},{0:{kind:'number',operator:'gt',value:'0'}}]){
+ const accepts=compileExcelFilters(filters);
+ for(const row of [[rounded,date1900],[0],['  65 '],[null],[missing],[rounded,date1904]])assert.equal(accepts(row),matchesExcelFilters(row,filters));
+}
 console.log('PASS workbook filter values: unrounded numbers, currency/percent, formula caches, absent vs empty strings, typed identifiers and both Excel date systems.');

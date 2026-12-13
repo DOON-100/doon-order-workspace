@@ -1,4 +1,3 @@
-// Full UI acceptance with temporary accounts and synthetic business data only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

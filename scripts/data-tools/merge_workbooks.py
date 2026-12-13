@@ -70,7 +70,6 @@ def parse(data: bytes) -> ET.Element:
 
 
 def namespaces(data: bytes) -> dict[str, str]:
-    # Preserve namespace declarations used in mc:Ignorable attribute values.
     result = {}
     for _, item in ET.iterparse(io.BytesIO(data), events=("start-ns",)):
         prefix, uri = item
@@ -195,7 +194,6 @@ def freeze_colors(element: ET.Element, palette: dict[int, str]):
 def rewrite_formula(text: str | None, replacements: dict[str, str]) -> str | None:
     if not text or not replacements:
         return text
-    # Excel strings in double quotes are not table references.
     tokens = re.split(r'("(?:[^"]|"")*")', text)
     for i in range(0, len(tokens), 2):
         for old, new in replacements.items():
@@ -207,7 +205,6 @@ def rewrite_formula(text: str | None, replacements: dict[str, str]) -> str | Non
 def merge_styles(original: bytes, extra: bytes, palette: dict[int, str]):
     dst, src = parse(original), parse(extra)
     maps = {}
-    # Custom formats occupy the application-defined ID range, not list positions.
     target_num = child(dst, "numFmts")
     used_num = {int(e.get("numFmtId")) for e in target_num}
     for xf in dst.iter():
@@ -237,7 +234,6 @@ def merge_styles(original: bytes, extra: bytes, palette: dict[int, str]):
         for i, element in enumerate([] if source is None else source):
             copied = copy.deepcopy(element)
             freeze_colors(copied, palette)
-            # The explicit name is retained rather than taking the original theme's font.
             if collection == "fonts":
                 for scheme in list(copied.findall(q("scheme"))):
                     copied.remove(scheme)
@@ -276,8 +272,6 @@ def merge_styles(original: bytes, extra: bytes, palette: dict[int, str]):
         copied.set("xfId", str(maps["xfId"][int(copied.get("xfId", "0"))]))
         name = copied.get("name", "Imported")
         if name.casefold() in used_names:
-            # Existing original named styles remain authoritative. CellXfs already
-            # retain the extra style's direct font/fill/border/alignment values.
             continue
         used_names.add(name.casefold())
         dest.append(copied)
@@ -291,8 +285,6 @@ def merge_styles(original: bytes, extra: bytes, palette: dict[int, str]):
         freeze_colors(copied, palette)
         for num in copied.iter(q("numFmt")):
             old = int(num.get("numFmtId", "0"))
-            # In a DXF the format code itself is authoritative. Assign a unique ID
-            # even when that ID was not listed in the source's top-level numFmts.
             if old not in num_map:
                 num_map[old] = next_num
                 next_num += 1
@@ -438,10 +430,6 @@ def merge(original_path: Path, extra_path: Path, output_path: Path,
     for r in relationships(extra, WORKBOOK).values():
         kind = r.get("Type", "").rsplit("/", 1)[-1]
         if kind == "sheetMetadata":
-            # Some producers emit unused workbook metadata unconditionally. It
-            # is safe to omit only when no imported cell refers to an entry.
-            # Referenced cell/value metadata (including dynamic-array metadata)
-            # requires explicit index/part remapping, which is not implemented.
             for selected_sheet in selected:
                 for cell in parse(extra[selected_sheet["path"]]).iter(q("c")):
                     if "cm" in cell.attrib or "vm" in cell.attrib:
@@ -532,7 +520,6 @@ def merge(original_path: Path, extra_path: Path, output_path: Path,
             if style_attr and style_attr in element.attrib:
                 element.set(style_attr, str(style_maps["s"][int(element.get(style_attr))]))
             elif tag == "c" and 0 in style_maps["s"]:
-                # Unstyled extra cells use its style zero, not original style zero.
                 element.set("s", str(style_maps["s"][0]))
             if tag == "c" and element.get("t") == "s":
                 value = element.find(q("v"))
@@ -601,7 +588,6 @@ def merge(original_path: Path, extra_path: Path, output_path: Path,
     unexpected = [name for name in changed if name not in allowed_changed]
     if unexpected:
         raise AssertionError(f"Original parts unexpectedly changed: {unexpected}")
-    # Confirm every written XML and relationship target before touching the output.
     for filename, content in out.items():
         if filename.endswith((".xml", ".rels")):
             root = parse(content)

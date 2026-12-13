@@ -61,7 +61,6 @@ try{
  await ok('purchase-receipt',nativeInput);
  await reject('purchase-receipt',{...nativeInput,quantity:1},409);
  await reject('purchase-receipt',nativeInput,409,h.other);
- // Original columns, imports and unrelated records/files remain byte-equivalent.
  for(const key of ['id','po','supplier','buyer','itemCode','itemName','unit','quantity','customerOrder','raw','sourceRow','sourceFile','sourceHash','sourceVersion','sourceNote'])assert.deepEqual(read()[key],original[key]);
  assert.deepEqual(h.rows().filter(row=>initial.some(before=>before.id===row.id)),initial);
  assert.deepEqual(h.files.get('SYN-ORIGINAL'),new Uint8Array([1,2,3]));

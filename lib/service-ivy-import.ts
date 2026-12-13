@@ -1,5 +1,6 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
-import {all,clean,type Member,type State,type Entity} from './domain';
+import {recordById,all,clean,type Member,type State,type Entity} from './domain';
 import {validateServiceRecordInput} from './service-workspace';
 
 const binding=z.object({sourceId:z.string().min(1),targetId:z.string().min(1),targetVersion:z.number().int().positive(),confirmedCustomerCode:z.string().trim().max(80).default('')}).strict();
@@ -11,17 +12,14 @@ const sourceRow=z.object({id:z.string().min(1).max(160)}).passthrough();
 const sourceText=z.string().max(20000).nullish();
 const sourceCustomer=sourceRow.extend({name:sourceText,notes:sourceText,contactPerson:sourceText,email:sourceText,phone:sourceText,address:sourceText});
 const sourceWaiting=sourceRow.extend({customerId:z.string().min(1).max(160),owner:sourceText,what:sourceText,project:sourceText,description:sourceText,dateRequested:sourceText,nextFollowUp:sourceText,category:sourceText,resolved:z.boolean().nullish()});
-// All row properties remain in source.original. Unknown top-level stores must
-// not be silently stripped: this adapter cannot promise to migrate them.
 const backupSchema=z.object({
  customers:z.array(sourceCustomer).max(10000),waitingItems:z.array(sourceWaiting).max(10000),
  projects:z.array(sourceRow).max(10000),orders:z.array(sourceRow).max(10000),samples:z.array(sourceRow).max(10000),
  shipments:z.array(sourceRow).max(10000),payments:z.array(sourceRow).max(10000),tasks:z.array(sourceRow).max(10000),
 }).strict();
 const stable=(value:any):string=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a.localeCompare(b))):item);
-async function digest(value:any){const bytes=new TextEncoder().encode(stable(value)),hash=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(hash)].map(value=>value.toString(16).padStart(2,'0')).join('');}
+async function digest(value:any){return sha256Hex(stable(value));}
 
-/** Preview only: no storage calls. The caller must atomically INSERT the additions. */
 export async function prepareIvyMigration(s:State,raw:unknown,configuration:unknown,actor:Member){
  if(!actor.active||actor.role!=='admin')throw new Error('仅管理员可以确认历史数据迁入。');
  const config=ivyMigrationConfig.parse(configuration),backup=backupSchema.parse(raw);
@@ -49,7 +47,7 @@ export async function prepareIvyMigration(s:State,raw:unknown,configuration:unkn
  const additions:Entity[]=[],rows:Array<{sourceId:string;table:string;targetId:string;action:string}>=[],capturedAt=new Date().toISOString();
  async function add(table:string,source:Record<string,any>,input:unknown,confirmedCustomerCode=''){
   const key=await digest([config.instanceId,table,source.id]),id='service_ivy_'+key.slice(0,40),validated=validateServiceRecordInput(input);
-  const existing=s.records.find(row=>row.id===id);
+  const existing=recordById(s,id);
   const origin={system:'ivy-workbench',instanceId:config.instanceId,table,id:source.id,original:source,mappingHash:await digest(validated),...(confirmedCustomerCode?{confirmedCustomerCode}:{})};
   if(existing){
    if(existing.kind!=='service_record'||existing.customerId!==validated.customerId||stable(existing.source)!==stable(origin))throw new Error('来源记录已迁入但内容或映射发生变化，请人工核对；不会覆盖已有记录。');

@@ -11,7 +11,6 @@ import {verifyComplaintWrites} from './complaint-writes.mjs';
 import {verifyProjectFinanceWrites} from './project-finance-writes.mjs';
 import {verifyArWrites} from './ar-writes.mjs';
 import {verifyCollectionWrites} from './collection-writes.mjs';
-// Real middle-platform handlers and native authentication; synthetic data only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -139,9 +138,6 @@ const child=spawn(process.execPath,[path.join(runtime,'server.mjs')],{env:{...en
 let logs='';child.stderr.on('data',b=>logs+=b);let exited=false;const done=new Promise(resolve=>child.once('exit',()=>{exited=true;resolve();}));
 function snapshot(){const db=new DatabaseSync(path.join(env.DOON_DATA_DIR,'workspace.sqlite'),{readOnly:true});try{return {records:db.prepare("SELECT id,kind,data FROM records WHERE kind!='auth_event' ORDER BY id").all(),revision:db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").get().revision};}finally{db.close();}}
 let capacity;let checks=0;const pass=()=>checks++;const testedCommands=[];
-// Fast CI runners can exceed the real server's auth budgets during this large
-// synthetic suite. Pace requests before sending them; never retry business writes
-// or relax production limits. Cover helpers that use the default global fetch too.
 const originalFetch=globalThis.fetch,nextAuthRequest=new Map();
 globalThis.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'||input instanceof URL?input:input.url);
@@ -149,8 +145,6 @@ globalThis.fetch=async(input,init)=>{
     const headers=new Headers(init?.headers??(input instanceof Request?input.headers:undefined));
     const cookie=headers.get('cookie'),method=String(init?.method??(input instanceof Request?input.method:'GET')).toUpperCase();
     const key=url.pathname==='/api/auth/session'&&method==='GET'&&cookie?'session:'+cookie:'auth-ip';
-    // Spread requests continuously so a minute-boundary pause cannot consume
-    // the client's request timeout (50 IP / 480 session reads per minute).
     const now=performance.now(),at=Math.max(now,nextAuthRequest.get(key)??0);
     nextAuthRequest.set(key,at+(key==='auth-ip'?1200:125));
     if(at>now)await new Promise(resolve=>setTimeout(resolve,Math.ceil(at-now)));
@@ -166,9 +160,7 @@ try{
   for(const username of ['admin_test','admin','it_admin','candy','engineering_writer','engineering_reviewer','reviewer','sales_a','sales_b','broad','unassigned','pmc_test','initial','quote_recipient']){
     const state=new StateStore(path.join(dir,username),testCodec());await state.setup(origin,true);const f=new FoundationService(state,syntheticTransport);await f.login(async()=>({username,password:'Synthetic-Only-2026!'}));services[username]={foundation:f,sales:f.sales(),state};
   }
-  // Authentication audit may advance the workspace revision; establish all test sessions before the read-only baseline.
   let processState,pmcProcessState,adminProcessState;
-  // Test-only switch exercises the Linux path on a Windows development machine.
   if(process.platform==='win32'&&!process.argv.includes('--in-process-commands')&&!process.argv.includes('--development-cli')){
     processState=new StateStore(path.join(dir,'process-client'),windowsCodec);await processState.setup(origin,true);await new FoundationService(processState).login(async()=>({username:'sales_a',password:'Synthetic-Only-2026!'}));
     pmcProcessState=new StateStore(path.join(dir,'process-pmc'),windowsCodec);await pmcProcessState.setup(origin,true);await new FoundationService(pmcProcessState).login(async()=>({username:'pmc_test',password:'Synthetic-Only-2026!'}));
@@ -221,12 +213,10 @@ try{
   await assert.rejects(a.execute('quotes','export-completed',{output}),{code:'OUTPUT_EXISTS'});await assert.rejects(services.initial.sales.execute('projects','list'),{code:'FORBIDDEN'});pass();
   assert.deepEqual(snapshot(),before);assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);pass();
   if(processState&&!process.argv.includes('--skip-command-sweep')){
-    // The server is another process, so synchronous child CLI calls cannot deadlock it.
     const flag=process.argv.indexOf('--cli-root'),cliRoot=flag<0?path.join(root,'cli'):path.resolve(process.argv[flag+1]);
     const nodeBinary=flag<0?process.execPath:path.join(cliRoot,'node.exe');
     const argumentsFor={setup:['--server',origin,'--allow-local-http'],login:[],logout:[],whoami:[],doctor:[],commands:[],modules:[]};
     const ids={'customer-tasks':'customer-task1',attachments:'customer-file1',followups:'followup1',customers:'c1',projects:'p1',inquiries:'r1',quotes:'q1',orders:'o1',sources:'source1',pi:'pi1',documents:'invoice1','production-orders':'production1',drawings:'drawing1',sops:'sop1',samples:'sample1','ie-quotes':'ie1',rounds:'round1',purchases:'purchase1',outsource:'outs1','factory-orders':'factory1',reports:'report1',finished:'finished1',quality:'quality1',packaging:'packaging1',releases:'release1',shipments:'ship1',records:'charge1',receivables:'receivable1',reconciliations:'recon1',complaints:'complaint1'};
-    // Run every command from the actual catalog, rather than maintaining an unrelated fixed command count.
     for(const spec of [...commands.filter(c=>!orderWriteNames.has(c.name)&&c.name!=='logout'&&!c.name.startsWith('update ')&&c.effect!=='business-write'),commands.find(c=>c.name==='logout')]){
       const parts=spec.name.split(' ');let args=[...parts];
       if(parts.length===1)args.push(...argumentsFor[spec.name]);
@@ -266,8 +256,6 @@ try{
     assert.equal(testedCommands.length,commands.filter(c=>!orderWriteNames.has(c.name)&&!c.name.startsWith('update ')&&c.effect!=='business-write').length);assert.equal(await processState.hasSession(),false);await pmcProcessState.clearSession();pass();
   }
   assert.deepEqual(snapshot().records,before.records);assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);
-  // W0 contract: run the shared write framework against the real process handler,
-  // with a synthetic route registered only inside this isolated test process.
   {
     const {ApiClient}=await import('../../dist/client.js'),{routes}=await import('../../dist/routes.js');
     const {executeWrite}=await import('../../dist/write-operation.js');
@@ -296,7 +284,6 @@ try{
       pass();
     }finally{if(originalRoute)routes[route]=originalRoute;else delete routes[route];}
   }
-  // W1: current user, other customer denied, idempotent replay, and preserved private fields.
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only')){
     const writeA=services.sales_a.foundation.salesWrite(),writeB=services.sales_b.foundation.salesWrite(),childA=services.sales_a.foundation.projectChildWrite(),childB=services.sales_b.foundation.projectChildWrite();
     const profileInput=path.join(dir,'profile-input.json'),scheduleInput=path.join(dir,'schedule-input.json'),projectInput=path.join(dir,'project-input.json'),inquiryInput=path.join(dir,'inquiry-input.json'),itemInput=path.join(dir,'item-input.json'),communicationInput=path.join(dir,'communication-input.json'),roundInput=path.join(dir,'round-input.json');
@@ -464,7 +451,6 @@ try{
     }
     pass();
   }
-  // W2: exercise the shared quote adapter against real handlers with new records only.
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only')){
     const beforeW2=snapshot(),quoteA=services.sales_a.foundation.quoteWrite(),quoteB=services.sales_b.foundation.quoteWrite(),quoteAdmin=services.admin_test.foundation.quoteWrite();
     const inputFile=path.join(dir,'w2-quote.json'),input=async value=>{await fs.writeFile(inputFile,JSON.stringify(value));return inputFile;};
@@ -485,7 +471,6 @@ try{
     const resources=services.sales_a.foundation.quoteResources(),otherResources=services.unassigned.foundation.quoteResources(),reviewerResources=services.sales_b.foundation.quoteResources();
     const catalogFields={category:'material',name:'Synthetic reference material',specification:'Synthetic spec',unit:'pair',basePrice:1,standardSeconds:null,priceSource:'Synthetic fixed source',effectiveDate:'2026-10-20',active:true};
     await assert.rejects(otherResources.save('catalog',await input(catalogFields),'0'),{code:'FORBIDDEN'});const catalog=await resources.save('catalog',inputFile,'0');assert.equal(catalog.record.version,1);const catalogId=catalog.record.id;
-    // The fixture binds broad as the final approver; unassigned has no IE policy role.
     const inactive=await resources.save('catalog',await input({id:catalogId,active:false}),'1');assert.equal(inactive.record.active,false);assert(!(await resources.list('catalog')).page.rows.some(row=>row.id===catalogId));assert((await resources.list('catalog',{includeInactive:true})).page.rows.some(row=>row.id===catalogId&&row.version===2));assert((await services.broad.foundation.quoteResources().list('catalog',{includeInactive:true})).page.rows.some(row=>row.id===catalogId&&row.version===2));await assert.rejects(otherResources.list('catalog',{includeInactive:true}),{code:'FORBIDDEN'});
     const restored=await resources.save('catalog',await input({id:catalogId,active:true}),'2');assert.equal(restored.record.version,3);await assert.rejects(resources.save('catalog',inputFile,'2'),{code:'CONFLICT'});
     const preset=await resources.save('preset',await input({name:'Synthetic process preset',description:'Synthetic process only',processes:ieFields.lines[0].processes,active:true}),'0');assert.equal(preset.record.version,1);const hiddenPreset=await resources.save('preset',await input({id:preset.record.id,active:false}),'1');assert.equal(hiddenPreset.record.active,false);assert.deepEqual(hiddenPreset.record.processes,preset.record.processes);

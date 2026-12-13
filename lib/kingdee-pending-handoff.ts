@@ -1,3 +1,4 @@
+import {getSoonCutoff as getPendingSoonCutoff} from './business-date';
 export type PendingCloseScope = 'open' | 'closed' | 'all';
 export type PendingTimeRange = '3m' | '6m' | '1y' | 'all';
 export type PendingHealthBucket = 'complete' | 'severe' | 'warn' | 'soon' | 'normal' | 'noDate';
@@ -39,17 +40,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HANDOFF_TTL_MS = 60_000;
 
 let pendingHandoff: PendingDashboardHandoff | null = null;
-let cachedToday = '';
-let cachedSoonCutoff = '';
-
-export function getPendingSoonCutoff(todayStr: string): string {
-  if (cachedToday === todayStr && cachedSoonCutoff) return cachedSoonCutoff;
-  const dt = new Date(`${todayStr}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() + 7);
-  cachedToday = todayStr;
-  cachedSoonCutoff = dt.toISOString().slice(0, 10);
-  return cachedSoonCutoff;
-}
+export {getPendingSoonCutoff};
 
 export function setPendingDashboardHandoff(handoff: Omit<PendingDashboardHandoff, 'createdAt'>): void {
   const payload: PendingDashboardHandoff = {...handoff, createdAt: Date.now()};
@@ -58,7 +49,6 @@ export function setPendingDashboardHandoff(handoff: Omit<PendingDashboardHandoff
     try {
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore storage errors.
     }
   }
 }
@@ -74,7 +64,6 @@ export function consumePendingDashboardHandoff(): PendingDashboardHandoff | null
         if (!item) item = JSON.parse(raw) as PendingDashboardHandoff;
       }
     } catch {
-      // Ignore storage errors.
     }
   }
   if (!item || typeof item.createdAt !== 'number') return null;
@@ -97,7 +86,6 @@ function reachesPendingReceiptThreshold(orderedQuantity: unknown, receivedQuanti
   const ordered = pendingQuantity(orderedQuantity);
   const received = pendingQuantity(receivedQuantity);
   if (!ordered || !received || ordered.digits === BigInt(0)) return false;
-  // Compare decimal values exactly so a quantity equal to 95% meets the threshold.
   const scale = Math.min(ordered.exponent, received.exponent);
   const orderedUnits = ordered.digits * BigInt(10) ** BigInt(ordered.exponent - scale);
   const receivedUnits = received.digits * BigInt(10) ** BigInt(received.exponent - scale);
@@ -107,7 +95,6 @@ function reachesPendingReceiptThreshold(orderedQuantity: unknown, receivedQuanti
 export function isPendingReceiptComplete(progress: PendingReceiptProgress): boolean {
   if (progress.itemCode?.trim().toUpperCase().startsWith('BL')) {
     const unit = progress.auxiliaryUnit?.trim();
-    // If no separate unit is supplied, the source already matched the received quantity to this unit.
     const receivedUnit = progress.receivedAuxUnit?.trim() ?? unit;
     return Boolean(unit) && receivedUnit === unit && reachesPendingReceiptThreshold(progress.orderedAuxQuantity, progress.receivedAuxQuantity);
   }
@@ -212,4 +199,25 @@ export function matchesPendingDashboardPreset(
     default:
       return true;
   }
+}
+
+export type SourceRow={sourceRow:number;values:(string|number|boolean|null)[];displayValues:string[];rowType:'data'|'summary'|'blank'};
+export type Metadata={filename:string;sourceAsOf:string;sourceFilter:string;sourceSheet:string;sourceAccount?:string;importedAt:string;rowCount:number;orderCount:number;supplierCount:number;quantityMeaning:string;apiAddedCount?:number;syncMode?:string;fullSyncedAt?:string;scope?:'all'|'authorized';fullSyncPending?:boolean;windowFrom?:string;windowTo?:string};
+export type Snapshot={id:string;headers:string[];rows:SourceRow[];metadata:Metadata};
+export type SourceData={snapshot:Snapshot|null;canImport:boolean;canDownloadOriginal:boolean;history:Array<{id:string;metadata:Metadata}>};
+export function pendingColumns(headers: string[]) {
+  const positions = new Map<string, number>();
+  headers.forEach((label, i) => { if (!positions.has(label)) positions.set(label, i); });
+  const index = (label: string) => positions.get(label) ?? -1;
+  const cell = (row: SourceRow, label: string) => String(row.displayValues[index(label)] ?? '').trim();
+  const receipt = (row: SourceRow) => ({
+    itemCode: cell(row, '商品编码'),
+    orderedQuantity: row.values[index('数量')],
+    receivedQuantity: row.values[index('已入库数量')],
+    orderedAuxQuantity: row.values[index('辅助数量')],
+    receivedAuxQuantity: row.values[index('已入库辅助数量')],
+    auxiliaryUnit: cell(row, '辅助单位'),
+    receivedAuxUnit: positions.has('已入库辅助单位') ? cell(row, '已入库辅助单位') : undefined,
+  });
+  return {index, cell, receipt};
 }

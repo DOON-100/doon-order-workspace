@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
-import {all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {assignedServiceCustomer} from './service-workspace';
 import {sha} from './workbooks';
@@ -12,15 +12,10 @@ import {customerWorkflowFileGet,customerWorkflowFilePost} from './customer-workf
 import {customerWorkflowTaskGet,customerWorkflowTaskPost} from './customer-workflow-tasks';
 
 export type CustomerWorkflowPolicy=Entity&{kind:'customer_workflow_policy';version:number;confirmed:boolean;supplement:'existing_responsible';bank:'admin_finance';pool:'admin_only'|'sales_apply_admin_confirm';handoff:'recipient_only'|'admin_may_accept';newCustomer:'admin_pmc'|'sales_self'};
-// Human confirmation, 2026-10-13: assigned staff supplement; active sales see pool
-// summaries and apply, administrator confirms; designated primary salesperson alone
-// accepts a handoff. User clarified “客户” meant customer-service employees:
-// bank data is visible to admin/finance/sales/service within existing customer
-// authorization. Existing admin/finance maintenance remains separate from viewing.
 export const customerWorkflowPolicyVersion='2026-10-13-confirmed-pool-self-accept-bank-staff-v2';
 export const customerWorkflowPolicy=(_s:State)=>({confirmed:true,pool:'sales_apply_admin_confirm',handoff:'recipient_only',bank:'authorized_internal_staff',supplement:'existing_responsible',version:customerWorkflowPolicyVersion} as const);
 export function workflowCustomer(s:State,m:Member,customerId:string){
- const customer=all(s,'customer_account').find(row=>row.id===customerId) as CustomerAccount|undefined;
+ const customer=recordOfKind(s,'customer_account',customerId) as CustomerAccount|undefined;
  if(!customer||!assignedServiceCustomer(s,m,customer))throw new AppError('客户不在当前资料权限范围内。',403);
  return customer;
 }
@@ -31,7 +26,6 @@ export function workflowCapabilities(s:State,m:Member,customer:CustomerAccount){
 export function workflowProfile(s:State,customerId:string){return all(s,'customer_workflow_profile').find(row=>row.customerId===customerId) as CustomerWorkflowProfile|undefined;}
 export function workflowState(s:State,customerId:string){return all(s,'customer_workflow_state').find(row=>row.customerId===customerId) as CustomerWorkflowState|undefined;}
 export const customerWorkflowMasterInputSchema=z.object({profile:customerProfileSchema.optional(),profileVersion:workflowVersion.optional(),next:z.string().trim().max(300).optional(),nextDate:workflowDate.optional(),stateVersion:workflowVersion.optional()}).strict();
-/** Caller commits these records with the original customer-save record and audit. */
 export function prepareCustomerWorkflowMasterChanges(s:State,m:Member,beforeCustomer:CustomerAccount|undefined,customer:CustomerAccount,value:unknown):Entity[]{
  if(value===undefined)return [];
  const input=parse(customerWorkflowMasterInputSchema,value),records:Entity[]=[];
@@ -54,8 +48,6 @@ export function workflowProfileDto(s:State,m:Member,customer:CustomerAccount){
  const profile=workflowProfile(s,customer.id),fields={...(profile?.fields||{})},capabilities=workflowCapabilities(s,m,customer);
  const legacy=all(s,'service_record').filter(row=>row.customerId===customer.id&&row.type==='customer_profile');
  const sourceFields:Record<string,string>={};
- // Exact customerId and one unambiguous legacy profile only. The combined legacy
- // address is never guessed to be company, billing, or delivery address.
  if(legacy.length===1){for(const key of ['contactPerson','email','phone'] as const){if(!Object.prototype.hasOwnProperty.call(fields,key)&&typeof legacy[0].details?.[key]==='string'){fields[key]=legacy[0].details[key];sourceFields[key]=legacy[0].id;}}}
  if(!capabilities.readBank)delete fields.bankPaymentInfo;
  return profile?{...profile,fields,sourceFields,legacyProfileCount:legacy.length}:{customerId:customer.id,version:0,fields,sourceFields,legacyProfileCount:legacy.length};

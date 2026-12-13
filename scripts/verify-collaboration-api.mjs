@@ -1,4 +1,3 @@
-// Production GET-only checks using public member metadata. No passwords, session reads, or business writes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import * as XLSX from 'xlsx';

@@ -1,4 +1,3 @@
-/** Shared strict quotation fields; safe in the browser and on the server. */
 import {z} from 'zod';
 import {strictDate} from './domain';
 import {calculateIeQuote} from './ie-quote-calculation';

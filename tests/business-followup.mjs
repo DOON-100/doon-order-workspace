@@ -7,7 +7,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Isolated synthetic route regression. Never opens a production DB or attachment directory.
 const output=path.resolve('test-output','business-followup-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');
@@ -231,7 +230,6 @@ const retried=await ok('business-followup-save',retrySubmission,user('sales'));a
 for(const attachment of retried.entry.attachments){const response=await call('business-followup-download?id='+attachment.id,undefined,user('sales'));assert.equal(response.status,200);assert.equal(sha256(Buffer.from(await response.arrayBuffer())),attachment.sha256);}
 pass('多文件中途失败不产生业务记录，原token重试复用已写原件并完整提交两个附件');
 
-// Virtual views have their own authorization. Source IDs are not grants to raw records.
 const keyOf=({module,collection,recordId,sectionKey})=>({module,collection,recordId,sectionKey});
 const catalogOf=async(module,actor=admin,headers={})=>(await ok(query('business-followup-targets',{module}),undefined,actor,headers)).targets;
 const evidence=[{name:'synthetic-evidence.txt',bytes:new TextEncoder().encode('Synthetic scoped evidence')}];

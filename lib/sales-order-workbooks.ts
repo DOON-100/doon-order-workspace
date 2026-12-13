@@ -1,0 +1,113 @@
+import {analyze,salesDate,validSalesDate,type SalesDraft} from './sales-order-entry'
+import {isTbc,pOptions,translate,unitNames,zhKey} from './sales-order-translate'
+import {baseGlossary} from './sales-order-glossary'
+import {KINGDEE_SALES_TEMPLATE_HEADERS} from './sales-order-kingdee-fields'
+import {writeOrderSheet} from './sales-order-xlsx'
+
+export type SheetKind = 'customer'|'pmc'|'kingdee'
+type Field = {key:string;label:string;width:number;code?:string}
+type Cell = string|number|null
+type Analysis = ReturnType<typeof analyze>
+type Item = Analysis['resolved'][number]
+export type OrderSheet = {columns:Field[];rows:Cell[][]}
+const parts = new Map(pOptions.map(part=>[part.code,part]))
+const kingdeeKeys = ['billno','billdate','customer','salesperson','currency','exchangerate','transtype','materialCode',
+  'unit','qty','price','cess','isFree','deliverydate','custbillno']
+const kingdeeWidths = [20,15,18,16,14,10,14,38,10,12,13,14,11,16,20]
+const kingdeeFields:Field[] = KINGDEE_SALES_TEMPLATE_HEADERS.map((label,i)=>({key:kingdeeKeys[i],label,width:kingdeeWidths[i]}))
+
+function orderColumns({resolved,pColumns}:Analysis,english:boolean) {
+  const fields:Field[] = []
+  function column(key:string,zh:string,en:string,width:number) {
+    fields.push({key,label:english?en:zh,width})
+  }
+  function part(code:string) {
+    const item = parts.get(code)!
+    fields.push({code,key:code,label:english?item.en:item.zh,width:code==='P67'?12:14})
+  }
+  column('item','件号','Item',8)
+  if (resolved.some(row=>row.image)) column('image','图片','Image',16.5)
+  column('drawing','图纸号','Drawing No.',14)
+  column('model','客款号','Model Code',12)
+  if (pColumns.includes('P67')) part('P67')
+  column('color','度昂色号','Doon Colour Code',11)
+  column('material','材料代码','Base Material',11)
+  for (const code of pColumns) if (code!=='P67') part(code)
+  if (english) {
+    column('sourcePrice','','Unit Price (USD)',13)
+    column('quantity','','Total Order Qty',12)
+    column('sourceAmount','','Total Amount (USD)',15)
+  } else column('productionQty','生产数量','',11)
+  column('unit','单位','Unit',8)
+  column('requestedDelivery','要求交货期','Requested Delivery',english?15:13)
+  if (resolved.some(row=>row.remark.trim())) column('remark','备注','Remark',18)
+  if (!english) column('sourcePrice','单价','',12)
+  return fields
+}
+
+function plusDays(value:string,days:number) {
+  if (!validSalesDate(value)) return ''
+  const date = new Date(value+'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate()+days)
+  return date.toISOString().slice(0,10)
+}
+
+export function kingdeeDeliveryDate(billDate:string,delivery:string,urgent:boolean,today=salesDate()) {
+  if (urgent) return plusDays(today,10)
+  const cap = plusDays(billDate,105)
+  return validSalesDate(delivery) && delivery<cap ? delivery:cap
+}
+
+function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Record<string,string>):OrderSheet {
+  const {outputOrder:order,resolved} = report
+  const today = salesDate(order.reviewedAt ? new Date(order.reviewedAt) : new Date())
+  const english = kind==='customer'
+  const columns = kind==='kingdee'?kingdeeFields:orderColumns(report,english)
+  function partValue(line:Item,code:string) {
+    const raw = line.pFields[code]
+    if (!raw) return '/'
+    if (isTbc(raw)) return english?'TBC':'待复'
+    if (english) return raw==='白片'?'Demo Lens':raw==='太阳片'?'Sun Lens':raw
+    return draft.zhOverrides[zhKey(line.sourceRow,code)]?.trim() || translate(raw,glossary).value
+  }
+
+  function materialCode(line:Item) {
+    if (!order.styleCode || !line.material || !order.customer || !line.drawing.trim() || !line.color.trim()) return ''
+    const metal = /^(?:TI(?:\+AC)?|SS|CP|GJ-TI|MU\+SS)$/.test(line.material)
+    const priority = metal?['P1','P10','P56']:['P10','P1','P56']
+    const color = priority.find(code=>line.pFields[code] && !/^[-—–/]+$/.test(line.pFields[code]))
+    const segments = [order.styleCode,line.material,order.customer,line.drawing,line.model,color?partValue(line,color):'',line.color]
+    return segments.map(text=>text.normalize('NFKC').replace(/\s+/g,'')).filter(Boolean).join('-')
+  }
+
+  const rows = resolved.map(line=>{
+    if (kind==='kingdee') {
+      const date = kingdeeDeliveryDate(order.billDate,line.requestedDelivery,line.urgent,today)
+      return [order.po,order.billDate,order.customer,order.salesperson,'人民币',1,order.transactionType,materialCode(line),
+        line.unit,line.productionQty,line.kingdeePrice,13,line.sourcePrice===0?'是':'否',date,order.customerPo]
+    }
+    const due = line.requestedDelivery
+    const values:Record<string,Cell> = {
+      item:line.item,image:line.image,drawing:line.drawing,model:line.model,color:line.color,material:line.material,
+      sourcePrice:line.sourcePrice,quantity:line.quantity,sourceAmount:line.sourceAmount,productionQty:line.productionQty,
+      unit:english?unitNames[line.unit]||line.unit:line.unit,remark:line.remark,
+      requestedDelivery:isTbc(due)?(english?'TBC':'待复'):line.urgent&&english?'URGENT':due,
+    }
+    return columns.map(({key,code})=>code?partValue(line,code):values[key])
+  })
+  return {columns,rows}
+}
+
+export function buildSalesOrderPreview(draft:SalesDraft,kind:SheetKind,glossary=baseGlossary,report=analyze(draft)) {
+  return buildSheet(report,draft,kind,glossary)
+}
+
+export function buildSalesOrderXlsx(draft:SalesDraft,kind:SheetKind,glossary:Record<string,string>,reviewer:string) {
+  const report = analyze(draft)
+  if (report.issues.length) throw new Error(report.issues[0].text)
+  const po = report.outputOrder.po.trim().replace(/[\\/:*?"<>|]/g,'_')
+  if (!po || !reviewer.trim()) throw new Error('请先完成开单审核')
+  const filename = kind==='kingdee'?'销售订单-'+po+'-金蝶导入.xlsx':'PO#'+po+(kind==='customer'?'-EN':'-PMC')+'.xlsx'
+  const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary),report,kind,reviewer)
+  return {filename,bytes}
+}

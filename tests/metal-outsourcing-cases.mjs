@@ -1,5 +1,3 @@
-// Independent acceptance tests: actual workspace handlers, synthetic data and
-// in-memory SQLite only. Never import standalone/runtime or a production DB.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -171,8 +169,6 @@ try{
  assert.equal(row(job).lines[0].quote.priceIncTax,1234.5);assert.equal(row(job).lines[0].quote.pricingFactor,0.001);
  pass('pre-approved matching price is mandatory; blank/unsupported zero, expired and wrong-process prices fail, while retries and later prices preserve the adopted snapshot');
 
- // A draft or printed delivery never changes dispatched totals. Physical stock
- // uses an existing source attachment, not the sales quantity as stock proof.
  const stockInput={demandId:demand,demandVersion:row(demand).version,quantity:1400,date:day,reference:'SYN-TRANSFER-LINE-1',evidenceAttachmentId:stockEvidence.id,note:'Synthetic production transfer'};
  await rejected('metal-stock-add',{...stockInput,evidenceAttachmentId:'synthetic-missing-evidence'});
  const stock=(await write('metal-stock-add',stockInput)).id;
@@ -191,9 +187,6 @@ try{
  await rejected('metal-delivery-dispatch',fresh(delivery));
  await rejected('metal-delivery-create',deliveryInput(901));
  const delivery2=(await write('metal-delivery-create',deliveryInput(900))).id;
- // Simulate edits made by another workflow in this in-memory source database.
- // Ordinary notes/progress revisions must not invalidate a frozen quantity plan;
- // real source quantity/SKU changes must still fail before any metal write.
  const notedSource={...sourceA[0],version:2,notes:'Synthetic unrelated note update',ledger:{...sourceA[0].ledger,columns:{...sourceA[0].ledger.columns,AG:'8'}}};
  syntheticSourceChange({...notedSource,version:3,quantity:101});
  await rejected('metal-delivery-dispatch',fresh(delivery2),admin,'',[409]);
@@ -267,8 +260,6 @@ try{
  await rejected('metal-payment-create',{settlementId:settlement,settlementVersion:row(settlement).version,amount:0.01,date:day,reference:'SYN-EXTRA-PAY',note:''});
  pass('line-level rounding survives monthly totals; QC charges cannot settle twice and payments require confirmed debt and cannot exceed it');
 
- // A later physical batch exercises paid rework, a second failed round, and bad
- // goods disposition without modifying the already-confirmed first statement.
  const lateReceipt=(await write('metal-receipt-create',{deliveryId:delivery2,deliveryVersion:row(delivery2).version,deliveryLineId:row(delivery2).lines[0].id,quantity:100,date:day,reference:'SYN-LATER-BAD-RECEIPT',note:''})).id;
  const lateBad=(await write('metal-quality-create',qcInput(lateReceipt,0,0,100))).id;
  assert.equal(row(lateBad).amountIncTax,0);

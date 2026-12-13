@@ -6,7 +6,6 @@ const stable=(v:any):any=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?
 const equal=(a:unknown,b:unknown)=>JSON.stringify(stable(a))===JSON.stringify(stable(b));
 const signed=(v:unknown):number|null=>typeof v==='number'&&Number.isSafeInteger(v)?v:null;
 export const historyInvoiceKey=(v:unknown)=>clean(v).normalize('NFKC').replace(/\s+/g,'').toUpperCase().replace(/\d+$/,d=>d.replace(/^0+(?=\d)/,''));
-/** Synchronous snapshot comparison lets every reader reject changed evidence without mutating it. */
 export function arHistorySourceCurrent(s:State,r:Entity){
  if(r.sourceKind==='ar_legacy_pending')return equal(recordById(s,r.sourceId,'ar_legacy_pending'),r.sourceSnapshot);
  if(r.sourceKind!=='ar_invoice_group')return false;
@@ -19,7 +18,6 @@ function row(s:State,r:Entity,kind:string,title:string):ArRow{
  const c=recordById(s,r.customerId,'customer_account'),t=recordById(s,r.teamId,'customer_project_team');
  return {id:kind+':'+r.id,sourceId:r.id,sourceKind:kind,canonicalKey:kind+':'+r.id,customerId:r.customerId||'',customer:clean(c?.customer)||'待匹配客户',customerCode:clean(c?.customerCode),teamId:r.teamId||'',teamName:clean(t?.name)||'未分组 / 待确认',title,currency:r.currency||'',amountCents:signed(r.amountCents),receivedCents:signed(r.receivedCents),balanceCents:signed(r.balanceCents),date:r.asOf||'',asOf:r.asOf||'',receivingEntity:r.receivingEntity||'',invoiceNo:clean(r.documentNo||r.sourceSnapshot?.title),dueDate:r.dueDate||'',plan:[],overdueCents:0,pendingDueCents:0,status:'pending',historical:true,contributesToCash:false,issues:[],...arMoneyMetadata(r,signed(r.amountCents),signed(r.balanceCents))};
 }
-/** Historical snapshots enter balance reads once; they never manufacture a bank receipt. */
 export function arHistoryBalanceRows(s:State,formal:ArRow[]):ArRow[]{
  const result:ArRow[]=[],masters=all(s,'ar_master_entry');
  for(const r of masters){
@@ -36,7 +34,6 @@ export function arHistoryBalanceRows(s:State,formal:ArRow[]):ArRow[]{
   if(out.status!=='pending')out.issues.push('历史截至 '+r.asOf+' 的余额快照；不等同今日完整余额');
   result.push(out);
  }
- // An invoice already represented by a master entry is evidence, not another debt.
  const covered=new Set(masters.filter(r=>r.sourceKind==='ar_invoice_group'&&r.reviewStatus==='confirmed'&&arHistorySourceCurrent(s,r)).flatMap(r=>(r.sourceSnapshots||[]).map((i:Entity)=>i.id)));
  const groups=new Map<string,Entity[]>();for(const r of all(s,'ar_invoice').filter(i=>!covered.has(i.id))){const key=r.customerId+'|'+historyInvoiceKey(r.invoiceNo);groups.set(key,[...(groups.get(key)||[]),r]);}
  for(const versions of groups.values()){
@@ -53,7 +50,6 @@ export function arHistoryBalanceRows(s:State,formal:ArRow[]):ArRow[]{
   if(r.source?.recordId){const current=recordById(s,r.source.recordId);if(!current||current.version!==r.source.recordVersion){out.status='pending';out.issues.push('关联原记录已变化或缺失，须重新核对');}}
   if(out.status!=='draft'&&!cancelled)out.issues.push('截至 '+out.asOf+' 的账务快照');result.push(out);
  }
- // Matching text identifies a conflict, never permission to merge or pick a winner.
  const candidates=[...formal.filter(r=>!['draft','pending','pending_review','cancelled'].includes(r.status)),...result.filter(r=>!['draft','pending','cancelled'].includes(r.status))];
  for(const r of result.filter(r=>r.invoiceNo&&!['draft','pending','cancelled'].includes(r.status))){
   if(candidates.some(other=>other.id!==r.id&&other.customerId===r.customerId&&other.currency===r.currency&&historyInvoiceKey(other.invoiceNo)===historyInvoiceKey(r.invoiceNo)&&(!other.receivingEntity||!r.receivingEntity||other.receivingEntity===r.receivingEntity))){r.status='pending';r.issues.push('相同客户票号存在其他应收来源，须显式核对关联，未重复计账');}

@@ -2,7 +2,7 @@ import {z} from 'zod';
 import * as XLSX from 'xlsx';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
-import {all,canRead,now,strictDate,type State,type Member,type Order} from './domain';
+import {recordOfKind,all,canRead,now,strictDate,type State,type Member,type Order} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {today} from './ledger';
 import {applyLedgerPatch} from './ledger-edit';
@@ -13,7 +13,7 @@ const quantity=z.number().int().min(0).max(10000000);
 export async function lossPost(action:string,req:Request,s:State,m:Member){
  if(action!=='loss-record')return null;
  const p=z.object({lineId:z.string(),version:z.number().int(),process:z.string(),department:z.string(),source:z.enum(['balance','mes']).default('balance'),sourceRef:z.string().trim().max(500).default(''),reportedLoss:quantity.nullable().default(null),input:quantity.nullable(),wip:quantity.nullable(),reportDate:z.string(),reason:z.string().trim().min(3).max(1000),correction:z.boolean().default(false),previousId:z.string().default(''),token:z.string().uuid(),patch:z.record(z.string().max(3000)).default({})}).parse(await req.json());
- const o=all(s,'order').find(o=>o.id===p.lineId) as Order|undefined,def=lossProcesses.find(d=>d.id===p.process);
+ const o=recordOfKind(s,'order',p.lineId) as Order|undefined,def=lossProcesses.find(d=>d.id===p.process);
  if(!o||!mayRecordLoss(m,o,p.department))throw new AppError('权限受限：仅本部门文员、PMC、生产管理人员或管理员可确认损耗。',403);
  if(!def||!def.departments.includes(p.department))throw new AppError('请选择此工序对应的责任部门。');
  const records=all(s,'loss') as LossRecord[],fingerprint=JSON.stringify(p),retry=s.records.find(r=>r.id==='loss_'+p.token);

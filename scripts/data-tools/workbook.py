@@ -85,7 +85,6 @@ def header_values(sheet, box, header_row: int):
 
 
 def formula_text(value):
-    # Array formulas are represented by a special openpyxl object, not a string.
     if isinstance(value, str):
         return value
     if hasattr(value, "text"):
@@ -174,7 +173,6 @@ def extract_images(selected, selected_range, directory: Path, source):
                 extension = "jpg"
             if extension not in ("png", "jpg", "gif"):
                 raise ValueError("Unsupported image format; original image bytes will not be converted")
-            # openpyxl returns the embedded bytes directly for these three formats.
             data = picture._data()
             filename = f"sheet-{sheet_index:03d}-image-{picture_index:03d}.{extension}"
             path = images_dir / filename
@@ -206,8 +204,6 @@ def run(command, input_path: Path, output_path: Path, sheets=None, selected_rang
     source_hash = sha256(input_path)
     source = {"name": input_path.name, "sha256": source_hash}
     workbook = cached = None
-    # Unsupported drawing warnings must not silently turn image extraction into
-    # an apparently successful incomplete package.
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         try:
@@ -220,7 +216,7 @@ def run(command, input_path: Path, output_path: Path, sheets=None, selected_rang
                     count = extract_images(selected, selected_range, staging, source)
                     if sha256(input_path) != source_hash:
                         raise ValueError("Input changed while being read")
-                    output_path.mkdir()  # Exclusive: never reuse an existing package.
+                    output_path.mkdir()
                     try:
                         for item in staging.iterdir():
                             shutil.move(str(item), str(output_path / item.name))
@@ -273,7 +269,6 @@ def main():
         summary = run(args.command, args.input, args.output, args.sheet, args.selected_range,
                       getattr(args, "header_row", 1), getattr(args, "include_empty", False))
     except Exception as error:
-        # Do not echo exception payloads: libraries can include cell text or URLs.
         print(json.dumps({"error": type(error).__name__, "message": "Workbook operation failed; verify input, selection, and unused output destination"}), file=sys.stderr)
         return 1
     print(json.dumps(summary, ensure_ascii=False))

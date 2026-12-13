@@ -13,7 +13,6 @@ const businessFields = fields('id kind type version number customerId projectId 
 const commercialFields = fields('date currency buyer seller billingAddress shippingAddress shippingContact shippingPhone paymentTerms depositPercent tradeTerms paymentDueDate delivery reference notes templateLabel manualBasis');
 const productionFields = fields('style dueDate pmcId requirements materials depositPercent receivableId depositEvidence engineeringTaskId materialState purchaseState materialDue plannedStart progressNote confirmedBy notes');
 
-// Fixed queries only. A sales source is evidence, and production handoff material is not a released production order.
 export class OrderService {
   constructor(private store: StateStore, private transport: typeof fetch = fetch) {}
 
@@ -35,7 +34,6 @@ export class OrderService {
       try {
         const {data, headers} = await api.request(route, saved, undefined, {team, query});
         if (team && ['/api/workspace/data','/api/workspace/handoff-business-data'].includes(route) && data?.businessTeamScope?.teamId !== team) throw new CliError('SCOPE_NOT_CONFIRMED', '服务器未确认所选业务组范围，请核对服务器版本。', 5);
-        // Source API uses a different existing contract: authorization + team filtering and a Vary header, no JSON scope echo.
         if (team && route === '/api/workspace/sales-order-sources-data' && !headers.get('vary')?.toLowerCase().split(',').map(v => v.trim()).includes('x-workspace-team')) throw new CliError('SCOPE_NOT_CONFIRMED', '服务器未声明销售原单业务组筛选协议，请核对版本。', 5);
         return data;
       } catch (error) { if (error instanceof CliError && error.code === 'AUTH_REQUIRED') await this.store.clearSession(); throw error; }
@@ -46,7 +44,6 @@ export class OrderService {
       const rows = collection(data, 'orders').filter(row => (!customerCode || row.customer === customerCode) && textMatches(row, ['id','orderNo','customerPO','customer','drawing','color']));
       if (action === 'list') return {scope, page: page(rows.map(row => pick(row, orderSummaryFields)), window)};
       const record = find(rows, id!);
-      // Generic audits are truncated by the server; do not label them a complete order history.
       return {scope, projection: 'order-fields-without-ledger-raw-columns-or-credentials', historyAvailability: 'not-implemented-server-audit-feed-is-truncated',
         record: pick(record, [...orderSummaryFields, ...fields('createdAt updatedBy plannedDate shipDate customerNote arrangement notes productCode productType specialRequirements sourceStatus materialStatus scheduleStatus productionStartDate productionFinishDate exceptionReason')]),
         comments: page(collection(data, 'comments').filter(row => row.lineId === id).map(row => pick(row, fields('id text dueDate done actor createdAt completedBy completedAt'))), window),
@@ -76,14 +73,12 @@ export class OrderService {
     const history = collection(await read('/api/workspace/handoff-business-history', {id: id!}), 'history');
     const valid = (row: Row) => {
       const snapshot = object(row.snapshot);
-      // Prevent a direct history response from escaping the currently selected resource/customer/order context.
       if (row.recordId !== id || row.customerId !== current.customerId || snapshot.id !== id || snapshot.customerId !== current.customerId || snapshot.orderId !== current.orderId || snapshot.projectId !== current.projectId || snapshot.kind !== current.kind || snapshot.type !== current.type || row.version !== snapshot.version || !accepts(snapshot)) return failResponse();
       return snapshot;
     };
     history.forEach(valid);
     if (action === 'history') return {scope, projection: 'history-summary-without-raw-snapshots', recordId: id,
       page: page(history.map(row => ({...pick(row, fields('id version action actor createdAt')), status: valid(row).status})), window)};
-    // The server authorizes historical snapshots. No local cached copy or print/download endpoint is used.
     const archived = history.find(row => row.version === Number(rawVersion));
     if (!archived && current.version !== Number(rawVersion)) throw new CliError('NOT_FOUND', '此单据版本不存在或当前无权读取。', 7);
     return {scope, projection, historical: Number(rawVersion) !== current.version, ...this.document(archived ? valid(archived) : current, window)};

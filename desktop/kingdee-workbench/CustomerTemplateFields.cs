@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 namespace DoonPanelPreview {
  public static class CustomerTemplateFields {
-  // Semantic IDs, independent of the column letter and optional P-number guide row.
   static readonly string[] Names={
    "Front Plating Color","Outer Rim plating Color","Inner Rim Plating Color","Bridge Plating Color","Top Bar Plating Color","End Piece Plating Color","Pad Arm Plating Color","Nose Pad Color","Temple Plating Color",
    "Front Acetate Color","Front Lamination Color","Acetate Nose Pad Color","Hinge Color","Wire Core Color","Temple(tips) Acetate Color","Temple(tips) Lamination Color","Rivet Color","LOGO Color","Clip On Plating Color","Clip On Acetate Color",
@@ -15,7 +14,6 @@ namespace DoonPanelPreview {
   static string Key(string text){return Regex.Replace(PriceParser.Key(text).Replace("COLOUR","COLOR"),@"[^\p{L}\p{N}]","");}
   static readonly Dictionary<string,string> Catalog=Build();
   static Dictionary<string,string> Build(){var map=new Dictionary<string,string>();for(int i=0;i<Names.Length;i++){map[Key(Names[i])]="P"+(i+1);map[Key(Chinese[i])]="P"+(i+1);}
-   // Source spelling variants retained by the supplied templates.
    map[Key("Temple��tips) Acetate Color")]="P15";map[Key("Temple��tips) Lamination Color")]="P16";
    map[Key("Gemstones on Front Frame")]="P54";map[Key("Diamonds on Temples")]="P55";return map;
   }
@@ -49,7 +47,6 @@ namespace DoonPanelPreview {
   }
   public static string CodingPlatingValue(string original){
    var lines=(original??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries).Select(s=>s.Trim()).Where(s=>s!="").Distinct().ToList();
-   // Use the Chinese value actually written in a bilingual cell, never translate it.
    var chinese=lines.Where(s=>Regex.IsMatch(s,@"[\u3400-\u9FFF]")).ToList();
    return chinese.Count==1?chinese[0]:lines.Count==1?lines[0]:original??"";
   }

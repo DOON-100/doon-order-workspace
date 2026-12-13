@@ -49,8 +49,6 @@ namespace DoonPanelPreview {
   public LossStandard OrderLossStandard(){using(var stream=typeof(PriceStore).Assembly.GetManifestResourceStream("DoonWorkbench.BuiltinLossStandard.xlsx"))using(var memory=new MemoryStream()){stream.CopyTo(memory);string hash=PriceParser.Hash(memory.ToArray());var row=Run("SELECT payload FROM order_loss_standards WHERE hash=?",hash);if(row.Count!=1)throw new InvalidDataException("内置损耗标准未安装");var standard=PriceParser.Json.Deserialize<LossStandard>(row[0][0]);var bytes=File.ReadAllBytes(Path.Combine(DirectoryPath,"rules-source",hash+".xlsx"));if(PriceParser.Hash(bytes)!=hash)throw new InvalidDataException("损耗原件校验失败");if(StableJson.Serialize(standard)!=StableJson.Serialize(LossStandardReader.Parse(bytes,standard.File)))throw new InvalidDataException("损耗数据库与原件不一致");return standard;}}
  }
  public static class OrderLoss {
-  // Sales-order quantities follow the user's per-color, per-row rule, even when
-  // the source standard labels a component manufacturing table as aggregate.
   public const string Policy="order-loss-v4-optional-sample-top-up";
   const decimal SampleTarget=5m;
   public static bool Enabled(OrderDraft draft){return draft.Account=="doon"&&draft.AddLoss;}

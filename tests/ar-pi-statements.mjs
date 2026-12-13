@@ -1,4 +1,3 @@
-// Synthetic only: statements reference existing PI; they never create cash or rewrite debt.
 import fs from 'node:fs/promises';import path from 'node:path';import {build} from 'esbuild';import {pathToFileURL} from 'node:url';import assert from 'node:assert/strict';
 const dir=await fs.mkdtemp(path.resolve('test-output/ar-statements-')),file=path.join(dir,'model.mjs');
 const stub=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status}};export const json=v=>Response.json(v);export const bucket=()=>({});export const audit=(m,r,b,a)=>({id:'audit_'+crypto.randomUUID(),kind:'audit',targetId:r.id,actorId:m.id,action:a,before:b});export async function commit(rev,rows){const s=globalThis.__statementState;if(s.revision!==rev)throw new AppError('stale',409);for(const r of rows){const i=s.records.findIndex(x=>x.id===r.id);if(i<0)s.records.push(r);else s.records[i]=r;}s.revision++;}`;

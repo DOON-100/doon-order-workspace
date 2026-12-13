@@ -1,4 +1,3 @@
-"""Synthetic-only coverage of full-history metadata and updates to existing rows."""
 import hashlib
 import importlib.util
 import json

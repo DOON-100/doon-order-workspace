@@ -1,9 +1,10 @@
-/** Pure, shared arithmetic for the worksheet and server. Amounts are CNY per pair. */
 export type IeFormulaVersion='ie-cost-v2-line-loss'|'ie-cost-v3-excel'|'ie-cost-v4-manual'|'ie-cost-v5-material-checklist'|'ie-cost-v6-source-excel';
 export type IeSourceFormula={version:'ie-source-excel-v1';sourceFilename:string;sourceSha256:string;costExchangeRateCnyPerUsd:number|null;quoteExchangeRateCnyPerUsd:number|null;finalExchangeRateCnyPerUsd:number|null;factoryMarkupRate:number|null;resultBasis:'source-C73-D73'};
 export type IeManualAdjustment={target:string;value:number;reason:string;sourceSignature:string};
 export type IeAdjustmentCell={target:string;label:string;automaticValue:number|null;effectiveValue:number|null;sourceSignature:string;adjustment?:IeManualAdjustment;stale:boolean;applied:boolean};
 export type IeLineAdjustmentKey='material'|'materialLoss'|'materialWithLoss'|'process'|'plating'|'outsourcing'|'outsourcingTotal'|'indirectLabor'|'rent'|'water'|'electricity'|'depreciation'|'supplies'|'indirect'|'laborTotal'|'productionCost'|'productionCostUsd'|'factoryPriceCny'|'factoryPriceUsd';
+export const ieIndirectCosts=[['indirectLabor','间接人工',5],['rent','房租',3],['water','水费',.2],['electricity','电费',2],['depreciation','折旧',2],['supplies','辅料',1.5]] as const;
+type IndirectCostKey=typeof ieIndirectCosts[number][0];
 const targetPart=(value:string)=>encodeURIComponent(value);
 export const ieAdjustmentTargets={material:(lineId:string,rowId:string)=>`line:${targetPart(lineId)}:material:${targetPart(rowId)}:amount`,process:(lineId:string,rowId:string)=>`line:${targetPart(lineId)}:process:${targetPart(rowId)}:amount`,outsourcing:(lineId:string,rowId:string)=>`line:${targetPart(lineId)}:outsourcing:${targetPart(rowId)}:amount`,line:(lineId:string,key:IeLineAdjustmentKey)=>`line:${targetPart(lineId)}:${key}`,tooling:'toolingChargeCny'};
 export type IeCalculationInput={
@@ -28,18 +29,13 @@ const sum=(values:number[])=>out(values.reduce((p,v)=>p+micro(v),BigInt(0)));
 const cents=(value:number)=>Number(div(micro(value),BigInt(10000)))/100;
 export {multiply as ieCostMultiply,sum as ieCostSum,cents as ieCostRoundCents};
 export function ieCalculationVersion(fields:IeCalculationInput):IeFormulaVersion{
- // An explicit editable mode chooses the next calculation without mutating any saved snapshot.
  if(fields.calculationMode==='source-excel-v1')return 'ie-cost-v6-source-excel';
  if(fields.calculationMode==='standard')return fields.materialPricingMode==='checklist'?'ie-cost-v5-material-checklist':fields.manualAdjustments===undefined?'ie-cost-v3-excel':'ie-cost-v4-manual';
- // Saved snapshots retain their original rules. Presence of the editable
- // adjustment collection opts a new save into the manual-price rules.
  const saved=fields.costs?.formulaVersion;
  if(saved==='ie-cost-v2-line-loss'||saved==='ie-cost-v3-excel'||saved==='ie-cost-v4-manual'||saved==='ie-cost-v5-material-checklist'||saved==='ie-cost-v6-source-excel')return saved;
  if(fields.materialPricingMode==='checklist')return 'ie-cost-v5-material-checklist';
  return fields.manualAdjustments===undefined?'ie-cost-v3-excel':'ie-cost-v4-manual';
 }
-/** A deterministic dependency fingerprint, not an authorization token. The
- * server reconstructs it independently; quote permissions still authorize edits. */
 function signature(value:unknown){const text=JSON.stringify(value);let a=2166136261,b=2246822519;for(let i=0;i<text.length;i++){const code=text.charCodeAt(i);a=Math.imul(a^code,16777619);b=Math.imul(b^code,3266489917);}return 'ie-adjust-v1:'+(a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');}
 const completeSum=(values:(number|null)[])=>values.some(v=>v===null)?null:sum(values as number[]);
 export function calculateIeQuote(fields:IeCalculationInput){
@@ -68,13 +64,11 @@ export function calculateIeQuote(fields:IeCalculationInput){
   const plating=lineCell('plating','电镀',categoryTotal('plating'),categoryRows('plating').map(r=>token(r.target)));
   const outsourcing=lineCell('outsourcing','一般外发',categoryTotal('general'),categoryRows('general').map(r=>token(r.target)));
   const rawLoss=l.materials.length?completeSum(materialRows.filter(r=>!r.row.notApplicable).map(({row:r,value})=>value===null?null:excel?multiply([value,r.lossRate??.1]):multiply([r.basePrice!,r.usage!,r.coefficient!,r.lossRate??.1]))):checklist||sourceExcel?0:null;
-  // Original Excel rounds each material line to cents, then the total material
-  // loss to cents. Weighting each rounded line preserves individual extra loss.
   const materialLoss=lineCell('materialLoss','材料损耗额',rawLoss===null?null:excel?cents(rawLoss):rawLoss,materialRows.map(r=>[token(r.target),r.row.lossRate??.1,r.row.notApplicable]));
   const materialWithLoss=lineCell('materialWithLoss','材料含损耗合计',completeSum([material,materialLoss]),[token(target('material')),token(target('materialLoss'))]);
   const outsourcingTotal=lineCell('outsourcingTotal','电镀及一般外发合计',completeSum([plating,outsourcing]),[token(target('plating')),token(target('outsourcing'))]);
-  const indirectLabor=lineCell('indirectLabor','间接人工',5,5),rent=lineCell('rent','房租',3,3),water=lineCell('water','水费',.2,.2),electricity=lineCell('electricity','电费',2,2),depreciation=lineCell('depreciation','折旧',2,2),supplies=lineCell('supplies','辅料',1.5,1.5);
-  const indirect=lineCell('indirect','间接费用合计',completeSum([indirectLabor,rent,water,electricity,depreciation,supplies]),(['indirectLabor','rent','water','electricity','depreciation','supplies'] as const).map(k=>token(target(k))));
+  const charges=Object.fromEntries(ieIndirectCosts.map(([key,title,amount])=>[key,lineCell(key,title,amount,amount)])) as Record<IndirectCostKey,number|null>;
+  const indirect=lineCell('indirect','间接费用合计',completeSum(Object.values(charges)),ieIndirectCosts.map(([key])=>token(target(key))));
   const laborTotal=lineCell('laborTotal','直接人工及间接费合计',completeSum([process,indirect]),[token(target('process')),token(target('indirect'))]);
   const productionCost=lineCell('productionCost','生产成本 CNY',completeSum([materialWithLoss,outsourcingTotal,laborTotal]),[token(target('materialWithLoss')),token(target('outsourcingTotal')),token(target('laborTotal'))]);
   const converted=(value:number|null)=>value===null||!fields.exchangeRateCnyPerUsd?null:out(div(micro(value)*SCALE,micro(fields.exchangeRateCnyPerUsd)));
@@ -84,8 +78,6 @@ export function calculateIeQuote(fields:IeCalculationInput){
   let factoryPriceCny:number|null,factoryPriceUsd:number|null,sourceMarkupPriceCny:number|null=null;
   if(sourceExcel){
    const markup=sourceFormula?.factoryMarkupRate,quoteRate=sourceFormula?.quoteExchangeRateCnyPerUsd,finalRate=sourceFormula?.finalExchangeRateCnyPerUsd;
-   // I66, I67/C73 and D73 have no intermediate ROUND in the source workbook.
-   // Keep the unrounded USD expression for D73; only published output values use six decimals.
    const markupRaw=productionCost===null||markup==null||!Number.isFinite(markup)||markup<0?null:productionCost*(1+markup),usdRaw=markupRaw===null||!positive(quoteRate)?null:markupRaw/quoteRate;
    sourceMarkupPriceCny=markupRaw===null?null:out(micro(markupRaw));
    factoryPriceUsd=lineCell('factoryPriceUsd','原表工厂价格 USD / C73',usdRaw===null?null:out(micro(usdRaw)),[token(target('productionCost')),markup,quoteRate]);
@@ -98,11 +90,9 @@ export function calculateIeQuote(fields:IeCalculationInput){
    if(usdCostAdjusted&&adjustmentCells.find(c=>c.target===target('factoryPriceCny'))?.applied)warnings.push(label+'：CNY 出厂价和 USD 生产成本分别人工调整，USD 出厂价默认按人工 USD 成本 × 1.3；请审核两种币种口径。');
    factoryPriceUsd=lineCell('factoryPriceUsd','IE 出厂价 USD',usdCostAdjusted?(productionCostUsd===null?null:multiply([productionCostUsd,1.3])):converted(factoryPriceCny),usdCostAdjusted?[token(target('productionCostUsd')),1.3]:[token(target('factoryPriceCny')),fields.exchangeRateCnyPerUsd]);
   }
-  return {lineId:l.id,material,materialLoss,materialWithLoss,process,plating,outsourcing,outsourcingTotal,indirectLabor,rent,water,electricity,depreciation,supplies,indirect,laborTotal,productionCost,productionCostUsd,factoryPriceCny,factoryPriceUsd,...(sourceExcel?{sourceMarkupPriceCny}:{})};
+  return {lineId:l.id,material,materialLoss,materialWithLoss,process,plating,outsourcing,outsourcingTotal,...charges,indirect,laborTotal,productionCost,productionCostUsd,factoryPriceCny,factoryPriceUsd,...(sourceExcel?{sourceMarkupPriceCny}:{})};
  });
  const amounts=fields.tooling.filter(t=>t.chargeMode==='charge').map(t=>t.amount);
- // Review/print may add paid-receipt or source-quote descriptions. Those do not
- // change the charging instruction and must not silently invalidate its price.
  const toolingBasis=fields.tooling.map(t=>[t.id||'',t.toolingId||'',t.name||'',t.lineIds||[],t.chargeMode,t.amount,t.chargeQuoteId||'',t.chargeVersion??null]);
  const toolingChargeCny=cell(ieAdjustmentTargets.tooling,'整单一次性费用合计',completeSum(amounts),toolingBasis,fields.tooling.some(t=>t.chargeMode==='charge'));
  return {formulaVersion,materialLossRate:.1,factoryMultiplier:sourceExcel&&sourceFormula?.factoryMarkupRate!=null?1+sourceFormula.factoryMarkupRate:1.3,lines,toolingChargeCny,adjustmentCells,warnings};

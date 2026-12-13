@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+import {strFromU8,unzipSync} from 'fflate'
+import * as XLSX from 'xlsx'
+
+const output = await build({
+  stdin:{contents:['entry','glossary','translate','workbooks'].map(name=>`export * from './lib/sales-order-${name}'`).join('\n'),resolveDir:process.cwd()},
+  bundle:true,platform:'browser',format:'esm',write:false
+})
+const sales = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
+const {
+  newOrder,newLine,analyze,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
+  transactionTypes,doonUnitPrice,calcProductionQty,kingdeeDeliveryDate,buildSalesOrderPreview,buildSalesOrderXlsx,baseGlossary,pOptions,
+  translate,preservesCodes,zhKey,glossaryCsv,parseGlossaryCsv
+} = sales
+
+assert.equal(newOrder().styleCode,'CP')
+assert.equal(newOrder().transactionType,'赊销')
+assert.deepEqual(transactionTypes,['赊销','现销'])
+assert.equal(doonUnitPrice(12.50),77.875)
+assert.equal(doonUnitPrice(1.335),8.3171)
+assert.equal(doonUnitPrice(1.334999),8.317)
+assert.equal(doonUnitPrice(0),0)
+assert.equal(doonUnitPrice(null),null)
+assert.equal(newOrder().customerGrade,'AAA')
+assert.equal(newOrder().qualityGrade,'3Q')
+assert.equal(Object.keys(baseGlossary).length,148)
+assert.deepEqual(new Set(pOptions.map(p=>p.code)),new Set(Array.from({length:67},(_,i)=>'P'+(i+1))))
+assert.deepEqual(parseMaterial('Ti/Sun'),{material:'TI',lensType:'sun'})
+assert.equal(parseMaterial('胶架（板料）').material,'AC')
+assert.equal(normalizeLens('Demo Lens'),'optical')
+assert.equal(normalizeLens('太阳片'),'sun')
+assert.equal(normalizeUnit('PCS'),'副')
+assert.equal(normalizeUnit('PRS'),'对')
+assert.equal(normalizeUnit('SET'),'套')
+assert.equal(normalizeMoney('US$1,020.40'),'1020.40')
+assert.equal(normalizeMoney('1,2'),'1,2')
+assert.equal(lensTypeFor({...newLine(),pFields:{P38:'Demo Lens'}},['P38']),'optical')
+assert.ok(isBlankLine(newLine()))
+assert.ok(!isBlankLine({...newLine(),pFields:{P1:'TBC'}}))
+assert.ok(!isBlankLine({...newLine(),remark:'合成备注'}))
+assert.equal(lineAmount({quantity:'1',sourcePrice:'1.005'}),1.01)
+assert.equal(lineAmount({quantity:'0.25',sourcePrice:'0.02'}),null)
+assert.equal(lineAmount({quantity:'3',sourcePrice:'1.335'}),4.01)
+assert.equal(lineAmount({quantity:'3',sourcePrice:'0'}),0)
+for (const price of ['', '5e2', '-1', '1.0000001']) assert.equal(lineAmount({quantity:'1',sourcePrice:price}),null)
+for (const [qty,expected] of [[1,6],[50,55],[51,59],[100,108],[101,111],[200,210],[201,212],[300,315],
+  [301,314],[500,520],[501,517],[1000,1030],[1001,1022],[2000,2040],[2001,2022],[3000,3030],[3001,3026],[4499,4535],[4500,4527],[4501,4529]]) {
+  assert.equal(calcProductionQty('大货单',qty).productionQty,expected)
+}
+for (const qty of [1,2,3,4]) assert.equal(calcProductionQty('样板单-翻单',qty).productionQty,5)
+assert.equal(calcProductionQty('样板单',5).productionQty,10)
+assert.equal(calcProductionQty('样板单',1.5).productionQty,null)
+for (const due of ['','TBC','待复','2027-02-01']) assert.equal(kingdeeDeliveryDate('2026-01-01',due,false),'2026-04-16')
+assert.equal(kingdeeDeliveryDate('2026-01-01','2026-02-12',false),'2026-02-12')
+assert.equal(kingdeeDeliveryDate('2026-01-01','',true,'2028-02-19'),'2028-02-29')
+
+const codes = 'L-9000A ZC3032S AB456 JP-000249 G016 IP AR 1.5mm'
+assert.deepEqual(translate('Shiny Black '+codes),{value:'光黑 '+codes,unknown:false})
+assert.equal(translate('Semi-matt rose gold').value,'半光哑玫瑰金')
+assert.equal(translate('SEMI-MATT ROSE GOLD').value,'半光哑玫瑰金')
+assert.equal(translate('Light   gold brushed').value,'扫浅金')
+assert.equal(translate('Demo Lens').value,'白片')
+assert.equal(translate('Sun Lens',{}).value,'太阳片')
+assert.equal(translate('待复').value,'待复')
+assert.equal(translate('TBC').unknown,false)
+assert.equal(translate('unknown finish').unknown,true)
+assert.equal(translate('Unknown Finish',{'unknown finish':'合成译文'}).value,'合成译文')
+assert.equal(translate('black',{}).unknown,true)
+assert.ok(!preservesCodes(codes,codes.replace('G016','G015')))
+assert.ok(!preservesCodes('Shiny Black IP','光黑'))
+const dict = {...baseGlossary,'test, "quote"':'合成，"双引号"\n换行','=literal':'=等号'}
+assert.equal(glossaryCsv(dict).charCodeAt(0),0xfeff)
+assert.deepEqual(parseGlossaryCsv(glossaryCsv(dict)),dict)
+assert.deepEqual(parseGlossaryCsv('en\tzh\n SAMPLE   text \t测试项'),{'sample text':'测试项'})
+
+const draft = {
+  order:{...newOrder(),po:'TEST-001',customer:'TEST',customerPo:'SYNTHETIC',salesperson:'合成业务员',
+    orderType:'样板单',billDate:'2026-01-01',deliveryDate:'待复',reviewedAt:'2026-01-03T18:00:00.000Z'},
+  lines:Array.from({length:8},()=>newLine()),pColumns:['P10','P67','P15','P56'],zhOverrides:{},layoutReady:true
+}
+assert.equal(analyze(draft).issues[0].field,'items')
+const first = draft.lines[2] = {...newLine(),drawing:'T1',model:'M2',material:'AC',color:'B1',
+  lensType:'optical',pFields:{P10:'Black',P15:'待复',P67:'Horn'},quantity:'3',sourcePrice:'34.90'}
+const second = draft.lines[5] = {...first,color:'B2',lensType:'sun',pFields:{P56:'Light Gold'},
+  quantity:'51',sourcePrice:'1.005',urgent:true,unit:'对'}
+const report = analyze(draft)
+assert.deepEqual(report.issues,[])
+assert.deepEqual(report.resolved.map(line=>[line.sourceRow,line.item]),[[2,1],[5,2]])
+assert.equal(report.totalQuantity,54)
+assert.equal(report.totalProductionQty,64)
+assert.equal(report.total,155.96)
+assert.equal(analyze({...draft,order:{...draft.order,billDate:'2026-02-29'}}).issues[0].field,'billDate')
+assert.equal(analyze({...draft,order:{...draft.order,deliveryDate:'2025-12-31'}}).issues[0].field,'deliveryDate')
+assert.equal(analyze({...draft,lines:[newLine(),{...first,quantity:''}]}).issues[0].row,1)
+assert.equal(analyze({...draft,lines:[{...first,quantity:'0.5'}]}).issues[0].field,'quantity')
+assert.equal(analyze({...draft,order:{...draft.order,transactionType:'其他'}}).issues[0].field,'transactionType')
+assert.equal(analyze({...draft,order:{...draft.order,transactionType:undefined}}).outputOrder.transactionType,'赊销')
+
+function preview(kind) {return buildSalesOrderPreview(draft,kind,baseGlossary)}
+const customer = preview('customer')
+const keys = customer.columns.map(c=>c.key)
+assert.ok(!keys.includes('image') && !keys.includes('remark') && !keys.includes('styleCode'))
+assert.equal(keys[keys.indexOf('model')+1],'P67')
+assert.equal(customer.rows[0][keys.indexOf('P15')],'TBC')
+assert.equal(customer.rows[0][keys.indexOf('P38')],'Demo Lens')
+assert.equal(customer.rows[0][keys.indexOf('P39')],'/')
+assert.equal(customer.rows[1][keys.indexOf('P39')],'Sun Lens')
+assert.equal(customer.rows[1][keys.indexOf('unit')],'PRS')
+assert.equal(preview('kingdee').rows[0][7],'CP-AC-TEST-T1-M2-黑-B1')
+assert.equal(preview('kingdee').rows[1][7],'CP-AC-TEST-T1-M2-浅金-B2')
+const dual = {...draft,pColumns:['P1','P10','P56'],lines:['TI','AC','TI+AC','AC+TI'].map(material=>({
+  ...first,material,pFields:{P1:'Gold',P10:'Black',P56:'Silver'}
+}))}
+assert.deepEqual(buildSalesOrderPreview(dual,'kingdee').rows.map(row=>row[7]),[
+  'CP-TI-TEST-T1-M2-金-B1','CP-AC-TEST-T1-M2-黑-B1','CP-TI+AC-TEST-T1-M2-金-B1','CP-AC+TI-TEST-T1-M2-黑-B1'
+])
+draft.zhOverrides[zhKey(2,'P10')] = '黑色'
+const kd = preview('kingdee')
+assert.equal(kd.rows[0][7],'CP-AC-TEST-T1-M2-黑色-B1')
+assert.equal(kd.rows[1][13],'2026-01-14')
+assert.equal(kd.rows[0][13],'2026-04-16')
+assert.throws(()=>buildSalesOrderXlsx({...draft,order:{...draft.order,po:''}},'customer',baseGlossary,'测试审核'),/审核/)
+
+function workbook(kind) {
+  const {filename,bytes} = buildSalesOrderXlsx(draft,kind,baseGlossary,'测试审核')
+  const zip = unzipSync(bytes)
+  const source = strFromU8(zip['xl/worksheets/sheet1.xml'])
+  const styles = strFromU8(zip['xl/styles.xml'])
+  const book = XLSX.read(bytes,{type:'array',cellNF:true})
+  const sheet = book.Sheets[book.SheetNames[0]]
+  return {zip,source,styles,sheet,name:book.SheetNames[0],filename}
+}
+
+const plain = workbook('customer')
+assert.ok(!plain.zip['xl/drawings/drawing1.xml'])
+assert.match(plain.source,/<row r="7" ht="28"/)
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+first.image = 'data:image/png;base64,'+png
+second.remark = '=1+2 & <测试>'
+for (const kind of ['customer','pmc']) {
+  const en = kind==='customer'
+  const {zip,name,filename,source,sheet,styles} = workbook(kind)
+  assert.equal(name,en?'Sales Order':'生产单-PMC')
+  assert.equal(filename,en?'PO#TEST-001-EN.xlsx':'PO#TEST-001-PMC.xlsx')
+  const fields = preview(kind).columns
+  const ref = (key,r)=>XLSX.utils.encode_cell({r:r-1,c:fields.findIndex(f=>f.key===key)})
+  const at = (key,r)=>sheet[ref(key,r)]
+  assert.equal(sheet.A4.v,en?'SALES ORDER CONFIRMATION':'生 产 单')
+  assert.equal(sheet.B5.v,en?'Image':'图片')
+  assert.equal(at('remark',8).v,second.remark)
+  assert.equal(at('remark',8).f,undefined)
+  assert.equal(at('P67',6).v,'P67')
+  assert.equal(at('P10',7).v,en?'Black':'黑色')
+  assert.equal(at('P10',8).v,'/')
+  assert.equal(at('P15',7).v,en?'TBC':'待复')
+  assert.equal(at('requestedDelivery',7).v,en?'TBC':'待复')
+  assert.equal(at('sourcePrice',7).v,34.9)
+  assert.equal(at('sourcePrice',7).w,'US$34.90')
+  const quantity = en?'quantity':'productionQty'
+  assert.equal(at(quantity,7).v,en?3:5)
+  assert.equal(at(quantity,8).w,en?'51':'59')
+  assert.equal(at(quantity,9).v,en?54:64)
+  if (en) assert.equal(at('sourceAmount',9).w,'US$155.96')
+  else {
+    assert.equal(fields.at(-1).key,'sourcePrice')
+    assert.ok(!fields.some(f=>f.key==='quantity' || f.key==='sourceAmount'))
+    assert.match(source,/<v>54<\/v>/)
+  }
+  assert.equal(sheet.A9.v,en?'TOTAL':'合计')
+  const right = fields.length-(en?1:2)
+  assert.equal(sheet[XLSX.utils.encode_cell({r:10,c:right-1})].v,'测试审核')
+  assert.equal(sheet[XLSX.utils.encode_cell({r:11,c:right-1})].v,'2026-01-04')
+  assert.ok(sheet['!merges'].some(m=>m.s.r===3 && m.e.c===right))
+  assert.ok(sheet['!merges'].some(m=>m.s.r===8 && m.e.c===fields.findIndex(f=>f.key===quantity)-1))
+  for (const [r,ht] of [29,29,29,32,42,30,42,42].entries()) assert.ok(source.includes(`<row r="${r+1}" ht="${ht}"`))
+  assert.match(styles,/FF5B9BD5/)
+  assert.match(styles,/FF14283D/)
+  assert.match(styles,/FFFFFF00/)
+  assert.match(styles,/<bottom style="double"/)
+  assert.match(styles,/<right style="medium"/)
+  assert.equal(Buffer.from(zip['xl/media/image1.png']).toString('base64'),png)
+  assert.match(strFromU8(zip['xl/drawings/drawing1.xml']),/<xdr:col>1<\/xdr:col>.*<xdr:row>6<\/xdr:row>/)
+  assert.match(strFromU8(zip['xl/drawings/_rels/drawing1.xml.rels']),/image1.png/)
+}
+const {name,sheet,filename} = workbook('kingdee')
+assert.equal(name,'sheet1（名称勿改）')
+assert.equal(filename,'销售订单-TEST-001-金蝶导入.xlsx')
+assert.deepEqual(sheet['!merges'].map(m=>XLSX.utils.encode_range(m)),['A1:G1','H1:O1','A2:O2'])
+assert.equal(sheet.A1.v,'销售订单 # sal_bill_order')
+assert.equal(sheet.H1.v,'商品分录 # material_entity')
+assert.equal(sheet.A2.v,'请将鼠标移到灰色标题行查看字段录入要求')
+assert.equal(sheet['!ref'],'A1:O5')
+const rows = XLSX.utils.sheet_to_json(sheet,{header:1,raw:true})
+assert.deepEqual(rows[2].map(v=>v.split('# ')[1]),['billno','billdate','customerid.number','empid.name','currencyid.name',
+  'exchangerate','transtype','materialid.number','unit.name','qty','price','cess','is_free','deliverydate','custbillno'])
+assert.deepEqual(rows.slice(3),kd.rows)
+assert.deepEqual(rows[3].slice(4,13),['人民币',1,'赊销','CP-AC-TEST-T1-M2-黑色-B1','副',5,217.427,13,'否'])
+assert.equal(sheet.K4.t,'n')
+assert.equal(sheet.K5.v,6.2612)
+assert.equal(sheet.K5.w,'6.2612')
+draft.order.transactionType = '现销'
+first.sourcePrice = '12.50'
+second.sourcePrice = '1.335'
+const cash = workbook('kingdee').sheet
+assert.equal(cash.G4.v,'现销')
+assert.equal(cash.K4.v,77.875)
+assert.equal(cash.K4.w,'77.875')
+assert.equal(cash.K5.v,8.3171)
+assert.equal(cash.K5.w,'8.3171')
+draft.pColumns = pOptions.map(p=>p.code)
+assert.equal(workbook('customer').sheet['!ref'].split(':')[0],'A1')
+console.log('销售开单合成测试通过，含词库、金额、损耗、交期、三单 XLSX 结构、嵌图及逐格回读。')

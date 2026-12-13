@@ -1,4 +1,3 @@
-// 测试环境，不含正式业务数据。Real handlers and transaction guards, in-memory SQLite.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
@@ -35,7 +34,7 @@ try{
 
  assert.equal((await call('production-workspace-history?type=report&id='+current.id,salesA)).status,403);
  assert.deepEqual((await history(current.id,salesB)).history.map(row=>row.id),['history-audit-B']);
- await match(current.id,2); // A valid PMC rematch from customer B to customer A.
+ await match(current.id,2);
  const sameOrder=await match(current.id,3);assert.equal(sameOrder.record.version,4);
  await match(unlinked.id,1);
  const correction=await ok('production-report-action',salesA,{type:'correction',token:randomUUID(),reportId:current.id,expectedVersion:4,quantity:4,reason:'Synthetic correction in the authorized order'});

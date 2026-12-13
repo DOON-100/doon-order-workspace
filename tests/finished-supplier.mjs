@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
 
-// All business operations use the real API. Only synthetic identities and source
-// order rows are inserted into the isolated SQLite fixture by the test harness.
 export async function testFinishedSupplier({ok,call,admin,pass,rawInsert,rawRecords}){
  const businessDate=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),future=new Date(Date.parse(businessDate+'T00:00:00Z')+7*86400000).toISOString().slice(0,10);
  const a={userId:'finished_supplier_auth_a',username:'finished-a',email:'finished-a@test.invalid',displayName:'合成供应商 A'},b={userId:'finished_supplier_auth_b',username:'finished-b',email:'finished-b@test.invalid',displayName:'合成供应商 B'},worker={userId:'finished_worker_auth',username:'finished-worker',email:'finished-worker@test.invalid',displayName:'合成成品文员'},finance={userId:'finished_finance_auth',username:'finished-finance',email:'finished-finance@test.invalid',displayName:'合成财务'};
@@ -67,8 +65,6 @@ export async function testFinishedSupplier({ok,call,admin,pass,rawInsert,rawReco
  assert(rawRecords().filter(x=>x.kind==='audit').some(x=>x.targetId===task.id));assert((await data(a)).events.every(x=>!('fingerprint' in x)&&!('actorId' in x)));assert(!(JSON.stringify(await data(a))).includes('BASELINE-INTERNAL-PRIVATE'));
  pass('第二次分批交货足量、所有返工结清才可正常归档，正式数、结单日期与完整审计保留');
 
- // A classification correction is independent from quantity accounting. The
- // two synthetic Mei Luo lines deliberately retain blank BF at publication.
  const meiMaster={id:'finished_test_supplier_mei',kind:'supplier',name:'美洛（仅合成测试）',active:true,version:1},mei={userId:'finished_mei_auth',username:'finished-mei',email:'finished-mei@test.invalid',displayName:'合成美洛填报人'};rawInsert(meiMaster);rawInsert(member(mei,'supplier',meiMaster.id));
  const pendingOrders=[order('finished_test_pending_80',meiMaster.name,'',80),order('finished_test_pending_120',meiMaster.name,'',120)].map(o=>({...o,productType:'配件',ledger:{...o.ledger,columns:{...o.ledger.columns,W:'配件'}}}));pendingOrders.forEach(rawInsert);
  const classify=o=>({lineId:o.id,orderVersion:o.version,productType:'成品',businessType:'finished_full_outsource',unit:'付',note:'合成用户明确确认成品整单外发，以付计量',token:crypto.randomUUID()});
@@ -91,14 +87,10 @@ export async function testFinishedSupplier({ok,call,admin,pass,rawInsert,rawReco
  const currentOrder=rawRecords().find(x=>x.id===pendingOrders[0].id);rawInsert({...currentOrder,ledger:{...currentOrder.ledger,columns:{...currentOrder.ledger.columns,BF:'4'}}});await fail('baseline-confirm',confirm(),409);rawInsert({...currentOrder,ledger:{...currentOrder.ledger,columns:{...currentOrder.ledger.columns,BF:'无效'}}});await fail('baseline-confirm',confirm(),409);rawInsert(currentOrder);
  const confirmedPayload=confirm({note:'MEI-BASELINE-INTERNAL-PRIVATE'});await api('baseline-confirm',confirmedPayload);assert.equal((await api('baseline-confirm',confirmedPayload)).reused,true);await reread();assert.equal(pendingTask.baselineStatus,'confirmed');assert.equal(pendingTask.baselineStock,3);assert.equal(pendingTask.stocked,3);assert.equal(pendingTask.normalDispatched,8);assert.equal(pendingTask.stages.find(x=>x.id==='inspection').completed,null);assert.equal(pendingTask.promisedDate,future);assert(pendingTask.acceptedAt);assert.equal(rawRecords().find(x=>x.id===pendingOrders[0].id).ledger.columns.BF,'3');assert.equal(rawRecords().find(x=>x.id===pendingOrders[0].id).ledger.columns.BG,currentOrder.ledger.columns.BG);assert.equal((await data()).shipments.filter(x=>x.taskId===pendingTask.id).length,2);await fail('baseline-confirm',{...confirmedPayload,token:crypto.randomUUID(),version:pendingTask.version,orderVersion:pendingTask.orderVersion},409);
  await fail('progress',pendingCurrent({stageId:'inspection',quantity:1}),400,mei);await api('progress',pendingCurrent({stageId:'packing',quantity:2}),mei);await reread();assert.equal(pendingTask.stages.find(x=>x.id==='packing').completed,10);assert(!JSON.stringify(await data(mei)).includes('MEI-BASELINE-INTERNAL-PRIVATE'));assert.equal(rawRecords().find(x=>x.id===pendingOrders[1].id).ledger.columns.BF,'');
- // Missing status and units are historical confirmed task records, not an
- // invitation to reopen their quantities as a pending baseline.
  const legacy=rawRecords().find(x=>x.id===task.id),legacyWithoutFlags={...legacy};delete legacyWithoutFlags.baselineStatus;delete legacyWithoutFlags.unit;delete legacyWithoutFlags.businessType;rawInsert(legacyWithoutFlags);const oldDto=(await data(a)).tasks.find(x=>x.id===legacy.id);assert.equal(oldDto.baselineStatus,'confirmed');assert.equal(oldDto.unit,'副');assert.equal(oldDto.stocked,100);
  pass('完整期初原子核定并阻止覆盖既有有效BF，日期数量及权限验证，重试不重复建凭证，旧已确认任务兼容');
 }
 
-// Optional focused runner; it bundles the same workspace route as tests/run.mjs.
-// Its database is memory-only and attachments are held in a test-only Map.
 if(process.argv[1]&&(await import('node:url')).fileURLToPath(import.meta.url)===(await import('node:path')).resolve(process.argv[1])){
  const [{build},{DatabaseSync},{AsyncLocalStorage},fs]=await Promise.all([import('esbuild'),import('node:sqlite'),import('node:async_hooks'),import('node:fs/promises')]);
  await fs.mkdir('test-output',{recursive:true});const db=new DatabaseSync(':memory:');for(const name of (await fs.readdir('drizzle')).filter(x=>x.endsWith('.sql')).sort())db.exec(await fs.readFile('drizzle/'+name,'utf8'));

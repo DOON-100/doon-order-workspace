@@ -4,10 +4,17 @@ import {build} from 'esbuild';
 const bundle=await build({entryPoints:['lib/kingdee-pending-handoff.ts'],bundle:true,format:'esm',platform:'node',write:false});
 const {
  classifyPendingHealth,consumePendingDashboardHandoff,isPendingHealthAlert,isPendingReceiptComplete,
- matchesPendingDashboardPreset,setPendingDashboardHandoff,
+ matchesPendingDashboardPreset,setPendingDashboardHandoff,pendingColumns,
 }=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 
 const today='2026-12-07';
+const columns=pendingColumns(['商品编码','数量','数量','已入库数量','辅助单位']);
+const sample={displayValues:[' BL01 ','10','20','0',' 箱 '],values:['BL01',10,20,0,'箱']};
+assert.deepEqual(columns.receipt(sample),{
+ itemCode:'BL01',orderedQuantity:10,receivedQuantity:0,auxiliaryUnit:'箱',
+ orderedAuxQuantity:undefined,receivedAuxQuantity:undefined,receivedAuxUnit:undefined,
+});
+assert.equal(columns.cell(sample,'未提供'),'');
 const yesterday='2026-12-06';
 const row=(po,patch={})=>({
  po,dueIso:yesterday,inStatus:'部分入库',orderedQuantity:100,receivedQuantity:null,unit:'件',itemCode:'SYN-MAT',itemName:'Synthetic material',

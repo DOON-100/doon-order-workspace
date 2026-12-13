@@ -1,4 +1,3 @@
-// W5 purchase handlers; one isolated synthetic source row, no ERP or production requests.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,12 +32,10 @@ export async function verifyPurchaseWrites({services,dir,origin,env,root,pass,na
 
   const followed=await run(['purchasing','purchases','save','--input',await input(body({promisedDate:'2026-11-01',followupNote:'Synthetic supplier reply'})),'--version',String(before.version)]);
   assert.equal(followed.record.promisedDate,'2026-11-01');assert.equal(followed.record.received,null);
-  // The original endpoint merges unchanged fields from an earlier version; it is not an entire-row CAS.
   const merged=await admin.save(await input(body({expectedDate:'2026-11-02'})),String(before.version));assert.equal(merged.record.promisedDate,'2026-11-01');assert.equal(merged.record.followupNote,'Synthetic supplier reply');assert.equal(merged.record.expectedDate,'2026-11-02');
   await assert.rejects(admin.save(await input(body({promisedDate:'2026-11-03'})),String(before.version)),{code:'CONFLICT'});await assert.rejects(admin.save(await input(body()),String(merged.record.version)),{code:'INVALID_INPUT'});pass();
 
   const openingToken=randomUUID(),openingBody=event(0,'SYN-W5-OPEN',{returnPending:0}),openingFile=await input(openingBody),opened=await action('opening',openingBody,merged.record.version,openingToken);assert.equal(opened.record.received,0);assert.equal(opened.record.returnPending,0);assert.equal(opened.record.balanceKnown,true);
-  // Preserve the exact original payload and version when querying a duplicate operation.
   await input(openingBody);const replayed=await admin.action('opening',openingFile,String(merged.record.version),openingToken);assert.equal(replayed.reused,true);assert.equal(replayed.record.version,opened.record.version);
   await assert.rejects(admin.action('opening',await input({...openingBody,quantity:1}),String(merged.record.version),openingToken),{code:'CONFLICT'});
   await assert.rejects(services.pmc_test.foundation.purchaseWrite().action('opening',await input(openingBody),String(merged.record.version),openingToken),{code:'CONFLICT'});
@@ -50,7 +47,6 @@ export async function verifyPurchaseWrites({services,dir,origin,env,root,pass,na
   await assert.rejects(admin.action('correction',await input(event(0.12345,'SYN-W5-PRECISION')),String(opened.record.version),randomUUID()),{code:'REQUEST_REJECTED'});
   const corrected=await action('correction',event(0.1234,'SYN-W5-CORRECT',{returnPending:0.0001}),opened.record.version);assert.equal(corrected.record.received,0.1234);assert.equal(corrected.record.returnPending,0.0001);
   const received=await action('receipt',event(9.8765,'SYN-W5-RECEIVE'),corrected.record.version);assert.equal(received.record.received,9.9999);assert.equal(received.record.returnPending,0.0001);
-  // A normal receipt cannot consume the quantity reserved for an outstanding return.
   await assert.rejects(admin.action('receipt',await input(event(0.0001,'SYN-W5-NOT-REPLACEMENT')),String(received.record.version),randomUUID()),{code:'REQUEST_REJECTED'});
   const replaced=await action('replacement',event(0.0001,'SYN-W5-REPLACE'),received.record.version);assert.equal(replaced.record.received,10);assert.equal(replaced.record.returnPending,0);pass();
 
@@ -62,13 +58,10 @@ export async function verifyPurchaseWrites({services,dir,origin,env,root,pass,na
   const returned=await action('return',event(0.25,'SYN-W5-RETURN'),archived.records[0].version);assert.equal(returned.record.received,9.75);assert.equal(returned.record.returnPending,0.25);assert.equal(returned.record.lifecycle,'active');assert.equal(returned.record.completedDate,'');assert.equal(returned.record.archivedAt,'');
   await assert.rejects(admin.action('archive',await input({items:[{id,version:returned.record.version}],date:'2026-10-27',note:'Synthetic unfilled purchase'})),{code:'REQUEST_REJECTED'});
   await assert.rejects(admin.action('return',await input(event(0.25,'SYN-W5-RETURN')),String(returned.record.version),randomUUID()),{code:'CONFLICT'});
-  // The business commit can succeed while the connection loses its response. It must stay unknown
-  // until the employee queries the source operation; the transport never retries it automatically.
   const finalBody=event(0.25,'SYN-W5-RETURN-REPLACE'),finalToken=randomUUID(),finalFile=await input(finalBody);let lostResponses=0;
   const responseLost=new PurchaseWriteService(services.admin_test.state,async(url,init)=>{const response=await fetch(url,init);if(new URL(url).pathname.endsWith('/purchase-receipt')){lostResponses++;await response.arrayBuffer();throw new TypeError('Synthetic response lost after commit');}return response;});
   await assert.rejects(responseLost.action('replacement',finalFile,String(returned.record.version),finalToken),error=>error.code==='CONNECTION_FAILED'&&error.details.outcomeUnknown===true);assert.equal(lostResponses,1);
   const final=await admin.action('replacement',finalFile,String(returned.record.version),finalToken);assert.equal(final.reused,true);assert.equal(final.record.received,10);assert.equal(final.record.returnPending,0);assert.equal(final.record.lifecycle,'active');
-  // A readback failure also preserves an unknown outcome and provides no false success.
   let saved=false;const readbackLost=new PurchaseWriteService(services.admin_test.state,async(url,init)=>{const route=new URL(url).pathname;if(saved&&route.endsWith('/purchase-data'))return Response.json({error:'Synthetic readback outage'},{status:503});const response=await fetch(url,init);if(route.endsWith('/purchase-save'))saved=true;return response;});
   await assert.rejects(readbackLost.save(await input(body({nextFollowupDate:'2026-11-03'})),String(final.record.version)),error=>error.code==='READBACK_FAILED'&&error.details.outcomeUnknown===true);
   const verified=(await admin.form(id)).record;assert.equal(verified.nextFollowupDate,'2026-11-03');assert.equal(verified.version,final.record.version+1);pass();

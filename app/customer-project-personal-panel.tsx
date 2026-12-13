@@ -6,7 +6,7 @@ import type {CustomerProjectPersonalWork,PersonalProjectAction,PersonalResponsib
 import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
 import {workspaceFetch} from './workspace-read-queue';
-import './project-collaboration-panel.css';
+import './styles/project-collaboration-panel.css';
 
 const statuses:Record<string,string>={open:'待跟进',returned:'已退回，待补充',service_review:'待客服审核',sales_review:'待业务审核',pending:'待跟进',in_progress:'进行中',waiting_customer:'等客户',waiting_internal:'等内部',active:'进行中',paused:'已暂停',cancelled:'已取消',archived:'已归档'};
 type Feed={personalProjectWork?:CustomerProjectPersonalWork};
@@ -21,7 +21,6 @@ export function personalResponsibleProjectContext(project:PersonalResponsiblePro
 
 export function CustomerProjectPersonalPanel({data,onNavigate,initialContext}:{data:Data;onNavigate:WorkspaceNavigate;initialContext?:WorkspaceNavigationContext}){
  const [search,setSearch]=useState('');
- // Share the personal collaboration response and revision with the existing task panel.
  const query=useQuery<Feed>({queryKey:['project-collaboration',data.me.id,data.revision,''],queryFn:({signal})=>readPersonalProjects(signal),enabled:data.me.active,retry:false,refetchOnMount:'always'});
  const feed=data.me.active&&!query.isError&&!query.isPending?query.data?.personalProjectWork:undefined;
  const matches=(row:{customerId:string;projectId?:string;id:string},words:string[])=>

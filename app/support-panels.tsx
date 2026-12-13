@@ -10,11 +10,11 @@ import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {Checkbox} from '@/components/ui/checkbox';
-import {FileBarChart2,Download,Printer,Plus,Factory,Link2,AlertCircle,UserPlus,ShieldCheck} from 'lucide-react';
+import {FileBarChart2,Download,Printer,Plus,Factory,Link2,UserPlus,ShieldCheck} from 'lucide-react';
 import {Grid,Field,Input,Choice,dateTime,type Act} from './ui';
 import {useExcelColumnFilters,type ExcelSortState} from './excel-table';
 import {compareExcelValues} from './excel-table-prefs';
-import {personnelTypeOf,personnelTypeLabels,type PersonnelType,roleLabels,roleDescriptions,managesProduction,readsAllOrders,packed,productTypeOf,progress,broad,allowedFields,validApproval,type Order,type Member,type Report} from '@/lib/domain';
+import {personnelTypeOf,personnelTypeLabels,type PersonnelType,roleLabels,roleDescriptions,managesProduction,readsAllOrders,productTypeOf,progress,broad,allowedFields,validApproval,type Order,type Report} from '@/lib/domain';
 import type {Data} from './workspace';
 export function MesPanel({data,act,busy,onImport,openOrder}:{data:Data;act:Act;busy:boolean;onImport:()=>void;openOrder:(o:Order)=>void}){
  const [modal,setModal]=useState<{mode:string;item:any}|null>(null),[target,setTarget]=useState(''),[qty,setQty]=useState(''),[reason,setReason]=useState(''),[error,setError]=useState(''),[search,setSearch]=useState('');

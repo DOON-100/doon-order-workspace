@@ -7,8 +7,8 @@ import {clientId} from '@/lib/client-id';
 import {getBusinessTeamScope} from './business-team-client';
 import {dateTime,request} from './ui';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
-import './kingdee-supplier-catalog.css';
-import './supplier-workspace.css';
+import './styles/kingdee-supplier-catalog.css';
+import './styles/supplier-workspace.css';
 
 type SupplierRow={id:string;code:string;name:string;firstSeen:string;groupName:string|null;taxRate:string|null};
 type Receipt={inserted:number;existing:number;changed:number;total:number;completedAt:string;scope?:'baseline'|'last-24-hours';addedSuppliers?:{code:string;name:string}[]};
@@ -16,7 +16,6 @@ type Issue={code:string;name:string;reason:string;previousCode:string;previousNa
 type Catalog={rows:SupplierRow[];lastSync:Receipt|null;issues?:Issue[]};
 const sourceValue=(value:string|null|undefined)=>value==null?'未提供':value===''?'空':value;
 
-/** The catalog is an independent Kingdee source, not a link to existing suppliers. */
 export function KingdeeSupplierCatalogPanel({actorId}:{actorId:string}){
  const team=getBusinessTeamScope(),scope=actorId+'\0'+team,scopeRef=useRef(scope);scopeRef.current=scope;
  const [data,setData]=useState<Catalog|null>(null),[dataScope,setDataScope]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0);
@@ -43,7 +42,7 @@ export function KingdeeSupplierCatalogPanel({actorId}:{actorId:string}){
    await complete(receipt);
   }catch(e){
    if(!current(frozen))return;
-   try{const prior=await request('kingdee-supplier-catalog-result?requestId='+encodeURIComponent(requestId)) as {status:'complete'|'not-completed';receipt?:Receipt};if(prior.status==='complete'&&prior.receipt){await complete(prior.receipt);return;}}catch{/* Keep the original request ID for the next attempt. */}
+   try{const prior=await request('kingdee-supplier-catalog-result?requestId='+encodeURIComponent(requestId)) as {status:'complete'|'not-completed';receipt?:Receipt};if(prior.status==='complete'&&prior.receipt){await complete(prior.receipt);return;}}catch{ }
    if(current(frozen))setNotice({tone:'error',message:(e as Error).message+' 同步结果尚未确认，再次点击时会先核查本次结果。'});
   }
   finally{busyRef.current=false;setBusy(false);}

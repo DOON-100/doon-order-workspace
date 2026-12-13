@@ -4,11 +4,10 @@ import {Upload,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {clientId} from '@/lib/client-id';
 import {request} from './ui';
-import './customer-project-attachment-upload.css';
+import './styles/customer-project-attachment-upload.css';
 
 export type CPAttachmentUploadTarget={projectId:string;roundId:string;category:'general'|'original-communication';projectLabel:string;roundLabel:string};
 type UploadRow={id:string;file:File;status:'ready'|'uploading'|'succeeded'|'failed'|'invalid';error:string;note?:string};
-// Match the existing single-file endpoint; uploading never changes drawing approval.
 export const projectAttachmentExtensions=['pdf','png','jpg','jpeg','webp','gif','xls','xlsx','docx','eml','dwg','dxf','step','stp','iges','igs','stl'];
 export function projectAttachmentError(file:File,category:CPAttachmentUploadTarget['category']){
  if(!file.size)return '文件为空，请重新选择。';
@@ -58,8 +57,6 @@ export function CustomerProjectAttachmentUpload({target,onClose,onDirtyChange,on
   try{
    for(const row of pending){
     if(!mounted.current)break;
-    // Freeze each file's note on its first attempt. Retrying an uncertain response
-    // sends identical original bytes/scope/note to the endpoint's existing dedupe.
     const frozenNote=row.note??note;
     changeRows(current=>current.map(item=>item.id===row.id?{...item,status:'uploading',error:'',note:frozenNote}:item));
     const body=new FormData();body.set('projectId',scope.current.projectId);body.set('roundId',scope.current.category==='original-communication'?'':scope.current.roundId);body.set('category',scope.current.category);body.set('note',frozenNote);body.set('file',row.file);

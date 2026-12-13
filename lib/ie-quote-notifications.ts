@@ -1,4 +1,5 @@
-import {all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {sha256Json as digest} from './sha256';
+import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount,customerQuoteAccessPolicy} from './customer-quote-access';
 import {matchesCustomerResponsibility} from './customer-responsibility';
 import {canConfigureIeQuotes,canReadIeQuote,iePolicyMember,ieQuotePolicy,isIeApprover,isIeEngineeringMember} from './ie-quote-access';
@@ -14,14 +15,14 @@ export const validIeNotificationEmail=validMemberNotificationEmail;
 export const canPushIeNotification=(s:State,m:Member)=>m.active&&(canConfigureIeQuotes(m)||isIeEngineeringMember(s,m)||isIeApprover(s,m));
 export const ieNotificationMailbox=memberNotificationMailbox;
 export function ieNotificationCandidates(s:State,q:IeQuote){
- const account=all(s,'customer_account').find(a=>a.id===q.customerAccountId) as CustomerAccount|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',q.customerAccountId);
  const roleIds=new Map((['engineer','reviewer','finalApprover'] as const).map(role=>[iePolicyMember(s,role)?.id,role==='engineer'?'工程主管':role==='reviewer'?'生产副总':'总经理']));
  return (all(s,'member') as Member[]).filter(m=>m.active&&m.role!=='supplier'&&(roleIds.has(m.id)||!!account&&m.role!=='admin'&&canMaintainCustomerQuoteAccount(s,m,account)&&matchesCustomerResponsibility(account,m,'sales',customerQuoteAccessPolicy(s)?.aliasesByMember[m.id]||[]))).map(m=>{
   const binding=ieNotificationMailbox(s,m.id),valid=!!binding?.confirmed&&validIeNotificationEmail(binding.email);
   return {memberId:m.id,name:m.name,email:valid?binding!.email:'',mailboxVersion:binding?.version||0,reason:roleIds.get(m.id)||'本客户已授权业务',configured:valid};
  });
 }
-const digest=async(value:unknown)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');
+
 export async function buildIeNotificationPreview(s:State,m:Member,quoteId:string,quoteVersion:number,transport:IeNotificationTransport|null=null,attachment:IeNotificationAttachment|null=null,attachmentProblem='',sales?:CustomerQuote){
  const q=ieQuoteVersion(s,quoteId,quoteVersion),current=currentIeQuote(s,quoteId);if(!q||!current||q.customerAccountId!==current.customerAccountId||!canReadIeQuote(s,m,q)||!canReadIeQuote(s,m,current))return null;
  const candidates=ieNotificationCandidates(s,q),byId=new Map(candidates.map(c=>[c.memberId,c])),blockers:string[]=[];
@@ -54,4 +55,4 @@ export async function buildIeNotificationPreview(s:State,m:Member,quoteId:string
  };
 }
 export function publicIeNotificationDelivery(d:IeNotificationDelivery){const {id,status,createdAt,createdBy,updatedAt,message,providerMessageId}=d;return {id,quoteVersion:d.salesQuoteVersion||d.quoteVersion,engineeringQuoteVersion:d.quoteVersion,status,createdAt,createdBy,updatedAt,message,providerMessageId};}
-export function ieNotificationHistory(s:State,m:Member,quoteId:string,target:'engineering'|'sales_approval'='engineering'){const sales=target==='sales_approval'?all(s,'customer_quote').find(q=>q.id===quoteId) as CustomerQuote|undefined:undefined,q=target==='engineering'?currentIeQuote(s,quoteId):sales;if(!q||(sales?!canReadCustomerQuote(s,m,sales):!canReadIeQuote(s,m,q as IeQuote)))return [];return (all(s,'ie_quote_notification_delivery') as IeNotificationDelivery[]).filter(d=>(sales?d.salesQuoteId===quoteId:d.quoteId===quoteId&&!d.salesQuoteId)&&d.customerAccountId===q.customerAccountId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(publicIeNotificationDelivery);}
+export function ieNotificationHistory(s:State,m:Member,quoteId:string,target:'engineering'|'sales_approval'='engineering'){const sales=target==='sales_approval'?recordOfKind<CustomerQuote>(s,'customer_quote',quoteId):undefined,q=target==='engineering'?currentIeQuote(s,quoteId):sales;if(!q||(sales?!canReadCustomerQuote(s,m,sales):!canReadIeQuote(s,m,q as IeQuote)))return [];return (all(s,'ie_quote_notification_delivery') as IeNotificationDelivery[]).filter(d=>(sales?d.salesQuoteId===quoteId:d.quoteId===quoteId&&!d.salesQuoteId)&&d.customerAccountId===q.customerAccountId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(publicIeNotificationDelivery);}

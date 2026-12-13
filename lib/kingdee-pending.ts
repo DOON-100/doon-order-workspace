@@ -12,7 +12,6 @@ export type KingdeePendingMetadata={filename:string;hash:string;sourceAsOf:strin
 export type KingdeePendingSnapshot=Entity&{kind:'kingdee_pending_snapshot';headers:string[];metadata:KingdeePendingMetadata;hash:string;rowsHash:string;rowsKey:string;fileKey:string;committedRevision:number;createdAt:string};
 export type KingdeePendingImport=Entity&{kind:'kingdee_pending_import';headers:string[];metadata:KingdeePendingMetadata;hash:string;rowsHash:string;rowsKey:string;fileKey:string;sample:KingdeePendingRow[];status:'待确认'|'已完成';snapshotId?:string;createdAt:string};
 
-/** The successful workspace revision determines sync order, independently of storage row order or clock drift. */
 export function orderedKingdeePendingSnapshots(s:State){
  return (all(s,'kingdee_pending_snapshot') as KingdeePendingSnapshot[]).slice().sort((a,b)=>(b.committedRevision||0)-(a.committedRevision||0)||b.metadata.importedAt.localeCompare(a.metadata.importedAt)||b.id.localeCompare(a.id));
 }
@@ -22,7 +21,6 @@ export function pendingCounts(headers:string[],rows:KingdeePendingRow[]){
  return {rowCount:data.length,sourceRowCount:rows.length,orderCount:new Set(data.map(row=>clean(row.values[po])).filter(Boolean)).size,supplierCount:new Set(data.map(row=>clean(row.values[supplier])).filter(Boolean)).size};
 }
 
-/** Keep source values and Excel display text separately, including duplicate and total rows. */
 export async function parseKingdeePending(bytes:ArrayBuffer){
  const book=openWorkbook(bytes),candidates:{sheetName:string;sheet:XLSX.WorkSheet;body:unknown[][];header:number}[]=[];
  for(const sheetName of book.SheetNames){
@@ -55,7 +53,6 @@ export async function parseKingdeePending(bytes:ArrayBuffer){
  return {headers,rows,hash:await sha(bytes),sourceSheet:sheetName,headerRow:header+1,sourceFilter:[...new Set(body.slice(0,header).flat().map(value=>String(value??'').trim()).filter(Boolean))].join('；'),...pendingCounts(headers,rows)};
 }
 
-/** Exactly the existing purchase row authorization, followed by the selected business-team filter. */
 export function visibleKingdeePending(s:State,m:Member,headers:string[],rows:KingdeePendingRow[],teamId=''){
  if(!m.active||m.role==='supplier')throw new AppError('没有采购明细查看权限。',403);
  const full=(readsAllOrders(m)||broad(m))&&!teamId;

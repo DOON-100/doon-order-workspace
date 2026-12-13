@@ -43,8 +43,6 @@ $taskShell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe
 $wrapperArguments='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "'+$wrapperScript+'"'
 $legacyHostCommand="& '"+$nodePath.Replace("'","''")+"' '"+$hostScript.Replace("'","''")+"'; exit "+'$LASTEXITCODE'
 $legacyArguments='-NoProfile -NonInteractive -WindowStyle Hidden -Command "'+$legacyHostCommand+'"'
-# Accept only the exact known wrapper or the exact original guardian action.
-# A matching filename embedded in an arbitrary shell command is insufficient.
 $knownWrapper=$taskAction.Execute -eq $taskShell -and $taskAction.Arguments -eq $wrapperArguments
 $knownLegacy=$taskAction.Execute -eq $taskShell -and $taskAction.Arguments -eq $legacyArguments
 $knownDirect=$taskAction.Execute -eq $nodePath -and $taskAction.Arguments -eq ('"'+$hostScript+'"')
@@ -64,7 +62,6 @@ $stamp=(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').
 $rollback=[IO.Path]::GetFullPath((Join-Path $testRoot ('engineering-drawing-rollback-'+$stamp)))
 $failedBuild=[IO.Path]::GetFullPath((Join-Path $testRoot ('engineering-drawing-failed-build-'+$stamp)))
 $checkpoint=Join-Path $testRoot ('engineering-drawing-preservation-'+$stamp+'.json')
-# Validate both absolute move destinations before any directory move.
 foreach ($destination in @($rollback,$failedBuild)) { if (-not $destination.StartsWith($testRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $destination)) { throw 'Invalid or occupied rollback target.' } }
 $backup=& $nodePath 'lan-dist/manage.mjs' backup
 if ($LASTEXITCODE -ne 0) { throw 'Online database and attachment backup failed.' }
@@ -90,7 +87,6 @@ try {
  & $nodePath 'scripts/verify-engineering-drawing-deployment.mjs' after $checkpoint --unchanged
  if ($LASTEXITCODE -ne 0) { throw 'Code deployment changed business data; investigate before continuing.' }
  if (-not $CodeOnly) {
-  # Refresh the read-only plan after the stop, including changes made during the online backup.
   $previewOutput=& $nodePath 'scripts/data-tools/import-engineering-drawings.mjs' --input $InputPath --source $SourcePath --actor-id $ActorId
   if ($LASTEXITCODE -ne 0) { throw 'Stopped-service import preflight failed.' }
   $preview=$previewOutput | ConvertFrom-Json
@@ -106,7 +102,6 @@ try {
  if ($paused) {
   if ($releaseReady -or -not $dataWritesStarted) {
    if (-not $releaseReady -and $codeMoved) {
-    # Both targets above were checked to remain in this project's test-output directory.
     if (Test-Path -LiteralPath $live) { Move-Item -LiteralPath $live -Destination $failedBuild }
     Move-Item -LiteralPath $rollback -Destination $live
    }

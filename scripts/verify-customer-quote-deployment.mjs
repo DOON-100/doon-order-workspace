@@ -1,4 +1,3 @@
-// Read-only preservation gate. Never select passwords, tokens, or session records.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';

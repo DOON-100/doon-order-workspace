@@ -1,4 +1,3 @@
-// Actual PDF.js canvas rendering with synthetic documents; browser visibility is verified separately.
 import assert from 'node:assert/strict';
 import {createCanvas,DOMMatrix,ImageData,Path2D} from '@napi-rs/canvas';
 import {build} from 'esbuild';

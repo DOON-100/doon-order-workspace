@@ -1,4 +1,3 @@
-// Explicit, append-only historical import. Defaults to dry-run; never reads passwords or sessions.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';

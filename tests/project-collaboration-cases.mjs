@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Actual API handlers, synthetic identities and the caller's isolated SQLite only.
-// This suite does not open production files, use credentials, or change the old review workflow.
-// tests/run.mjs supplies its projectHarness plus api/identity for the real team-header check.
 export async function testProjectCollaboration({ok,call,pass,rawRecords,rawInsert,rawUpdate,admin,api,identity}){
  const original=structuredClone(rawRecords()),prefix='synthetic_project_collaboration_',at='2026-11-01T00:00:00.000Z';
  const id=name=>prefix+name,token=()=>crypto.randomUUID(),current=key=>rawRecords().find(r=>r.id===key),users={},members={};
@@ -163,8 +160,6 @@ export async function testProjectCollaboration({ok,call,pass,rawRecords,rawInser
  assert.equal(current(activeTask.id).status,'cancelled');
  pass('未完跨部门协作阻止项目提前取消、归档或回收；项目主责取消须备注且保留历史，取消后可正常回收');
 
- // These two employees have no customer responsibility, old project duties, or grants.
- // A collaboration assignment alone must be enough to transfer this duty, never the customer.
  const departureUser={userId:id('departing_user'),email:'project-collaboration-departing@test.invalid',displayName:'合成离岗协作人',fullName:'合成离岗协作人'};
  const recipientUser={userId:id('receiving_user'),email:'project-collaboration-receiving@test.invalid',displayName:'合成协作接收人',fullName:'合成协作接收人'};
  const employee=(user,key,role)=>({id:id(key),kind:'member',userId:user.userId,email:user.email,name:user.displayName,role,customers:[],departments:[],orderScope:'assigned',active:true,createdAt:at});
@@ -199,8 +194,6 @@ export async function testProjectCollaboration({ok,call,pass,rawRecords,rawInser
  const repeatedFinalization=structuredClone(rawRecords());assert.equal((await ok('framework-offboarding-finalize',finalize,admin)).idempotent,true);assert.deepEqual(rawRecords(),repeatedFinalization);
  pass('仅有协作任务的离岗员工须本人接收后管理员最终停用；交接重置待接手且保留旧回复，接收人无新增客户权限，其他业务及旧审计逐条不变');
 
- // Administrative continuity is allowed while work is paused. It must neither
- // resume the project nor let its new executor perform business actions early.
  const pausedDepartureUser={userId:id('paused_departing_user'),email:'paused-collaboration-departing@test.invalid',displayName:'合成暂停项目离岗人',fullName:'合成暂停项目离岗人'};
  const pausedRecipientUser={userId:id('paused_receiving_user'),email:'paused-collaboration-receiving@test.invalid',displayName:'合成暂停项目接收人',fullName:'合成暂停项目接收人'};
  const pausedDeparture=employee(pausedDepartureUser,'paused_departing_member','production'),pausedRecipient=employee(pausedRecipientUser,'paused_receiving_member','viewer');rawInsert(pausedDeparture);rawInsert(pausedRecipient);

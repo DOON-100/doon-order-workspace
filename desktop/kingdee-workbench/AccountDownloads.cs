@@ -33,7 +33,6 @@ namespace DoonPanelPreview {
  }
  public static class AccountDownloads {
   public static byte[] SalesWorkbook(OrderDraft draft,OrderContext ctx,byte[] template){
-   // Reuse the same review and validation contract as the original sales export.
    OrderExporter.BuildSales(draft,ctx,template);
    return KingdeeTemplate.Fill(template,ctx.SalesTemplate,OrderExporter.SalesRows(draft,OrderFlow.Preview(draft,ctx).Lines));
   }

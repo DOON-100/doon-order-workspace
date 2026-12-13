@@ -1,4 +1,3 @@
-// Synthetic React/CPTable fixture on an ephemeral port; no workspace data or service is used.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -14,8 +13,8 @@ import {createRoot} from 'react-dom/client';
 import {CPTable} from './app/customer-project-ui';
 import {CustomerProjectTableScroll} from './app/customer-project-table-scroll';
 import {SimpleCustomerProjects} from './app/simple-customer-projects';
-import './app/customer-projects.css';
-import './app/customer-project-responsibility.css';
+import './app/styles/customer-projects.css';
+import './app/styles/customer-project-responsibility.css';
 const headers=${JSON.stringify(headers)}, widths=${JSON.stringify(defaults)};
 const rows=Array.from({length:40},(_,i)=>headers.map((_,j)=>j===0?(i%2?'组乙':'组甲'):j===1?(i%3?'短项目 '+i:'项目名称明显长于表头，含型号 SYNTHETIC-PROJECT-'+i):j===2?(i%2?'简短记录':'合成进展内容需要自动换行，验证长短内容使用同一套列宽和框线，不能使表头单独扩张。'):j===10?<button>末列操作 {i}</button>:'合成 '+i+' / '+j));
 const targets=rows.map((_,i)=>i===0?{collection:'synthetic',recordId:'synthetic-0'}:null);
@@ -57,7 +56,6 @@ async function scrollTo(wrapper,left,top=0){
  await eventually(async()=>near(await wrapper.locator('.cp-project-scroll-rail').evaluate(node=>node.scrollLeft),await viewport(wrapper).evaluate(node=>node.scrollLeft),'Native scrollbar synchronization'));
 }
 async function drag(page,wrapper,index,distance){
- // Reveal the wrapper, not the unscrolled layout position of a sticky cell.
  await revealHeader(wrapper);await viewport(wrapper).evaluate(node=>node.scrollTop=0);
  const handle=wrapper.getByRole('separator').nth(index),before=await width(wrapper,index),box=await handle.boundingBox();assert(box);
  assert(await handle.evaluate(node=>{const r=node.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node;}),'Column handle must be actually reachable');
@@ -75,9 +73,14 @@ async function assertLayers(wrapper){
   const secondRight=heads[1].getBoundingClientRect().right;
   const movingHead=heads.find((cell,index)=>{const r=cell.getBoundingClientRect();return index>=2&&r.right>secondRight+25&&r.left<vr.right-25;});
   const moving=()=>{const r=movingHead.getBoundingClientRect(),x=Math.max(r.x+5,secondRight+10),y=r.y+r.height/2;return document.elementFromPoint(x,y)?.closest('th')===movingHead;};
-  return {top:vr.top,headerTop:hr.top,heads:heads.slice(0,2).map(sample),body:row?Array.from(row.cells).slice(0,2).map(sample):[],movingHeaderVisible:!!movingHead&&moving()};
+  const toolbar=view.querySelector(':scope > .excel-view-bar');
+  if(!toolbar)throw new Error('Expected Excel toolbar');
+  const bar=toolbar.getBoundingClientRect();
+  return {top:vr.top,toolbarTop:bar.top,toolbarEnd:bar.bottom+parseFloat(getComputedStyle(toolbar).marginBottom),headerTop:hr.top,heads:heads.slice(0,2).map(sample),body:row?Array.from(row.cells).slice(0,2).map(sample):[],movingHeaderVisible:!!movingHead&&moving()};
  });
- near(result.top,result.headerTop,'Header starts with the naturally expanded table');assert.equal(result.body.length,2,'Layer test must have fully visible body cells');
+ near(result.top,result.toolbarTop,'Excel controls start at the top of the table viewport');
+ near(result.toolbarEnd,result.headerTop,'Header follows Excel controls at the expected spacing');
+ assert.equal(result.body.length,2,'Layer test must have fully visible body cells');
  for(const sample of [...result.heads,...result.body]){assert.equal(sample.covered,false,'Frozen header/body cell must be above sliding content');assert(!['transparent','rgba(0, 0, 0, 0)'].includes(sample.background),'Frozen cells require an opaque background');}
  assert(result.movingHeaderVisible,'Nonfrozen visible header remains reachable after horizontal movement');
 }

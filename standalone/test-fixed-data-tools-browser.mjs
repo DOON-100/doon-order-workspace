@@ -1,5 +1,3 @@
-// Synthetic UI integration only. Requires an explicit test-output build and a free
-// loopback test port; never starts, queries or updates the production service.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -68,8 +66,6 @@ try{
  const inspectResult=JSON.parse(await download(panel,'下载处理结果','inspect-result.json'));assert.equal(inspectResult.result.operation,'inspect');
  await page.screenshot({path:path.join(root,'01-workbook-inspect.png'),fullPage:true});pass('Owner opens the fixed tools UI and inspects XLSX; downloaded source matches the original bytes.');
 
- // These native selects are nested in labels; their label text also contains
- // option text. Match the visible label prefix while retaining the control role.
  await panel.getByRole('combobox',{name:/^处理方式/}).selectOption('rows');await panel.getByLabel('工作表名称（必填）',{exact:true}).fill('Synthetic');await panel.getByLabel('单元格范围（必填）',{exact:true}).fill('A1:C3');
  const extracted=await clickAction('fixed-tool-workbook',panel.getByRole('button',{name:'生成范围提取结果',exact:true}));assert.equal(extracted.job.operation,'workbook-rows');
  await panel.locator('.fixed-tools-job-id').filter({hasText:extracted.job.id}).waitFor();assert.match(await panel.innerText(),/<img src=x onerror=/);assert.equal(await page.evaluate(()=>window.fixedToolInjected),undefined);assert.equal(await panel.locator('.fixed-tools-preview img,.fixed-tools-preview script').count(),0);
@@ -88,8 +84,6 @@ try{
  const proposed=await clickAction('fixed-tool-fees-preview',panel.getByRole('button',{name:'生成费用差异预览',exact:true}));assert.equal(proposed.job.status,'pending');assert.equal(proposed.job.preview.changes,3);assert.deepEqual(readRecord(quote.id),quote);
  await panel.locator('.fixed-tools-job-id').filter({hasText:proposed.job.id}).waitFor();for(const label of ['fixed_line_a','fixed_line_b','合成甲左件','合成乙右件'])assert((await panel.locator('.fixed-tools-job').innerText()).includes(label));assert.equal(await panel.getByRole('button',{name:'确认并执行这份变更',exact:true}).isEnabled(),false);await page.screenshot({path:path.join(root,'04-fees-await-confirmation.png'),fullPage:true});
  await panel.getByLabel('我已核对客户、报价版本和上方金额变化，同意执行这份变更。',{exact:true}).check();
- // Simulate a response lost after the commit: the UI must refresh this job,
- // not generate another proposal or blindly send the decision again.
  let decisionCount=0;await page.route('**/api/workspace/fixed-tool-fees-decision',async route=>{decisionCount++;const response=await route.fetch();assert.equal(response.status(),200);await route.abort('failed');});
  await panel.getByRole('button',{name:'确认并执行这份变更',exact:true}).click();await panel.getByRole('alert').filter({hasText:'请先刷新下方原任务'}).waitFor();assert.equal(decisionCount,1);assert.equal(await panel.getByRole('button',{name:'确认并执行这份变更',exact:true}).isEnabled(),false);
  await page.unroute('**/api/workspace/fixed-tool-fees-decision');await panel.getByRole('button',{name:'刷新原任务',exact:true}).click();await panel.getByText('执行结果已回读核验。',{exact:true}).waitFor();await panel.getByText('原费用任务已完成，旧版本编辑已清除。继续修改时请选择最新草稿。',{exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'生成费用差异预览',exact:true}).count(),0);assert.equal(await panel.getByRole('combobox',{name:/^选择一张既有草稿/}).inputValue(),'');

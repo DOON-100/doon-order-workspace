@@ -9,7 +9,6 @@ import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Route} from './routes.js';
 
-// Canonical local modules only. Kingdee and source-snapshot projections remain deferred.
 export const followupModules=['orders','customer-projects','project-finance','factory-orders','finished-outsourcing','mes','losses','supplier-outsourcing','service-workspace','process-workspace','planning-control','engineering-drawings','purchase','customer-quotes','ie-quotes','communications','documents','personal-tasks','customer-followups','customers','payment-terms','ar-workspace','customer-price-archive','imports'];
 const id={type:'string',required:true,min:1,max:160} as const;
 const keyFields:WriteSchema={module:{...id,enum:followupModules},collection:id,recordId:id,sectionKey:{...id,max:160}},saveFields:WriteSchema={...keyFields,note:{type:'string',max:12000}};

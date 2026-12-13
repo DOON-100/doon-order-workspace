@@ -17,8 +17,6 @@ let checks = 0;
 async function test(name, run) { await run(); checks++; }
 const privateDir = path.join(root, 'private');
 await fs.mkdir(privateDir);
-// Synthetic file signatures only: preparation checks type signatures and integrity,
-// while the installed import API performs its own document validation.
 const source = Buffer.from('%PDF-1.4\nSynthetic source document\n%%EOF\n');
 const picture = Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]);
 await fs.writeFile(path.join(privateDir, 'source.pdf'), source);

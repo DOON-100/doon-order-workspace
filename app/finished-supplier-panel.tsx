@@ -4,7 +4,7 @@ import {businessTeamFetch} from './business-team-client';
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {ArrowRight, ClipboardCheck, Plus, RefreshCw, Truck, Users} from 'lucide-react';
+import {ArrowRight,ClipboardCheck,Plus,RefreshCw,Users} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';

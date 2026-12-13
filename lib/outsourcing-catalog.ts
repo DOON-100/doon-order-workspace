@@ -30,7 +30,6 @@ export function catalogGrants(s:State,m:Member){return (all(s,'outsourcing_catal
 export function canMaintainCatalog(s:State,m:Member,entry:{id?:string;ownerDepartment:string}){return canReadCatalog(m)&&(m.role==='admin'||catalogGrants(s,m).some(g=>g.departments.includes(entry.ownerDepartment)||!!entry.id&&g.entryIds.includes(entry.id)));}
 export function canConfigureCatalogDepartment(s:State,m:Member,department:string){return canReadCatalog(m)&&(m.role==='admin'||catalogGrants(s,m).some(g=>g.departments.includes(department)));}
 export function catalogComparable(input:CatalogEntryInput){
- // Row location is evidence, not the definition of an otherwise identical item.
  const definition={category:input.category,code:input.code,name:input.name,sequence:input.sequence,ownerDepartment:input.ownerDepartment,note:input.note,productFamily:input.productFamily,processingObject:input.processingObject,actions:input.actions,statDepartment:input.statDepartment,statProcess:input.statProcess,includeCost:input.includeCost,originalEditor:input.originalEditor,costHistory:input.costHistory,active:input.active};return JSON.stringify(definition);
 }
 export function catalogImportPlan(s:State,inputs:CatalogEntryInput[]){

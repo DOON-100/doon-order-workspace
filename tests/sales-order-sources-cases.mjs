@@ -1,4 +1,3 @@
-// Synthetic fixtures only. This module never opens lan-data or calls a running server.
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {pathToFileURL,fileURLToPath} from 'node:url';

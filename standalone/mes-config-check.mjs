@@ -1,4 +1,3 @@
-// Read-only readiness check. Never imports runtime/database or logs credentials.
 import {mesConfigurationReadiness} from './mes-configuration.mjs';
 const readiness=mesConfigurationReadiness(process.env);
 let network={checked:false};

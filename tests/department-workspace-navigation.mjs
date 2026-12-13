@@ -1,4 +1,3 @@
-// Synthetic members, route metadata and server-rendered navigation; no production data or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -35,6 +34,8 @@ for(const role of roles){
  assert.deepEqual(groups.find(group=>group.id==='purchasing').children.map(item=>item.id),['acetate-materials','supplier-workspace','supplier-pending','supplier-pending-dashboard','supplier-directory','supplier-followup','supplier-samples','supplier-kit','supplier-risk']);
  assert.deepEqual(groups.find(group=>group.id==='semifinished-outsourcing').children.map(item=>[item.id,item.label]),[['supplier-semifinished','钛架部'],['supplier-semifinished-plastic','胶架部'],['process-packaging','包装部'],['outsourcing-catalog','外发基础资料'],['outsourcing-workbooks','外发原表与字段查询']]);
  assert.equal(nav.departmentWorkspaceBreadcrumb(groups,'process-workspace',{tab:'packaging'}).departmentId,'semifinished-outsourcing');
+  const planningPages=groups.find(group=>group.id==='planning').children.map(item=>item.id);
+  assert.equal(planningPages[planningPages.indexOf('pmc-dashboard')+1],'dashboard','The delivery dashboard is a direct submenu after the PMC scheduling dashboard');
  assert(!groups.find(group=>group.id==='warehouse').children.some(item=>item.id==='process-packaging'));
  for(const [view,department] of [['supplier-semifinished','semifinished-outsourcing'],['supplier-semifinished-plastic','semifinished-outsourcing'],['supplier-plating','plating-outsourcing'],['supplier-outsourcing','production'],['finished-outsourcing','production']])assert.equal(nav.departmentWorkspaceBreadcrumb(groups,view).departmentId,department,'Each outsourcing route has its own intended workspace');
 }
@@ -85,7 +86,7 @@ pass('Unknown supplied routes remain available, and legacy grouped navigation gi
 
 const Icon=()=>createElement('svg',{'aria-hidden':true}),icons=Object.fromEntries([...groups.map(group=>group.icon),...result.map(item=>item.icon)].map(key=>[key,Icon]));
 const markup=(view,context={})=>renderToStaticMarkup(createElement(nav.SidebarProvider,null,createElement(nav.DepartmentWorkspaceNavigation,{items:all,member:user,view,activeView:nav.workspacePrimaryView(view),context,icons,onNavigate:()=>{}})));
-const hiddenNonAdmin=new Set(['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','dashboard','reports','business-rules','imports','settings','members','maintenance','business-tools']);
+ const hiddenNonAdmin=new Set(['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','reports','business-rules','imports','settings','members','maintenance','business-tools']);
 for(const item of result.filter(item=>!hiddenNonAdmin.has(item.id))){
  const html=markup(item.view,item.context),match=nav.matchDepartmentWorkspaceNavigation(groups,item.view,item.context),domIds=[...html.matchAll(/\sid="([^"]+)"/g)].map(entry=>entry[1]);
  assert.equal(new Set(domIds).size,domIds.length,'No duplicate DOM IDs');

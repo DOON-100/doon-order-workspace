@@ -1,4 +1,3 @@
-// W6 production checks: new synthetic fixtures only, real isolated native handlers, no external MES.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';

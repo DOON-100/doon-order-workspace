@@ -47,5 +47,4 @@ export function kitState(order:Order){
  const columns=order.ledger?.columns||{};
  return {accessories:dateValue(columns.AC),sheet:dateValue(columns.AD),kit:dateValue(columns.AE),started:dateValue(columns.AF),status:dateValue(columns.AE)?'齐料日期已登记':columns.AE==='-'?'原表标记不适用':'齐料日期待核对'};
 }
-/** A shared customer order number is an order-level clue, never a color/BOM allocation. */
 export function materialsForOrder(order:Order,rows:PendingMaterial[]){return order.orderNo?rows.filter(row=>!!row.customerOrder&&row.customerOrder===order.orderNo):[];}

@@ -34,7 +34,6 @@ namespace DoonPanelPreview {
     if(productClass==""&&ctx.MaterialTemplate!=null&&ctx.MaterialTemplate.Allowed("parent.number",first.Category))productClass=first.Category;
     var input=saved==null?new ProductInput{Code=first.Code,Name=first.Name,AutoName=true,ProductClass=productClass,Unit=first.Unit,Tax=draft.Settings.Tax,Warehouse=draft.Settings.Warehouse,NameBasis=first.Name==""?"":first.NameBasis}:Copy(saved);
     if(string.IsNullOrWhiteSpace(input.Name)||input.AutoName){input.Name=first.Name;input.NameBasis=first.Name==""?"":first.NameBasis;input.AutoName=true;}
-    // Identity always comes from the current order code, not an editable product form.
     if(saved!=null&&saved.Account!=draft.Account)input.Tax=draft.Settings.Tax;
     input.Code=first.Code;input.Account=draft.Account;var row=new ProductInfoRow{Input=input,FrameReference=string.Join(" / ",ctx.Rules.Where(r=>PriceParser.Key(r.Category)==PriceParser.Key(first.Category)).Select(r=>r.Name).Distinct()),Lens=string.Join("\n",group.Select(l=>l.Input.Lens).Distinct()),SourceLines=string.Join("、",group.Select(l=>l.Input.Source.Sheet+":"+l.Input.Source.Row))};result.Rows.Add(row);
     row.OriginalQty=group.Sum(l=>l.OriginalQty);row.LossQty=group.Sum(l=>l.LossQty);row.Quantity=group.Sum(l=>l.Qty);row.LossEvidence=string.Join("\n",group.Select(l=>l.LossEvidence).Distinct());

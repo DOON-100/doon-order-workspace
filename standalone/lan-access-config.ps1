@@ -1,5 +1,3 @@
-# Pure configuration validation. Dot-sourcing this file does not contact a server
-# or change firewall, deployment, service, data, or environment configuration.
 function Resolve-DoonLanOrigin {
     param([AllowNull()][AllowEmptyString()][string]$Value)
     if ([string]::IsNullOrWhiteSpace($Value)) { throw 'Set DOON_LAN_URL to the authorized LAN HTTP(S) origin before deployment.' }
@@ -39,7 +37,6 @@ function Resolve-DoonLanFirewallScope {
     if ($AuthorizedSubnet -notmatch '^([^/]+)/([0-9]{1,2})$') { throw 'AuthorizedSubnet must be one explicit IPv4 CIDR; Any, lists and ranges are not accepted.' }
     $networkAddress = $Matches[1]
     $prefix = [int]$Matches[2]
-    # The former rule authorized a /24. Parameterization must not widen that scope.
     if ($prefix -lt 24 -or $prefix -gt 32 -or $AuthorizedSubnet -ne ($networkAddress + '/' + $prefix)) {
         throw 'AuthorizedSubnet must be a canonical /24 through /32 subnet, no broader than the former rule.'
     }

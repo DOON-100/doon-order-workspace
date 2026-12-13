@@ -9,7 +9,7 @@ import {canUseFixedDataTools} from '@/lib/fixed-data-tools-access';
 import {businessTeamFetch} from './business-team-client';
 import {dateTime,Input} from './ui';
 import type {Data} from './workspace';
-import './fixed-data-tools-panel.css';
+import './styles/fixed-data-tools-panel.css';
 
 type Customer={id:string;customer:string;customerCode:string};
 type Member={id:string;name:string};
@@ -142,7 +142,7 @@ function FixedToolsWorkspace({actorId}:{actorId:string}){
   let response:Response;try{response=await businessTeamFetch('/api/workspace/fixed-tool-file?id='+encodeURIComponent(job.id)+'&artifact='+artifact,{cache:'no-store'});}catch{throw new ToolRequestError('下载连接中断，请核对网络后重新下载。');}
   if(!response.ok){const result:unknown=await response.json().catch(()=>null);throw new ToolRequestError(record(result)&&typeof result.error==='string'?result.error:'当前无法下载该产物。',response.status);}
   const blob=await response.blob();if(!mounted.current)return;const url=URL.createObjectURL(blob),link=document.createElement('a');let filename=artifact==='source'?job.filename||'原始工作簿.xlsx':'处理结果.json';
-  const encoded=response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];try{if(encoded)filename=decodeURIComponent(encoded);}catch{/* Keep the safe fallback filename. */}
+  const encoded=response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];try{if(encoded)filename=decodeURIComponent(encoded);}catch{ }
   link.href=url;link.download=filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
  });
  const preview=selectedJob?.preview,isFeePreview=feePreview(preview),expiry=selectedJob?.expiresAt||(isFeePreview?preview.expiresAt:undefined),expiryTime=expiry?Date.parse(expiry):NaN,expired=isFeePreview&&(!Number.isFinite(expiryTime)||expiryTime<=now);

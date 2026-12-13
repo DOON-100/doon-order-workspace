@@ -37,8 +37,6 @@ try{
   assert.deepEqual(calls,['shared','detail-2','list'],'Refresh joins the new revision read, skips the old key and refreshes unversioned lists once');
  }finally{stopShared();stopDetail();stopList();client.clear();}
 }
-// Guard the boundaries of this cleanup: browser list polling stays disabled,
-// while the fixed-tools clock may keep updating its local display.
 for(const name of await fs.readdir('app')){
  if(!/\.(tsx|ts)$/.test(name))continue;
  const source=await fs.readFile('app/'+name,'utf8');

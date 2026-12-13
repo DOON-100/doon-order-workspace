@@ -1,7 +1,5 @@
 import {z} from 'zod';
 
-// Names and rules only. Customer source workbooks and actual colour values are
-// private data imported through the authenticated configuration endpoint.
 const id=z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,159}$/);
 const label=(max:number)=>z.string().min(1).max(max).refine(value=>value.trim().length>0,'名称不能全为空白');
 const kingdeeFieldSchema=z.object({label:label(300),column:z.string().regex(/^[A-Z]{1,3}$/),sourceRef:label(500),basis:z.literal('same-meaning')}).strict();
@@ -73,7 +71,6 @@ export type SalesColorMatch={
  profileId?:string;
  basis:'dictionary-exact'|'profile-alias'|'profile-slot'|'dictionary-similar'|'ambiguous-profile'|'none';
 };
-// Title lookup only; original labels and all business values stay untouched.
 const nameKey=(value:string)=>value.normalize('NFKC').replace(/圏/g,'圈').trim().replace(/\s+/g,' ').toLowerCase();
 export const salesColorFieldNames=(field:Pick<SalesColorField,'labelZh'|'labelEn'|'originalLabelZh'|'originalLabelEn'|'aliases'>)=>[field.labelZh,field.labelEn,field.originalLabelZh,field.originalLabelEn,...(field.aliases||[])].filter((value):value is string=>!!value);
 const sourceNames=(value:string)=>new Set([value,...value.split(/\r\n?|\n/)].map(nameKey).filter(Boolean));
@@ -82,14 +79,12 @@ function similar(a:string,b:string){
  const x=compact(a),y=compact(b);if(Math.min(x.length,y.length)<2||Math.max(x.length,y.length)>100)return false;
  if(x===y)return true;
  if((x.includes(y)||y.includes(x))&&Math.min(x.length,y.length)/Math.max(x.length,y.length)>=0.6)return true;
- // Suggestions only. Edit distance never promotes an unapproved alias to a match.
  let prior=Array.from({length:y.length+1},(_,i)=>i);
  for(let i=1;i<=x.length;i++){
   const next=[i];for(let j=1;j<=y.length;j++)next[j]=Math.min(next[j-1]+1,prior[j]+1,prior[j-1]+(x[i-1]===y[j-1]?0:1));prior=next;
  }
  return Math.max(x.length,y.length)>=4&&1-prior[y.length]/Math.max(x.length,y.length)>=0.75;
 }
-/** Pure lookup: never mutates a catalogue, source column, order, or value. */
 export function matchSalesColorField(catalog:SalesColorCatalog,label:string,context:{profileId?:string;sourceColumn?:string}={}):SalesColorMatch{
  const unknown:SalesColorMatch={status:'unknown',fieldId:null,candidateFieldIds:[],sourceSlotIds:[],basis:'none'};
  const key=nameKey(label);if(!key)return unknown;

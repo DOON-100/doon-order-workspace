@@ -8,8 +8,6 @@ const hashToken=token=>createHash('sha256').update(token).digest('hex');
 export const sessionName='doon_session';
 export const supplierSessionName='doon_supplier_session';
 export const cliSessionPolicy=Object.freeze({kind:'cli',maxAgeSeconds:90*24*3600,idleTimeoutSeconds:null});
-// Long-lived credentials have their own cookie/digest namespace. Browser and
-// supplier sessions keep their existing lifetime and cannot be promoted by headers.
 export function cliSessionOptions(options={}){
  const name=cookieName(options);
  if(options.supplierOnly||![sessionName,'doon_employee_session'].includes(name))fail('当前入口不提供 CLI 登录。',403);
@@ -69,10 +67,9 @@ export async function login(body,ip,secure,options={}){const username=String(bod
  const account=db.prepare('SELECT * FROM local_accounts WHERE username=?').get(username);
  const dummy='scrypt-v1$00000000000000000000000000000000$'+'0'.repeat(128);
  const valid=await verify(password,account?.password_hash||dummy);
- // Password verification yields; recheck resets and disabled accounts before issuing a session.
  const current=db.prepare('SELECT * FROM local_accounts WHERE username=?').get(username),currentMember=memberFor(current);
  if(!valid||!current||current.password_hash!==account?.password_hash||!currentMember?.active||!activeSupplier(currentMember)||(options.supplierOnly&&currentMember.role!=='supplier')||(options.employeeOnly&&currentMember.role==='supplier')){transaction(()=>{for(const k of [key,globalKey])db.prepare('INSERT INTO login_attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET failures=failures+1').run(k,now+15*60000);recordAuthEvent(username,current,currentMember,'login_failure',ip,options,'invalid_credentials');});fail('账号或密码不正确，或账号已停用。',401);}
- let signedCookie;transaction(()=>{db.prepare('DELETE FROM login_attempts WHERE key=?').run(key);signedCookie=issue(current,secure,options);recordAuthEvent(username,current,currentMember,'login_success',ip,options);});return {cookie:signedCookie,user:publicSession({account:current,member:currentMember})};
+ let signedCookie;transaction(()=>{db.prepare('DELETE FROM login_attempts WHERE key=?').run(key);signedCookie=issue(current,secure,options);recordAuthEvent(username,current,currentMember,'login_success',ip,options);});options.onAuthenticated?.({account:current,member:currentMember});return {cookie:signedCookie,user:publicSession({account:current,member:currentMember})};
 }
 export function logout(s,secure,options={}){options={...options,...(s?.sessionCookieName?{cookieName:s.sessionCookieName}:{})};if(s)transaction(()=>{db.prepare('DELETE FROM local_sessions WHERE token_hash=?').run(s.digest);recordAuthEvent(s.account.username,s.account,s.member,'logout',options.ip,options);});return cookie('',secure,true,options);}
 export async function changePassword(s,body,secure,options={}){options={...options,...(s.sessionCookieName?{cookieName:s.sessionCookieName}:{})};validatePassword(body.password);if(body.password===body.currentPassword)fail('新密码不能与原密码相同。');if(typeof body.currentPassword!=='string'||body.currentPassword.length>128||!await verify(body.currentPassword,s.account.password_hash))fail('原密码不正确。',401);const hash=await passwordHash(body.password);transaction(()=>{const current=db.prepare('SELECT password_hash FROM local_accounts WHERE id=?').get(s.account.id);if(current.password_hash!==s.account.password_hash)fail('密码刚被重置，请重新登录。',409);db.prepare('UPDATE local_accounts SET password_hash=?,must_change=0 WHERE id=?').run(hash,s.account.id);db.prepare('DELETE FROM local_sessions WHERE account_id=?').run(s.account.id);saveRecords([auditLocal(s.member,'修改本人密码',s.member.id)]);});return issue(s.account,secure,options);}

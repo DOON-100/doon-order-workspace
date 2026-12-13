@@ -29,7 +29,7 @@ async function fetchJson(path:string,body?:unknown):Promise<any>{
 }
 const supplierApi=(action:string,body?:unknown)=>fetchJson('/api/workspace/finished-supplier-'+action,body);
 const draftPrefix=(username:string)=>'doon-finished-supplier-draft:'+encodeURIComponent(username)+':';
-function clearPersonalDrafts(username:string){try{const prefix=draftPrefix(username);for(const key of Object.keys(localStorage))if(key.startsWith(prefix))localStorage.removeItem(key);}catch{/* Storage may be disabled on a managed phone. */}}
+function clearPersonalDrafts(username:string){try{const prefix=draftPrefix(username);for(const key of Object.keys(localStorage))if(key.startsWith(prefix))localStorage.removeItem(key);}catch{ }}
 function Field({label,children}:{label:string;children:React.ReactNode}){return <label className="sp-field"><span>{label}</span>{children}</label>;}
 function Select({label,value,onChange,children}:{label:string;value:string;onChange:(value:string)=>void;children:React.ReactNode}){return <select className="sp-select" aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>{children}</select>;}
 
@@ -56,8 +56,6 @@ export default function SupplierPortal(){
   catch{setStorageWarning('此浏览器无法保留草稿。请在离开页面前完成提交。');}
  }
  useEffect(()=>{
-  // A queued effect from the previous task must never persist its snapshot
-  // after the active task and form have been changed synchronously.
   if(activeKeyRef.current!==key||draftRef.current!==draft||pendingRef.current!==pending)return;
   storeDraft(key,draft,pending);
  },[key,draft,pending]);
@@ -67,7 +65,6 @@ export default function SupplierPortal(){
  async function logout(){setBusy(true);setError('');activeKeyRef.current='';if(user)clearPersonalDrafts(user.username);try{await fetchJson('/api/auth/logout',{});setUser(null);setRecords(null);setSelected('');const blank=freshDraft();draftRef.current=blank;setDraft(blank);pendingRef.current=null;setPending(null);setNotice('已退出，个人草稿已清除。');}catch(e){setError('退出未完成：'+(e as Error).message);}finally{setBusy(false);}}
  function chooseTask(id:string){
   if(pendingRef.current){setError('这项任务的提交结果尚待确认，请先重试原提交。');return;}
-  // Save the old task before changing either its identifier or visible form.
   storeDraft(activeKeyRef.current,draftRef.current,pendingRef.current);
   const nextKey=user&&id?draftPrefix(user.username)+id:'',nextTask=records?.tasks.find(t=>t.id===id);
   let saved:StoredDraft|null=null;try{const raw=nextKey&&localStorage.getItem(nextKey);if(raw)saved=JSON.parse(raw);}catch{setStorageWarning('此浏览器无法保留草稿。请在离开页面前完成提交。');}
@@ -100,9 +97,8 @@ export default function SupplierPortal(){
   if(activeKeyRef.current!==key||draftRef.current!==draft){setError('任务草稿正在切换，请稍后提交。');return;}
   let submission:Pending;try{submission=pendingRef.current||{action:draft.mode,body:payload()};}catch(e){setError((e as Error).message);return;}
   pendingRef.current=submission;setPending(submission);setBusy(true);setError('');setNotice('');
-  // Persist before sending so a phone reload can retry the same event identifier.
   try{if(key)localStorage.setItem(key,JSON.stringify({draft,pending:submission}));}catch{setStorageWarning('此浏览器无法保留待确认提交，请在本页完成重试。');}
-  try{await supplierApi(submission.action,submission.body);pendingRef.current=null;setPending(null);const blank={...freshDraft(),mode:taskPending?'promise' as Mode:'progress' as Mode};draftRef.current=blank;setDraft(blank);setFile(null);setUploadToken('');if(fileInput.current)fileInput.current.value='';if(key)try{localStorage.removeItem(key);}catch{/* Keep the visible success receipt. */}setNotice('中台已保存 · '+dateTime(new Date().toISOString())+' · 提交编号 '+String(submission.body.token));await refresh();}
+  try{await supplierApi(submission.action,submission.body);pendingRef.current=null;setPending(null);const blank={...freshDraft(),mode:taskPending?'promise' as Mode:'progress' as Mode};draftRef.current=blank;setDraft(blank);setFile(null);setUploadToken('');if(fileInput.current)fileInput.current.value='';if(key)try{localStorage.removeItem(key);}catch{ }setNotice('中台已保存 · '+dateTime(new Date().toISOString())+' · 提交编号 '+String(submission.body.token));await refresh();}
   catch(e){const cause=e as ApiError;setError(cause.message);if(cause.status>=400&&cause.status<500){pendingRef.current=null;setPending(null);await refresh();}}
   finally{setBusy(false);}
  }

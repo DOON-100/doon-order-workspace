@@ -72,7 +72,6 @@ try{
  rows=[...rows,{id:'208',number:'S208',name:'失锁合成供应商'}];mode='expire-lease';
  await assert.rejects(()=>worker.runKingdeeSupplierCatalogWorker({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(db.prepare('SELECT id,kind,data FROM records ORDER BY rowid').all()),beforeWorker);
  db.prepare("UPDATE kingdee_supplier_catalog_lease SET expires_at=?,fence=2 WHERE id='scheduler'").run(Date.now()+120000);mode='ok';await assert.rejects(()=>worker.runKingdeeSupplierCatalogWorker({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(db.prepare('SELECT id,kind,data FROM records ORDER BY rowid').all()),beforeWorker);
- // Exercise the actual scheduler and worker together using only the fake API and in-memory SQLite.
  db.prepare("UPDATE kingdee_supplier_catalog_lease SET expires_at=0 WHERE id='scheduler'").run();rows=[...rows,{id:'209',number:'S209',name:'定时器合成供应商'}];
  const config=supplierCatalogScheduleConfig(globalThis.__testEnv),scheduler=createSupplierCatalogScheduler({db,config,runWorker:worker.runKingdeeSupplierCatalogWorker,logger:{error:()=>{}}});scheduler.start();
  assert.deepEqual(await scheduler.runOnce(),{status:'complete'});scheduler.stop();

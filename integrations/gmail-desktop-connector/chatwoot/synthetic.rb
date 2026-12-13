@@ -1,4 +1,3 @@
-# Execute only in an ephemeral schema-only database and an isolated Redis/storage.
 abort 'Synthetic database required' unless ActiveRecord::Base.connection.select_value('SELECT current_database()').start_with?('doon_gmail_synthetic_')
 require 'rack/mock'
 require 'digest'

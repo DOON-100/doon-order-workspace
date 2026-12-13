@@ -1,5 +1,3 @@
-// Synthetic component event checks only. Browser downloads and real historic
-// files still require authenticated, read-only acceptance in the test copy.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const H={slots:[],effects:[],index:0,changed:false};globalThis.__ieOriginalHooks=H;

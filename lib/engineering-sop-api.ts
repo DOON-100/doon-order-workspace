@@ -1,13 +1,13 @@
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {sha} from './workbooks';
 import {canManageDrawings,canApproveDrawings,canReadDrawing,type EngineeringDrawing} from './engineering-drawings';
 import {advanceSop,canCreateSopChange,canInstructDrawing,canReadSop,planSopObligation,publicSop,publicSopAttachment,sopActionSchema,sopCreateSchema,sopDay,sopId,sopRevision,sopText,type EngineeringSop,type SopAttachment,type SopUpload} from './engineering-sop';
 
 function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.output<T>{const r=schema.safeParse(value);if(!r.success)throw new AppError(r.error.issues.slice(0,4).map(i=>`${i.path.join('.')||'内容'}：${i.message}`).join('；'));return r.data;}
-function record(s:State,m:Member,id:string){const r=all(s,'engineering_sop').find(r=>r.id===id) as EngineeringSop|undefined;if(!r||!canReadSop(s,m,r))throw new AppError('SOP任务不存在或没有访问该客户的权限。',403);return r;}
-function drawing(s:State,m:Member,id:string){const d=all(s,'engineering_drawing').find(r=>r.id===id) as EngineeringDrawing|undefined;if(!d||!canReadDrawing(s,m,d))throw new AppError('工程需求不存在或不在授权客户范围内。',403);if(!d.customerId)throw new AppError('请先为工程需求明确绑定客户，再建立SOP任务。');return d;}
+function record(s:State,m:Member,id:string){const r=recordOfKind(s,'engineering_sop',id) as EngineeringSop|undefined;if(!r||!canReadSop(s,m,r))throw new AppError('SOP任务不存在或没有访问该客户的权限。',403);return r;}
+function drawing(s:State,m:Member,id:string){const d=recordOfKind(s,'engineering_drawing',id) as EngineeringDrawing|undefined;if(!d||!canReadDrawing(s,m,d))throw new AppError('工程需求不存在或不在授权客户范围内。',403);if(!d.customerId)throw new AppError('请先为工程需求明确绑定客户，再建立SOP任务。');return d;}
 function current(r:EngineeringSop,v:number){if(r.version!==v)throw new AppError('SOP任务已被更新，请刷新核对，本次没有覆盖。',409);if(!r.isCurrent)throw new AppError('此义务已有后续版本，请处理当前最新任务。',409);if(r.status==='已取消')throw new AppError('此SOP任务已取消。',409);}
 function manage(m:Member){if(!canManageDrawings(m))throw new AppError('只有工程成员或管理员可准备SOP及登记实际MES上传。',403);}
 function currentOpen(r:EngineeringSop){if(r.status==='已确认')throw new AppError('已确认版本不可改写，请发出新改图指令或建立新任务。',409);}
@@ -26,7 +26,7 @@ export async function engineeringSopGet(action:string,req:Request,s:State,m:Memb
  }
  const id=new URL(req.url).searchParams.get('id')||'';
  if(action==='sop-history'){const r=record(s,m,id);return json({history:all(s,'engineering_sop_revision').filter(h=>h.sopId===r.id&&h.snapshot&&canReadSop(s,m,h.snapshot)).sort((a,b)=>b.version-a.version),attachments:(all(s,'engineering_sop_attachment') as SopAttachment[]).filter(a=>a.sopId===r.id&&a.customerId===r.customerId).map(publicSopAttachment),uploads:all(s,'engineering_sop_upload').filter(a=>a.sopId===r.id&&a.customerId===r.customerId)});}
- const a=all(s,'engineering_sop_attachment').find(a=>a.id===id) as SopAttachment|undefined;if(!a)throw new AppError('附件不存在或没有访问权限。',403);const r=record(s,m,a.sopId);if(a.customerId!==r.customerId)throw new AppError('附件客户归属不一致。',403);const file=await bucket().get(a.fileKey);if(!file)throw new AppError('附件原文件暂不可用。',404);
+ const a=recordOfKind(s,'engineering_sop_attachment',id) as SopAttachment|undefined;if(!a)throw new AppError('附件不存在或没有访问权限。',403);const r=record(s,m,a.sopId);if(a.customerId!==r.customerId)throw new AppError('附件客户归属不一致。',403);const file=await bucket().get(a.fileKey);if(!file)throw new AppError('附件原文件暂不可用。',404);
  return new Response(file.body,{headers:{'Content-Type':a.contentType,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(a.filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}});
 }
 

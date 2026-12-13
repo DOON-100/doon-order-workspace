@@ -45,6 +45,10 @@ export const EXCEL_MARK_LABELS: Record<ExcelMarkColor, string> = {
   green: '浅绿 · 已核对',
 };
 
+export const EXCEL_MARK_COLORS = Object.keys(EXCEL_MARK_LABELS) as ExcelMarkColor[];
+export const EXCEL_RULE_LIMIT = 5;
+export const EXCEL_FREEZE_LIMIT = 24;
+
 export const EXCEL_COND_OPS: Array<[ExcelCondOp, string]> = [
   ['contains', '包含'],
   ['equals', '等于'],
@@ -90,7 +94,7 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
         ? Array.from(new Set(parsed.colOrder.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 200)))
         : [],
       hidden: Array.isArray(parsed.hidden) ? parsed.hidden.filter((n): n is number => typeof n === 'number' && n >= 0) : [],
-      frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(24, Math.floor(parsed.frozenCount)) : 0,
+      frozenCount: typeof parsed.frozenCount === 'number' && parsed.frozenCount >= 0 ? Math.min(EXCEL_FREEZE_LIMIT, Math.floor(parsed.frozenCount)) : 0,
       condRules: Array.isArray(parsed.condRules)
         ? parsed.condRules
             .filter(
@@ -100,9 +104,9 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
                 typeof r.column === 'number' &&
                 typeof r.op === 'string' &&
                 typeof r.value === 'string' &&
-                (r.color === 'yellow' || r.color === 'red' || r.color === 'blue' || r.color === 'green'),
+                EXCEL_MARK_COLORS.includes(r.color),
             )
-            .slice(0, 5)
+            .slice(0, EXCEL_RULE_LIMIT)
         : [],
       rowMarks: parsed.rowMarks && typeof parsed.rowMarks === 'object' ? { ...parsed.rowMarks } : {},
     };
@@ -114,13 +118,9 @@ export function loadExcelPrefs(storageKey: string): ExcelTablePrefs {
 export function saveExcelPrefs(storageKey: string, prefs: ExcelTablePrefs): void {
   if (typeof window === 'undefined' || !storageKey) return;
   try {
-    if (isDefaultExcelPrefs(prefs)) {
-      window.localStorage.removeItem(storageKey);
-    } else {
-      window.localStorage.setItem(storageKey, JSON.stringify(prefs));
-    }
+    if (isDefaultExcelPrefs(prefs)) window.localStorage.removeItem(storageKey);
+    else window.localStorage.setItem(storageKey, JSON.stringify(prefs));
   } catch {
-    // Ignore storage quota / private mode errors.
   }
 }
 
@@ -139,20 +139,16 @@ export function isDefaultExcelPrefs(prefs: ExcelTablePrefs): boolean {
   );
 }
 
-/** Parse numeric text for personal summary / conditional formatting (tolerates ¥/$/,/%) */
 export function parseLooseNumber(raw: string): number | null {
   const cleaned = raw
     .trim()
     .replace(/^[¥￥$€£+\s]+/, '')
     .replace(/,/g, '');
   if (!cleaned) return null;
-  if (cleaned.endsWith('%')) {
-    const num = Number(cleaned.slice(0, -1));
-    return Number.isFinite(num) ? num / 100 : null;
-  }
-  if (!/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? num : null;
+  const percent = cleaned.endsWith('%');
+  if (!percent && !/^-?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const num = Number(percent ? cleaned.slice(0, -1) : cleaned);
+  return Number.isFinite(num) ? num / (percent ? 100 : 1) : null;
 }
 
 export function matchExcelCondRule(cellValue: string, rule: ExcelCondRule): boolean {
@@ -172,12 +168,7 @@ export function matchExcelCondRule(cellValue: string, rule: ExcelCondRule): bool
   return false;
 }
 
-export function summarizeSelectedTexts(texts: string[]): {
-  count: number;
-  numericCount: number;
-  sum: number;
-  avg: number;
-} {
+export function summarizeSelectedTexts(texts: string[]) {
   let numericCount = 0;
   let sum = 0;
   for (const raw of texts) {
@@ -195,26 +186,27 @@ export function summarizeSelectedTexts(texts: string[]): {
   };
 }
 
+const valueCollator = new Intl.Collator('zh-CN', {numeric: true, sensitivity: 'base'});
+
 export function compareExcelValues(aRaw: string, bRaw: string, dir: 'asc' | 'desc'): number {
   const a = (aRaw ?? '').trim();
   const b = (bRaw ?? '').trim();
-  // Always keep blank values at the bottom regardless of asc/desc (matches Excel).
   if (!a && !b) return 0;
   if (!a) return 1;
   if (!b) return -1;
   const na = parseLooseNumber(a);
   const nb = parseLooseNumber(b);
-  let cmp = 0;
-  if (na !== null && nb !== null) {
-    cmp = na - nb;
-  } else {
-    cmp = a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
-  }
+  const cmp = na !== null && nb !== null ? na - nb : valueCollator.compare(a, b);
   return dir === 'asc' ? cmp : -cmp;
 }
 
 export function makeRowMarkKey(values: string[], fallbackIndex: number): string {
-  const nonEmpty = values.map(v => v.trim()).filter(Boolean).slice(0, 3);
+  const nonEmpty: string[] = [];
+  for (const cell of values) {
+    const value = cell?.trim();
+    if (value) nonEmpty.push(value);
+    if (nonEmpty.length === 3) break;
+  }
   return nonEmpty.length ? nonEmpty.join('|').slice(0, 120) : `row:${fallbackIndex}`;
 }
 
@@ -228,7 +220,6 @@ export async function copyPlainText(text: string): Promise<boolean> {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Fallback below
     }
   }
   if (typeof document === 'undefined') return false;

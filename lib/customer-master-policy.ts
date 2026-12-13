@@ -3,8 +3,6 @@ import {AppError} from './store';
 import {customerQuoteAccessPolicy} from './customer-quote-access';
 import {matchesCustomerResponsibility,type CustomerResponsibilityInput,type CustomerResponsibilityLists} from './customer-responsibility';
 
-// User confirmation, 2026-10-13: sales/service maintain only their already
-// assigned customers. Creating a customer cannot grant unrelated accounts access.
 export const customerMasterPolicyVersion='2026-10-13-confirmed-own-customer-master-v1';
 const scoped=(m:Member)=>m.active&&['sales','clerk'].includes(m.role);
 const key=(v:unknown)=>clean(v).toLowerCase();

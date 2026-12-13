@@ -1,10 +1,12 @@
-import {all,canRead,clean,now,newId,personnelTypeOf,type State,type Entity,type Member,type CustomerAccount,type Order} from './domain';
+import {recordOfKind,all,canRead,clean,now,newId,personnelTypeOf,type State,type Entity,type Member,type CustomerAccount,type Order} from './domain';
 import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} from './store';
 import {assignedServiceCustomer} from './service-workspace';
 import {filterBusinessTeamRows,businessTeamData,ungroupedBusinessTeam} from './business-team-scope';
 import {mesHistoryPolicy,mesHistoryBatch,mesMergeRows,type MesHistory} from './mes-dashboard-history';
 import {mesConfiguration,mesSettings,mesBinding,mesPages,mesQuery,mesPick,mesUnique,mesHash,mesFormatTimestamp} from './mes-dashboard-client';
 import {mesDate,mesText,mesNumber,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesResultColumns,mesMachineColumns,mesMachineView,mesSourceLabels,type MesRow,type MesDashboardData,type MesOptionalSource,type MesSourceStatus} from './mes-dashboard';
+import {buildMesPmcMetrics} from './mes-pmc-metrics';
+import {today} from './ledger';
 
 const snapshotId='mes_dashboard_snapshot_current',statusId='mes_dashboard_status_current';
 let refreshing=false;
@@ -12,40 +14,52 @@ type Lease={workerId:string;fence:number};
 async function saveCache(revision:number,records:Entity[],lease?:Lease){
  if(!lease)return commit(revision,records);
  const db=database(),guard=newId('txn');
- // Fence and revision are checked in the same transaction as the two cache rows.
  const statements=[db.prepare("INSERT INTO transaction_guards(id,valid) VALUES(?,CASE WHEN (SELECT revision FROM workspace_revision WHERE id='main')=? AND EXISTS(SELECT 1 FROM mes_dashboard_lease WHERE id='scheduler' AND worker=? AND fence=? AND expires_at>(CAST(strftime('%s','now') AS INTEGER)*1000+1000)) THEN 1 ELSE 0 END)").bind(guard,revision,lease.workerId,lease.fence),
   ...records.map(r=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').bind(r.id,r.kind,JSON.stringify(r))),
   db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'"),db.prepare('DELETE FROM transaction_guards WHERE id=?').bind(guard)];
  try{await db.batch(statements);invalidateSnapshotCache();}catch(error){if(String(error).includes('revision_must_match'))throw new AppError('MES 同步租约或数据版本已变化，本次缓存未发布。',409);throw error;}
 }
 function scopes():Record<string,string[]>{try{const value=JSON.parse(mesText(mesSettings().DOON_MES_MEMBER_SCOPES)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
-function checkAccess(m:Member){if(!m.active||personnelTypeOf(m)!=='internal'||m.role!=='admin'&&(!Array.isArray(scopes()[m.id])||!scopes()[m.id].length))throw new AppError('尚未获授权查看 MES 看板，请联系管理员配置可查看的客户范围。',403);}
-function viewRows(s:State,m:Member,rows:MesRow[],req:Request){
- const accounts=all(s,'customer_account') as CustomerAccount[],configured=scopes()[m.id]||[];
+function checkAccess(m:Member){
+ const configured=m.role==='admin'?[]:scopes()[m.id];
+ if(!m.active||personnelTypeOf(m)!=='internal'||m.role!=='admin'&&(!Array.isArray(configured)||!configured.length))throw new AppError('尚未获授权查看 MES 看板，请联系管理员配置可查看的客户范围。',403);
+ return configured;
+}
+function viewRows(s:State,m:Member,rows:MesRow[],team:string,configured:string[],accounts:CustomerAccount[],readable:Order[]):MesRow[]{
+ if(m.role==='admin'&&!team)return rows;
+ if(team&&(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team)))throw new AppError('业务小组不在可见范围内。',403);
+ if(!rows.length)return [];
  const key=(v:unknown)=>mesText(v).toUpperCase();
- let result=rows.filter(row=>{
-  if(m.role==='admin')return true;
-  if(!configured.some(code=>typeof code==='string'&&key(code)===key(row.customerNo)))return false;
-  const matches=accounts.filter(a=>a.active&&key(a.customerCode)===key(row.customerNo));
-  if(matches.length!==1)return false;
-  const account=matches[0];
-  return assignedServiceCustomer(s,m,account)||(all(s,'order') as Order[]).some(o=>canRead(m,o)&&[account.customer,account.customerCode].some(name=>key(name)===key(o.customer)));
- });
- const team=clean(req.headers.get('X-Workspace-Team'));
- if(team){
-  if(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team))throw new AppError('业务小组不在可见范围内。',403);
-  result=filterBusinessTeamRows(s,result.map(row=>{const matches=accounts.filter(a=>key(a.customerCode)===key(row.customerNo));return {...row,customerId:matches.length===1?matches[0].id:''};}),team).map(({customerId,...row})=>row);
+ const byCode=new Map<string,CustomerAccount[]>();
+ for(const account of accounts){
+  const code=key(account.customerCode),group=byCode.get(code);
+  if(group)group.push(account);else byCode.set(code,[account]);
  }
- return result;
+ if(m.role!=='admin'){
+  const orderCustomers=new Set(readable.map(o=>key(o.customer)));
+  const allowed=new Set(configured.filter(code=>typeof code==='string').map(key));
+  for(const code of allowed){
+   const matches=byCode.get(code)?.filter(a=>a.active);
+   if(matches?.length!==1||!orderCustomers.has(code)&&!orderCustomers.has(key(matches[0].customer))&&!assignedServiceCustomer(s,m,matches[0]))allowed.delete(code);
+  }
+  rows=rows.filter(row=>allowed.has(key(row.customerNo)));
+ }
+ if(!team)return rows;
+ return filterBusinessTeamRows(s,rows.map(row=>{
+  const matches=byCode.get(key(row.customerNo));
+  return {...row,customerId:matches?.length===1?matches[0].id:''};
+ }),team).map(({customerId,...row})=>row);
 }
 async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
- checkAccess(m);const {config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
- const workorders=viewRows(s,m,saved?.workorders||[],req),numbers=new Set(workorders.map(r=>r.workorderNo));
+ const configured=checkAccess(m),{config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
+ const team=clean(req.headers.get('X-Workspace-Team')),fullScope=m.role==='admin'&&!team;
+ const accounts=all(s,'customer_account') as CustomerAccount[],orders=saved?.workorders?.length?all(s,'order') as Order[]:[];
+ const readable=orders.filter(order=>canRead(m,order));
+ const workorders=viewRows(s,m,saved?.workorders||[],team,configured,accounts,readable),numbers=new Set(workorders.map(r=>r.workorderNo));
  const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo));
- const fullScope=m.role==='admin'&&!clean(req.headers.get('X-Workspace-Team'));
+ const readablePmcOrders=workorders.length?filterBusinessTeamRows(s,readable,team):[];
+ const pmc=buildMesPmcMetrics(workorders,orders,accounts,new Set(readablePmcOrders.map(order=>order.id)),today());
  const combinedReports=new Map<string,MesRow>();
- // Two MES result endpoints can return the very same execution. Retain one row;
- // an explicit task-action detail supplies its own approval status when available.
  for(const rows of [saved?.orderResults||[],saved?.procedureResults||[],saved?.reports||[]])for(const row of rows as MesRow[]){
   const key=JSON.stringify([mesText(row.wtaid),mesText(row.procedureNo),mesText(row.workorderNo)]);
   combinedReports.set(key,{...combinedReports.get(key),...row});
@@ -78,7 +92,7 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  if(!fullScope)for(const source of ['errors','materialUses'] as const){
   sourceStatus[source]={...sourceStatus[source],message:[sourceStatus[source].message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
  }
- return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:reportRows.length?'MES 报工来源记录；按任务执行 ID、工序和工单去重，已配置的报工明细优先保留其审批状态。':saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses};
+ return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:reportRows.length?'MES 报工来源记录；按任务执行 ID、工序和工单去重，已配置的报工明细优先保留其审批状态。':saved?.reportMessage||'报工明细需配置并核实产线 ID 与班次查询参数。',machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses,pmc};
 }
 const sourceWindow={windowStart:'',windowEnd:''};
 const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
@@ -111,7 +125,6 @@ function scheduleRows(rows:Record<string,unknown>[]){
 }
 function mergeDated(previous:MesRow[],incoming:MesRow[],dateKey:string,start:string,end:string,keys:string[]){
  const retained=previous.filter(r=>{const d=mesDate(r[dateKey]);return !d||d<start||d>end;});
- // Optional identity components may be blank, but preserve their position in the composite key.
  const rows=dedupeRows([...retained,...incoming],r=>JSON.stringify(keys.map(k=>r[k]??'')));
  if(rows.length>100000)throw new AppError('MES 历史缓存超过单来源上限，请缩小回补范围。',502);
  return rows;
@@ -140,7 +153,6 @@ export async function mesDashboardPost(action:string,req:Request,s:State,m:Membe
  await refreshMesDashboard((input as Record<string,unknown>).date,m);
  const latest=await snapshot(),current=await actor(latest);checkAccess(current);return json(await data(latest,current,req));
 }
-/** Native fixed-program task only; no employee session and no HTTP write action. */
 export async function runMesDashboardWorker(input:{lease:Lease}){
  if(mesSettings().DOON_MES_SYNC_ENABLED!=='1')throw new AppError('MES 定时同步尚未启用。',503);
  const lease=input?.lease;
@@ -170,7 +182,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   const prevRows=(key:string):MesRow[]=>Array.isArray(prevSnap?.[key])?prevSnap[key]:[];
   const queryDay=window.startTime.slice(0,10),recentStart=shiftIsoDay(queryDay,1-policy.recentDays);
   const source=await mesPages(config,'orders',{workOrderStatus:config.statuses},beforePage,deadline);
-  const workorders=mesUnique(source.rows.map(r=>mesPick(r,mesOrderColumns,['status','allProcedure'])),['woid']);mesUnique(workorders,['workorderNo']);
+  const workorders=mesUnique(source.rows.map(r=>mesPick(r,mesOrderColumns,['status','allProcedure','planFollowWordNo'])),['woid']);mesUnique(workorders,['workorderNo']);
   const procedureSource=await mesPages(config,'procedures',{startTime:recentStart+' 00:00:00',endTime:window.endTime},beforePage,deadline);
   let procedures=mesMergeRows(prevRows('procedures'),mesUnique(procedureSource.rows.map(r=>mesPick(r,mesProcedureColumns)),['wopid']),['wopid']);
   let schedules:MesRow[]=[];
@@ -349,7 +361,6 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
      const result=await pages(name,{date:d});
      incoming.push(...result.rows.map(r=>({lwlId:mesText(r.lwlId)||JSON.stringify([d,r.machineNo,r.waitStartTime,r.waitReason,r.workorderNo]),workDate:dateInWindow(r.workDate??d,d,d),machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,waitReason:mesText(r.waitReason)||'未分类',reasonClassification:mesText(r.reasonClassification)||null,duration:mesNumber(r.duration),workorderNo:mesText(r.workorderNo)||null,materialNo:mesText(r.materialNo)||null,userName:mesText(r.userName)||null,description:mesText(r.description)||null})));
     }else{
-     // Reuse the same normalizers and complete-window validation as the live sources.
      const body=name==='complish'?{startTime:d,endTime:d}: {startDate:d,endDate:d};
      const dateKey=name==='complish'?'workDate':name==='oee'?'simDate':'createDate';
      const current=name==='complish'?complishReports:name==='oee'?oeeReports:andonReports;
@@ -389,23 +400,19 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
    if(progress?.through&&sourceStatus[name].state==='unavailable')sourceStatus[name]={...sourceStatus[name],state:'stale',message:'近期取数未完成，显示已成功回补的历史缓存。',windowStart:progress.coveredFrom||progress.start,windowEnd:progress.through,lastSuccessAt:now()};
   }
 
-  // After the core query passes its own deadline check, optional timeouts do not veto it.
   await verifyLease();
   const fresh=await snapshot();
   if(manual){const current=await actor(fresh);checkAccess(current);if(current.id!==manual.id||current.role!=='admin')throw new AppError('同步期间权限已变化，本次缓存未发布。',409);}
   if(lease&&mesSettings().DOON_MES_SYNC_ENABLED!=='1'||!mesConfiguration().config||await mesBinding(mesConfiguration().config!)!==binding)throw new AppError('同步期间连接配置已变化，本次缓存未发布。',409);
-  // MES owns the historical facts. This dashboard keeps one replaceable cache,
-  // never a raw-response archive or a new immutable record for every refresh.
   const content={binding,history,orderResults,procedureResults,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,materialUses,windowStart:window.startTime,windowEnd:window.endTime,reportMessage};
   const contentHash=await mesHash(content);
-  const saved=all(fresh,'mes_dashboard_snapshot').find(r=>r.id===snapshotId);
+  const saved=recordOfKind(fresh,'mes_dashboard_snapshot',snapshotId);
   await saveCache(fresh.revision,[...(saved?.contentHash===contentHash?[]:[{id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt:coreCompletedAt}]),
    {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:coreCompletedAt,error:'',sourceStatus}],lease);
   return {completedAt:coreCompletedAt};
  }catch(error){
-  // Only fixed local messages are stored; upstream text, headers and credentials never enter logs/DTOs.
   const safe=error instanceof AppError?error.message:'MES 同步未完成，上次成功数据仍保留。';
-  try{const latest=await snapshot(),saved=all(latest,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(latest,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);await saveCache(latest.revision,[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',error:safe,sourceStatus:status?.sourceStatus}],lease);}catch{/* A concurrent update must not erase the previous source snapshot. */}
+  try{const latest=await snapshot(),saved=all(latest,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(latest,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);await saveCache(latest.revision,[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',error:safe,sourceStatus:status?.sourceStatus}],lease);}catch{}
   throw new AppError(safe,error instanceof AppError?error.status:502);
  }finally{refreshing=false;}
 }

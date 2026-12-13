@@ -1,6 +1,7 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {clientId} from '@/lib/client-id';
-import {useEffect,useMemo,useState,type ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ArrowLeft,ArrowUpRight,Mail,MessageCircle,Plus,RefreshCw,Search,Settings2,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -8,11 +9,11 @@ import {Empty,Field,Grid,Input,request,dateTime} from './ui';
 import type {Data} from './workspace';
 import type {Entity} from '@/lib/domain';
 import {handoffCatalog} from '@/lib/handoff-framework-catalog';
-import {frameworkIsManager,frameworkRules,visibleFrameworkRules} from '@/lib/business-framework';
+import {frameworkIsManager,visibleFrameworkRules} from '@/lib/business-framework';
 import {ProductionReviewPanel} from './handoff-business-panel';
 import {FrameworkOffboardingPanel} from './framework-offboarding-panel';
 import {ChatwootEntryButton} from './chatwoot-entry-button';
-import './handoff-framework.css';
+import './styles/handoff-framework.css';
 
 type Props={data:Data;onNavigate:(view:string,context?:{recordId?:string;customerId?:string;projectId?:string;orderId?:string;tab?:string})=>void;onDirtyChange?:(dirty:boolean)=>void;initialContext?:{recordId?:string;customerId?:string;projectId?:string;orderId?:string;tab?:string}};
 const catalog=handoffCatalog as unknown as {agents:Record<string,any>;methods:Record<string,any>;flows:Record<string,any>;agentMethods:Record<string,string[]>;version:string};
@@ -88,7 +89,7 @@ export function HandoffChannelPanel({data,onNavigate,onDirtyChange,channel,initi
  const cache=useQueryClient(),[folder,setFolder]=useState('pending'),[selected,setSelected]=useState(''),[filter,setFilter]=useState({account:'',member:'',conversation:'',search:''}),[form,setForm]=useState<any>(null),[draft,setDraft]=useState(''),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[history,setHistory]=useState<Entity[]|null>(null),[context,setContext]=useState(false),[linkForm,setLinkForm]=useState<any>(null),[draftBase,setDraftBase]=useState<Entity|null>(null),[bindForm,setBindForm]=useState<any>(null),[contextData,setContextData]=useState<{items:Entity[];rules:Entity[];scope:string}|null>(null);
  const query=useQuery<{items:Entity[];accounts:Entity[];customers:Entity[];projects:Entity[];orders:Entity[];members:Entity[];asOf:string}>({queryKey:['framework-channels',channel,data.me.id,data.revision],queryFn:()=>request('framework-channels?channel='+channel),enabled:data.me.active&&data.me.role!=='supplier',retry:false});
  const rows=query.isError?[]:query.data?.items||[],accounts=query.data?.accounts||[],customers=query.data?.customers||[],projects=query.data?.projects||[],orders=query.data?.orders||[],record=rows.find(r=>r.id===selected),label=channel==='email'?'邮箱':'WhatsApp';
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{if(!dirty){setDraft(record?.draftText||'');setDraftBase(record?structuredClone(record):null);}},[record?.id,record?.version,dirty]);
  useEffect(()=>{setFolder(initialContext?.recordId?'all':'pending');setSelected(initialContext?.recordId||'');setFilter({account:'',member:'',conversation:'',search:''});setHistory(null);setContext(false);},[channel,initialContext?.recordId]);
  const folders=[['pending','待处理'],['received',channel==='email'?'收件箱':'收到的消息'],['outbox','待发送'],['sent',channel==='email'?'已发邮件':'已发消息'],['drafts','草稿'],['failed','失败'],['all','全部']];

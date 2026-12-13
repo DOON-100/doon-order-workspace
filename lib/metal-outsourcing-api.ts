@@ -1,5 +1,6 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
-import {all,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {businessTeamHeader} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
@@ -7,7 +8,7 @@ import {metalApply,metalData,metalPermissions,metalVisible,metalVisibleOrderIds,
 
 const id=z.string().trim().min(1).max(300),v=z.number().int().nonnegative(),positiveVersion=z.number().int().positive();
 const note=z.string().trim().max(3000).default(''),text=z.string().trim().min(1).max(200),reference=z.string().trim().min(1).max(300),reason=z.string().trim().min(2).max(2000);
-const decimalPlaces=(n:number)=>{const [coefficient,exponent]=String(n).toLowerCase().split('e');return Math.max(0,(coefficient.split('.')[1]||'').length-Number(exponent||0));};
+import {decimalPlaces} from './metal-outsourcing-money';
 const number=z.number().finite().min(0).max(100000000).refine(x=>decimalPlaces(x)<=6,'数量、单价和换算最多保留6位小数。');
 const positive=number.refine(x=>x>0,'数量或换算必须大于0。'),amount=z.number().finite().min(-1000000000).max(1000000000).refine(x=>decimalPlaces(x)<=2,'金额最多保留2位小数。');
 const day=z.string().regex(/^\d{4}-\d{2}-\d{2}$/,'日期格式应为YYYY-MM-DD'),groupKey=z.string().min(1).max(1600);
@@ -46,7 +47,7 @@ const rawSchemas={
 } satisfies Record<MetalAction,z.AnyZodObject>;
 export const metalPostActions=Object.keys(rawSchemas) as MetalAction[];
 const stable=(value:any):string=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(stable).join(',')+']':'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+stable(value[k])).join(',')+'}';
-async function hash(value:unknown){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(stable(value)));return Array.from(new Uint8Array(bytes)).map(x=>x.toString(16).padStart(2,'0')).join('');}
+async function hash(value:unknown){return sha256Hex(stable(value));}
 function reader(s:State,m:Member){if(!metalPermissions(s,m).read)throw new AppError('没有金属外发访问权限。',403);}
 function replayPermission(action:MetalAction,s:State,m:Member){
  const permissions=metalPermissions(s,m),permission=action.startsWith('metal-part-')||action.startsWith('metal-bom-')?'master':action.startsWith('metal-plan-')?'plan':action==='metal-quote-approve'||action==='metal-quote-retire'?'approvePrice':action.startsWith('metal-stock-')||action==='metal-delivery-dispatch'||action==='metal-receipt-create'?'stock':action==='metal-quality-create'||action==='metal-disposition-create'?'quality':action==='metal-issue-create'?'issue':action.startsWith('metal-settlement-')||action.startsWith('metal-adjustment-')?'settle':action==='metal-payment-create'?'pay':action==='metal-correction'?null:'operate';
@@ -66,9 +67,8 @@ export async function metalOutsourcingPost(action:string,req:Request,s:State,m:M
  if(prior){if(prior.kind!=='metal_request'||prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('请求编号已用于其他操作，本次未写入。',409);
   const target=s.records.find(r=>r.id===prior.result.id);if(target?.sourceLineIds?.length&&!metalVisible(target,metalVisibleOrderIds(s,m,teamId)))throw new AppError('原请求目标已不在当前授权范围。',403);return json(prior.result);
  }
- // Stock must point to an already uploaded, authorized physical-document attachment.
  if(name==='metal-stock-add'||name==='metal-stock-confirm'){
-  const stock=name==='metal-stock-confirm'?all(s,'metal_stock').find(t=>t.id===input.id):undefined,attachmentId=stock?.evidenceAttachmentId||input.evidenceAttachmentId;
+  const stock=name==='metal-stock-confirm'?recordOfKind(s,'metal_stock',input.id):undefined,attachmentId=stock?.evidenceAttachmentId||input.evidenceAttachmentId;
   const file=all(s,'attachment').find(a=>a.id===attachmentId&&metalVisibleOrderIds(s,m,teamId).has(a.lineId));if(!file?.fileKey||!await bucket().get(file.fileKey))throw new AppError('出库/转出凭证原件不可读取，请先补齐真实附件。');
  }
  const delta=metalApply(name,input as MetalPostInputs[typeof name],s,m,teamId),result={ok:true,id:delta.item.id,version:delta.item.version};

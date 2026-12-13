@@ -1,4 +1,3 @@
-// Verifies public-code build and isolated-test evidence only. No business DB access.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

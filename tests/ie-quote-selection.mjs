@@ -1,4 +1,3 @@
-// Deferred synthetic reads exercise the actual saved-version switch without a server or database.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';

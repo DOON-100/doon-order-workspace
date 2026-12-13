@@ -1,4 +1,3 @@
-// Read-only diagnosis; do not inspect or print password hashes or session tokens.
 import {DatabaseSync} from 'node:sqlite';
 import path from 'node:path';
 const db=new DatabaseSync(path.resolve('lan-data/workspace.sqlite'),{readOnly:true});

@@ -1,10 +1,11 @@
+import {sha256Hex as hash} from './sha256';
 import {arModuleAdmin} from './ar-module-access';
 import {piSourceReserved} from './ar-order-pi-cash';
 import * as XLSX from 'xlsx';
 import {z} from 'zod';
-import {type State,type Member,type Entity,newId,now,all,clean} from './domain';
+import {recordOfKind,type State,type Member,type Entity,newId,now,all,clean} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
-import {canReadReceiptLedger,receiptConfirmer} from './receipt-ledger';
+import {canReadReceiptLedger} from './receipt-ledger';
 import {arReadOnly} from './ar-workspace';
 
 export const collectionSheets=['度昂香港HSBC 收款记录','按客户汇总应收款','paypal收款记录'];
@@ -14,7 +15,7 @@ const text=z.string().trim().max(1000),money=z.string().regex(/^\d{1,10}(?:\.\d{
 const cents=(v:string)=>{const [a,b='']=v.split('.');return Number(a)*100+Number(b.padEnd(2,'0'));};
 const validDay=(v:string)=>{if(!Number.isFinite(Date.parse(v+'T00:00:00Z'))||new Date(v+'T00:00:00Z').toISOString().slice(0,10)!==v)throw new AppError('日期无效。');return v;};
 const rows=(s:State,k:string)=>s.records.filter(r=>r.kind===k);
-const hash=async(b:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',b))).map(n=>n.toString(16).padStart(2,'0')).join('');
+
 function read(s:State,m:Member){if(!canReadReceiptLedger(s,m))throw new AppError('仅在职管理员、财务与固定确认人可查看完整公司收款资料。',403);}
 function write(s:State,m:Member){read(s,m);if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('当前账号不能维护公司收款资料。',403);}
 function confirmer(s:State,m:Member){if(!arModuleAdmin(s,m)||arReadOnly(s,m))throw new AppError('仅 Ivy 或有权管理员可最终确认。',403);}
@@ -65,7 +66,7 @@ export async function collectionPost(action:string,req:Request,s:State,m:Member)
   write(s,m);const form=await req.formData(),file=await uploaded(form),v=z.object({customerId:text.min(1),seller:z.enum(collectionEntities),invoiceNo:text.min(1),obligationRef:text.min(1),invoiceDate:day,dueDate:day,currency:z.enum(['USD','CNY','HKD','EUR','GBP','AUD','CAD','JPY']),amount:money,relation:z.enum(['new','reference']),existingReceivableRef:text,note:text}).strict().parse(JSON.parse(String(form.get('metadata')||'{}')));
   validDay(v.invoiceDate);validDay(v.dueDate);if(!cents(v.amount))throw new AppError('发票金额须大于零。');if(!rows(s,'customer_account').some(c=>c.id===v.customerId&&c.active!==false))throw new AppError('请选择有效客户。');
   if(v.relation==='reference'&&!v.existingReceivableRef)throw new AppError('已有应收请填写准确原应收编号，不能再次计入新增。');
-  const sourcePi=all(s,'ar_order_pi').find(p=>p.id===v.existingReceivableRef);if(sourcePi&&(sourcePi.customerId!==v.customerId||sourcePi.seller!==v.seller||sourcePi.currency!==v.currency||sourcePi.status!=='registered'))throw new AppError('引用 PI 的客户、主体或币种不一致。',409);if(v.relation==='new'&&all(s,'ar_order_pi').some(p=>p.status==='registered'&&p.customerId===v.customerId&&p.seller===v.seller&&(clean(p.piNo).toLowerCase()===clean(v.invoiceNo).toLowerCase()||v.obligationRef==='ar_order_pi:'+p.id)))throw new AppError('已有 PI 应收，请选择引用，不重复建账。',409);
+  const sourcePi=recordOfKind(s,'ar_order_pi',v.existingReceivableRef);if(sourcePi&&(sourcePi.customerId!==v.customerId||sourcePi.seller!==v.seller||sourcePi.currency!==v.currency||sourcePi.status!=='registered'))throw new AppError('引用 PI 的客户、主体或币种不一致。',409);if(v.relation==='new'&&all(s,'ar_order_pi').some(p=>p.status==='registered'&&p.customerId===v.customerId&&p.seller===v.seller&&(clean(p.piNo).toLowerCase()===clean(v.invoiceNo).toLowerCase()||v.obligationRef==='ar_order_pi:'+p.id)))throw new AppError('已有 PI 应收，请选择引用，不重复建账。',409);
   const old=rows(s,'collection_invoice').find(r=>r.seller===v.seller&&r.invoiceNo===v.invoiceNo);if(old){if(old.hash===file.hash&&Object.entries(v).every(([k,value])=>old[k]===value))return json({item:dto(old),duplicate:true});throw new AppError('同销售主体同票号已存在，保留旧版，修订票须先核对原应收关系。',409);}
   if(v.relation==='new'&&rows(s,'collection_invoice').some(r=>r.customerId===v.customerId&&r.seller===v.seller&&r.obligationRef===v.obligationRef&&r.relation==='new'))throw new AppError('该应收义务已登记，请选择引用已有应收，避免PI和商业发票重复。',409);
   item={id:newId('collection_invoice'),kind:'collection_invoice',version:1,...v,amountCents:cents(v.amount),...file,fileKey:newId('collection_file'),createdAt:now(),actorId:m.id};delete item.bytes;await bucket().put(item.fileKey,file.bytes);

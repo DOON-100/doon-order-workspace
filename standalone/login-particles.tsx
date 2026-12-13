@@ -63,7 +63,6 @@ export function LoginParticles(){
    const pointerDist=195;
    const pointerDistSq=pointerDist*pointerDist;
 
-   // Update positions
    if(!reducedMotion){
     for(const p of particles){
      if(pointer.active){
@@ -71,12 +70,11 @@ export function LoginParticles(){
       const dy=pointer.y-p.y;
       const d2=dx*dx+dy*dy;
       if(d2>16&&d2<pointerDistSq){
-       const pull=(1-Math.sqrt(d2)/pointerDist)*0.012;
-       p.vx+=dx/Math.sqrt(d2)*pull;
-       p.vy+=dy/Math.sqrt(d2)*pull;
+       const distance=Math.sqrt(d2),pull=(1-distance/pointerDist)*0.012;
+       p.vx+=dx/distance*pull;
+       p.vy+=dy/distance*pull;
       }
      }
-     // Gentle velocity damping so drift stays calm
      p.vx*=0.994;
      p.vy*=0.994;
      const speed=Math.hypot(p.vx,p.vy);
@@ -96,7 +94,6 @@ export function LoginParticles(){
     }
    }
 
-   // Draw soft connections between nearby particles
    ctx.lineWidth=1;
    for(let i=0;i<particles.length;i++){
     const a=particles[i];
@@ -132,7 +129,6 @@ export function LoginParticles(){
     }
    }
 
-   // Draw particles with subtle breathing pulse
    for(const p of particles){
     const pulse=reducedMotion?1:0.82+0.18*Math.sin(now*0.0016+p.phase);
     const alpha=p.alpha*pulse;

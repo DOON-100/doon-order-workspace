@@ -23,7 +23,6 @@ function emailProblem(value:string){
  return '';
 }
 
-/** Notification addresses are maintained independently of login accounts. */
 export function useMemberNotificationMailboxes({me,members,busy,onDirtyChange}:{me:Member;members:Member[];busy:boolean;onDirtyChange?:(dirty:boolean)=>void}){
  const [rows,setRows]=useState<Mailbox[]>([]),[drafts,setDrafts]=useState<Record<string,Draft>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[notices,setNotices]=useState<Record<string,string>>({});
  const [loaded,setLoaded]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState(''),[error,setError]=useState(''),[allowed,setAllowed]=useState(false);

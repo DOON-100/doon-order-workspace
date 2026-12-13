@@ -1,5 +1,3 @@
-"""OOXML preservation tests made entirely from synthetic in-memory packages."""
-
 import importlib.util
 import json
 import subprocess

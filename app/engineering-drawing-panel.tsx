@@ -1,4 +1,5 @@
 'use client';
+import {today as day} from '@/lib/business-date';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {useQueryClient} from '@tanstack/react-query';
 import {engineeringDataQuery} from './engineering-data-query';
@@ -16,7 +17,7 @@ import {zhCN} from 'react-day-picker/locale';
 import {clientId} from '@/lib/client-id';
 import {dateTime,request} from './ui';
 import type {Data} from './workspace';
-import './engineering-drawings.css';
+import './styles/engineering-drawings.css';
 
 type Assignee={id:string;name:string};
 type AssigneeOption=Assignee&{custom?:boolean;version?:number};
@@ -57,7 +58,7 @@ function DrawingTableRow({children,className,columnWidths,onResizeColumn}:Drawin
  return <tr className={className}>{Children.map(children,(child,index)=>isValidElement<{children?:ReactNode}>(child)?cloneElement(child,{},child.props.children,index>=1&&index<originalHeaders.length&&<DrawingColumnResize body label={originalHeaders[index-1]} width={columnWidths[index-1]} defaultWidth={initialColumnWidths[index-1]} onResize={width=>onResizeColumn(index-1,width)}/>):child)}</tr>;
 }
 const drawingPeople=['邓铠','杨林峰','黄智翔'];
-const day=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const blank=(name:string):Draft=>({token:clientId(),customerId:'',customerCode:'',drawingType:'新款画图',requestedDate:day(),newCount:null,revisionCount:null,requester:name,modelNo:'',drawingNotes:'',assigneeId:'',assignee:'',deadline:'',completedDate:'',approval:'待审核',status:'待分配',sheetStatus:'⌛️',upstreamDepartment:'业务部',priority:'普通',requirement:'',downstream:'',deliveredDate:'',deliveryNote:''});
 const sheetStatus=(r:Drawing)=>r.approval==='通过'?'✅已完成':r.sheetStatus||((r.source?.rawColumns?.['状态']==='❗❗')?'❗❗':'⌛️');
 const unfinished=(r:Drawing)=>r.approval!=='通过'&&!['已完成','已交接','已取消'].includes(r.status);
@@ -145,8 +146,6 @@ export function EngineeringDrawingPanel({data,initialRecordId='',initialData,sop
  const inlineDirty=!!inline&&JSON.stringify(inline)!==inlineBaseline,cellDirty=!!activeCell&&String((work.records.find(r=>r.id===activeCell.id) as unknown as Record<string,unknown>|undefined)?.[activeCell.key]??'')!==activeCell.value,hasUnsavedInput=inlineDirty||cellDirty||!!eventNote;
  const quickBlocked=busy||cellDirty||!!eventNote;
  const reload=useCallback(async()=>{const seq=++loadSeq.current;setLoading(true);try{const result=await cache.fetchQuery({...engineeringDataQuery<DrawingData>(data.me.id,'drawing-data'),staleTime:0});if(seq!==loadSeq.current)return;loadedActor.current=data.me.id;setWork({...initial,...result});}finally{if(seq===loadSeq.current)setLoading(false);}},[cache,data.me.id]);
- // Refresh the authorized drawing/SOP index after a confirmed write, including
- // SOP obligations created by that write. A read failure must not retry the write.
  const refreshAfterSave=async(operation='保存')=>{
   const results=await Promise.allSettled([reload(),cache.invalidateQueries({queryKey:engineeringDataQuery(data.me.id,'sop-data').queryKey,exact:true},{throwOnError:true})]);
   const failed=results.find(result=>result.status==='rejected');

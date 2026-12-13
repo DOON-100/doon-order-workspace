@@ -1,4 +1,3 @@
-// Synthetic route checks. A rejected mutation must never reach database or attachment storage.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';

@@ -5,7 +5,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Download,FileText,RefreshCw,Search} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import type {Data} from './workspace';
-import './customer-price-archive.css';
+import './styles/customer-price-archive.css';
 
 type Ref={fileId:string;archiveId:string;filename:string;sheet?:string;cell?:string;page?:number;hasFile:boolean;canDownload:boolean};
 type Price={id:string;scope:string;documentType:string;documentNo?:string;version?:string;documentDate?:string;currency?:string;unit?:string;configuration?:string;lensVariant?:string;invoiceKind?:string;quantity:number|null;quantityMin:number|null;quantityMax:number|null;quantityBasis?:string;unitPrice:number|null;toolingFee:number|null;otherCharges:unknown;terms?:string;reviewStatus:string;sentStatus:string;sourceRefs:Ref[];priceBasis?:string;conflict?:boolean;applicabilityUnknown?:boolean};
@@ -23,27 +23,7 @@ const priceText=(p?:Price|null)=>p?.unitPrice!=null?`${p.currency||''} ${p.unitP
 function CleanSkuTable({rows,dual,mixed,filterModel}:{rows:Row[];dual:boolean;mixed:boolean;filterModel:ExcelFilterModel<Row>}){return <div className="cpa-table-wrap"><ExcelTable filterModel={filterModel} className="cpa-table"><thead><tr><th>客户</th><th>SKU / 款号</th><th>框色</th>{dual?<><th>RX价</th><th>SOLAR价</th>{mixed&&<th>单价模式</th>}</>:<th>发票单价</th>}<th>发票 / 日期</th><th>状态与历史</th></tr></thead><tbody>{rows.map(row=><tr className="cpa-sku-row" key={row.id}><td>{row.customerCode}<small>{row.customer}</small></td><td><b>{row.product.sku}</b><small>{value(row.product.factoryModel)} / {value(row.product.customerModel)}</small></td><td>{value(row.product.frameColor)}</td>{dual?<><td className="cpa-unit-price cpa-rx-price">{priceText(row.rxBasis)}</td><td className="cpa-unit-price cpa-solar-price">{priceText(row.solarBasis)}</td>{mixed&&<td className="cpa-unit-price">{priceText(row.basis)}</td>}</>:<td className="cpa-unit-price">{priceText(row.basis)}</td>}<td>{row.dualMode?<><span>RX · {value(row.rxBasis?.documentNo)}</span><small>{value(row.rxBasis?.documentDate)}</small><span>SOLAR · {value(row.solarBasis?.documentNo)}</span><small>{value(row.solarBasis?.documentDate)}</small></>:<>{value(row.basis?.documentNo)}<small>{value(row.basis?.documentDate)}</small></>}</td><td><span className={'cpa-state '+row.status}>{statuses[row.status]}</span>{row.issues.map((issue,i)=><p className="cpa-issue" key={i}>{issue}</p>)}<details><summary>价格历史与来源 · {row.history.length} 条</summary>{row.history.map(p=><PriceDetail key={p.id} price={p}/>)}<Sources refs={row.product.sourceRefs}/></details></td></tr>)}{!rows.length&&<tr><td colSpan={dual?(mixed?8:7):6}>当前筛选暂无记录，可调整表头筛选。</td></tr>}</tbody></ExcelTable></div>;}
 const priceFilterText=(p:Price)=>[p.priceBasis||documents[p.documentType],priceText(p),p.documentNo,p.documentDate,p.configuration,p.lensVariant,condition(p),p.terms].filter(Boolean).join(' · ');
 function HistoryPriceTable({rows,filterModel}:{rows:Row[];filterModel:ExcelFilterModel<Row>}){return <div className="cpa-table-wrap"><ExcelTable className="cpa-table cpa-history-table" filterModel={filterModel}><thead><tr><th>客户</th><th>款式 / SKU</th><th>产品规格</th><th>价格依据</th><th>状态 / 核查</th><th>价格历史 / 原始资料</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><b>{row.customerCode}</b><small>{row.customer}</small></td><td><b>{row.product.sku||'尚未明确 SKU'}</b><p>厂款 {value(row.product.factoryModel)}</p><p>客款 {value(row.product.customerModel)}</p><p>{value(row.product.productName)}</p></td><td><p>类别 {value(row.product.productType)}</p><p>框色 {value(row.product.frameColor)} · 镜片 {value(row.product.lens)}</p><p>材质 {value(row.product.material)}</p><p>尺寸 {value(row.product.size)} · 规格 {value(row.product.specVersion)}</p></td><td>{row.bases.length?row.bases.map(p=><PriceDetail key={p.id} price={p}/>):<p>缺少可追溯销售价，未填 0，也未用内部核价替代。</p>}</td><td><span className={'cpa-state '+row.status}>{statuses[row.status]}</span>{row.issues.map((issue,i)=><p className="cpa-issue" key={i}>{issue}</p>)}</td><td><details><summary>价格历史与来源 · {row.history.length} 条</summary>{row.history.map(p=><PriceDetail key={p.id} price={p}/>)}<Sources refs={row.product.sourceRefs}/></details></td></tr>)}{!rows.length&&<tr><td colSpan={6}>当前筛选暂无记录，可调整表头筛选。</td></tr>}</tbody></ExcelTable></div>;}
-export function CustomerPriceArchivePanel({data,onDirtyChange}:{data:Data;onDirtyChange?:(dirty:boolean)=>void}){
- const [customerId,setCustomerId]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(location.search).get('customerId')||''),[view,setView]=useState(()=>typeof window!=='undefined'&&new URLSearchParams(location.search).get('view')==='history'?'history':'sku'),[q,setQ]=useState(''),[state,setState]=useState('all'),[currency,setCurrency]=useState(''),[page,setPage]=useState(0),[result,setResult]=useState<Result|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[preference,setPreference]=useState(''),[configurationNotes,setConfigurationNotes]=useState({rx:'',solar:''}),[saving,setSaving]=useState(false);
- const sequence=useRef(0);
- const [exporting,setExporting]=useState(false);
- const [baseline,setBaseline]=useState<Selection|null>(null),savingRef=useRef(false);
- const dirty=!!baseline&&(preference!==(baseline.invoicePreference||'')||configurationNotes.rx!==baseline.configurationNotes.rx||configurationNotes.solar!==baseline.configurationNotes.solar),dirtyRef=useRef(false);dirtyRef.current=dirty;
- useEffect(()=>{onDirtyChange?.(dirty||saving);},[dirty,saving,onDirtyChange]);
- useEffect(()=>()=>onDirtyChange?.(false),[onDirtyChange]);
- useEffect(()=>{if(!dirty&&!saving)return;const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};addEventListener('beforeunload',protect);return()=>removeEventListener('beforeunload',protect);},[dirty,saving]);
- const params=new URLSearchParams({customerId,q,state,currency,view}).toString();
- useEffect(()=>{const seq=++sequence.current,controller=new AbortController();setLoading(true);setError('');setResult(null);setPage(0);const timer=setTimeout(async()=>{try{const response=await businessTeamFetch('/api/workspace/customer-price-archive?'+params,{cache:'no-store',signal:controller.signal}),body=await response.json() as Result&{error?:string};if(!response.ok)throw new Error(body.error||'无法读取客户报价档案');if(sequence.current===seq)setResult(body);}catch(e){if(sequence.current===seq&&!controller.signal.aborted){setResult(null);setError((e as Error).message);}}finally{if(sequence.current===seq)setLoading(false);}},q.trim()?180:0);return()=>{clearTimeout(timer);controller.abort();};},[params,q,data.me.id,data.revision,refresh]);
- const selection=result?.selections.find(v=>v.customerAccountId===customerId);
- const selectionChanged=!!baseline&&!!selection&&(baseline.customerAccountId!==selection.customerAccountId||baseline.version!==selection.version||baseline.sha256!==selection.sha256);
- // A pending read must not erase the customer's draft or adopt a newer version for it.
- useEffect(()=>{if(!selection||!result?.canManageSelection||dirtyRef.current||savingRef.current)return;setBaseline(selection);setPreference(selection.invoicePreference||'');setConfigurationNotes({...selection.configurationNotes});},[customerId,selection?.version,selection?.sha256,result?.canManageSelection]);
- function discardChanges(){if(savingRef.current)return;const original=result?.canManageSelection&&selection?selection:baseline;setBaseline(original);setPreference(original?.invoicePreference||'');setConfigurationNotes(original?{...original.configurationNotes}:{rx:'',solar:''});setError('');}
- function changeCustomer(next:string){if(next===customerId)return;if(dirtyRef.current||savingRef.current){setError('请先保存或放弃当前客户的修改，再切换客户。');return;}setBaseline(null);setPreference('');setConfigurationNotes({rx:'',solar:''});setCustomerId(next);}
- async function saveSelection(){if(!selection||!baseline||baseline.customerAccountId!==customerId||!result?.canManageSelection||loading||selectionChanged||!dirty||savingRef.current)return;const submitted={...baseline,invoicePreference:(preference||null) as Selection['invoicePreference'],configurationNotes:{...configurationNotes}};savingRef.current=true;setSaving(true);setError('');try{const response=await businessTeamFetch('/api/workspace/customer-price-selection-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customerAccountId:submitted.customerAccountId,invoicePreference:submitted.invoicePreference,configurationNotes:submitted.configurationNotes,expectedVersion:submitted.version,expectedSelectionSha256:submitted.sha256})}),body=await response.json() as {error?:string};if(!response.ok)throw new Error(body.error||'规则保存失败');setBaseline(submitted);setResult(null);setRefresh(n=>n+1);}catch(e){setError((e as Error).message);}finally{savingRef.current=false;setSaving(false);}}
- async function exportCurrent(){if(exporting||loading)return;setExporting(true);setError('');try{await downloadBusinessTeamFile('/api/workspace/customer-price-archive-export?'+params,'客户价格档案.xlsx');}catch(e){setError((e as Error).message);}finally{setExporting(false);}}
- const baseRows=result?.view===view?result.rows:[],modeLoading=loading||!!result&&result.view!==view,dual=baseRows.some(r=>r.dualMode),mixed=dual&&baseRows.some(r=>!r.dualMode);
- const columnModel=useExcelColumnFilters(baseRows,row=>view==='sku'?[
+const priceFilter=(view:'sku'|'history',dual=false,mixed=false)=>(row:Row)=>view==='sku'?[
   [row.customerCode,row.customer].join(' · '),[row.product.sku,value(row.product.factoryModel),value(row.product.customerModel)].join(' · '),value(row.product.frameColor),
   ...(dual?[priceText(row.rxBasis),priceText(row.solarBasis),...(mixed?[priceText(row.basis)]:[])]:[priceText(row.basis)]),
   row.dualMode?['RX',value(row.rxBasis?.documentNo),value(row.rxBasis?.documentDate),'SOLAR',value(row.solarBasis?.documentNo),value(row.solarBasis?.documentDate)].join(' · '):[value(row.basis?.documentNo),value(row.basis?.documentDate)].join(' · '),
@@ -52,7 +32,44 @@ export function CustomerPriceArchivePanel({data,onDirtyChange}:{data:Data;onDirt
   [row.customerCode,row.customer].join(' · '),[row.product.sku||'尚未明确 SKU',value(row.product.factoryModel),value(row.product.customerModel),value(row.product.productName)].join(' · '),
   [row.product.productType,row.product.frameColor,row.product.lens,row.product.material,row.product.size,row.product.specVersion].map(value).join(' · '),
   row.bases.length?row.bases.map(priceFilterText).join('；'):'缺少可追溯销售价',[statuses[row.status],...row.issues].join(' · '),'价格历史与来源 '+row.history.length+' 条',
- ]);
+ ];
+const skuFilter=priceFilter('sku'),dualFilter=priceFilter('sku',true),mixedFilter=priceFilter('sku',true,true),historyFilter=priceFilter('history');
+export function CustomerPriceArchivePanel({data,onDirtyChange}:{data:Data;onDirtyChange?:(dirty:boolean)=>void}){
+ const [customerId,setCustomerId]=useState(()=>typeof window==='undefined'?'':new URLSearchParams(location.search).get('customerId')||''),[view,setView]=useState(()=>typeof window!=='undefined'&&new URLSearchParams(location.search).get('view')==='history'?'history':'sku'),[q,setQ]=useState(''),[state,setState]=useState('all'),[currency,setCurrency]=useState(''),[page,setPage]=useState(0),[result,setResult]=useState<Result|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[preference,setPreference]=useState(''),[configurationNotes,setConfigurationNotes]=useState({rx:'',solar:''}),[saving,setSaving]=useState(false);
+ const [exporting,setExporting]=useState(false);
+ const [baseline,setBaseline]=useState<Selection|null>(null),savingRef=useRef(false);
+ const dirty=!!baseline&&(preference!==(baseline.invoicePreference||'')||configurationNotes.rx!==baseline.configurationNotes.rx||configurationNotes.solar!==baseline.configurationNotes.solar),dirtyRef=useRef(false);dirtyRef.current=dirty;
+ useEffect(()=>{onDirtyChange?.(dirty||saving);},[dirty,saving,onDirtyChange]);
+ useEffect(()=>()=>onDirtyChange?.(false),[onDirtyChange]);
+ useEffect(()=>{if(!dirty&&!saving)return;const protect=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};addEventListener('beforeunload',protect);return()=>removeEventListener('beforeunload',protect);},[dirty,saving]);
+ const params=new URLSearchParams({customerId,q,state,currency,view}).toString();
+ useEffect(()=>{
+  setLoading(true);setError('');setResult(null);setPage(0);
+  if(!data.customerQuoteAccess)return;
+  const controller=new AbortController(),{signal}=controller;
+  const timer=setTimeout(async()=>{
+   try{
+    const response=await businessTeamFetch('/api/workspace/customer-price-archive?'+params,{cache:'no-store',signal});
+    const body=await response.json() as Result&{error?:string};
+    if(!response.ok)throw new Error(body.error||'无法读取客户报价档案');
+    if(!signal.aborted)setResult(body);
+   }catch(e){
+    if(!signal.aborted)setError((e as Error).message);
+   }finally{
+    if(!signal.aborted)setLoading(false);
+   }
+  },q.trim()?180:0);
+  return()=>{clearTimeout(timer);controller.abort();};
+ },[params,q,data.me.id,data.customerQuoteAccess,data.revision,refresh]);
+ const selection=result?.selections.find(v=>v.customerAccountId===customerId);
+ const selectionChanged=!!baseline&&!!selection&&(baseline.customerAccountId!==selection.customerAccountId||baseline.version!==selection.version||baseline.sha256!==selection.sha256);
+ useEffect(()=>{if(!selection||!result?.canManageSelection||dirtyRef.current||savingRef.current)return;setBaseline(selection);setPreference(selection.invoicePreference||'');setConfigurationNotes({...selection.configurationNotes});},[customerId,selection?.version,selection?.sha256,result?.canManageSelection]);
+ function discardChanges(){if(savingRef.current)return;const original=result?.canManageSelection&&selection?selection:baseline;setBaseline(original);setPreference(original?.invoicePreference||'');setConfigurationNotes(original?{...original.configurationNotes}:{rx:'',solar:''});setError('');}
+ function changeCustomer(next:string){if(next===customerId)return;if(dirtyRef.current||savingRef.current){setError('请先保存或放弃当前客户的修改，再切换客户。');return;}setBaseline(null);setPreference('');setConfigurationNotes({rx:'',solar:''});setCustomerId(next);}
+ async function saveSelection(){if(!selection||!baseline||baseline.customerAccountId!==customerId||!result?.canManageSelection||loading||selectionChanged||!dirty||savingRef.current)return;const submitted={...baseline,invoicePreference:(preference||null) as Selection['invoicePreference'],configurationNotes:{...configurationNotes}};savingRef.current=true;setSaving(true);setError('');try{const response=await businessTeamFetch('/api/workspace/customer-price-selection-save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({customerAccountId:submitted.customerAccountId,invoicePreference:submitted.invoicePreference,configurationNotes:submitted.configurationNotes,expectedVersion:submitted.version,expectedSelectionSha256:submitted.sha256})}),body=await response.json() as {error?:string};if(!response.ok)throw new Error(body.error||'规则保存失败');setBaseline(submitted);setResult(null);setRefresh(n=>n+1);}catch(e){setError((e as Error).message);}finally{savingRef.current=false;setSaving(false);}}
+ async function exportCurrent(){if(exporting||loading)return;setExporting(true);setError('');try{await downloadBusinessTeamFile('/api/workspace/customer-price-archive-export?'+params,'客户价格档案.xlsx');}catch(e){setError((e as Error).message);}finally{setExporting(false);}}
+ const baseRows=result?.view===view?result.rows:[],modeLoading=loading||!!result&&result.view!==view,dual=baseRows.some(r=>r.dualMode),mixed=dual&&baseRows.some(r=>!r.dualMode);
+ const columnModel=useExcelColumnFilters(baseRows,view==='history'?historyFilter:mixed?mixedFilter:dual?dualFilter:skuFilter);
  const rows=columnModel.rows,totalPages=Math.max(1,Math.ceil(rows.length/25)),currentPage=Math.min(page,totalPages-1),visibleRows=rows.slice(currentPage*25,(currentPage+1)*25);
  const columnFilterKey=JSON.stringify(columnModel.filters);
  const columnSchema=useRef('');

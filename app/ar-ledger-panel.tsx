@@ -1,4 +1,5 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {useEffect,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
@@ -20,7 +21,7 @@ import {arRateDisplay} from '@/lib/money-entry';
 import {ArFieldCatalogPanel} from './ar-field-catalog-panel';
 type Row=Record<string,any>;
 const money=(n:unknown)=>typeof n==='number'?(n/100).toFixed(2):'待核对';
-const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+
 const types:Row={opening:'期初余额',invoice:'历史 PI／发票',shipment:'历史出库应收',credit:'退货／折让贷扣',freight:'运费',tooling:'模具费',drawing:'图纸费',advance:'历史预收余额'};
 const statuses:Row={draft:'草稿',confirmed:'已确认',cancelled:'已冲回'};
 const headers=['原单号','凭据类型','客户','所属组','币种','主体','截至日','应收','累计核销','余额','汇率','本位币应收','本位币余额','收款方式','账户','到期日','来源文件','来源表／行','来源摘要','确认依据','备注','状态','版本','创建日','更新日','客户 PO','装箱单 PL','原付款条件','历史业务员','历史客服','原发票日期','操作'];

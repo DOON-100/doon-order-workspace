@@ -23,7 +23,6 @@ export function deliveryMonthValue(value:unknown){
 export type PmcRound=Entity&{kind:'pmc_round';actorId:string;actor:string;lineIds:string[];createdAt:string;lastLineId:string;scope:string;productionScope?:ProductionScope};
 export type PmcReview=Entity&{kind:'pmc_review';roundId:string;lineId:string;orderVersion:number;status:'done'|'pending';note:string;actor:string;updatedAt:string};
 export function pmcValue(o:Order,col:string){if(col==='T')return o.requestedDate||'';if(col==='U')return o.plannedDate|| (o.ledger?.columns.U==='-'?'-':'');if(col==='AB')return o.notes||'';if(col==='V')return deliveryMonthOf(o);const value=o.ledger?.columns[col]||'';return value==='-'?'-':dateValue(value)||value;}
-// Keep each imported workbook in its original position; edits never affect row order.
 export function pmcOrder(orders:Order[]){
  const groups=new Map<string,number>();for(const o of orders){const key=o.ledger?.sourceHash||o.id;if(!groups.has(key))groups.set(key,groups.size);}
  return [...orders].sort((a,b)=>(groups.get(a.ledger?.sourceHash||a.id)!-groups.get(b.ledger?.sourceHash||b.id)!)||((a.ledger?.sourceRow||0)-(b.ledger?.sourceRow||0))||a.id.localeCompare(b.id));

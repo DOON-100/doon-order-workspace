@@ -1,4 +1,4 @@
-import {all,canRead,clean,type CustomerAccount,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,type CustomerAccount,type Member,type Order,type State} from './domain';
 import {AppError} from './store';
 import {businessMoneyCents,businessTotal,type BusinessRow} from './handoff-business';
 import {businessEvidenceCurrent} from './handoff-business-evidence';
@@ -11,18 +11,15 @@ const executing=new Set(['生产中','表面处理','装配中','包装中','待
 const actual=(value:unknown)=>!!clean(value)&&clean(value)!=='-';
 const productionIndexes=new WeakMap<State,Map<string,BusinessRow[]>>();
 function sourcesByLine(s:State){let index=productionIndexes.get(s);if(index)return index;index=new Map();for(const r of all(s,'handoff_business_source').filter(r=>r.type==='production_order') as BusinessRow[])for(const id of new Set((r.lines||[]).map(l=>l.orderLineId).filter(Boolean)))index.set(id,[...(index.get(id)||[]),r]);productionIndexes.set(s,index);return index;}
-/** Evidence already recorded in the native ledger is historical fact, not a newly granted release. */
 export function hasRecordedProduction(o:Order){return executing.has(o.stage)||o.workflowStatus==='生产中'||!!dateValue(o.ledger?.columns.AF)||['AG','AI','AL','AR','AT','AV','AX','BD','BF'].some(k=>(countValue(o.ledger?.columns[k])||0)>0);}
-/** Scheduling is preparatory. Only an actual start/date change or entry into execution needs release. */
 export function requiresProductionGate(before:Order,next:Order){
  return !hasRecordedProduction(before)&&(hasRecordedProduction(next)||actual(next.ledger?.columns.AF));
 }
-/** Same guard for all native and framework release endpoints. Never infer a PI or payment by a matching number. */
 export function handoffProductionGate(s:State,m:Member,o:Order){
  if(!m.active||!canRead(m,o))throw new AppError('无权核对该订单投产条件',403);
  const missing:string[]=[],fundingMissing:string[]=[],sources=sourcesByLine(s).get(o.id)||[];
  if(sources.length!==1){const reason=sources.length?'同一订单明细关联多份生产单，须先明确当前生产采用单':'尚未将原订单明细明确关联生产单';return {allowed:false,missing:[reason],hardMissing:[reason],fundingMissing,productionId:'',productionVersion:0,piId:'',piVersion:0,declarationSequence:0,exceptionEnabled:true,paymentException:null,depositDeclaration:null,fundingReminder:false,fundingBasisCurrent:false,canAuthorizeException:false,canDeclareDeposit:false};}
- const production=sources[0],customer=all(s,'customer_account').find(c=>c.id===production.customerId) as CustomerAccount|undefined;
+ const production=sources[0],customer=recordOfKind<CustomerAccount>(s,'customer_account',production.customerId);
  if(!customer?.active||!serviceOrderCustomerKeys(s,customer).some(k=>clean(k).toLowerCase()===clean(o.customer).toLowerCase()))missing.push('生产单客户归属已变化，须重新核实');
  if(!businessEvidenceCurrent(s,production))missing.push('生产单或其原资料已有新版本，须重新核对');
  if(production.status==='draft')missing.push('生产单尚未提交核对');

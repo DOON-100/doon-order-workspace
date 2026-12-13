@@ -28,7 +28,6 @@ try {
     Disable-ScheduledTask -TaskName $task.TaskName | Out-Null
     $paused = $true
     Stop-ScheduledTask -TaskName $task.TaskName
-    # Stop any older duplicate guardian for this exact project before stopping its child.
     $expectedHost = $hostScript.Replace('\','/').ToLowerInvariant()
     $expectedServer = (Join-Path $live 'server.mjs').Replace('\','/').ToLowerInvariant()
     $nodes = Get-CimInstance Win32_Process -Filter "Name = 'node.exe'"

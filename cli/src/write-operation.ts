@@ -1,7 +1,6 @@
 import {CliError} from './errors.js';
 import {readWriteInput, type WriteObject, type WriteSchema} from './write-input.js';
 
-// An adapter is defined by the resource implementation, never by CLI input.
 export type WriteAdapter<T> = {
   schema: WriteSchema;
   maxInputBytes?: number;
@@ -27,7 +26,6 @@ export async function executeWrite<T>(adapter: WriteAdapter<T>, options: WriteOp
       throw new CliError('INVALID_INPUT', '需要有效操作标识，且不能在输入文件中重复提供。', 2);
     payload[adapter.tokenField] = options.token;
   } else if (options.token !== undefined) throw new CliError('INVALID_INPUT', '该操作不接受操作标识。', 2);
-  // No retry: adapters must implement the server's exact contract and scope.
   const response = await adapter.send(payload);
   try { return await adapter.readBack(response, payload); }
   catch { throw new CliError('READBACK_FAILED', '服务器已响应，但回读未完成；请查询原操作结果，不要重复提交。', 5, {outcomeUnknown:true}); }

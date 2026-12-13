@@ -25,7 +25,6 @@ if (readExecutionProfile() === "managed-linux") {
   process.exit(result.status ?? 1);
 }
 
-// Invoke npm's JavaScript entrypoint, avoiding platform-specific shell shims.
 const installed = spawnSync(
   process.execPath,
   [

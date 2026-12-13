@@ -1,10 +1,11 @@
+import {sha256Hex as sha} from './sha256';
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {canSeeSupplierPrice} from './suppliers';
 import {acetateMaterialSchema,acetateMaterialReferenceSchema,acetateThicknesses,canReadAcetateMaterials,type AcetateMaterial,type AcetateMaterialSnapshot} from './acetate-materials';
 
-const sha=async(bytes:BufferSource)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+
 const digest=(s:string)=>sha(new TextEncoder().encode(s));
 const catalogs=(s:State)=>all(s,'acetate_material_catalog').sort((a,b)=>b.version-a.version);
 const cache=new Map<string,Promise<AcetateMaterial[]>>();
@@ -29,7 +30,6 @@ export async function acetateMaterialsGet(action:string,req:Request,s:State,m:Me
  }
  const list=await rows(c);
  if(action==='acetate-material-image'){const r=list.find(v=>v.id===u.searchParams.get('entryId'));if(!r?.imageKey)throw new AppError('该色号没有已归档图片。',404);const o=await bucket().get(r.imageKey);if(!o)throw new AppError('图片暂不可读。',404);return new Response(o.body,{headers:{'Content-Type':r.imageKey.endsWith('.png')?'image/png':'image/jpeg','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});}
- // Complete authorized dataset precedes the browser's field filters and pagination.
  const q=(u.searchParams.get('q')||'').trim().toLocaleLowerCase(),matches=q?list.filter(r=>[r.supplier,r.code,r.descriptionZh,r.descriptionOriginal,r.material,r.size,r.thickness].some(v=>v.toLocaleLowerCase().includes(q))):list;
  const limit=u.searchParams.has('limit')?Math.max(1,Math.min(100,Number(u.searchParams.get('limit'))||100)):null;
  return json({catalog:{id:c.id,version:c.version,sourceFilename:c.sourceFilename,sourceSha256:c.sourceSha256,count:c.count},rows:limit?matches.slice(0,limit):matches,total:matches.length,canImport:m.role==='admin',canReadOriginal:canSeeSupplierPrice(m)});
@@ -42,7 +42,7 @@ export async function acetateMaterialsPost(action:string,req:Request,s:State,m:M
  }
  const raw=await req.text();if(raw.length>8*1024*1024)throw new AppError('每批最多8MB。');
  const schema=z.object({sourceSha256:z.string().regex(/^[a-f0-9]{64}$/),sourceFilename:z.string().min(1).max(160),batch:z.number().int().min(0).max(1000),totalBatches:z.number().int().min(1).max(1001),rows:z.array(acetateMaterialSchema.omit({imageKey:true})).max(500),finalize:z.boolean().default(false)}).strict();
- let input:unknown;try{input=JSON.parse(raw);}catch{throw new AppError('板料批次不是有效JSON。');}const result=schema.safeParse(input);if(!result.success)throw new AppError('板料批次、字段或图片格式不完整。');const v=result.data,prefix='acetate_material_'+v.sourceSha256,bid=prefix+'_'+v.batch,prior=all(s,'acetate_material_batch').find(r=>r.id===bid);
+ let input:unknown;try{input=JSON.parse(raw);}catch{throw new AppError('板料批次不是有效JSON。');}const result=schema.safeParse(input);if(!result.success)throw new AppError('板料批次、字段或图片格式不完整。');const v=result.data,prefix='acetate_material_'+v.sourceSha256,bid=prefix+'_'+v.batch,prior=recordOfKind(s,'acetate_material_batch',bid);
  if(v.batch>=v.totalBatches)throw new AppError('批次编号超出范围。');
  if(v.finalize){
   const existing=catalogs(s).find(c=>c.sourceSha256===v.sourceSha256);if(existing)return json({ok:true,id:existing.id,idempotent:true});

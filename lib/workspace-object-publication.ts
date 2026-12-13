@@ -11,8 +11,6 @@ export function markRevisionRollback(error:Error){
  return error;
 }
 
-// Use only freshly allocated object keys owned by this write. An unknown commit
-// result may already reference the new objects, so retain them for reconciliation.
 export async function publishWithNewObjects<T>(storage:ObjectStore,objects:readonly NewObject[],publish:()=>Promise<T>):Promise<T>{
  const attemptedKeys:string[]=[];
  let publishStarted=false;

@@ -6,16 +6,15 @@ import {Field,Input,request} from './ui';
 import {useArTableColumns} from './ar-table-defaults';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {clientId} from '@/lib/client-id';
+import {uploadBankProof} from './ar-file-preview';
 
 type Row=Record<string,any>;
 type Draft={reference:string;file:File|null;account?:string};
 const money=(v:number)=>(v/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const headers=['客户／对应 PI','报汇金额','客户水单','收款账户／银行流水','公司银行水单','操作','币种','付款人','汇出日','收款主体','报汇参考号','提交人','提交时间','说明','水单待补原因','处理原因','版本','查账状态','收款账户','账户来源','客户付款账号','付款账号归属'];
-// Column geometry only; appearance and personal resizing remain owned by ExcelTable.
 const columnWidths=[240,120,180,240,210,230,90,160,130,150,180,160,210,280,260,260,90,150,230,190,230,170];
 
-/** The daily confirmation queue reuses the existing checked, idempotent receipt API. */
-export function ArOrderPiConfirmationList({feed,scopeKey,initialClaimId='',disabled,onConfirmed,onProof,onDetail,onException,onDirtyChange,onBusyChange}:{feed:Row;scopeKey:string;initialClaimId?:string;disabled:boolean;onConfirmed:()=>Promise<void>;onProof:(proof:Row)=>void;onDetail:(id:string)=>void;onException:(claim:Row,bank:Row)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
+export function ArOrderPiConfirmationList({feed,scopeKey,disabled,onConfirmed,onProof,onDetail,onException,onDirtyChange,onBusyChange}:{feed:Row;scopeKey:string;disabled:boolean;onConfirmed:()=>Promise<void>;onProof:(proof:Row)=>void;onDetail:(id:string)=>void;onException:(claim:Row,bank:Row)=>void;onDirtyChange:(dirty:boolean)=>void;onBusyChange:(busy:boolean)=>void}){
  const columnsReady=useArTableColumns(headers,[0,1,2,3,4,5],[5]);
  const [tableToolbar,setTableToolbar]=useState<HTMLDivElement|null>(null);
  const claims:Row[]=feed.claims.filter((c:Row)=>['submitted','exception'].includes(c.status));
@@ -27,11 +26,9 @@ export function ArOrderPiConfirmationList({feed,scopeKey,initialClaimId='',disab
  useEffect(()=>{const valid=new Set(pendingIds.split('|'));setDrafts(prev=>{if(Object.keys(prev).every(id=>valid.has(id)))return prev;return Object.fromEntries(Object.entries(prev).filter(([id])=>valid.has(id)));});},[pendingIds]);
  const entityName=(id:string)=>feed.entities.find((e:Row)=>e.id===id)?.name||id;
  const getDraft=(c:Row):Draft=>drafts[c.id]||{reference:c.reference||'',file:null},accountFor=(c:Row)=>drafts[c.id]?.account??c.bankPrefill?.account??'';
- const eligible=claims;
- const values=(c:Row)=>[c.customer+' · '+c.piNumbers.join('、'),c.amountCents/100,c.proofIds.map((id:string)=>feed.customerProofs.find((p:Row)=>p.id===id)?.filename||id).join('、'),getDraft(c).reference,getDraft(c).file?.name||'待上传','',c.currency,c.payer,c.date,entityName(c.receivingEntity),c.reference,c.createdBy,c.createdAt,c.note,c.missingProofReason,c.reason,c.version,c.status==='exception'?'查账异常':'待银行确认',accountFor(c),c.bankPrefill?.basis||'资料未维护',c.payerAccount||'',c.payerAccountOwner==='customer'?'客户本人':c.payerAccountOwner==='third_party'?'第三方付款':'待核对'];
- const model=useExcelColumnFilters(eligible,values),busy=disabled||!!busyId;
- const targetApplied=useRef('');
- useEffect(()=>{if(!columnsReady||!initialClaimId||targetApplied.current===scopeKey+'|'+initialClaimId)return;const row=document.getElementById('ar-claim-'+initialClaimId);if(!row)return;targetApplied.current=scopeKey+'|'+initialClaimId;row.scrollIntoView({block:'center'});row.focus();},[columnsReady,initialClaimId,scopeKey,pendingIds]);
+ const proofIndex=new Map<string,Row>(feed.customerProofs.map((p:Row)=>[p.id,p]));
+ const values=(c:Row)=>[c.customer+' · '+c.piNumbers.join('、'),c.amountCents/100,c.proofIds.map((id:string)=>proofIndex.get(id)?.filename||id).join('、'),getDraft(c).reference,getDraft(c).file?.name||'待上传','',c.currency,c.payer,c.date,entityName(c.receivingEntity),c.reference,c.createdBy,c.createdAt,c.note,c.missingProofReason,c.reason,c.version,c.status==='exception'?'查账异常':'待银行确认',accountFor(c),c.bankPrefill?.basis||'资料未维护',c.payerAccount||'',c.payerAccountOwner==='customer'?'客户本人':c.payerAccountOwner==='third_party'?'第三方付款':'待核对'];
+ const model=useExcelColumnFilters(claims,values),busy=disabled||!!busyId;
  function patch(c:Row,value:Partial<Draft>){setDrafts(prev=>({...prev,[c.id]:{...(prev[c.id]||{reference:c.reference||'',file:null}),...value}}));setErrors(prev=>({...prev,[c.id]:''}));if(Object.hasOwn(value,'file')){delete uploads.current[c.id];delete tokens.current[c.id];}}
  function discard(id:string){setDrafts(prev=>{const next={...prev};delete next[id];return next;});setErrors(prev=>{const next={...prev};delete next[id];return next;});delete uploads.current[id];delete tokens.current[id];}
  function context(c:Row){return {account:accountFor(c),date,payer:c.payer,reference:getDraft(c).reference,amount:(c.amountCents/100).toFixed(2),file:getDraft(c).file};}
@@ -40,8 +37,9 @@ export function ArOrderPiConfirmationList({feed,scopeKey,initialClaimId='',disab
   if(!account.trim()||!date||!draft.reference.trim()||!draft.file){setErrors(prev=>({...prev,[c.id]:'请核对本行账户及实际到账日，并补齐银行流水号和公司水单。'}));return;}
   inflight.current=true;setBusyId(c.id);onBusyChange(true);setErrors(prev=>({...prev,[c.id]:''}));
   try{
-   const upload=new FormData();if(!uploads.current[c.id])uploads.current[c.id]=clientId();upload.set('token',uploads.current[c.id]);upload.set('note','待确认列表：人工核对银行后保存的公司收款原件');upload.set('file',draft.file);
-   const proof=(await request('ar-order-pi-bank-proof',upload)).item;if(!active.current)return;
+   const token = uploads.current[c.id] ||= clientId();
+   const {item: proof} = await uploadBankProof(draft.file, {note:'待确认列表：人工核对银行后保存的公司收款原件'}, token);
+   if (!active.current) return;
    const body={customerId:c.customerId,receivingEntity:c.receivingEntity,account:account.trim(),reference:draft.reference.trim(),payer:c.payer,payerAccount:c.payerAccount||'',payerAccountOwner:c.payerAccountOwner||'unknown',date,currency:c.currency,amount:(c.amountCents/100).toFixed(2),proofKind:proof.kind,proofId:proof.id,proofHash:proof.hash,sourceKind:'manual',sourceId:'',sourceVersion:0,sourceLineIndex:0,claimVersions:{[c.id]:c.version},differenceReason:'',note:'待确认列表直接确认：已对照银行核对本行客户、PI、付款人、币种、净到账金额、账户、日期及交易号。',bankChecked:true,...(c.bankPrefill?.accounts.includes(account)?{accountPrefill:{claimId:c.id,fingerprint:c.bankPrefill.fingerprint}}:{})};
    const key=JSON.stringify(body);if(tokens.current[c.id]?.key!==key)tokens.current[c.id]={key,token:clientId()};await request('ar-order-pi-receipt-confirm',{...body,token:tokens.current[c.id].token});
    if(!active.current)return;discard(c.id);await onConfirmed();
@@ -49,7 +47,6 @@ export function ArOrderPiConfirmationList({feed,scopeKey,initialClaimId='',disab
   finally{inflight.current=false;if(active.current){setBusyId('');onBusyChange(false);}}
  }
  return <section aria-label="待确认收款列表">
- {initialClaimId&&!claims.some(c=>c.id===initialClaimId)&&<p role="status">该笔报汇已处理或不在当前范围。</p>}
  {claims.length>0&&<fieldset disabled={busy}><div className="form-grid"><Field label="银行实际到账日"><Input aria-label="待确认到账日" type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div></fieldset>}
  <p className="muted">匹配 {model.rows.length} / {model.total} 笔 <Button className="text-link" variant="link" disabled={busy} onClick={model.clearFilters}>清除待确认筛选</Button></p>
  <div ref={setTableToolbar}/>

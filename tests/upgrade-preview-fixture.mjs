@@ -1,4 +1,3 @@
-// Synthetic local review fixture. Never initialize or read a production database.
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -11,7 +10,6 @@ const auth=await import('../lan-dist/auth.mjs'),api=await import('../lan-dist/wo
 assert.equal(runtime.dataDir,target);assert.equal(runtime.records().length,0);
 const password='Review-Only-2026!';
 await auth.createAccount({username:'review',name:'演示管理员（仅测试）',password,role:'admin'},null,{owner:true});
-// Synthetic-only account can be used immediately for UI review.
 runtime.db.prepare("UPDATE local_accounts SET must_change=0 WHERE username='review'").run();
 const member=runtime.records().find(r=>r.kind==='member'),identity={userId:member.userId,email:member.email,displayName:member.name,fullName:member.name};
 async function call(action,body){const response=await runtime.context.run({identity},()=>api.POST(new Request('http://127.0.0.1:18789/api/workspace/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),{params:Promise.resolve({action})}));const result=await response.json();assert(response.ok,JSON.stringify(result));return result;}

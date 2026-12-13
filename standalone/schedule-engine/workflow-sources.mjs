@@ -1,5 +1,3 @@
-// JSON read views only. Authorization and redaction belong to their original
-// handlers, including row/customer/price permissions. Never query raw rows here.
 export const workflowSources=[
  ['data','订单、报工、外发、收货与基础资料'],['purchase-data','采购跟单'],['pmc-data','PMC 核单与排期'],['factory-orders','工厂内部订单'],
  ['kingdee-pending-data','金蝶待核对'],['customer-workflow-data','客户档案与客户跟进'],['customer-workflow-tasks','客户待办'],['customer-workflow-transfers','客户公海与交接'],
@@ -11,8 +9,6 @@ export const workflowSources=[
  ['fixed-data-tools','固定数据工具'],['finished-supplier-data','成品外发工作台'],['business-team-data','业务小组'],['framework-settings','系统业务配置'],
 ].map(([id,label])=>({id,label,scopeParams:['customer-workflow-data','customer-workflow-tasks','customer-price-archive'].includes(id)?['customerId']:['ar-workspace-data','ar-dashboard-data'].includes(id)?['customerId','teamId']:[]}));
 
-// Local preview samples are public synthetic records, never a production schema
-// or proof of access. The connected gateway replaces this entire provider.
 export function syntheticSource(source){
  const base={id:'SYN-'+source,kind:source,version:2,status:'待核查',title:'合成记录',customerId:'SYN-CUSTOMER',updatedAt:'2026-10-18T09:00:00Z'};
  const special=source==='purchase-data'?{po:'SYN-PO',supplier:'合成供应商',quantity:120,received:90,remaining:30,returnPending:0,balanceKnown:true,auditStatus:'已审核',closeStatus:'未关闭',expectedDate:'2026-10-25',promisedDate:'2026-10-20',followupNote:'合成跟进',lifecycle:'active'}:

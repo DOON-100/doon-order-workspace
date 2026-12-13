@@ -1,4 +1,3 @@
-// Synthetic shared-customer fixtures only; no production database or service is used.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

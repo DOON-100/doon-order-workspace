@@ -4,7 +4,7 @@ import {useEffect,useId,useRef,useState} from 'react';
 import {Activity,ArrowRight,CalendarDays,CheckCircle2,ChevronDown,Clock3,Download,FileText,History,MessageSquare,MinusCircle,Pencil,RefreshCw,Users,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {dateTime,request} from './ui';
-import './service-followup-board.css';
+import './styles/service-followup-board.css';
 
 type Row={id:string;version:number;type:string;customerId:string;title:string;description:string;status:string;waitingFor:string;nextFollowUp:string;dueDate:string;teamId?:string;ownerId?:string;serviceReviewerId?:string;salesReviewerId?:string;orderId?:string;details:Record<string,string|number>;createdAt:string;updatedAt:string;updatedBy:string};
 type Revision={id:string;recordId:string;customerId:string;version:number;action:string;actor:string;createdAt:string;snapshot:Row};

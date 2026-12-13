@@ -1,4 +1,3 @@
--- Additive tables owned exclusively by the desktop Gmail connector.
 CREATE TABLE IF NOT EXISTS doon_gmail_links (
  id bigint PRIMARY KEY, account_id bigint NOT NULL, user_id bigint NOT NULL,
  inbox_id bigint UNIQUE NOT NULL, email text NOT NULL, heartbeat_at timestamptz,

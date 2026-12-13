@@ -1,3 +1,4 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
 import {all,newId,now,type Member,type State} from './domain';
 import {actor,AppError,audit,bucket,commit,json,snapshot} from './store';
@@ -18,7 +19,7 @@ export async function buildIeQuoteWorkbookAttachment(s:State,m:Member,q:IeQuote)
  try{
   const tooling=q.tooling.map(t=>{if(t.chargeMode==='already_charged'){const registry=all(s,'ie_quote_tooling').find(r=>r.id===t.toolingId&&r.customerAccountId===q.customerAccountId);return {...t,evidence:t.evidence||String(registry?.evidence||'')};}if(t.chargeMode==='included_in_batch'){const source=t.chargeVersion?releasedIeSnapshot(s,t.chargeQuoteId,t.chargeVersion):null;return {...t,evidence:source?`共用来源 ${source.quoteNo} / R${source.revision} / V${source.version}`:t.evidence};}return t;});
   const offlineConfirmation=activeIeOfflineConfirmation(s,q),bytes=new Uint8Array(await new Response(object.body).arrayBuffer()),result=await exportIeQuoteInternalWorkbook({...q,tooling,costs:calculateIeQuote(q)},{issues:[],offlineConfirmation,template:{bytes,expectedSha256:template.preparedSha256,sheetBindings:template.sheetBindings}});
-  const prefix=offlineConfirmation?'主管线下已确认报价':q.status==='released'?'已复核内部报价':'未发布内部核价',filename=safeFilename(`${prefix}_${q.quoteNo}_R${q.revision}_V${q.version}.xlsx`),digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(result.bytes).buffer)),sha256=[...digest].map(v=>v.toString(16).padStart(2,'0')).join('');
+  const prefix=offlineConfirmation?'主管线下已确认报价':q.status==='released'?'已复核内部报价':'未发布内部核价',filename=safeFilename(`${prefix}_${q.quoteNo}_R${q.revision}_V${q.version}.xlsx`),sha256=await sha256Hex(new Uint8Array(result.bytes).buffer);
   return {filename,contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',bytes:new Uint8Array(result.bytes),sha256,size:result.bytes.length,templateId:template.id,templateSha256:template.preparedSha256};
  }catch(e){if(e instanceof IeWorkbookError)throw new AppError(e.message,409);throw e;}
 }
@@ -33,8 +34,6 @@ export async function ieWorkbookGet(action:string,url:URL,s:State,m:Member):Prom
   const fileKey=kind==='source'?template.sourceFileKey:template.preparedFileKey,expected=kind==='source'?template.sourceSha256:template.preparedSha256;
   const object=await bucket().get(fileKey);if(!object)throw new AppError('所选版本的 Excel 原件暂不可用。',404);
   const bytes=await new Response(object.body).arrayBuffer();if(!bytes.byteLength||bytes.byteLength>IE_TEMPLATE_MAX_BYTES||await sha(bytes)!==expected)throw new AppError('Excel 原件完整性校验未通过。',409);
-  // A file read yields; membership, quote visibility and the exact template must
-  // still match before any potentially cross-customer source bytes are returned.
   const fresh=await snapshot(),member=await actor(fresh),selected=quoted(fresh,member,q.id,q.version),latest=ieQuoteTemplate(fresh,selected);
   if(member.id!==m.id||!latest||latest.id!==template.id||(kind==='source'?latest.sourceFileKey:latest.preparedFileKey)!==fileKey||(kind==='source'?latest.sourceSha256:latest.preparedSha256)!==expected)throw new AppError('登录或模板关联已变化，请重新读取所选版本。',409);
   if(kind==='source'&&!canConfigureIeQuotes(member))throw new AppError('完整源 Excel 仅管理员可下载。',403);
@@ -62,8 +61,6 @@ export async function ieWorkbookPost(action:string,req:Request,s:State,m:Member)
   const inspected=await inspectIeQuoteTemplate(bytes),key=(v:string)=>v.normalize('NFKC').trim().toUpperCase();
   for(const b of sheetBindings){const sheet=inspected.sheets.find(v=>v.name===b.sheetName),line=q.lines.find(l=>l.id===b.lineId)!;if(!sheet||key(sheet.customerCode)!==key(q.customerCode)||key(sheet.model)!==key(line.model))throw new AppError(`原表 ${b.sheetName} 的客户编号或厂款与当前报价不符，不能沿用其他客户或款式图片。`);}
   const prepared=await prepareIeQuoteTemplate(bytes,{sheetNames:sheetBindings.map(b=>b.sheetName)}),templates=all(s,'ie_quote_template').filter(t=>t.quoteId===q.id),t:IeQuoteTemplate={id:newId('ie_quote_template'),kind:'ie_quote_template',quoteId:q.id,quoteRevision:q.revision,quoteVersion:q.version,version:Math.max(0,...templates.map(t=>t.version))+1,customerAccountId:q.customerAccountId,fingerprint:ieTemplateFingerprint(q),sheetBindings,sourceFileKey:newId('ie_quote_original'),preparedFileKey:newId('ie_quote_print_template'),sourceSha256:prepared.sourceSha256,preparedSha256:prepared.inspection.sha256,filename:safeFilename(file.name),registeredAt:now(),registeredBy:m.name,removedSheetCount:prepared.removedSheetNames.length};
-  // Fresh immutable keys prevent failed optimistic registration from replacing
-  // any prior template or original attachment. Storage references stay private.
   await bucket().put(t.sourceFileKey,new Uint8Array(bytes).buffer);await bucket().put(t.preparedFileKey,new Uint8Array(prepared.bytes).buffer);
   const {sourceFileKey:_source,preparedFileKey:_prepared,...safe}=t;await commit(s.revision,[t,audit(m,{id:t.id,kind:t.kind,quoteId:q.id},null,'登记原 Excel 打印模板并保留私有原件','IE 工程报价',safe)]);
   return json({ok:true,templateStatus:ieTemplateStatus({...s,records:[...s.records,t]},m,q),removedSheetCount:t.removedSheetCount});

@@ -1,4 +1,6 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
+import {today as day} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 import {useQueryClient} from '@tanstack/react-query';
 import {engineeringDataQuery} from './engineering-data-query';
@@ -7,8 +9,8 @@ import {Button} from '@/components/ui/button';
 import {clientId} from '@/lib/client-id';
 import {dateTime,request} from './ui';
 import type {Data} from './workspace';
-import './engineering-drawings.css';
-import './engineering-sop.css';
+import './styles/engineering-drawings.css';
+import './styles/engineering-sop.css';
 
 type Sop={id:string;version:number;drawingRecordId:string;customerId:string;modelNo:string;targetVersion:string;currentVersion:string;status:string;mode:string;requirement:string;isCurrent:boolean;predecessorId:string;sourceEventId:string;sopFileId:string;preparedVersion:string;latestUploadId:string;confirmationNote:string;confirmedBy:string;confirmedAt:string;createdAt:string;updatedAt:string;updatedBy:string;canManage?:boolean;canApprove?:boolean};
 type Attachment={id:string;sopId:string;purpose:string;filename:string;createdAt:string;actor?:string;size?:number};
@@ -16,7 +18,7 @@ type Upload={id:string;sopId:string;uploadedVersion:string;uploadedAt:string;mes
 export type SopData={records:Sop[];attachments:Attachment[];uploads:Upload[];canCreateChange:boolean;canManage:boolean;canApprove:boolean};
 type Drawing={id:string;customerCode:string;drawingType:string;modelNo:string;status:string;canEdit?:boolean;canManage?:boolean};
 const empty:SopData={records:[],attachments:[],uploads:[],canCreateChange:false,canManage:false,canApprove:false};
-const day=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 function Field({label,children,wide=false}:{label:string;children:ReactNode;wide?:boolean}){return <label className={'ed-field'+(wide?' ed-wide':'')}><span>{label}</span>{isValidElement(children)?cloneElement(children as ReactElement<{'aria-label'?:string}>,{'aria-label':label}):children}</label>;}
 export function EngineeringSopPanel({data,initialSopId='',initialData,initialDrawings,onDirtyChange}:{data:Data;initialSopId?:string;initialData?:SopData;initialDrawings?:Drawing[];onDirtyChange?:(v:boolean)=>void}){
  const cache=useQueryClient(),seeded=useRef(!!initialData&&!!initialDrawings);
@@ -31,7 +33,7 @@ export function EngineeringSopPanel({data,initialSopId='',initialData,initialDra
  const reset=()=>{setTargetModel('');setTarget('');setTargetNote('');setPreparedVersion('');setPrepareNote('');setSopFile(null);setSavedSopFile('');setUploadedVersion('');setUploadedAt(day());setMesReference('');setMesUrl('');setActualUploader('');setUploadNote('');setProof(null);setSavedProof('');setConfirmedActual(false);setReviewNote('');setHistory([]);historyGeneration.current++;};
  const reload=useCallback(async()=>{const seq=++generation.current;setLoading(true);try{const [s,d]=await Promise.all([cache.fetchQuery({...engineeringDataQuery<SopData>(data.me.id,'sop-data'),staleTime:0}),cache.fetchQuery({...engineeringDataQuery<{records:Drawing[]}>(data.me.id,'drawing-data'),staleTime:0})]);if(seq===generation.current){setWork({...empty,...s});setDrawings(d.records||[]);}}finally{if(seq===generation.current)setLoading(false);}},[cache,data.me.id]);
  useEffect(()=>{if(!seeded.current)void reload().catch(e=>setError(e.message));return()=>{generation.current++;historyGeneration.current++;};},[reload]);
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{if(!dirty)return;const leave=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};addEventListener('beforeunload',leave);return()=>removeEventListener('beforeunload',leave);},[dirty]);
  useEffect(()=>{if(!snapshot&&selected)setSnapshot(selected);},[snapshot,selected]);
  const leave=()=>!dirty||confirm('有未保存的 SOP 内容，是否放弃？');

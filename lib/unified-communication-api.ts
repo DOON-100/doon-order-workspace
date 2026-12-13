@@ -1,5 +1,6 @@
+import {sha256Json as hash} from './sha256';
 import {z} from 'zod';
-import {all,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {communicationAccess,communicationSchemas,canReviewCommunication,publicCommunication,type Communication,type CommunicationLinks} from './unified-communication';
 import {serviceOrderCustomerKeys} from './service-workspace';
@@ -11,9 +12,9 @@ function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.output<T>{
  const result=schema.safeParse(value);if(!result.success)throw new AppError(result.error.issues.slice(0,4).map(e=>`${e.path.join('.')}: ${e.message}`).join('；'));
  return result.data;
 }
-async function hash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(x=>x.toString(16).padStart(2,'0')).join('');}
+
 function assertAccess(s:State,m:Member,row:CommunicationLinks,write=false){if(!communicationAccess(s,m,row,write))throw new AppError('客户、项目或订单不在当前责任范围内，或关联不一致。',403);}
-function record(s:State,m:Member,id:string,write=false){const row=all(s,'unified_communication').find(r=>r.id===id) as Communication|undefined;if(!row)throw new AppError('沟通记录不存在或无权限。',403);assertAccess(s,m,row,write);return row;}
+function record(s:State,m:Member,id:string,write=false){const row=recordOfKind(s,'unified_communication',id) as Communication|undefined;if(!row)throw new AppError('沟通记录不存在或无权限。',403);assertAccess(s,m,row,write);return row;}
 function assertVersion(row:Communication,expected:number){if(row.version!==expected)throw new AppError('记录已有新版本，请刷新后核对再保存。',409);}
 function response(s:State,m:Member,item:Communication){return {ok:true,item:publicCommunication(s,m,item)};}
 
@@ -27,7 +28,6 @@ async function replay(s:State,m:Member,action:string,input:{token:string}){
 async function persist(s:State,m:Member,action:string,input:{token:string},item:Communication,before?:Communication,review?:Entity){
  const revision={id:newId('unified_communication_revision'),kind:'unified_communication_revision',recordId:item.id,customerId:item.customerId,version:item.version,action,actorId:m.id,actor:m.name,createdAt:item.updatedAt,snapshot:structuredClone(item)};
  const request={id:'unified_communication_request_'+input.token,kind:'unified_communication_request',recordId:item.id,actorId:m.id,action,hash:await hash(input),snapshot:structuredClone(item),createdAt:item.updatedAt};
- // The current value, immutable snapshots, audit and idempotency key share one revision-guarded transaction.
  await commit(s.revision,[item,revision,...(review?[review]:[]),audit(m,item,before||null,'统一沟通 · '+action,'人工录入'),request]);
  return json(response(s,m,item));
 }
@@ -45,7 +45,6 @@ export async function unifiedCommunicationGet(action:string,req:Request,s:State,
  const customerByOrderKey=new Map<string,string>();
  for(const customer of customers)for(const key of serviceOrderCustomerKeys(s,customer as CustomerAccount))customerByOrderKey.set(clean(key).toLowerCase(),customer.id);
  const orders=(all(s,'order') as Order[]).filter(o=>canRead(m,o)&&customerByOrderKey.has(clean(o.customer).toLowerCase())).map(o=>({id:o.id,customerId:customerByOrderKey.get(clean(o.customer).toLowerCase())!,orderNo:o.orderNo,drawing:o.drawing}));
- // Reading never creates samples, seeds, tasks, or provider jobs.
  return json({items:(all(s,'unified_communication') as Communication[]).filter(r=>communicationAccess(s,m,r)).map(r=>publicCommunication(s,m,r)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),
   customers:customers.map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,canWrite:communicationAccess(s,m,{customerId:c.id,projectId:'',orderId:''},true)})),
   projects:projects.map(p=>({id:p.id,customerId:p.customerId,title:p.title,code:p.code,canWrite:communicationAccess(s,m,{customerId:p.customerId,projectId:p.id,orderId:''},true)})),orders,

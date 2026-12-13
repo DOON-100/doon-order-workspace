@@ -5,7 +5,6 @@ import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 
-// 测试环境，不含正式业务数据；独立目录、端口及合成客户。
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/service-customer-search-build');
 const dir=await fs.mkdtemp(path.resolve('test-output/service-customer-search-'));
 const origin='http://127.0.0.1:18829';
@@ -54,7 +53,6 @@ try{
  const form=new FormData();form.set('recordId',record.id);form.set('version',String(record.version));form.set('file',new File(['%PDF-1.4\nSynthetic customer requirements only\n%%EOF'],'合成客户需求.pdf',{type:'application/pdf'}));form.set('note','合成需求摘要，供样办核对');
  record=(await api('workspace/service-attachment',form)).record;
  const second=(await api('workspace/service-save',{...base,title:'出货单据 · 核对装箱资料',description:'等待客户确认收货信息。',waitingFor:'customer'})).record;
- // Synthetic dates make the seven-version visual chronology easy to inspect.
  const fixtureDb=new DatabaseSync(path.join(dir,'workspace.sqlite'));
  for(const row of fixtureDb.prepare("SELECT id,data FROM records WHERE kind='service_revision'").all()){
   const value=JSON.parse(row.data);if(value.recordId!==record.id)continue;
@@ -77,7 +75,6 @@ try{
  assert.equal(await editor.count(),0);assert.equal(await board.locator('input,textarea,select').count(),0,'The board contains no editing form');
  assert.equal(await board.locator('.sfb-metric').count(),4);assert.equal(await board.locator('.sfb-progress li').count(),5);
  assert.equal(await board.locator('.sfb-timeline>li').count(),7);assert.equal(await board.getByRole('link',{name:/合成客户需求/}).count(),1);
- // Refresh must reload attachments as well as history from the server.
  await page.route('**/api/workspace/service-data',async route=>{const response=await route.fetch(),data=await response.json();await route.fulfill({response,json:{...data,attachments:[...data.attachments,{id:'synthetic-refresh-file',recordId:record.id,filename:'合成刷新附件.pdf',createdAt:new Date().toISOString()}]}});},{times:1});
  await board.getByRole('button',{name:'刷新跟进详情'}).click();
  await board.getByRole('link',{name:/合成刷新附件/}).waitFor();
@@ -92,7 +89,6 @@ try{
  await board.getByRole('heading',{name:second.title,exact:true}).waitFor();await board.getByRole('button',{name:'编辑跟进',exact:true}).click();
  await editor.waitFor();assert.equal(await board.count(),0);assert.equal(await editor.getByPlaceholder(/一句话说明需推进的事项/).inputValue(),second.title);assert.equal(posts,0);
  await editor.getByRole('button',{name:'关闭客服业务编辑',exact:true}).click();
- // Do not open the editor after the user closes a board while its fresh-read is pending.
  await open(record.title);
  let release;const held=new Promise(resolve=>{release=resolve;});let seen;const started=new Promise(resolve=>{seen=resolve;});
  await page.route('**/api/workspace/service-data',async route=>{const response=await route.fetch(),body=await response.body();seen();await held;await route.fulfill({response,body}).catch(()=>{});},{times:1});
@@ -102,12 +98,10 @@ try{
  assert(await page.getByRole('button',{name:'新增跟进',exact:true}).isEnabled(),'Closing a pending edit read unlocks the workspace immediately');
  release();await cancelled;await page.waitForTimeout(100);
  assert.equal(await editor.count(),0);assert.equal(await board.count(),0);
- // Access failures hide business details and the edit action instead of showing cached history.
  await page.route('**/api/workspace/service-history?id='+record.id,route=>route.fulfill({status:403,contentType:'application/json',body:JSON.stringify({error:'Synthetic access revoked'})}),{times:1});
  await page.getByRole('button',{name:record.title,exact:true}).click();await board.getByRole('alert').waitFor();
  assert.equal(await board.getByRole('heading',{name:record.title,exact:true}).count(),0);assert.equal(await board.getByRole('button',{name:'编辑跟进',exact:true}).count(),0);
  await board.getByRole('button',{name:'返回列表',exact:true}).click();
- // A history response from a closed board cannot overwrite the next record.
  let releaseHistory,seenHistory;const historyHeld=new Promise(resolve=>{releaseHistory=resolve;}),historyStarted=new Promise(resolve=>{seenHistory=resolve;});
  await page.route('**/api/workspace/service-history?id='+record.id,async route=>{const response=await route.fetch(),body=await response.body();seenHistory();await historyHeld;await route.fulfill({response,body}).catch(()=>{});},{times:1});
  await page.getByRole('button',{name:record.title,exact:true}).click();await historyStarted;

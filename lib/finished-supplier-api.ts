@@ -1,5 +1,6 @@
+import {sha256Hex as hash} from './sha256';
 import {z} from 'zod';
-import {all,broad,canRead,clean,newId,now,strictDate,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,broad,canRead,clean,newId,now,strictDate,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {countValue,colLabels,dateValue,today} from './ledger';
 import {factoryName,isFinishedOutsource} from './manufacturing';
@@ -20,10 +21,10 @@ function parse<T>(schema:z.ZodType<T>,value:unknown):T{const result=schema.safeP
 function date(value:string,label:string,required=true){try{const v=strictDate(value);if(required&&!v)throw new Error('不能为空');return v;}catch{throw new AppError(label+'：请填写完整有效的 YYYY-MM-DD 日期。');}}
 function actualDate(value:string,t?:FinishedTask){const v=date(value,'业务日期');if(v>today())throw new AppError('实际业务日期不能晚于今天。');if(t&&v<t.baseline.cutoffDate)throw new AppError('业务日期不能早于已确认的期初截止日。');return v;}
 function stable(value:any):string{if(value===null||typeof value!=='object')return JSON.stringify(value);if(Array.isArray(value))return '['+value.map(stable).join(',')+']';return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+stable(value[k])).join(',')+'}';}
-async function hash(value:string|ArrayBuffer){const bytes=typeof value==='string'?new TextEncoder().encode(value):value;const digest=await crypto.subtle.digest('SHA-256',bytes);return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');}
+
 function authenticated(s:State,m:Member){if(!m.active)throw new AppError('账号已停用。',403);if(isSupplierMember(m)&&(!supplierMemberId(m)||!all(s,'supplier').some(x=>x.id===supplierMemberId(m)&&x.active!==false)))throw new AppError('供应商账号未获有效授权。',403);}
 function readTask(s:State,m:Member,id:string){const t=finishedTasks(s).find(x=>x.id===id);if(!t||!canReadFinished(s,m,t))throw new AppError('无权访问此协作任务。',403);return t;}
-function live(s:State,t:FinishedTask){const o=all(s,'order').find(x=>x.id===t.lineId) as Order|undefined;if(t.closedAt||!o||o.lifecycle==='archived'||o.sourceStatus==='已取消')throw new AppError('任务或订单已关闭，不能继续登记。',409);if(!isFinishedOutsource(o)||factoryName(o)!==t.supplierName||o.quantity!==t.quantity||(o.unit||'副')!==(t.unit||'副'))throw new AppError('源订单的生产厂、数量或单位已变化，请 PMC 核对任务。',409);return o;}
+function live(s:State,t:FinishedTask){const o=recordOfKind(s,'order',t.lineId) as Order|undefined;if(t.closedAt||!o||o.lifecycle==='archived'||o.sourceStatus==='已取消')throw new AppError('任务或订单已关闭，不能继续登记。',409);if(!isFinishedOutsource(o)||factoryName(o)!==t.supplierName||o.quantity!==t.quantity||(o.unit||'副')!==(t.unit||'副'))throw new AppError('源订单的生产厂、数量或单位已变化，请 PMC 核对任务。',409);return o;}
 function knownStock(t:FinishedTask){if(pendingFinishedBaseline(t)||t.baselineStock===null)throw new AppError('期初数量仍待公司核定，不能正式记账。',409);return t.baselineStock;}
 function knownBalance(s:State,t:FinishedTask){const b=finishedBalance(s,t);if(b.stocked===null)throw new AppError('期初数量仍待公司核定，不能正式记账。',409);return b;}
 function employee(m:Member,manage=false){if(isSupplierMember(m)||(manage?!broad(m):!canOperateFinished(m)))throw new AppError(manage?'仅 PMC 或管理员可执行此操作。':'仅 PMC、生产管理或成品部门文员可确认收货、验收和入仓。',403);}
@@ -61,7 +62,7 @@ export function assertLegacyFinishedMutation(s:State,action:string,body:unknown)
 export async function finishedSupplierGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['finished-supplier-data','finished-supplier-file'].includes(action))return null;authenticated(s,m);
  if(action==='finished-supplier-data')return json(finishedData(s,m));
- const id=new URL(req.url).searchParams.get('id'),item=all(s,'finished_supplier_attachment').find(x=>x.id===id) as FinishedAttachment|undefined;
+ const id=new URL(req.url).searchParams.get('id'),item=recordOfKind(s,'finished_supplier_attachment',id) as FinishedAttachment|undefined;
  if(!item)throw new AppError('附件不存在。',404);readTask(s,m,item.taskId);const file=await bucket().get(item.fileKey);if(!file)throw new AppError('附件文件未找到。',404);
  return new Response(file.body,{headers:{'Content-Type':item.contentType,'Content-Disposition':"inline; filename*=UTF-8''"+encodeURIComponent(item.filename),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"sandbox; default-src 'none'"}});
 }
@@ -73,7 +74,7 @@ export async function finishedSupplierPost(action:string,req:Request,s:State,m:M
  if(name==='order-confirm'){
   employee(m,true);const p=parse(orderConfirmationSchema,await req.json()),fingerprint=await hash(stable({action,...p})),receiptId='finished_order_confirmation_'+p.token,prior=s.records.find(x=>x.id===receiptId);
   if(prior){if(prior.kind!=='finished_supplier_order_confirmation'||prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('提交编号已使用且内容不一致，请刷新后核对。',409);return json({ok:true,reused:true,order:prior.order});}
-  const o=all(s,'order').find(x=>x.id===p.lineId) as Order|undefined;if(!o||!canRead(m,o)||!isFinishedOutsource(o)||!o.ledger)throw new AppError('请选择有原表记录的成品外发订单。');
+  const o=recordOfKind(s,'order',p.lineId) as Order|undefined;if(!o||!canRead(m,o)||!isFinishedOutsource(o)||!o.ledger)throw new AppError('请选择有原表记录的成品外发订单。');
   if(o.lifecycle==='archived'||o.sourceStatus==='已取消'||o.version!==p.orderVersion)throw new AppError('订单已关闭或版本已变化，请刷新核对。',409);
   if(finishedTasks(s).some(t=>t.lineId===o.id&&!t.closedAt))throw new AppError('此订单已有协作任务，不能修改业务分类或单位。',409);
   const updated:Order={...o,productType:p.productType,businessType:p.businessType,unit:p.unit,ledger:{...o.ledger,columns:{...o.ledger.columns,W:p.productType}},extra:{...o.extra,['W · '+colLabels.W]:p.productType,['产品类型']:p.productType,['业务类型']:'成品整单外发',['计量单位']:p.unit},version:o.version+1,updatedAt:now(),updatedBy:m.name};
@@ -81,7 +82,7 @@ export async function finishedSupplierPost(action:string,req:Request,s:State,m:M
  }
  if(name==='task-create'){
   employee(m,true);const p=parse(createSchema,await req.json()),fingerprint=await hash(stable({action,...p})),retry=repeated(s,m,p.token,name,fingerprint);if(retry)return retry;
-  const o=all(s,'order').find(x=>x.id===p.lineId) as Order|undefined,master=all(s,'supplier').find(x=>x.id===p.supplierId&&x.active!==false);
+  const o=recordOfKind(s,'order',p.lineId) as Order|undefined,master=all(s,'supplier').find(x=>x.id===p.supplierId&&x.active!==false);
   if(!o||!canRead(m,o)||!isFinishedOutsource(o)||!master||factoryName(o)!==clean(master.name))throw new AppError('请选择生产厂与有效供应商名称一致的成品外发订单。');
   if(o.lifecycle==='archived'||o.sourceStatus==='已取消'||o.version!==p.orderVersion)throw new AppError('订单已关闭或版本已变化，请刷新核对。',409);
   if(!o.ledger||!Number.isSafeInteger(o.quantity)||o.quantity<=0)throw new AppError('请先核定原表订单数量和工序结构。');const stock=p.baseline.confirmed?countValue(o.ledger.columns.BF):null;if(p.baseline.confirmed&&(stock===null||stock>o.quantity))throw new AppError('期初入仓必须为已核实的有效数量，空白不能当作零。');

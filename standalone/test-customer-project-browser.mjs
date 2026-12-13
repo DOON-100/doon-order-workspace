@@ -1,4 +1,3 @@
-// All records, accounts and files are synthetic, in an isolated temporary database.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -111,7 +110,6 @@ try{
  }
  pass('两位客服分别登录均能看到和跟进同一项目，无关账号看不到项目');
  await page.screenshot({path:path.join(dir,'project-created.png'),fullPage:true});pass('浏览器新建客户项目成功，真实保存到隔离数据库');
- // The core project list must not wait for a delayed finance catalogue.
  let releaseFinance;const financeGate=new Promise(resolve=>{releaseFinance=resolve;});
  const financeRoute=async route=>{await financeGate;await route.continue().catch(()=>{});};
  await page.route('**/api/workspace/project-finance-data',financeRoute);
@@ -124,7 +122,6 @@ try{
  await page.screenshot({path:path.join(dir,'project-while-finance-pending.png'),fullPage:true});
  releaseFinance();await page.unroute('**/api/workspace/project-finance-data',financeRoute);
  pass('财务请求未完成时核心项目已可见且可打开维护，不阻塞项目列表');
- // A stalled core request must show a loading/error state instead of a false zero.
  let releaseCore;const coreGate=new Promise(resolve=>{releaseCore=resolve;});
  const coreRoute=async route=>{await coreGate;await route.continue().catch(()=>{});};
  await page.route('**/api/workspace/customer-project-data',coreRoute);
@@ -262,7 +259,6 @@ try{
  await page.screenshot({path:path.join(dir,'task-completed-history.png'),fullPage:true});
  for(const ctx of taskContexts)await ctx.close();
  pass('业务审核人独立队列通过后最终完成；完整保留跟进结果、退回与两级审核意见');
- // Add isolated filter fixtures only after the original workflow assertions.
  const filterProjects=[];
  for(const [index,member] of serviceMembers.entries()){
   const customerCode='SYNTH-FILTER-C'+(index+1);
@@ -284,8 +280,6 @@ try{
   assert.equal(await projectTable.getByRole('button',{name:'打开项目',exact:false}).count(),expected.length);
  }
  await assertVisibleProjects(projectCodes);
- // The shell enrolls its session on reload. Observe only filter interactions
- // after the authenticated list is ready; every subsequent workspace write fails.
  const beforeFilters=originalRows(),filterWrites=[];
  const recordFilterWrite=request=>{if(request.url().startsWith(origin+'/api/workspace/')&&!['GET','HEAD'].includes(request.method()))filterWrites.push(request.method()+' '+new URL(request.url()).pathname);};
  page.on('request',recordFilterWrite);

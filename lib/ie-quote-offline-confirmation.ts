@@ -11,8 +11,6 @@ function canonical(value:unknown):string{
  if(value&&typeof value==='object')return '{'+Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([key,v])=>JSON.stringify(key)+':'+canonical(v)).join(',')+'}';
  return JSON.stringify(value)??'null';
 }
-/** Exact server-generated canonical content is retained alongside its SHA-256.
- * Read paths compare that content directly; no mutable client fingerprint is trusted. */
 export function ieOfflineContentSnapshot(q:IeQuote){return canonical({id:q.id,version:q.version,revision:q.revision,customerName:q.customerName,customerCode:q.customerCode,status:q.status,fields:Object.fromEntries(fields.map(key=>[key,q[key]])),attachmentRefs:q.attachmentRefs||[]});}
 function targetMatches(s:State,q:IeQuote,row:Entity){return row.module==='ie-quotes'&&row.collection==='quotes'&&row.recordId===q.id&&row.sectionKey==='record'&&row.recordKind==='ie_quote'&&row.customerId===q.customerAccountId&&row.projectId===''&&row.orderId===''&&row.scopeIdentity===businessFollowupScopeIdentity(s,q);}
 export function ieOfflineSourceAttachments(s:State,q:IeQuote){

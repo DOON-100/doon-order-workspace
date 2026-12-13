@@ -1,10 +1,10 @@
 import {z} from 'zod';
-import {all,newId,now,personnelTypeOf,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,personnelTypeOf,type Entity,type Member,type State} from './domain';
 import {AppError,actor,audit,bucket,commit,json,snapshot} from './store';
 import {sha} from './workbooks';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
-import {kingdeeSalesConfig,kingdeeSalesWriteEnabled,kingdeeSalesRequest,object,sourceId,sourceText} from './kingdee-client';
+import {kingdeeSalesConfig,kingdeeSalesWriteEnabled,kingdeeSalesRequest,sourceId} from './kingdee-client';
 import {kingdeeSalesInputSchema,salesPermissions,salesCustomer,sourceInputs,validateSalesInputs} from './kingdee-sales-core';
 import {inspectSalesTemplate,salesTemplateWorkbook} from './kingdee-sales-template';
 import {assertNoRemoteSalesOrder,salesRemotePayload,verifySalesReadback} from './kingdee-sales-remote';
@@ -18,8 +18,6 @@ const canonicalBill=(value:string)=>value.trim().toLowerCase();
 const routes=['kingdee-sales-data','kingdee-sales-export','kingdee-sales-source-template','kingdee-sales-source-file'];
 const postRoutes=['kingdee-sales-prepare','kingdee-sales-save','kingdee-sales-validate','kingdee-sales-confirm','kingdee-sales-upload','kingdee-sales-reconcile','kingdee-sales-source-preview','kingdee-sales-source-commit'];
 type Attempt=Entity&{kind:'kingdee_sales_attempt';draftId:string;draftVersion:number;binding:string;payload:Record<string,unknown>;status:'uploading'|'unknown'|'uploaded';message:string;actorId:string;actor:string;createdAt:string;remoteId?:string;remoteNumber?:string};
-/** This is a concrete protocol gap, not a write-permission override. No API can
- * report success while silently discarding the required template business type. */
 export function salesApiReadinessIssues(){return ['金蝶销售订单 API 尚无已核定的“现销／赊销”模板字段映射；需核定映射及回读规则后才能启用直接上传。当前可生成、客服确认并导出标准模板。'];}
 function connection():KingdeeSalesData['connection']{
  const configured=!!kingdeeSalesConfig(),writeEnabled=kingdeeSalesWriteEnabled(),readinessIssues=salesApiReadinessIssues();
@@ -35,7 +33,7 @@ function readableSource(s:State,m:Member,req:Request,sourceId:string,write=false
 }
 function getDraft(s:State,m:Member,req:Request,draftId:string,write=false){const draft=drafts(s).find(v=>v.id===draftId);if(!draft)throw new AppError('金蝶销售订单草稿不存在。',404);readableSource(s,m,req,draft.sourceId,write);return draft;}
 function publicDraft(s:State,m:Member,draft:KingdeeSalesDraft):KingdeeSalesPublicDraft{
- const rights=salesPermissions(s,m,draft.customer),attempt=all(s,'kingdee_sales_attempt').find(v=>v.id===draft.attemptId) as Attempt|undefined;
+ const rights=salesPermissions(s,m,draft.customer),attempt=recordOfKind(s,'kingdee_sales_attempt',draft.attemptId) as Attempt|undefined;
  return {...draft,canPrepare:rights.prepare&&!uploadStatuses.has(draft.status),canConfirm:rights.confirm&&!uploadStatuses.has(draft.status),canUpload:rights.confirm&&draft.status==='confirmed'&&!!kingdeeSalesConfig()&&kingdeeSalesWriteEnabled()&&!salesApiReadinessIssues().length,...(attempt?{attempt:{id:attempt.id,status:attempt.status,message:attempt.message,createdAt:attempt.createdAt,remoteId:attempt.remoteId,remoteNumber:attempt.remoteNumber}}:{})};
 }
 function response(s:State,m:Member,item:KingdeeSalesDraft,extra:Record<string,unknown>={}){return json({ok:true,item:publicDraft(s,m,item),...extra});}
@@ -77,7 +75,7 @@ export async function kingdeeSalesGet(action:string,req:Request,s:State,m:Member
   const params=new URL(req.url).searchParams,draft=getDraft(s,m,req,params.get('id')||''),expected=Number(params.get('version'));
   if(draft.version!==expected)throw new AppError('草稿版本已更新，请刷新后导出。',409);const validation=await checked(s,draft);if(!validation.valid)throw new AppError('全单校验尚未通过：'+validation.issues.slice(0,5).map(v=>v.message).join('；'));
   if(draft.status!=='confirmed'&&draft.status!=='uploaded')throw new AppError('请由负责客服确认整张订单后再导出金蝶模板。',409);
-  const confirmer=all(s,'member').find(v=>v.id===draft.confirmation?.actorId) as Member|undefined;
+  const confirmer=recordOfKind(s,'member',draft.confirmation?.actorId) as Member|undefined;
   if(!draft.confirmation||draft.confirmation.expiresAt<now()||draft.confirmation.binding!==await binding(draft)||!confirmer||!salesPermissions(s,confirmer,draft.customer).confirm)throw new AppError('客服确认已失效或确认人权限已变化，请重新确认。',409);
   const template=await latestTemplate(s);return download(salesTemplateWorkbook(template!.bytes,draft),`金蝶销售订单_${safeFilename(draft.orderNo)}_V${draft.version}.xlsx`);
  }
@@ -87,7 +85,7 @@ export async function kingdeeSalesGet(action:string,req:Request,s:State,m:Member
 }
 async function preserveOutcome(attemptId:string,status:Attempt['status'],message:string,remote?:{id:string;number:string;lineIds?:string[]}){
  for(let retry=0;retry<5;retry++){
-  const s=await snapshot(),attempt=all(s,'kingdee_sales_attempt').find(v=>v.id===attemptId) as Attempt|undefined,draft=attempt&&drafts(s).find(v=>v.id===attempt.draftId);if(!attempt||!draft)throw new AppError('上传记录缺失，请联系管理员核查，不能重复提交。',409);
+  const s=await snapshot(),attempt=recordOfKind(s,'kingdee_sales_attempt',attemptId) as Attempt|undefined,draft=attempt&&drafts(s).find(v=>v.id===attempt.draftId);if(!attempt||!draft)throw new AppError('上传记录缺失，请联系管理员核查，不能重复提交。',409);
   if(attempt.status==='uploaded')return {s,draft};
   const next={...draft,status,updatedAt:now(),...(remote?{remoteId:remote.id,remoteNumber:remote.number}:{})},event={...attempt,status,message,...(remote?{remoteId:remote.id,remoteNumber:remote.number,...(remote.lineIds?{remoteLineIds:remote.lineIds}:{})}:{})};
   try{await commit(s.revision,[next,event]);return {s:{...s,records:[...s.records.filter(v=>v.id!==next.id&&v.id!==event.id),next,event]},draft:next};}catch(error){if(!(error instanceof AppError)||error.status!==409||retry===4)throw error;}
@@ -106,7 +104,7 @@ export async function kingdeeSalesPost(action:string,req:Request,s:State,m:Membe
   await bucket().put(preview.fileKey,bytes);await commit(s.revision,[preview]);return json({preview:{id:preview.id,source:preview.source,warnings:preview.warnings,unmappedColumns:preview.unmappedColumns}});
  }
  if(action==='kingdee-sales-source-commit'){
-  const p=await input(req,z.object({id,acknowledged:z.literal(true)}).strict()),preview=all(s,'kingdee_sales_source_preview').find(v=>v.id===p.id);if(!preview||preview.actorId!==m.id)throw new AppError('上传预览不存在或不属于当前成员。',403);
+  const p=await input(req,z.object({id,acknowledged:z.literal(true)}).strict()),preview=recordOfKind(s,'kingdee_sales_source_preview',p.id);if(!preview||preview.actorId!==m.id)throw new AppError('上传预览不存在或不属于当前成员。',403);
   if(!salesPermissions(s,m,preview.source.customer).prepare||!inTeam(s,m,req,preview.source.customer))throw new AppError('原单客户已不在当前授权范围。',403);
   if(preview.sourceId){const existing=getDraft(s,m,req,preview.draftId);return response(s,m,existing,{sourceId:preview.sourceId,idempotent:true});}
   const customerAccount=salesCustomer(s,preview.source.customer),contentFingerprint=await sha(JSON.stringify(preview.source));if(sources(s).some(v=>(v.customer.trim().toLowerCase()===preview.source.customer.trim().toLowerCase()||!!customerAccount&&salesCustomer(s,v.customer)?.id===customerAccount.id)&&canonicalBill(v.orderNo)===canonicalBill(preview.source.orderNo)))throw new AppError('此客户订单已存在，请使用已有原单；本入口不会覆盖资料或重复建单。',409);
@@ -123,7 +121,7 @@ export async function kingdeeSalesPost(action:string,req:Request,s:State,m:Membe
  if(action==='kingdee-sales-upload'||action==='kingdee-sales-reconcile'){
   if(!rights.confirm)throw new AppError('仅负责客服或管理员可上传或核查此订单。',403);
   if(draft.attemptId){
-   const attempt=all(s,'kingdee_sales_attempt').find(v=>v.id===draft.attemptId) as Attempt|undefined;if(!attempt)throw new AppError('上传留痕缺失，须管理员核查。',409);
+   const attempt=recordOfKind(s,'kingdee_sales_attempt',draft.attemptId) as Attempt|undefined;if(!attempt)throw new AppError('上传留痕缺失，须管理员核查。',409);
    if(action==='kingdee-sales-upload')return response(s,m,draft,{idempotent:true,message:'已有上传操作，不能重复提交；结果不明时请核查原单。'});
    if(attempt.status==='uploaded')return response(s,m,draft,{idempotent:true});
    const config=kingdeeSalesConfig();if(!config)throw new AppError('金蝶连接未配置，无法核查原操作。',503);
@@ -161,10 +159,8 @@ export async function kingdeeSalesPost(action:string,req:Request,s:State,m:Membe
   const validation=await checked(s,draft);if(!validation.valid)throw new AppError('来源、模板或全单校验已变化，请重新核对。',409);
   const payload=await salesRemotePayload(config,draft,AbortSignal.timeout(90000));
   await assertNoRemoteSalesOrder(config,draft.orderNo,AbortSignal.timeout(60000));
-  // Refresh identity, scope, snapshot and approval after remote reads, then reserve
-  // one durable attempt atomically BEFORE the first possible remote mutation.
   const fresh=await snapshot(),member=await actor(fresh),current=getDraft(fresh,member,req,draft.id,true);if(member.id!==m.id||current.version!==draft.version||current.attemptId||!salesPermissions(fresh,member,current.customer).confirm||await binding(current)!==draft.confirmation.binding)throw new AppError('订单或权限已变化，本次未上传，请刷新核对。',409);await boundSource(fresh,current);
-  const currentConfirmer=all(fresh,'member').find(v=>v.id===current.confirmation?.actorId) as Member|undefined;
+  const currentConfirmer=recordOfKind(fresh,'member',current.confirmation?.actorId) as Member|undefined;
   if(!current.confirmation||current.confirmation.expiresAt<now()||!currentConfirmer||!salesPermissions(fresh,currentConfirmer,current.customer).confirm||!kingdeeSalesWriteEnabled()||JSON.stringify(kingdeeSalesConfig())!==JSON.stringify(config))throw new AppError('确认有效期、人员权限或销售连接配置已变化，本次未上传。',409);
   const finalValidation=await checked(fresh,current);if(!finalValidation.valid)throw new AppError('模板或订单资料已变化，本次未上传。',409);
   const attempt:Attempt={id:'kingdee_sales_attempt_'+await sha(JSON.stringify([config.instanceId,config.accountId,canonicalBill(current.orderNo)])),kind:'kingdee_sales_attempt',draftId:current.id,draftVersion:current.version,accountId:config.accountId,instanceId:config.instanceId,binding:await binding(current),payload,status:'uploading',message:'已记录上传操作，等待金蝶结果；禁止重复提交。',actorId:member.id,actor:member.name,createdAt:now()},reserved:KingdeeSalesDraft={...current,status:'uploading',attemptId:attempt.id,updatedAt:now()};

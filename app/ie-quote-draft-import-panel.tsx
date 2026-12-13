@@ -5,7 +5,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle,DialogTrigger} from '@/components/ui/dialog';
 import {IE_DRAFT_IMPORT_MAX_BYTES,parseIeQuoteDraftImport,type IeDraftImportCustomer} from './ie-quote-draft-import';
 import type {IeQuoteFields} from '@/lib/ie-quote-input';
-import './ie-quote-draft-import.css';
+import './styles/ie-quote-draft-import.css';
 
 type Preview=ReturnType<typeof parseIeQuoteDraftImport>;
 const amount=(value:number|null|undefined)=>value==null?'待 IE 核对':value.toLocaleString('zh-CN',{maximumFractionDigits:6});

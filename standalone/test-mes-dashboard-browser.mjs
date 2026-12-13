@@ -1,4 +1,3 @@
-// Real browser + standalone HTTP handlers. Only disposable synthetic data and local fake MES.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -12,7 +11,14 @@ const root=await fs.mkdtemp(path.join(output,'mes-browser-'));
 const syncDay='2026-12-06';
 const failingEndpoints=new Set();
 let server,serverDone,browser,db,logs='',cookie='',syntheticHttpRequests=0;
-const fixtures=Array.from({length:61},(_,i)=>({woid:String(100+i),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i%2?'A':'B',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'SYN',unit:'副',planQty:i===1?null:100,completedQty:i===1?0:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:i===2?'2026-12-02 00:00:00':'2020-01-01 00:00:00',actualCompleteTime:i===2?'2026-12-01 12:00:00':null,remark:i===60?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
+const dashboardDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
+const daysBeforeSync=days=>new Date(Date.parse(dashboardDay+'T00:00:00Z')-days*86400000).toISOString().slice(0,10);
+const dueDays=new Map([[0,3],[2,5],[4,4],[6,16],[60,45]]);
+const fixtures=Array.from({length:61},(_,i)=>({woid:String(100+i),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i%2?'A':'B',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'SYN',unit:'副',planQty:i===1?null:100,completedQty:i===1?0:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:dueDays.has(i)?daysBeforeSync(dueDays.get(i)):i===8?null:'2020-01-01',actualCompleteTime:i===2?daysBeforeSync(6):null,remark:i===60?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
+for(const [i,row] of fixtures.entries()){
+  if(i===1){row.workorderNo='2026-A-001-01-1';row.remark='2026-A-001-01';continue;}
+  row.orderNumber=i===4?'SYN-MES-060':row.workorderNo;
+}
 const schedule=(workorderNo,wtid)=>({wopid:1,workorderNo,procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid,workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',departmentName:'装配车间 / 包装线',planQty:90,workDate:syncDay,estimatedStartTime:syncDay+' 08:00:00',estimatedEndTime:syncDay+' 18:00:00'}]});
 const stopNote='SYNTHETIC STOP DETAILS\n'+('完整停机说明\n'.repeat(80));
 const resultRows=({startTime})=>[{wtaid:'SYN-RESULT',workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:6,badQtyManufacturing:0,badQtyIncoming:0,taskEndTime:startTime,workDate:syncDay,taskActionRemark:'SYN-RESULT-DETAIL '+('完整结果备注\n'.repeat(40)),approverName:'SYN-QA'}];
@@ -47,8 +53,20 @@ const probe=http.createServer();await new Promise(resolve=>probe.listen(0,'127.0
 const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(name))),DOON_BUILD_DIR:dist,DOON_DATA_DIR:root,DOON_PORT:String(port),DOON_HOST:'127.0.0.1',DOON_SERVER_MODE:'internal',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',DOON_MES_BASE_URL:`http://127.0.0.1:${fakePort}/lightmesapi`,DOON_MES_ACCESS_KEY_ID:'synthetic-browser-key',DOON_MES_ACCESS_KEY_SECRET:'synthetic-browser-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00'};
 const checks=[];const pass=m=>{checks.push(m);console.log('PASS '+m);};
 async function api(route,body){const response=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];const result=await response.json();assert.equal(response.status,200,route+' '+JSON.stringify(result));return result;}
+function seedPmcOrders(){
+ const seed=new DatabaseSync(path.join(root,'workspace.sqlite'));
+ try{
+  const insert=seed.prepare("INSERT INTO records(id,kind,data) VALUES (?,'order',?)");
+  for(const [index,orderNo,quantity,received,kit] of [[1,'SYN-MES-002',100,100,'2026-12-03'],[2,'SYN-MES-060',120,85,'']]){
+   const id=`synthetic-pmc-order-${index}`,plannedDate='2026-12-06';
+   const order={id,kind:'order',version:1,createdAt:syncDay+'T00:00:00Z',updatedAt:syncDay+'T00:00:00Z',updatedBy:'Synthetic fixture',source:'synthetic-pmc.xlsx',orderNo,customer:'B',customerPO:'',drawing:'SYN-PMC',color:`SYN-${index}`,lens:'SYN',batch:'',quantity,requestedDate:plannedDate,ownerUsername:'',stage:'生产中',plannedDate,shipDate:'',promisedDate:'',promiseConfirmed:false,customerNote:'',arrangement:'',notes:'',sourceStatus:'正式订单',extra:{},lifecycle:'active',ledger:{columns:{A:'DOON',C:'B',I:orderNo,M:String(quantity),U:plannedDate,AC:'2026-12-01',AD:'-',AE:kit,BF:String(received),BG:'2026-12-05'},sourceRow:index+3,sheet:'动态表',filename:'synthetic-pmc.xlsx',sourceHash:'synthetic-pmc',issues:[],ownerName:'',originalOutstanding:String(quantity-received)}};
+   insert.run(id,JSON.stringify(order));
+  }
+ }finally{seed.close();}
+}
 try{
  execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
+ seedPmcOrders();
  const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1];
  server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});serverDone=new Promise(resolve=>server.once('exit',resolve));server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
  let ready=false;for(let i=0;i<100;i++){if(server.exitCode!==null)throw Error('Synthetic server exited');try{if((await fetch(origin+'/health')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}assert(ready);
@@ -64,7 +82,20 @@ try{
  const sourceTable=(name)=>page.getByRole('table',{name,exact:true});
  const workorderLink=(table,number)=>table.getByRole('button',{name:`查看工单 SYN-MES-${number} 详情`,exact:true}).first();
  const customer=page.getByLabel('MES 客户筛选',{exact:true});
+ const pmcMetrics=dialog=>dialog.getByRole('region',{name:'PMC 排期总表订单指标',exact:true});
+ db=new DatabaseSync(path.join(root,'workspace.sqlite'),{readOnly:true});
+ const fingerprint=()=>db.prepare('SELECT id,kind,data FROM records ORDER BY id').all(),beforeDetail=fingerprint();
  await dashboard.locator('.pmc-dash-kpis').waitFor();assert.equal(await dashboard.locator('.pmc-dash-kpis .pmc-dash-kpi').count(),6);
+ const kpiCards=dashboard.locator('.pmc-dash-kpis .pmc-dash-kpi');
+ assert.doesNotMatch(await dashboard.innerText(),/OTD|完工时效|订单准时率/i);
+ assert.equal(await dashboard.getByRole('img',{name:/OTD|完工时效|准时率/i}).count(),0);
+ const overdueKpi=kpiCards.filter({hasText:'逾期未完工订单'});
+ const overdueValue=overdueKpi.locator('.pmc-dash-kpi-val');
+ assert.match(await overdueValue.innerText(),/^3\s*单$/);
+ assert.match(await overdueKpi.innerText(),/近90天\s*·\s*基准日 \d{4}-\d{2}-\d{2}/);
+ assert.match(await overdueKpi.innerText(),/另有 1 单缺少工单交期/);
+ assert.equal(await kpiCards.filter({hasText:'订单平均周期'}).locator('.pmc-dash-kpi-val').innerText(),'—');
+ assert.equal(await kpiCards.filter({hasText:'订单总欠数'}).locator('.pmc-dash-kpi-val').innerText(),'待核实');
  const ranges=page.getByRole('group',{name:'统计时间范围',exact:true});
  const coverage=page.getByRole('region',{name:'MES 时间范围覆盖',exact:true});
  const requestsBeforeRangeSelection=syntheticHttpRequests;
@@ -72,10 +103,70 @@ try{
   const range=ranges.getByRole('button',{name:label,exact:true});await range.click();assert.equal(await range.getAttribute('aria-pressed'),'true');
   await coverage.waitFor();const scopeText=await coverage.innerText();assert.match(scopeText,/工序.*排产.*报工/s);assert.match(scopeText,/达成率/);assert.match(scopeText,/投料明细/);assert.match(scopeText,/2026-09-08/);assert.match(scopeText,/2026-11-07/);assert.match(scopeText,/2026-12-06/);
  }
+ const cycleValues=dashboard.locator('.pmc-dash-hbar-val');
+ assert((await cycleValues.allTextContents()).some(value=>value.includes('—')));
+ pass('MES headline cards keep unknown shortage, cycle and missing due dates separate from verified overdue orders.');
+ const pmcSummary=dashboard.getByRole('region',{name:'PMC 排期总表汇总指标',exact:true});await pmcSummary.waitFor();
+ const summaryText=await pmcSummary.innerText();
+ assert.match(summaryText,/来源\s*·\s*PMC 排期总表\s*·\s*已关联 2 单\s*·\s*58 张 MES 工单关联待核实/);
+ assert.match(summaryText,/入仓欠数\s*35\s*副/);
+ assert.match(summaryText,/入仓准时\s*1 单按期/);
+ assert.match(summaryText,/齐料进度\s*1 单已登记/);
+ await page.getByRole('button',{name:/计划与齐套/}).click();
+ assert.equal(await pmcSummary.innerText(),summaryText);
+ await page.getByRole('button',{name:/订单进度/}).click();
  await ranges.getByRole('button',{name:'近90天',exact:true}).click();assert.equal(syntheticHttpRequests,requestsBeforeRangeSelection);pass('Long time selections explain the verified report and single-day workorder query coverage without another MES query.');
- const timely=dashboard.locator('.pmc-dash-donut-list').getByRole('button',{name:/按期完工/});
- await timely.click();const orderCards=dashboard.locator('.mes-order-card');await orderCards.first().waitFor();assert.equal(await orderCards.count(),1);assert.match(await orderCards.first().innerText(),/SYN-MES-002/);
- await orderCards.first().click();const orderDialog=page.getByRole('dialog',{name:'订单生产进度 · SYN-MES-002',exact:true});await orderDialog.locator('.mes-subwo-card').click();const completedDetail=page.getByRole('dialog',{name:'子工单详情 · SYN-MES-002',exact:true});await completedDetail.waitFor();await page.keyboard.press('Escape');await completedDetail.waitFor({state:'hidden'});pass('The OTD legend drills down to the single on-time order and opens its sub-workorder detail.');
+ const chart=dashboard.locator('.mes-overdue-donut');
+ await chart.getByRole('img',{name:'未完工订单逾期天数分布',exact:true}).waitFor();
+ assert.equal(await chart.locator('.pmc-dash-donut-center strong').innerText(),'3');
+ const statusFilters=dashboard.getByRole('group',{name:'订单状态筛选',exact:true});
+ const orderCards=dashboard.locator('.mes-order-card');
+ const orderQuery=dashboard.getByLabel('搜索订单号、客户代码或款号',{exact:true});
+ async function assertOrders(label,orders){
+  const selected=statusFilters.getByRole('button',{name:label+' ('+orders.length+')',exact:true,pressed:true});
+  await selected.waitFor();
+  assert.equal(await orderQuery.inputValue(),'');
+  assert.deepEqual((await orderCards.locator('.mes-order-no').allTextContents()).sort(),orders);
+ }
+ await orderQuery.fill('SYN-MES-002');
+ await overdueKpi.click();
+ await assertOrders('逾期未完工',['SYN-MES-000','SYN-MES-006','SYN-MES-060']);
+ const bands=[['逾期 1–7 天','SYN-MES-000'],['逾期 8–30 天','SYN-MES-006'],['逾期 31 天及以上','SYN-MES-060']];
+ for(const [label,order] of bands){
+  const legend=chart.getByRole('button').filter({hasText:label});
+  assert.match(await legend.locator('.pmc-dash-donut-right').innerText(),/^1\s*单/);
+  await legend.click();
+  await assertOrders(label,[order]);
+ }
+ assert.match(await orderCards.first().innerText(),/含\s*2\s*张工单/);
+ await orderCards.first().click();
+ const grouped=page.getByRole('dialog',{name:'订单生产进度 · SYN-MES-060',exact:true});
+ await grouped.locator('.mes-subwo-card').first().waitFor();
+ assert.equal(await grouped.locator('.mes-subwo-card').count(),2);
+ for(const child of ['SYN-MES-004','SYN-MES-060'])assert.equal(await grouped.locator('.mes-subwo-card').filter({hasText:child}).count(),1);
+ await page.keyboard.press('Escape');await grouped.waitFor({state:'hidden'});
+ await ranges.getByRole('button',{name:'近30天',exact:true}).click();
+ assert.match(await overdueValue.innerText(),/^2\s*单$/);
+ await overdueKpi.click();
+ await assertOrders('逾期未完工',['SYN-MES-000','SYN-MES-006']);
+ const department=page.getByLabel('按生产部门筛选',{exact:true});
+ await department.selectOption('装配车间');
+ await chart.getByText('当前范围暂无逾期未完工订单',{exact:true}).waitFor();
+ assert.match(await overdueValue.innerText(),/^0\s*单$/);
+ assert.equal(await orderCards.count(),0);
+ await department.selectOption('');
+ await ranges.getByRole('button',{name:'近90天',exact:true}).click();
+ assert.equal(syntheticHttpRequests,requestsBeforeRangeSelection);
+ pass('Verified overdue orders replace OTD. Counts, age groups and order details agree across time and department filters.');
+ await statusFilters.getByRole('button',{name:'已完工 (1)',exact:true}).click();
+ await assertOrders('已完工',['SYN-MES-002']);
+ await orderCards.first().click();const orderDialog=page.getByRole('dialog',{name:'订单生产进度 · SYN-MES-002',exact:true});
+ const pmcCompleted=pmcMetrics(orderDialog);await pmcCompleted.waitFor();
+ await pmcCompleted.getByRole('heading',{name:'PMC 排期总表 · 整单指标',exact:true}).waitFor();
+ assert.match(await pmcCompleted.innerText(),/入仓欠数\s*0\s*副/);
+ assert.match(await pmcCompleted.innerText(),/入仓准时\s*按期入仓/);
+ assert.match(await pmcCompleted.innerText(),/齐料进度\s*已登记/);
+ await orderDialog.locator('.mes-subwo-card').click();const completedDetail=page.getByRole('dialog',{name:'子工单详情 · SYN-MES-002',exact:true});await completedDetail.waitFor();await page.keyboard.press('Escape');await completedDetail.waitFor({state:'hidden'});pass('The completed order filter opens the original order and its sub-workorder detail.');
  await page.evaluate(()=>scrollTo(0,0));await page.screenshot({path:path.join(root,'mes-dashboard-desktop.png'),fullPage:true});
  await ledger.click();const table=sourceTable('MES 子工单总览');await table.waitFor();
  const ledgerPage=page.getByRole('tabpanel');const detailName='子工单详情 · SYN-MES-060';const dialog=page.getByRole('dialog',{name:detailName,exact:true});
@@ -85,10 +176,17 @@ try{
  await pop.getByRole('button',{name:'按条件筛选',exact:true}).click();await pop.getByLabel('筛选工单备注起始值',{exact:true}).fill('ONLY-LAST-PAGE');await pop.getByRole('button',{name:'确定',exact:true}).click();
  await workorderLink(table,'060').waitFor();assert.equal(await table.locator('.mes-order-link').count(),1);pass('A column condition finds a record beyond page one using the complete authorized dataset.');
  await customer.selectOption('A');await page.getByText('当前范围暂无记录。',{exact:false}).waitFor();await customer.selectOption('B');
- db=new DatabaseSync(path.join(root,'workspace.sqlite'),{readOnly:true});const fingerprint=()=>db.prepare('SELECT id,kind,data FROM records ORDER BY id').all();const beforeDetail=fingerprint();
  const trigger=workorderLink(table,'060');await trigger.click();await dialog.waitFor();await dialog.getByText('ONLY-LAST-PAGE',{exact:false}).waitFor();assert((await dialog.locator('dd').filter({hasText:'ONLY-LAST-PAGE'}).innerText()).includes('完整备注\n完整备注'));await dialog.getByRole('table',{name:'工单报工详情',exact:true}).getByText('审批完成',{exact:true}).waitFor();await dialog.getByText(/查询窗口.*2026-12-06.*2026-12-07/).waitFor();
+ const pmcPartial=pmcMetrics(dialog);await pmcPartial.waitFor();const partialText=await pmcPartial.innerText();
+ assert.match(partialText,/入仓欠数\s*35\s*副/);assert.match(partialText,/入仓准时\s*待核实/);assert.match(partialText,/齐料进度\s*待核实/);
  assert.deepEqual(fingerprint(),beforeDetail);await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});assert.equal(await trigger.evaluate(el=>document.activeElement===el),true);pass('Customer and column filters combine; clicked details show full notes, tasks and reports without writes, and Escape returns focus.');
  await page.getByRole('button',{name:'清除列筛选',exact:true}).click();await page.getByRole('button',{name:'重置条件',exact:true}).click();
+ await workorderLink(table,'000').click();const unmatched=page.getByRole('dialog',{name:'子工单详情 · SYN-MES-000',exact:true});
+ const pmcUnmatched=pmcMetrics(unmatched);await pmcUnmatched.waitFor();
+ assert.match(await pmcUnmatched.innerText(),/未能唯一关联.*PMC 订单/);
+ assert.equal(await pmcUnmatched.getByText('待核实',{exact:true}).count(),3);
+ await page.keyboard.press('Escape');await unmatched.waitFor({state:'hidden'});assert.deepEqual(fingerprint(),beforeDetail);
+ pass('PMC order details expose the total-table source, real zero and known shortage, timing and kit status, and keep incomplete or unmatched metrics pending without writes.');
  await tab(/排产情况/).click();const schedules=sourceTable('MES 排产情况');
  await customer.selectOption('A');await workorderLink(schedules,'059').waitFor();await workorderLink(schedules,'060').waitFor({state:'hidden'});
  const search=page.getByLabel('搜索 MES 订单或工单',{exact:true});await search.fill('SYN-MES-060');await workorderLink(schedules,'059').waitFor({state:'hidden'});assert.equal(await schedules.locator('.mes-order-link').count(),0);
@@ -111,7 +209,14 @@ try{
  await tab(/投料明细/).click();const materialStatus=page.getByRole('tabpanel').getByLabel('MES 投料明细数据状态',{exact:true});await materialStatus.filter({hasText:/上次|过期|沿用|较旧|保留/}).waitFor();await sourceTable('MES 投料明细').getByText('合成投料用料',{exact:true}).waitFor();
  const statusAfterOptionalFailure=(await api('workspace/mes-dashboard-data')).sourceStatus;assert.equal(statusAfterOptionalFailure.complish.state,'stale');assert.equal(statusAfterOptionalFailure.materialUses.state,'stale');pass('Failed optional reports and material queries show their prior source status while the core snapshot stays usable.');
  await tab(/MES 子工单/).click();const successful=(await api('workspace/mes-dashboard-data')).lastSuccessAt;failingEndpoints.clear();failingEndpoints.add('filterWorkorder');await syncButton.click();await page.getByText('最近同步未完成：',{exact:false}).waitFor();assert.equal((await api('workspace/mes-dashboard-data')).lastSuccessAt,successful);assert.equal(await table.locator('.mes-order-link').count(),25);failingEndpoints.clear();pass('A failed core query leaves the previous snapshot visible with a failure notice.');
- await page.setViewportSize({width:390,height:844});await page.reload();await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();await ledger.click();await table.waitFor();const geometry=await page.evaluate(()=>({width:innerWidth,document:document.documentElement.scrollWidth}));assert(geometry.document<=geometry.width+1,JSON.stringify(geometry));await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains wide source tables without overflowing the page.');
+ const assertNoPageOverflow=async()=>{
+  const geometry=await page.evaluate(()=>({width:innerWidth,document:document.documentElement.scrollWidth}));
+  assert(geometry.document<=geometry.width+1,JSON.stringify(geometry));
+ };
+ await page.setViewportSize({width:390,height:844});await page.reload();await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();
+ await pmcSummary.waitFor();await assertNoPageOverflow();
+ await ledger.click();await table.waitFor();await assertNoPageOverflow();
+ await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains the PMC summary and wide source tables without overflowing the page.');
  const mesData=await api('workspace/mes-dashboard-data');assert.equal(mesData.orderResults.length,1);assert.equal(mesData.procedureResults.length,1);assert.equal(mesData.reports.filter(r=>r.wtaid==='SYN-RESULT').length,1);pass('Native unpaged report results feed the existing report ledger once, without adding a tab or changing the dashboard.');
  const after=await api('workspace/data');for(const name of ['orders','reports','attachments','corrections'])assert.deepEqual(after[name],before[name]);assert.deepEqual(errors,[]);
  await fs.writeFile(path.join(root,'result.json'),JSON.stringify({passed:checks.length,checks,realMesRequests:0,syntheticHttpRequests,productionTouched:false},null,2));console.log(JSON.stringify({passed:checks.length,report:path.join(root,'result.json')}));

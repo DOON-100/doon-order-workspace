@@ -14,7 +14,6 @@ export function validPendingRow(row:KingdeeQueryRow){
 export async function kingdeeCurrentVersion(s:State,c:KingdeeConfig){
  return sha(JSON.stringify(s.records.filter(r=>['kingdee_pending_api_row','kingdee_pending_sync_state'].includes(r.kind)&&r.accountId===c.accountId).sort((a,b)=>a.id.localeCompare(b.id))));
 }
-/** Mutable source cache only. Purchase ledgers, attachments and business follow-up are not targets. */
 export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQueryRow[],options:{full:boolean;window:KingdeePendingWindow;sourceAsOf:string;actorId:string;batchId:string}){
  const createdAt=now(),byId=new Map(s.records.map(r=>[r.id,r])),upserts:Entity[]=[],remove:Entity[]=[],seen=new Set<string>();
  const owned=apiRecords(s).filter(r=>r.accountId===c.accountId);
@@ -35,7 +34,6 @@ export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQue
   const inScope=options.window.initial?owned:owned.filter(r=>matchesKingdeePendingBillDate(r.row.values[1],options.window));
   remove.push(...inScope.filter(r=>!seen.has(r.id)));
   const ownedIds=new Set(inScope.map(r=>r.id));
-  // Retire the former per-row change copies as this cache now keeps current values only.
   remove.push(...s.records.filter(r=>r.kind==='kingdee_pending_schedule_issue'&&ownedIds.has(r.recordId)));
  }
  const id='kingdee_pending_sync_state_'+await sha(c.accountId),previous=byId.get(id);
@@ -45,18 +43,15 @@ export async function planKingdeeCurrent(s:State,c:KingdeeConfig,rows:KingdeeQue
  return {upserts,remove,marker,result:{inserted,updated,removed,unchanged,held}};
 }
 
-/** Revision and optional scheduler fence cover replacement, deletion, receipt and metadata together. */
 export async function commitKingdeeCurrent(s:State,plan:Awaited<ReturnType<typeof planKingdeeCurrent>>,extra:Entity[],lease?:{workerId:string;fence:number}){
  const db=database(),guard=newId('txn'),writes=[...plan.upserts,plan.marker,...extra];
  const leaseSql=lease?" AND EXISTS(SELECT 1 FROM kingdee_pending_schedule_lease WHERE id='scheduler' AND worker=? AND fence=? AND expires_at>(CAST(strftime('%s','now') AS INTEGER)*1000+1000))":'';
  const statements=[db.prepare("INSERT INTO transaction_guards(id,valid) VALUES(?,CASE WHEN (SELECT revision FROM workspace_revision WHERE id='main')=?"+leaseSql+' THEN 1 ELSE 0 END)').bind(guard,s.revision,...(lease?[lease.workerId,lease.fence]:[])),
   ...plan.remove.map(r=>db.prepare('DELETE FROM records WHERE id=? AND kind=?').bind(r.id,r.kind)),
   ...writes.map(r=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').bind(r.id,r.kind,JSON.stringify(r))),
-  // Verify persisted current rows inside the same transaction, before a concurrent sync can change them.
   ...writes.map(r=>db.prepare('UPDATE transaction_guards SET valid=CASE WHEN EXISTS(SELECT 1 FROM records WHERE id=? AND kind=? AND data=?) THEN 1 ELSE 0 END WHERE id=?').bind(r.id,r.kind,JSON.stringify(r),guard)),
   ...plan.remove.map(r=>db.prepare('UPDATE transaction_guards SET valid=CASE WHEN NOT EXISTS(SELECT 1 FROM records WHERE id=?) THEN 1 ELSE 0 END WHERE id=?').bind(r.id,guard)),
   db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'"),db.prepare('DELETE FROM transaction_guards WHERE id=?').bind(guard)];
  try{await db.batch(statements);}catch(e){if(String(e).includes('revision_must_match'))throw new AppError('数据或定时租约已变化，本次未同步，请重新读取。',409);throw e;}
  invalidateSnapshotCache();
- // A later successful sync can replace these rows. Replay uses the durable batch result, not old row hashes.
 }

@@ -24,7 +24,6 @@ Write-Host 'Scope: saved audit, authentication, module versions/events, embedded
 Write-Host '[Time] Operator | Action | Target | Source | Relation | IP'
 $initial = $true
 while ($true) {
-    # Base64 protects multiline Python quotes when Windows PowerShell passes native arguments.
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($query))
     $command = 'printf %s ' + $encoded + ' | base64 -d | python3 -'
     $raw = & $wb exec --instance-id $InstanceId --region $Region --profile $Profile --command $command --timeout 30 --output json

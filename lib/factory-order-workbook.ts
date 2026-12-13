@@ -4,8 +4,6 @@ import {clean,type Order,type Entity} from './domain';
 import {AppError} from './store';
 import {openWorkbook,sheetRows} from './workbooks';
 
-// Same column order as the customer's 032R2 production order. Customer data is
-// stored in the private file bucket, never bundled into the application.
 export const factoryHeaders=['件号#','图纸编号','款号','色号','系列','材质',
  'Front + pad arm + end piece (female)','金属/烟斗杆/庄头',
  'end piece insert','庄头角花','Nose pad','叶子',
@@ -16,7 +14,7 @@ export const factoryHeaders=['件号#','图纸编号','款号','色号','系列'
  '_明细编号','_订单版本','_内部订单版本','内部订单状态','翻单参考','交货批次','原订单镜片','_表格基线'];
 const englishParts=[['Front + pad arm + end piece (female)'],['end piece insert'],['Nose pad'],['Temple','Temple (entire)','Temple (end piece male only)'],['end tip insert - house'],['end tip insert - cover','end tip insert']];
 const chineseParts=[['前框+鼻臂+庄头母件','金属/烟斗杆/庄头'],['庄头嵌件','庄头角花'],['鼻托','叶子'],['整支镜腿','镜腿','金脾'],['脚套嵌件底座','片仔底座'],['脚套嵌件盖','脚套嵌件','脾尾角花']];
-const esc=(v:unknown)=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+import {escapeXml as esc} from './markup-escape';
 const xmlCell=(address:string,value:unknown,style='')=>typeof value==='number'?`<c r="${address}"${style}><v>${value}</v></c>`:`<c r="${address}"${style} t="inlineStr"><is><t xml:space="preserve">${esc(value)}</t></is></c>`;
 function component(text:string,aliases:string[]){for(const line of text.split(/\r?\n/)){const split=line.search(/[:：]/);if(split<0)continue;const label=line.slice(0,split).trim();if(aliases.some(a=>label.toLowerCase()===a.toLowerCase()))return line.slice(split+1).trim();}return '';}
 export function factoryValues(o:Order,v:Entity|undefined,index:number){
@@ -32,8 +30,6 @@ function pairedFactoryWorkbook(orders:Order[],latest:Map<string,Entity>,template
  const parsedTemplate=template?inspectFactoryTemplate(template):undefined;
  const colorSheet=parsedTemplate?.book.Sheets['颜色'],colorRows=colorSheet?XLSX.utils.sheet_to_json<unknown[]>(colorSheet,{header:1}):[],colorMap=new Map(colorRows.filter(r=>r[2]&&r[3]).map(r=>[clean(r[2]),clean(r[3])]));
  const rows=orders.map((o,i)=>{let v=latest.get(o.id);if(parsedTemplate){const sheet=parsedTemplate.book.Sheets[parsedTemplate.name],model=clean(o.extra?.['客户款号']||o.extra?.['客款号']).replace(/\s/g,'');let extra={...o.extra};for(let r=21;r<=XLSX.utils.decode_range(sheet['!ref']||'A1').e.r+1;r++)if(model&&clean(sheet['C'+r]?.v).replace(/\s/g,'').split('-')[0]===model&&clean(sheet['D'+r]?.v)===o.color){const material=clean(v?.materialSpec).replace(/^(胶圈|脚套)[:：]\s*/,'');if(clean(sheet['S'+r]?.v)===material){extra['板料英文']=material;extra['板料中文']=clean(sheet['T'+r]?.v);}break;}o={...o,extra};
-   // Only unconfirmed draft wording uses the supplied template's colour dictionary.
-   // Reviewed versions retain the exact wording already approved in the system.
    if(v?.status==='待客服确认'&&colorMap.size){v={...v};for(const field of ['chineseProcess','platingSpec'])v[field]=clean(v[field]).split('\n').map((line:string)=>{const cut=line.search(/[:：]/);if(cut<0)return line;const label=line.slice(0,cut).trim(),index=chineseParts.findIndex(a=>a.includes(label));if(index<0)return line;const mapped=colorMap.get(component(clean(v!.sourceEnglish),englishParts[index]));return mapped?line.slice(0,cut+1)+mapped:line;}).join('\n');}
   }return factoryValues(o,v,i);}),o=orders[0];
  const total=orders.reduce((n,o)=>n+o.quantity,0),footer=20+rows.length+1;
@@ -47,7 +43,6 @@ function pairedFactoryWorkbook(orders:Order[],latest:Map<string,Entity>,template
  const tags=workbook.match(/<sheet\b[^>]*\/?\s*>/g)||[],tag=tags.find(t=>t.includes(`name="${esc(name)}"`));if(!tag)throw new AppError('模板工作表关系无法读取。');
  const rid=tag.match(/r:id="([^"]+)"/)?.[1],relation=(rels.match(/<Relationship\b[^>]*\/?\s*>/g)||[]).find(t=>t.includes(`Id="${rid}"`)),target=relation?.match(/Target="([^"]+)"/)?.[1];if(!target)throw new AppError('模板工作表文件不存在。');
  const key=target.startsWith('/')?target.slice(1):'xl/'+target.replace(/^\.\//,'');let xml=strFromU8(files[key]);
- // Resolve shared strings before removing the pool, which can contain old orders.
  xml=xml.replace(/<c\b[^>]*?\bt="s"[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g,full=>{const addr=full.match(/r="([^"]+)"/)?.[1],style=full.match(/\bs="[^"]*"/)?.[0];return addr?xmlCell(addr,sourceSheet[addr]?.v||'',style?' '+style:''):full;});
  const oldRows=xml.match(/<row\b[^>]*?(?:\/>|>[\s\S]*?<\/row>)/g)||[],sample=oldRows.find(r=>/^<row\b[^>]*\br="21"/.test(r))||'';
  const styles=new Map<string,string>();for(const cell of sample.match(/<c\b[^>]*>/g)||[]){const a=cell.match(/r="([A-Z]+)21"/)?.[1],s=cell.match(/\bs="[^"]*"/)?.[0];if(a&&s)styles.set(a,' '+s);}
@@ -55,22 +50,17 @@ function pairedFactoryWorkbook(orders:Order[],latest:Map<string,Entity>,template
  const retained=oldRows.filter(r=>Number(r.match(/\br="(\d+)"/)?.[1])<21).join('');
  const dynamic=rows.map((r,i)=>`<row r="${21+i}" ${ht} customHeight="1">${r.map((v,j)=>{const col=XLSX.utils.encode_col(j);return xmlCell(col+(21+i),v,styles.get(col)||styles.get('Z')||'');}).join('')}</row>`).join('')+`<row r="${footer}" ht="28" customHeight="1">${xmlCell('A'+footer,'合计',styles.get('A')||'')}${xmlCell('W'+footer,total,styles.get('W')||'')}</row>`;
  xml=xml.replace(/<sheetData\b[^>]*>[\s\S]*?<\/sheetData>/,`<sheetData>${retained}${dynamic}</sheetData>`);
- // Preserve header pictures, column widths, styles and print settings; replace only order data.
  for(const [a,v] of Object.entries({A2:'中英文内部订单 / Bilingual Factory Order',B13:o.customer,Y13:o.orderNo,B14:'翻单',Y14:`客户 PO：${o.customerPO}；参考：${o.extra?.['翻单参考']||'待填写'}；待确认`,F16:'生产单（导出不代表下发）',U7:'',U8:'',U9:'',U10:''})){
   const re=new RegExp(`<c\\b[^>]*\\br="${a}"[^>]*?(?:/>|>[\\s\\S]*?</c>)`);const old=xml.match(re)?.[0],style=old?.match(/\bs="[^"]*"/)?.[0];const cell=xmlCell(a,v,style?' '+style:'');if(old)xml=xml.replace(re,cell);else xml=xml.replace(new RegExp(`(<row\\b[^>]*\\br="${a.match(/\d+/)![0]}"[^>]*>)`),'$1'+cell);
  }
- // Add round-trip columns to the existing header without changing its paired labels.
  xml=xml.replace(/(<row\b[^>]*\br="20"[^>]*>)([\s\S]*?)(<\/row>)/,(_,a,body,z)=>a+body.replace(/<c\b[^>]*\br="(?:AA|AB|AC|AD|AE|AF|AG|AH|AI|AJ|AK|AL|AM|AN|AO)20"[^>]*(?:\/>|>[\s\S]*?<\/c>)/g,'')+factoryHeaders.slice(26).map((v,i)=>xmlCell(XLSX.utils.encode_col(26+i)+'20',v)).join('')+z);
  xml=xml.replace(/<dimension[^>]*\/>/,`<dimension ref="A1:AO${footer}"/>`).replace(/<autoFilter\b[^>]*\/>|<autoFilter\b[^>]*>[\s\S]*?<\/autoFilter>/g,'').replace(/<sheetProtection\b[^>]*\/>/g,'').replace(/<mergeCell\b[^>]*ref="[^"]+"[^>]*\/>/g,t=>{const range=t.match(/ref="([^"]+)"/)?.[1]||'';return Math.max(...(range.match(/\d+/g)||[]).map(Number))>20?'':t;}).replace(/<mergeCells\b[^>]*>([\s\S]*?)<\/mergeCells>/g,(_,body)=>`<mergeCells count="${(body.match(/<mergeCell\b/g)||[]).length}">${body}</mergeCells>`).replace(/<legacyDrawing\b[^>]*\/>/g,'').replace(/<hyperlinks\b[^>]*>[\s\S]*?<\/hyperlinks>/g,'').replace(/<dataValidations\b[^>]*>[\s\S]*?<\/dataValidations>/g,'');
  xml=xml.replace(/<cols>([\s\S]*?)<\/cols>/,(_,body)=>'<cols>'+body.replace(/<col\b[^>]*\/>/g,(col:string)=>{const min=Number(col.match(/min="(\d+)"/)?.[1]),max=Number(col.match(/max="(\d+)"/)?.[1]);return min>26?'':max>26?col.replace(/max="\d+"/,'max="26"'):col;})+'<col min="27" max="33" width="32" customWidth="1"/><col min="34" max="36" width="18" customWidth="1" hidden="1"/><col min="37" max="39" width="20" customWidth="1"/><col min="40" max="41" width="20" customWidth="1" hidden="1"/></cols>');
  files[key]=strToU8(xml);workbook=workbook.replace(/<sheets>[\s\S]*?<\/sheets>/,`<sheets>${tag.replace(/name="[^"]*"/,'name="中英内部订单"')}</sheets>`).replace(/<definedNames>[\s\S]*?<\/definedNames>/g,'').replace(/<externalReferences>[\s\S]*?<\/externalReferences>/g,'').replace(/activeTab="\d+"/g,'activeTab="0"').replace(/firstSheet="\d+"/g,'firstSheet="0"').replace('</sheets>',`</sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">'中英内部订单'!$A$1:$Z$${footer}</definedName></definedNames>`);files['xl/workbook.xml']=strToU8(workbook);
  rels=rels.replace(/<Relationship\b[^>]*\/?\s*>/g,t=>/\/(worksheet|sharedStrings|calcChain)"/.test(t)&&!t.includes(`Id="${rid}"`)?'':t);files['xl/_rels/workbook.xml.rels']=strToU8(rels);
- // Keep only the selected sheet's relationship graph. Unreferenced worksheets,
- // comments, caches and shared strings must not leak historical order contents.
  const normalize=(path:string)=>{const parts:string[]=[];for(const p of path.split('/')){if(p==='..')parts.pop();else if(p&&p!=='.')parts.push(p);}return parts.join('/');};
  for(const p of Object.keys(files).filter(p=>p.endsWith('.rels'))){files[p]=strToU8(strFromU8(files[p]).replace(/<Relationship\b[^>]*\/?\s*>/g,t=>/TargetMode="External"/.test(t)||/\/(comments|vmlDrawing|calcChain|sharedStrings|externalLink|core-properties|extended-properties)"/.test(t)?'':t));}
  const reachable=new Set(['[Content_Types].xml']);const visit=(p:string)=>{if(reachable.has(p)||!files[p])return;reachable.add(p);const slash=p.lastIndexOf('/'),rel=p==='__root'?'_rels/.rels':p.slice(0,slash+1)+'_rels/'+p.slice(slash+1)+'.rels';if(!files[rel])return;reachable.add(rel);for(const t of strFromU8(files[rel]).match(/<Relationship\b[^>]*\/?\s*>/g)||[]){const target=t.match(/Target="([^"]+)"/)?.[1];if(target)visit(target.startsWith('/')?target.slice(1):normalize(p.slice(0,slash+1)+target));}};
- // OOXML package root has a special relationships filename.
  if(files['_rels/.rels']){reachable.add('_rels/.rels');for(const t of strFromU8(files['_rels/.rels']).match(/<Relationship\b[^>]*\/?\s*>/g)||[]){const target=t.match(/Target="([^"]+)"/)?.[1];if(target)visit(normalize(target));}}
  visit('xl/workbook.xml');for(const p of Object.keys(files))if(!reachable.has(p))delete files[p];
  files['[Content_Types].xml']=strToU8(strFromU8(files['[Content_Types].xml']).replace(/<Override\b[^>]*\/?\s*>/g,t=>{const p=t.match(/PartName="\/([^"]+)"/)?.[1];return p&&!files[p]?'':t;}));
@@ -153,9 +143,6 @@ function embedHeaderCellImages(files:Record<string,Uint8Array>,sheetPath:string)
  files[sheetPath]=strToU8(xml);
 }
 
-// Each language uses the supplied template's own columns and pictures. Hiding
-// counterpart/round-trip columns retains the original anchors and row identity.
-// The two sheets remain independently editable without creating duplicate orders.
 export function factoryWorkbook(orders:Order[],latest:Map<string,Entity>,template?:ArrayBuffer){
  const paired=pairedFactoryWorkbook(orders,latest,template),book=openWorkbook(paired),source=book.Sheets[book.SheetNames[0]],files=unzipSync(new Uint8Array(paired));
  let workbook=strFromU8(files['xl/workbook.xml']),rels=strFromU8(files['xl/_rels/workbook.xml.rels']);
@@ -163,7 +150,7 @@ export function factoryWorkbook(orders:Order[],latest:Map<string,Entity>,templat
  const relation=(rels.match(/<Relationship\b[^>]*\/?\s*>/g)||[]).find(t=>t.includes(`Id="${rid}"`))!,target=relation.match(/Target="([^"]+)"/)?.[1]!;
  const key=target.startsWith('/')?target.slice(1):packagePath('xl/'+target),second='xl/worksheets/factory-english.xml',sourceXml=strFromU8(files[key]);
  const footer=21+orders.length,technical=[33,34,35,39,40];
- for(const [language,name] of languageNames.entries()){
+ for(const language of languageNames.keys()){
   let xml=sourceXml;const hidden=new Set([...technical,...(language?[7,9,11,13,15,17,19,27,28,29]:[6,8,10,12,14,16,18,26])]);
   xml=xml.replace(/<sheetView\b[^>]*>/g,t=>t.replace(/\s+tabSelected="[^"]*"/g,'').replace(/\/?\s*>$/,`${language?'':' tabSelected="1"'}${t.endsWith('/>')?'/>':'>'}`));
   const oldCols=xml.match(/<cols>([\s\S]*?)<\/cols>/)?.[1]||'',cols=factoryHeaders.map((_,i)=>{
@@ -173,7 +160,6 @@ export function factoryWorkbook(orders:Order[],latest:Map<string,Entity>,templat
   }).join('');
   xml=oldCols?xml.replace(/<cols>[\s\S]*?<\/cols>/,`<cols>${cols}</cols>`):xml.replace('<sheetData>',`<cols>${cols}</cols><sheetData>`);
   for(let i=0;i<factoryHeaders.length;i++){
-   // Keep the template's detailed part numbers and screw specifications.
    const header=i>=6&&i<20?source[XLSX.utils.encode_col(i)+'20']?.v:(language?englishHeaders[i]:factoryHeaders[i]);
    xml=setXmlCell(xml,XLSX.utils.encode_col(i)+'20',header||factoryHeaders[i]);
   }
@@ -187,8 +173,6 @@ export function factoryWorkbook(orders:Order[],latest:Map<string,Entity>,templat
   xml=setXmlCell(xml,'A'+footer,language?'Total':'合计');
   files[language?second:key]=strToU8(xml);
  }
- // A drawing part belongs to one worksheet. Clone drawing XML and its relations;
- // embedded image assets can be shared by both sheets.
  const sourceRel=relationPath(key);let contentTypes=strFromU8(files['[Content_Types].xml']);
  if(files[sourceRel]){
   let cloned=strFromU8(files[sourceRel]);
@@ -221,8 +205,6 @@ export function readFactoryRows(bytes:ArrayBuffer,context:{customer:string;order
    const baseline=clean(sheet['AO'+r]?.v);if(!baseline)continue;let base:unknown[];try{base=JSON.parse(baseline);}catch{throw new AppError(`英文订单第${r}行表格基线损坏，请重新导出。`);}
    if(Array.isArray(base))for(const [col,index,translate] of [['U',14,englishLens],['Z',19,englishNotes]] as const){const cell=sheet[col+r];if(cell&&!cell.f&&clean(cell.v)===translate(clean(base[index]))){cell.v=base[index] as string;delete cell.w;}}
   }
-  // Translate labels in memory only; both export variants retain the canonical
-  // column addresses and hidden original values used by the existing importer.
   factoryHeaders.forEach((h,i)=>sheet[XLSX.utils.encode_col(i)+'20']={t:'s',v:h});
   return {name,rows:readPairedFactoryRows(book,name,context)};
  });

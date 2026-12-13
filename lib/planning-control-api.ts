@@ -1,5 +1,6 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
-import {all,canRead,newId,now,strictDate,type Entity,type Member,type Order,type Report,type State} from './domain';
+import {recordOfKind,all,canRead,newId,now,strictDate,type Entity,type Member,type Order,type Report,type State} from './domain';
 import {balance,active} from './ledger';
 import {AppError,audit,commit,json} from './store';
 import {planningScenarios,planningModule,planningManager,planningAssignee,planningLive,planningVisible,planningSource,planningSourceLabel,planningSourceChanged,planningValueError,planningCalculationResult,type PlanningRecord,type PlanningCalculation,type PlanningValues} from './planning-control';
@@ -37,7 +38,7 @@ function allocationVisible(s:State,m:Member,a:Allocation){const o=planningSource
 function windowVisible(_s:State,m:Member,_w:Window){return planningManager(m)||planningLive(m)&&m.role==='production';}
 function ownerProgress(s:State,m:Member,r:PlanningRecord){return !r.archived&&r.stage===1&&r.ownerId===m.id&&planningAssignee(m)&&planningVisible(s,m,r);}
 function recordDto(s:State,m:Member,r:PlanningRecord,history=false){
- const module=planningModule(r.scenarioId,r.moduleId),manager=planningManager(m),editable=!history&&!r.archived&&r.stage<2,changed=planningSourceChanged(s,r),progress=!history&&ownerProgress(s,m,r),owner=all(s,'member').find(x=>x.id===r.ownerId),ownerValid=!!owner&&planningAssignee(owner as Member)&&(!r.sourceOrderId||!!planningSource(s,r.sourceOrderId)&&canRead(owner as Member,planningSource(s,r.sourceOrderId)!));
+ const module=planningModule(r.scenarioId,r.moduleId),manager=planningManager(m),editable=!history&&!r.archived&&r.stage<2,changed=planningSourceChanged(s,r),progress=!history&&ownerProgress(s,m,r),owner=recordOfKind(s,'member',r.ownerId),ownerValid=!!owner&&planningAssignee(owner as Member)&&(!r.sourceOrderId||!!planningSource(s,r.sourceOrderId)&&canRead(owner as Member,planningSource(s,r.sourceOrderId)!));
  const validValues:PlanningValues={};for(const f of module?.fields||[])validValues[f.key]=r.values[f.key];
  return {id:r.id,version:r.version,code:r.code,scenarioId:r.scenarioId,moduleId:r.moduleId,title:r.title,ownerId:r.ownerId,ownerName:owner?.name||'原负责人',start:r.start,due:r.due,priority:r.priority,note:r.note,evidence:r.evidence,sourceOrderId:r.sourceOrderId,sourceOrderVersion:r.sourceOrderVersion,sourceOrderLabel:r.sourceOrderLabel,sourceChanged:changed,values:validValues,stage:r.stage,status:module?.statuses[r.stage]||'待核对',archived:r.archived,createdAt:r.createdAt,createdBy:r.createdBy,updatedAt:r.updatedAt,updatedBy:r.updatedBy,canEdit:editable&&manager,canProgress:progress&&!manager,editableValueKeys:editable&&manager?module?.fields.map(f=>f.key)||[]:progress?module?.progressFields||[]:[],canAdvance:!history&&manager&&!r.archived&&r.stage<3&&!changed&&ownerValid,canReturn:!history&&manager&&!r.archived&&r.stage>0,canArchive:!history&&manager&&!r.archived&&r.stage===3,canRestore:!history&&manager&&r.archived};
 }
@@ -48,7 +49,7 @@ function visible(s:State,m:Member,r:PlanningEntity){return r.kind===WINDOW?windo
 function dto(s:State,m:Member,r:PlanningEntity,history=false){return r.kind===RECORD?recordDto(s,m,r as PlanningRecord,history):r.kind===CALC?calculationDto(s,m,r as PlanningCalculation,history):r.kind===WINDOW?windowDto(s,m,r as Window,history):allocationDto(s,m,r as Allocation,history);}
 function requireEntity(s:State,m:Member,id:string){const r=unique(s,id) as PlanningEntity|undefined;if(!r||![RECORD,CALC,WINDOW,ALLOCATION].includes(r.kind)||!visible(s,m,r))throw new AppError('计划资料不存在或当前无权读取。',403);return r;}
 const canonical=(value:unknown):string=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonical).join(',')+']':'{'+Object.keys(value as object).sort().map(k=>JSON.stringify(k)+':'+canonical((value as Record<string,unknown>)[k])).join(',')+'}';
-async function hash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(value))))).map(v=>v.toString(16).padStart(2,'0')).join('');}
+async function hash(value:unknown){return sha256Hex(canonical(value));}
 async function replay(s:State,m:Member,action:string,input:{token:string}){const r=unique(s,REQUEST+'_'+input.token,REQUEST);if(!r)return null;if(r.actorId!==m.id||r.action!==action||r.hash!==await hash(input))throw new AppError('请求标识已用于其他内容。',409);const row=requireEntity(s,m,r.recordId);if(action==='planning-control-save'){if(!planningManager(m)&&!(row.kind===RECORD&&ownerProgress(s,m,row as PlanningRecord)))throw new AppError('当前无权重放该登记请求。',403);}else assertManager(m);return json({ok:true,idempotent:true,item:dto(s,m,row)});}
 async function persist(s:State,m:Member,action:string,input:{token:string},row:PlanningEntity,before?:PlanningEntity,reason=''){
  const allocationSource=row.kind===ALLOCATION?planningSource(s,(row as Allocation).sourceOrderId):undefined;

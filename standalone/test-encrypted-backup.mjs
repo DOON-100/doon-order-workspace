@@ -46,7 +46,6 @@ try {
 
   const encrypted = path.join(output, 'workspace.tar.gz.enc'), bytes = await fs.readFile(encrypted);
   bytes[24] ^= 1; await fs.writeFile(encrypted, bytes);
-  // Rewrite the public hash: GCM must still reject a forged ciphertext.
   const manifestFile = path.join(output, 'manifest.json'), manifest = JSON.parse(await fs.readFile(manifestFile, 'utf8'));
   manifest.archive.sha256 = createHash('sha256').update(bytes).digest('hex');
   await fs.writeFile(manifestFile, JSON.stringify(manifest));

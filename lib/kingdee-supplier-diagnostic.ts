@@ -14,7 +14,6 @@ function field(value:unknown,max:number){
  return value;
 }
 
-/** A bounded diagnostic: no import, modifications, timer, contacts or banking details. */
 export async function kingdeeSupplierDiagnosticGet(action:string,req:Request,m:Member):Promise<Response|null>{
  if(action!=='kingdee-supplier-diagnostic')return null;
  if(!m.active||!broad(m))throw new AppError('仅有效 PMC / 采购和管理员可检查金蝶供应商连接。',403);

@@ -1,5 +1,3 @@
-// Snapshot cache (plan C) correctness. Synthetic database only; no running
-// service, production files or credentials.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -19,14 +17,12 @@ await build({entryPoints:['lib/store.ts'],outdir:path.join(dir,'build'),bundle:t
 const store=await import(pathToFileURL(path.join(dir,'build/store.js')).href);
 const put=(id,kind,data,rowid)=>db.prepare('INSERT INTO records(rowid,id,kind,data) VALUES(?,?,?,?)').run(rowid,id,kind,JSON.stringify({id,kind,...data}));
 const rows=()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data));
-// Count how many times the underlying native readSnapshot is actually invoked.
 let readCalls=0;const nativeRead=env.DB.readSnapshot;
-env.DB.readSnapshot=async kinds=>{readCalls++;return nativeRead(kinds);};
+env.DB.readSnapshot=async (...args)=>{readCalls++;return nativeRead(...args);};
 try{
  put('member','member',{userId:'synthetic-user',active:true,role:'admin',nested:{items:[{value:'original'}]}},1n);
  for(let i=1;i<=200;i++)put('order-'+i,'order',{n:i},BigInt(i+1));
 
- // 1. Cold read populates the cache; a second full read hits it with no native read.
  store.invalidateSnapshotCache();
  assert.equal(store.snapshotCacheStats(),null);
  const first=await store.snapshot();
@@ -39,14 +35,12 @@ try{
  assert.deepEqual(second.records,first.records);
  console.log('PASS Cold read fills the cache; a warm full read returns identical rows with zero native reads.');
 
- // 2. Scoped (kinds) reads filter from the cache without a native read.
  const orders=await store.snapshot(['order']);
  assert.equal(orders.records.length,200);
  assert.equal(readCalls,callsAfterCold,'scoped cache hit must skip the native read');
  assert.deepEqual(await store.snapshot([]),{revision:first.revision,records:[]});
  console.log('PASS Scoped reads filter the warm cache by kind with zero native reads, including the empty set.');
 
- // 3. commit() folds the write into the cache and advances revision in place.
  const rev=first.revision;
  await store.commit(rev,[{id:'order-201',kind:'order',n:201}]);
  const after=await store.snapshot();
@@ -54,7 +48,6 @@ try{
  assert.equal(after.records.length,202);
  assert.equal(readCalls,callsAfterCold,'commit must keep the cache warm without a native re-read');
  assert.equal(after.records.find(r=>r.id==='order-201').n,201);
- // Updating an existing row also stays consistent.
  await store.commit(after.revision,[{id:'order-1',kind:'order',n:999}]);
  const updated=await store.snapshot();
  assert.equal(updated.records.find(r=>r.id==='order-1').n,999);
@@ -62,7 +55,6 @@ try{
  assert.equal(readCalls,callsAfterCold);
  console.log('PASS commit() updates the cache in place for inserts and upserts with no native re-read.');
 
- // 4. External writers (saveRecords / direct SQL) invalidate via the revision guard.
  const revBefore=updated.revision;
  runtime.saveRecords([{id:'order-external',kind:'order',n:777}]);
  const external=await store.snapshot();
@@ -71,13 +63,10 @@ try{
  assert(readCalls>callsAfterCold,'external write must force a native re-read');
  console.log('PASS A write outside commit() bumps the revision and invalidates the cache on the next read.');
 
- // 5. Stale writes are still refused through the CAS guard (cache does not mask it).
  await assert.rejects(()=>store.commit(external.revision-1,[{id:'forbidden',kind:'order'}]),e=>e.status===409);
  assert.equal(db.prepare("SELECT id FROM records WHERE id='forbidden'").get(),undefined);
  console.log('PASS Stale-write CAS refusal is preserved with the cache.');
 
- // 6. Frozen entities cannot be mutated through the returned snapshot; the caller
- // receives a fresh array so it cannot corrupt the shared cache either.
  const frozen=await store.snapshot();
  assert.throws(()=>{frozen.records[0].n=12345;},TypeError,'cached entity must be frozen');
  assert.throws(()=>{frozen.records[0].nested.items[0].value='changed';},TypeError,'nested cached values must be frozen');
@@ -90,8 +79,6 @@ try{
  assert.equal(afterPush.records.length,beforeLen);
  console.log('PASS Cached entities are frozen; per-request arrays are fresh copies that cannot leak into the cache.');
 
- // 7. commit() reproduces persistence semantics: explicit undefined keys are
- // dropped, matching what a re-read from SQLite would return.
  store.invalidateSnapshotCache();
  await store.snapshot();
  await store.commit((await store.snapshot()).revision,[{id:'order-1',kind:'order',n:1,extra:undefined}]);
@@ -100,5 +87,28 @@ try{
  assert.equal(Object.prototype.hasOwnProperty.call(saved,'extra'),false,'undefined keys must be dropped in the cache like the DB');
  console.log('PASS commit() drops explicit undefined keys so the cache matches a SQLite re-read.');
 
+ store.invalidateSnapshotCache();
+ runtime.saveRecords([{id:'history',kind:'audit',action:'test'}]);
+ const current=()=>store.snapshot(undefined,{excludeAudit:true});
+ const calls=readCalls;
+ const [a,b]=await Promise.all([current(),current()]);
+ assert.equal(readCalls,calls+1);
+ assert.notEqual(a.records,b.records);
+ assert.deepEqual(a.records,rows().filter(row=>row.kind!=='audit'));
+ assert.throws(()=>{a.records[0].active=false;},TypeError);
+ a.records.length=0;
+ assert.deepEqual((await current()).records,b.records);
+ assert.equal(readCalls,calls+1);
+ assert.deepEqual((await store.snapshot(['audit'])).records,rows().filter(row=>row.kind==='audit'));
+ runtime.saveRecords([{id:'another',kind:'order',n:400}]);
+ assert.equal((await current()).records.length,b.records.length+1);
+ assert.deepEqual((await store.snapshot()).records,rows());
+ store.invalidateSnapshotCache();
+ const read=env.DB.readSnapshot;
+ env.DB.readSnapshot=async()=>{throw Error('synthetic read failure');};
+ await assert.rejects(current,/synthetic read failure/);
+ env.DB.readSnapshot=read;
+ assert.equal((await current()).records.length,b.records.length+1);
+ console.log('PASS Concurrent no-audit reads share one revision, recheck writes and recover after failure without hiding history.');
  console.log('\nAll snapshot cache checks passed.');
 }finally{db.close();delete globalThis.__snapshotTestEnv;}

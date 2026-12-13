@@ -74,8 +74,6 @@ namespace DoonPanelPreview {
   public string Category="",BaseMaterial="",Board="",PlatingColor="",MaterialCode="";public bool BoardIsCode;
   public string Salesperson{get;set;} public string SalespersonIssue{get;set;} public string BrCode{get;set;}
   public string Lens{get;set;} public string RawPrice{get;set;} public string Id{get;set;} public string Customer{get;set;} public string Drawing{get;set;} public string Model{get;set;} public string Sku{get;set;} public string Color{get;set;} public string Kind{get;set;} public string Unit{get;set;} public string Currency{get;set;} public string BasePrice{get;set;} public string Plating{get;set;} public string Moq{get;set;} public string UnitPrice{get;set;} public string Quantity{get;set;} public string Pi{get;set;} public string Po{get;set;} public string Sheet{get;set;} public int Row{get;set;} public string File{get;set;} public string Hash{get;set;} public string Status{get;set;} public string Notes{get;set;} public string Evidence{get;set;} public string PriceCell{get;set;} public string RawDrawing{get;set;} public string RawModel{get;set;} public string Formula{get;set;}
-  // Customer-template-only data. These values are retained for customer/PMC views and
-  // deliberately never participate in the Kingdee export row or coding rule.
   public Dictionary<string,string> CustomerFields{get;set;}
   public Dictionary<string,string> SourceFields{get;set;}
   public Dictionary<string,string> FieldSources{get;set;}
@@ -114,8 +112,6 @@ namespace DoonPanelPreview {
   }
   static bool IdentityHeader(string title){return title=="DRAWING"||title=="MODEL"||ColorHeader(title);}
   static void ReadSupplementalHeaders(SourceSheet sheet,int firstRow,Dictionary<int,string> titles,Dictionary<int,string> headers,ILookup<int,SourceCell> occupiedRows){
-   // Use the identity columns already found to stop at the first detail row.
-   // Only recognized heading labels can attach a new field to an unused column.
    foreach(var row in occupiedRows.Where(r=>r.Key>=firstRow).OrderBy(r=>r.Key)){
     if(row.Any(cell=>CustomerTemplateFields.BasicHeader(cell.Value)=="DRAWING"))break;
     bool detail=headers.Where(p=>IdentityHeader(p.Value)).Any(p=>{
@@ -199,8 +195,6 @@ namespace DoonPanelPreview {
      sum=checked(sum+amount.Value);
     }
    }catch(OverflowException){return false;}
-   // Excel stores approximate floating-point caches. Accept only rounding noise
-   // and pass the exact, independently calculated currency amount to export.
    decimal? cached=Number(total.Value);
    if(currencies.Count>1||!cached.HasValue||cached<0||Math.Abs(cached.Value-sum)>Math.Max(1m,sum)*0.000000000000001m)return false;
    currency=currencies.FirstOrDefault()??"";
@@ -279,7 +273,6 @@ namespace DoonPanelPreview {
     foreach(string text in new[]{pi,po})foreach(Match m in Regex.Matches(Key(text),@"(?<![A-Z0-9])\d{4}-(C[A-Z0-9]+)(?=-)"))customers.Add(m.Groups[1].Value);
     string customerFromHeader=Key(explicitCustomer);
     if(Regex.IsMatch(customerFromHeader,@"^C[A-Z0-9]+$")){
-     // A production number can add one letter to the customer code written in its header.
      if(production!=null&&Regex.IsMatch(customerFromHeader,@"^C[0-9]+$"))
       customers.RemoveWhere(code=>code.Length==customerFromHeader.Length+1&&code.StartsWith(customerFromHeader,StringComparison.Ordinal)&&code[code.Length-1]>='A'&&code[code.Length-1]<='Z');
      customers.Add(customerFromHeader);

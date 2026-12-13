@@ -1,4 +1,3 @@
-// Synthetic fixtures only. Never connects to a production port or production data directory.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -133,7 +132,6 @@ try{
  assert.equal((await workspace('customer-project-data')).projects.length,1);
  pass('已有客户跟进显式关联完整项目，不重复建立项目');
 
- // Stay within the SPA: the parent list must use the same linked entry immediately.
  await page.getByTestId('customer-project-list-nav').click();
  let linkedProjectRow=page.getByRole('row').filter({hasText:'SYNTH-FOLLOW-EXISTING'});
  await linkedProjectRow.getByText('合成下一步 2',{exact:true}).waitFor();

@@ -5,7 +5,7 @@ import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import {businessTeamFetch,downloadBusinessTeamFile} from './business-team-client';
 import {dateTime} from './ui';
 import {isIeOfflineConfirmed,type IeOfflineConfirmation} from './ie-quote-confirmation';
-import './ie-quote-documents.css';
+import './styles/ie-quote-documents.css';
 type Handoff={id:string;version:number;quoteId:string;quoteVersion:number;customerAccountId:string;quoteNo?:string;customerName?:string;customerCode?:string;recipientMemberIds:string[];recipientNames:string[];createdAt:string;createdBy:string;acceptedBy:{memberId:string;name:string;at:string}[];stale:boolean;canAccept:boolean};
 type HandoffQuote={id?:string;version?:number;status:string;quoteNo:string;offlineConfirmation?:IeOfflineConfirmation|null;canPushToBusiness?:boolean;handoffCandidates?:{memberId:string;name:string;reason:string}[];businessHandoffs?:Handoff[]};
 async function request(action:string,body?:object){const response=await businessTeamFetch('/api/workspace/'+action,{method:body?'POST':'GET',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});const result=await response.json().catch(()=>null) as {error?:string;handoffs?:Handoff[]}|null;if(!response.ok)throw Object.assign(new Error(result?.error||'业务交接未完成，请重新读取。'),{status:response.status});return result;}

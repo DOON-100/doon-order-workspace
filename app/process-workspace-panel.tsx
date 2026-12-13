@@ -1,4 +1,5 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 
 import {cloneElement,useEffect,useRef,useState,type ReactElement} from 'react';
@@ -12,7 +13,7 @@ import {businessTeamFetch} from './business-team-client';
 import {useBusinessTeamScope} from './business-team-context';
 import {dateTime} from './ui';
 import type {Data} from './workspace';
-import './process-workspace.css';
+import './styles/process-workspace.css';
 
 type Row=ProcessRecord&{canEdit:boolean};
 type Feed={records:Row[];allowedKinds:ProcessKind[];customers:{id:string;customer:string;customerCode:string;active:boolean;orderKeys:string[]}[];orders:{id:string;orderNo:string;customer:string;drawing:string;color:string;batch:string}[];members:{id:string;name:string}[];teams:{id:string;name:string;active:boolean;customerIds:string[]}[];canCreate:boolean};
@@ -24,7 +25,7 @@ type Props={data:Data;initialContext?:WorkspaceNavigationContext;onDirtyChange?:
 type Related={view:string;label:string};
 const descriptions:Record<ProcessKind,string>={rfq:'核对客户要求、目标交期和待确认问题，形成项目与报价的输入。',sample:'跟进样品、采用版本及签样依据，明确哪些要求已经确认。','engineering-change':'记录版本变更、影响范围与批准依据，交接到适用订单和批次。',iqc:'核对来料批次、检验数量及结果；不合格来料继续隔离、处理与复验。','material-kit':'核对物料需求、配套齐料与缺料责任，形成可开工的物料依据。',warehouse:'登记仓储交接、数量及原单据依据，便于追溯具体订单和批次。','first-article':'在开工及关键变化后核对首件，记录采用标准、检验结果与后续动作。','process-quality':'在生产过程中记录检验和异常，跟进整改及复验，支持工序交接。','outsourcing-quality':'核对外协回货批次、供应商、检验结果及返工复验情况。',oqc:'核对成品批次、适用标准与检验结论，为包装及出货核对提供依据。',packaging:'核对包装规格、数量、箱数及装箱依据，跟进成品与仓库交接。','shipment-release':'逐项核实质量、数量、单证及财务条件，保留出货放行依据。','supplier-reconciliation':'核对供应商账单、发票、币种和差异，留存双方确认依据。',complaint:'关联客户、订单和批次，跟进原因、纠正措施、验证及客户反馈。'};
 const related:Record<ProcessKind,Related[]>={rfq:[{view:'customer-projects',label:'客户项目开发'},{view:'customer-quotes',label:'客户报价'}],sample:[{view:'engineering-drawings',label:'工程资料'},{view:'service-workspace',label:'客服跟进'}],'engineering-change':[{view:'engineering-drawings',label:'工程资料与版本'},{view:'factory-orders',label:'内部订单'}],iqc:[{view:'receiving',label:'供应商收货'}],'material-kit':[{view:'pmc',label:'PMC 排期与齐料'},{view:'receiving',label:'采购与收货'}],warehouse:[{view:'receiving',label:'供应商收货'},{view:'department',label:'原工序与入仓记录'}],'first-article':[{view:'department',label:'部门工序'},{view:'engineering-drawings',label:'工程资料'}],'process-quality':[{view:'department',label:'部门工序'},{view:'losses',label:'损耗记录'}],'outsourcing-quality':[{view:'finished-outsourcing',label:'成品外发跟进'},{view:'receiving',label:'供应商收货'}],oqc:[{view:'department',label:'原成品工序'},{view:'production-shipments',label:'生产出货单'}],packaging:[{view:'department',label:'原包装入仓记录'},{view:'production-shipments',label:'生产出货单'}],'shipment-release':[{view:'logistics-waybills',label:'物流与出货'},{view:'ar-workspace',label:'应收与账款条件'}],'supplier-reconciliation':[{view:'receiving',label:'收货与采购凭证'},{view:'finance-documents',label:'财务资料'}],complaint:[{view:'service-workspace',label:'客服跟进'},{view:'customers',label:'客户责任清单'}]};
-const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const isKind=(value?:string):value is ProcessKind=>(processKinds as readonly string[]).includes(value||'');
 const inactive=(status:string)=>status==='已完成'||status==='已取消';
 const overdue=(record:Pick<Draft,'status'|'plannedDate'|'nextDueDate'>)=>!inactive(record.status)&&((!!record.plannedDate&&record.plannedDate<today())||(!!record.nextDueDate&&record.nextDueDate<today()));
@@ -77,8 +78,6 @@ export function ProcessWorkspacePanel({data,initialContext,onDirtyChange,onNavig
 
  useEffect(()=>{onDirtyChange?.(dirty||waiting);return()=>onDirtyChange?.(false);},[dirty,waiting,onDirtyChange]);
  useEffect(()=>{if(!dirty&&!waiting)return;const prevent=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[dirty,waiting]);
- // These effects synchronize the editor with external identity and authorization changes.
- // Drafts are also scoped during render so another identity cannot see stale contents.
  // eslint-disable-next-line react-hooks/set-state-in-effect
  useEffect(()=>{setBlocked(false);setShowHistory(false);setEditor(null);setLeave(null);setUncertain(null);submitted.current=null;setError('');setNotice('');appliedContext.current='';},[data.me.id,teamId]);
  // eslint-disable-next-line react-hooks/set-state-in-effect

@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {getChatGPTUser} from '@/app/chatgpt-auth';
-import {all,clean,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {sha} from './workbooks';
 import {isDrawingChangeType,planSopObligation} from './engineering-sop';
@@ -16,7 +16,7 @@ async function fingerprint(value:unknown){return sha(JSON.stringify(stable(value
 function readable(s:State,m:Member,id:string,includeDeleted=false,allDrawings=false):EngineeringDrawing{const item=s.records.find(r=>r.id===id&&(r.kind==='engineering_drawing'||includeDeleted&&r.kind==='engineering_drawing_deleted')),r=item?{...item,kind:'engineering_drawing'} as EngineeringDrawing:undefined;if(!r||!allDrawings&&!canReadDrawing(s,m,r))throw new AppError('画图需求不存在或不在你的客户权限范围内。',403);return r;}
 function current(r:EngineeringDrawing,v:number|undefined){if(r.version!==v)throw new AppError('这条画图需求已被更新，请刷新核对后再保存；本次没有覆盖。',409);}
 function lifecycle(r:EngineeringDrawing){try{assertDrawingLifecycle(r);}catch(e){throw new AppError((e as Error).message);}}
-function account(s:State,m:Member,customerId:string){const c=all(s,'customer_account').find(c=>c.id===customerId) as CustomerAccount|undefined;if(!c?.active)throw new AppError('请选择有效客户责任档案。');if(!canManageDrawings(m)&&!assignedDrawingCustomer(m,c))throw new AppError('只能提交明确绑定给本人的客户需求。',403);return c;}
+function account(s:State,m:Member,customerId:string){const c=recordOfKind(s,'customer_account',customerId) as CustomerAccount|undefined;if(!c?.active)throw new AppError('请选择有效客户责任档案。');if(!canManageDrawings(m)&&!assignedDrawingCustomer(m,c))throw new AppError('只能提交明确绑定给本人的客户需求。',403);return c;}
 function assignableMember(a:Member){return a.active&&personnelTypeOf(a)==='internal'&&!!a.name.trim();}
 const personName=(value:string)=>value.normalize('NFKC').trim().replace(/\s+/g,' ');
 function assignmentRoster(s:State){return [
@@ -31,7 +31,6 @@ async function selectedAssignees(s:State,m:Member,r:EngineeringDrawing,before:En
  const previous=before?.assignees?.length?before.assignees:before?.assignee?[{id:before.assigneeId,name:before.assignee}]:[];
  for(const entry of r.assignees||[]){
   let option=entry.id?roster.find(a=>a.id===entry.id):undefined;
-  // A row keeps its own assignment snapshots, including retired or legacy names.
   if(!option&&previous.some(p=>p.id===entry.id&&p.name===entry.name))option={...entry};
   if(entry.id&&!option)throw new AppError('画图人员已停用或不存在，请刷新后重新选择。');
   if(option&&entry.name!==option.name)throw new AppError('人员姓名已变更或不匹配，请刷新后重新选择。',409);
@@ -54,7 +53,7 @@ async function verifiedLoginUsername(m:Member){const identity=await getChatGPTUs
 async function canAssignAllDrawingMembers(m:Member){return canManageDrawings(m)&&['dengkai','it_admin'].includes(await verifiedLoginUsername(m));}
 function assignee(s:State,r:EngineeringDrawing,allMembers=false){
  if(!r.assigneeId)return;
- const a=all(s,'member').find(a=>a.id===r.assigneeId) as Member|undefined;
+ const a=recordOfKind(s,'member',r.assigneeId) as Member|undefined;
  if(!a||!(allMembers?assignableMember(a):canManageDrawings(a)))throw new AppError(allMembers?'请选择有效的系统内部人员。':'画图人员必须是有效工程画图成员。');
  if(allMembers){if(r.assignee&&r.assignee!==a.name.trim())throw new AppError('人员姓名已变更或不匹配，请刷新后重新选择。',409);r.assignee=a.name.trim();}
  else if(!r.assignee)r.assignee=a.name;
@@ -65,8 +64,6 @@ async function canReviewDrawings(m:Member){return canApproveDrawings(m)&&await i
 function scheduledDeadline(r:Pick<EngineeringDrawing,'drawingType'|'requestedDate'>){return r.requestedDate?drawingDeadline(r.drawingType,r.requestedDate):'';}
 function advance(r:EngineeringDrawing,m:Member){return {...r,version:r.version+1,updatedAt:now(),updatedBy:m.name};}
 function changed(a:unknown,b:unknown){return JSON.stringify(a)!==JSON.stringify(b);}
-/** Applying one accepted proposal to the editable fields consumes that event once
- * per field; it is not another instruction. A later genuine change still is. */
 function adoptedSopApplication(s:State,m:Member,before:EngineeringDrawing,r:EngineeringDrawing):Entity[]|null{
  const fields=['drawingType','requirement'].filter(k=>changed(r[k],before[k]));if(!fields.length)return null;
  const obligations=all(s,'engineering_sop').filter(o=>o.drawingRecordId===r.id&&o.customerId===r.customerId&&o.isCurrent&&o.sourceEventId);
@@ -101,7 +98,7 @@ export async function engineeringDrawingPost(action:string,req:Request,s:State,m
  if(!['drawing-save','drawing-person-delete','drawing-delete','drawing-review','drawing-approval-toggle','drawing-event-review','drawing-detail-add','drawing-email-intake','drawing-import'].includes(action))return null;
  if(action==='drawing-person-delete'){
   if(!await canAssignAllDrawingMembers(m))throw new AppError('仅邓铠或 it_admin 账号可以删除自定义画图人员。',403);
-  const input=parse(z.object({id,version}).strict(),await req.json()),before=all(s,'engineering_drawing_person').find(a=>a.id===input.id);
+  const input=parse(z.object({id,version}).strict(),await req.json()),before=recordOfKind(s,'engineering_drawing_person',input.id);
   if(!before)throw new AppError('只能删除手动添加的姓名，默认人员不能删除。',400);
   const priorVersion=Number(before.version)||1;
   if(before.active===false&&priorVersion===input.version+1&&before.deletedBy===m.id)return json({ok:true,deleted:true,id:before.id});
@@ -165,7 +162,6 @@ export async function engineeringDrawingPost(action:string,req:Request,s:State,m
    if(r.status==='已取消')throw new AppError('已取消需求不能采纳变更，请先由工程明确恢复或建立新需求。',409);
    r.approval='待审核';r.approvalBy='';r.approvalAt='';r.approvalNote='';r.status='画图中';r.deliveredDate='';r.deliveryNote='';
   }
-  // Acceptance is a recorded decision. Any business-field changes are explicit, separate human edits.
   const decision={id:newId('drawing_event_decision'),kind:'engineering_drawing_event_decision',recordId:r.id,customerId:r.customerId,eventId:event.id,decision:input.decision,note:input.note,actorId:m.id,createdAt:now()};
   const createsSop=input.decision==='accepted'&&isDrawingChangeType(event.request?.drawingType);if(createsSop&&!r.customerId)throw new AppError('请先明确绑定客户，再采纳改图并建立SOP义务。');
   const sopChanges=createsSop?planSopObligation(s,m,r,{modelNo:r.modelNo,targetVersion:'',requirement:String(event.request?.requirement||input.note)},'change_instruction',event.id).updates:[];
@@ -201,23 +197,16 @@ async function save(s:State,m:Member,body:unknown){
  }
  if(!before&&fields.status!=='待分配')throw new AppError('新需求从待分配开始，接单后再更新进度。');
  if(before&&fields.customerId!==before.customerId&&before.customerId)throw new AppError('已绑定客户的需求不能更换归属，请建立新需求。');
- // A partial table row may receive its customer code after its first saved cell.
- // Do not opportunistically bind historical rows when editing unrelated fields.
  const resolveCustomer=!before||before.tableEntry&&Object.hasOwn(patch,'customerCode');
  if(resolveCustomer&&!fields.customerId&&fields.customerCode){const matches=drawingCustomers(s,m).filter(c=>c.customerCode?.trim().toLowerCase()===fields.customerCode.trim().toLowerCase());if(matches.length>1)throw new AppError('客户编号对应多个档案，请先核对客户资料。',409);if(matches.length===1)fields.customerId=matches[0].id;}
  if(fields.customerId){const c=account(s,m,fields.customerId);if(!fields.customerCode)fields.customerCode=c.customerCode||c.customer;}
  else if(!canManageDrawings(m)||!fields.customerCode&&!tableEntry&&!before?.tableEntry)throw new AppError('请手动填写客户编号；非工程人员仍需关联本人负责的客户。');
  if(!tableEntry&&!before?.tableEntry&&(!fields.drawingType||!fields.requestedDate||!fields.requester))throw new AppError('请填写画图类型、需求日期与需求者。');
- // Preserve historical requester text when another cell is edited. All new or
- // changed nonempty values must match the current internal login directory.
  if(!before||fields.requester!==before.requester)await validateDrawingRequester(fields.requester);
  if(before&&fields.status==='历史待核对'&&before.status!=='历史待核对')throw new AppError('历史待核对仅用于原表迁移。');
  const r:EngineeringDrawing=before?{...advance(before,m),...fields}:createDrawing(fields,m);
  if(r.status==='待审核'&&before?.status!=='待审核'){r.submittedAt=now();r.submittedBy=m.name;}
- // A deadline explicitly changed in this request wins, including a deliberate clear.
- // An unchanged echo follows the written request date, counted from the next day.
  const manualDeadline=Object.hasOwn(patch,'deadline')&&(before?fields.deadline!==before.deadline:!!fields.deadline);
- // Unmarked existing records retain their dates: their original intent is unknown.
  r.deadlineMode=manualDeadline?'manual':before?.deadlineMode||(before?'manual':'auto');
  const basisChanged=!before||r.requestedDate!==before.requestedDate||r.drawingType!==before.drawingType;
  if(r.deadlineMode==='auto'&&basisChanged)r.deadline=scheduledDeadline(r);
@@ -247,7 +236,6 @@ async function save(s:State,m:Member,body:unknown){
  if(before?.approval==='通过'&&approvalSensitive.some(k=>changed(r[k],before[k]))){r.approval='待审核';r.approvalAt='';r.approvalBy='';r.approvalNote='';if(['已完成','已交接'].includes(r.status))r.status='待审核';r.deliveredDate='';r.deliveryNote='';}
  if(r.status==='已交接'&&pending(s,r))throw new AppError('邮件变更尚未核对，不能交接。',409);
  if(r.status!=='历史待核对'){
-  // Unchanged historical completions remain evidence; any execution change enters the current workflow.
   const executionChanged=!before||drawingExecutionFields.filter(k=>k!=='sheetStatus').some(k=>changed(r[k],before[k]));
   if(!r.legacyNeedsReview||executionChanged)lifecycle(r);
   if(executionChanged)r.legacyNeedsReview=false;
@@ -262,7 +250,7 @@ const emailRequestSchema=drawingFieldsSchema.pick({customerId:true,customerCode:
 const emailSchema=z.object({messageId:z.string().trim().min(1).max(800),itemKey:z.string().trim().min(1).max(160),threadId:text(800),sender:z.string().trim().email().max(320),subject:text(1000),receivedAt:z.string().datetime({offset:true}),recordId:z.string().trim().max(800).optional(),request:emailRequestSchema}).strict();
 async function emailIntake(s:State,m:Member,body:unknown){
  if(!canManageDrawings(m))throw new AppError('邮箱接入只允许已登录的工程授权账号或管理员；此接口不是公开 webhook。',403);
- const input=parse(emailSchema,body),eventId=`drawing_event_${await fingerprint({messageId:input.messageId,itemKey:input.itemKey})}`,digest=await fingerprint(input),prior=all(s,'engineering_drawing_event').find(e=>e.id===eventId);
+ const input=parse(emailSchema,body),eventId=`drawing_event_${await fingerprint({messageId:input.messageId,itemKey:input.itemKey})}`,digest=await fingerprint(input),prior=recordOfKind(s,'engineering_drawing_event',eventId);
  if(prior){if(prior.fingerprint!==digest)throw new AppError('相同邮件及明细标识已记录不同内容，请人工核对，禁止覆盖。',409);const record=readable(s,m,prior.recordId);return json({ok:true,idempotent:true,record:publicDrawing(s,m,record,await isDrawingOwnerAccount(m)),event:prior});}
  let before:EngineeringDrawing|null=null,r:EngineeringDrawing;
  if(input.recordId){before=readable(s,m,input.recordId);if(input.request.customerId!==before.customerId)throw new AppError('邮件变更的客户与关联需求不一致。');r=advance(before,m);}

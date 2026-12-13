@@ -1,4 +1,3 @@
-// Read-only workbook profiler. Output contains private business choices: choose an ignored/private path.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';

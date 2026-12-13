@@ -27,9 +27,6 @@ function flatten(q:IeQuote|null){
  if(q.costs)put('quote/toolingChargeCny','整单一次性费用合计 CNY',q.costs.toolingChargeCny);
  return cells;
 }
-/** Only business fields are compared. Storage keys and unknown extension fields
- * are excluded even if a future quote snapshot contains them. Stable row IDs
- * ensure reordering never makes another material look like the old material. */
 export function compareIeQuoteVersions(before:IeQuote|null,after:IeQuote):IeQuoteChange[]{
  const a=flatten(before),b=flatten(after),paths=new Set([...a.keys(),...b.keys()]);
  return [...paths].flatMap(path=>{const old=a.get(path),next=b.get(path);if(old?.value===next?.value)return [];return [{path,label:next?.label||old!.label,before:old?.value??'未存在',after:next?.value??'已删除'}];});

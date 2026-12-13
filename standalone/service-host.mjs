@@ -1,4 +1,3 @@
-// Scheduled Task entry: keep the existing LAN service alive without touching accounts or orders.
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';

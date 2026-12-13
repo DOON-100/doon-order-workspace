@@ -1,4 +1,3 @@
-// Read-only customer project integrity scan. Reports belong in ignored test-output.
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +28,6 @@ export function auditProjectRelations(records) {
   if(row.projectId){const p=ref(row,'projectId',row.projectId,'customer_project');if(p&&row.customerId!==p.customerId)issue(row,'projectId','project_customer_mismatch',p.id);}
   for(const [field,kind] of Object.entries(fieldKinds))ref(row,field,row[field],kind,{round:['sampleId','quoteLinkId'].includes(field)});
   for(const [field,kind] of Object.entries(listKinds))for(const id of row[field]||[])ref(row,field,id,kind);
-  // Customer-level documents and credit applications may legitimately span projects.
   for(const field of ['sourceChargeId','targetChargeId'])ref({...row,projectId:''},field,row[field],'project_charge');
   for(const id of row.chargeIds||[])ref({...row,projectId:''},'chargeIds',id,'project_charge');
   for(const field of ['scope','lines','orderLinks'])for(const line of row[field]||[]){ref(row,field+'.itemId',line.itemId,'customer_project_item');if(line.orderId)ref(row,field+'.orderId',line.orderId,'order');}

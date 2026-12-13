@@ -18,7 +18,6 @@ export class SyncEngine{
    for(const message of page.messages||[]){await this.syncOne(message.id,{scan:scan.id});await this.pulse();}
    scan.pageToken=page.nextPageToken||null;this.store.set('scan',scan);
   }while(scan.pageToken);
-  // Preserve Chatwoot originals when Gmail mail disappears; never delete them.
   for(const id of this.store.missing(scan.id)){
    try{await this.syncOne(id,{scan:scan.id});}catch(e){if(status(e)!==404)throw e;}
   }
@@ -35,7 +34,6 @@ export class SyncEngine{
    }
    latest=page.historyId||latest;pageToken=page.nextPageToken;
   }while(pageToken);
-  // Crash/reconnect replays the whole range until every server write is acked.
   this.store.set('historyId',latest);
  }
  async receive(){
@@ -57,8 +55,6 @@ export class SyncEngine{
  async send(job){
   let attempt=this.store.attempt(job.id);
   if(attempt?.state==='sent'){await this.bridge.request('complete',{id:job.id,lease:job.lease,result:attempt.result});return;}
-  // Sending is non-idempotent. Persist intent BEFORE calling Gmail. A crash,
-  // timeout or server error cannot trigger a second blind send.
   if(attempt?.state==='sending'||attempt?.state==='uncertain'){
    const found=await this.gmail.searchSent(job.rfc_message_id);
    if(found.messages?.length===1){const result=await this.gmail.get(found.messages[0].id,false);this.store.recordAttempt(job.id,'sent',result);await this.bridge.request('complete',{id:job.id,lease:job.lease,result});return;}

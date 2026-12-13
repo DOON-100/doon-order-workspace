@@ -21,7 +21,6 @@ export const productionPlanningSpaces=[
 const productionIds=new Set<string>(productionPlanningSpaces.map(item=>item.id));
 export function isProductionPlanningView(view:string){return view===PRODUCTION_PLANNING_ID||productionIds.has(view);}
 export type PlanningNavigationItem={id:string;label:string;group:string;icon:string;parent?:string;children?:PlanningNavigationItem[]};
-/** Group existing routes without changing department deep links or business permissions. */
 export function productionPlanningNavigation(items:readonly PlanningNavigationItem[],member?:Member):PlanningNavigationItem[]{
  const priority=member?.active&&member.role==='clerk'&&member.departments?.includes('finished')?new Set(['finished-outsourcing','department']):new Set<string>();
  const children=productionPlanningSpaces.flatMap(space=>items.filter(item=>item.id===space.id&&!priority.has(item.id)).map(item=>({...item,parent:PRODUCTION_PLANNING_ID})));

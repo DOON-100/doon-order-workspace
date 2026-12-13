@@ -6,8 +6,6 @@ import {ArWriteService} from '../dist/ar-write.js';
 import {registerArWrites} from '../dist/ar-write-program.js';
 import {store,session} from './helpers.mjs';
 
-// Synthetic DTOs follow arWorkspaceData's public accounting contract.
-// 测试环境，不含正式业务数据。
 async function fixture(body={}) {
  const state=await store();await state.setup('https://employee.test');await state.saveSession(session('https://employee.test'));
  const calls=[],service=new ArWriteService(state,async(url,init)=>{const request=new URL(url);calls.push({request,init});assert.equal(init.method,'GET');return Response.json(request.pathname.endsWith('ar-cli-contract')?{contract:'ar-cli-v1'}:body);});

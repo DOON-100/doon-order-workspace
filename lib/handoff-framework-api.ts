@@ -1,5 +1,6 @@
+import {sha256Json as hash} from './sha256';
 import {z} from 'zod';
-import {all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {communicationAccess,publicCommunication,type Communication} from './unified-communication';
 import {frameworkAccountAccess,frameworkChannelAccess,type FrameworkChannelAccount} from './framework-channel-access';
@@ -26,13 +27,13 @@ const bindSchema=z.object({token,id,expectedVersion:version,accountId:id,reason:
 const receiveSchema=z.object({token,id,expectedVersion:z.number().int().positive()}).strict();
 function noticeRows(s:State,m:Member){return all(s,'handoff_business_source').filter(r=>['engineering_drawing','engineering_quote','finance_file'].includes(r.type)&&r.status==='checked'&&businessEvidenceCurrent(s,r)&&businessAccess(s,m,{type:r.type,customerId:r.customerId,projectId:r.projectId||'',orderId:r.orderId||''}));}
 function parse<T extends z.ZodTypeAny>(schema:T,body:unknown):z.output<T>{const p=schema.safeParse(body);if(!p.success)throw new AppError(p.error.issues.slice(0,3).map(e=>e.path.join('.')+': '+e.message).join('；'));return p.data;}
-async function hash(x:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x))))).map(x=>x.toString(16).padStart(2,'0')).join('');}
+
 function matchesVersion(row:Entity|undefined,expected:number){if((row?.version||0)!==expected)throw new AppError('资料已经更新，请刷新后重新核对。',409);}
 function actorAllowed(m:Member){if(!m.active||m.role==='supplier')throw new AppError('没有内部业务权限。',403);}
-function account(s:State,m:Member,id:string,write=false){const a=all(s,'framework_channel_account').find(a=>a.id===id) as FrameworkChannelAccount|undefined;if(!a||!frameworkAccountAccess(s,m,id,write))throw new AppError('渠道账号不存在、已停用或没有权限。',403);return a;}
+function account(s:State,m:Member,id:string,write=false){const a=recordOfKind(s,'framework_channel_account',id) as FrameworkChannelAccount|undefined;if(!a||!frameworkAccountAccess(s,m,id,write))throw new AppError('渠道账号不存在、已停用或没有权限。',403);return a;}
 function linked(s:State,m:Member,row:Entity,write=false){return frameworkChannelAccess(s,m,row.id,write)&&communicationAccess(s,m,{customerId:row.customerId,projectId:row.projectId||'',orderId:row.orderId||''},write);}
 function binding(s:State,id:string){return all(s,'framework_channel_binding').find(b=>b.communicationId===id);}
-function sourceRecord(s:State,m:Member,id:string,write=false){const row=s.records.find(r=>r.id===id&&['framework_channel_inquiry','unified_communication'].includes(r.kind));if(!row)throw new AppError('消息不存在或没有权限。',403);if(row.kind==='unified_communication'){if(!linked(s,m,row,write))throw new AppError('没有此消息的客户或渠道权限。',403);}else{account(s,m,row.accountId,write);if(row.linkedCommunicationId){const target=all(s,'unified_communication').find(r=>r.id===row.linkedCommunicationId);if(!target||!linked(s,m,target,write))throw new AppError('关联客户的读取范围已变化。',403);}}return row;}
+function sourceRecord(s:State,m:Member,id:string,write=false){const row=s.records.find(r=>r.id===id&&['framework_channel_inquiry','unified_communication'].includes(r.kind));if(!row)throw new AppError('消息不存在或没有权限。',403);if(row.kind==='unified_communication'){if(!linked(s,m,row,write))throw new AppError('没有此消息的客户或渠道权限。',403);}else{account(s,m,row.accountId,write);if(row.linkedCommunicationId){const target=recordOfKind(s,'unified_communication',row.linkedCommunicationId);if(!target||!linked(s,m,target,write))throw new AppError('关联客户的读取范围已变化。',403);}}return row;}
 function viewMessage(s:State,m:Member,row:Entity):Entity{const side=row.kind==='unified_communication'?binding(s,row.id):row;return {...row,...(side?{accountId:side.accountId,sender:side.sender||'',recipient:side.recipient||'',conversationType:side.conversationType||'direct',conversation:side.conversation||'',direction:side.direction||'incoming',occurredAtPrecise:side.occurredAtPrecise||'',processed:!!side.processed,processVersion:side.version,sourceNote:side.sourceNote||'',missingInfo:side.missingInfo||''}:{}),canWrite:row.kind==='unified_communication'?linked(s,m,row,true):frameworkAccountAccess(s,m,row.accountId,true),...(row.kind==='unified_communication'?{canCompleteReview:publicCommunication(s,m,row as Communication).canCompleteReview}:{}),deliveryState:'manual_only'};}
 function configKey(type:string,key:string){return `framework_configuration_${type}_${key}`;}
 const templateKeys=['quotation','pi','invoice','packing','waybill','paymentrequest','production','receipt-check','reconciliation'];
@@ -49,10 +50,10 @@ export async function frameworkGet(action:string,req:Request,s:State,m:Member):P
  if(action.startsWith('framework-finance-task'))return frameworkFinanceTaskGet(action,req,s,m);
  if(action.startsWith('framework-offboarding'))return frameworkOffboardingGet(action,req,s,m);
  if(!['framework-settings','framework-channels','framework-channel-history','framework-channel-context','framework-knowledge','framework-knowledge-document','framework-notices'].includes(action))return null;actorAllowed(m);
- if(action==='framework-notices')return json({items:noticeRows(s,m).map(r=>{const receipt=all(s,'framework_notice_receipt').find(a=>a.targetId===r.id&&a.memberId===m.id),customer=all(s,'customer_account').find(c=>c.id===r.customerId);return {id:r.id,type:r.type,number:r.number,version:r.version,customerId:r.customerId,customer:customer?.customer||'授权客户',projectId:r.projectId,orderId:r.orderId,updatedAt:r.updatedAt,received:receipt?.sourceVersion===r.version,receivedAt:receipt&&receipt.sourceVersion===r.version?receipt.createdAt:'',canReceive:!r.projectId||!all(s,'customer_project').some(p=>p.id===r.projectId&&isProjectTrashed(p))};}),asOf:now()});
+ if(action==='framework-notices')return json({items:noticeRows(s,m).map(r=>{const receipt=all(s,'framework_notice_receipt').find(a=>a.targetId===r.id&&a.memberId===m.id),customer=recordOfKind(s,'customer_account',r.customerId);return {id:r.id,type:r.type,number:r.number,version:r.version,customerId:r.customerId,customer:customer?.customer||'授权客户',projectId:r.projectId,orderId:r.orderId,updatedAt:r.updatedAt,received:receipt?.sourceVersion===r.version,receivedAt:receipt&&receipt.sourceVersion===r.version?receipt.createdAt:'',canReceive:!r.projectId||!all(s,'customer_project').some(p=>p.id===r.projectId&&isProjectTrashed(p))};}),asOf:now()});
  if(action==='framework-knowledge')return json({documents:frameworkKnowledgeMetadata(s,m),asOf:now()});
  if(action==='framework-knowledge-document'){
-  const id=new URL(req.url).searchParams.get('id'),row=all(s,'framework_knowledge_document').find(r=>r.id===id);
+  const id=new URL(req.url).searchParams.get('id'),row=recordOfKind(s,'framework_knowledge_document',id);
   if(!row||!canReadFrameworkKnowledge(s,m,row))throw new AppError('规则文档尚未导入或当前账号没有读取权限。',403);
   return json({document:row});
  }
@@ -62,7 +63,6 @@ export async function frameworkGet(action:string,req:Request,s:State,m:Member):P
  }
  if(action==='framework-channel-history'){
   const row=sourceRecord(s,m,new URL(req.url).searchParams.get('id')||'');
-  // Source and history use current account + customer authorization; snapshots never widen access.
   const origin=all(s,'framework_channel_inquiry').find(x=>x.linkedCommunicationId===row.id&&frameworkAccountAccess(s,m,x.accountId));
   const entries=row.kind==='unified_communication'?[...all(s,'unified_communication_revision').filter(x=>x.recordId===row.id&&x.customerId===row.customerId&&x.snapshot&&linked(s,m,{...x.snapshot,id:row.id})),...(origin?all(s,'framework_history').filter(x=>x.targetId===origin.id&&x.snapshot?.accountId===origin.accountId):[])]:all(s,'framework_history').filter(x=>x.targetId===row.id&&x.snapshot?.accountId===row.accountId);
   return json({entries:entries.sort((a,b)=>b.version-a.version)});
@@ -93,7 +93,7 @@ export async function frameworkPost(action:string,req:Request,s:State,m:Member):
  if(!['framework-config-save','framework-account-save','framework-message-save','framework-message-link','framework-message-process','framework-message-bind','framework-notice-receive'].includes(action))return null;actorAllowed(m);
  const raw=await req.text();if(raw.length>260000)throw new AppError('内容超过大小上限。');let body:unknown;try{body=JSON.parse(raw);}catch{throw new AppError('请求内容无效。');}
  if(action==='framework-notice-receive'){
-  const input=parse(receiveSchema,body),source=noticeRows(s,m).find(r=>r.id===input.id);if(!source)throw new AppError('资料不可见、未核对或来源已变更。',403);if(source.projectId){const project=all(s,'customer_project').find(p=>p.id===source.projectId);if(project)assertProjectNotTrashed(project);}matchesVersion(source,input.expectedVersion);const prior=await replay(s,m,action,input);if(prior)return prior;
+  const input=parse(receiveSchema,body),source=noticeRows(s,m).find(r=>r.id===input.id);if(!source)throw new AppError('资料不可见、未核对或来源已变更。',403);if(source.projectId){const project=recordOfKind(s,'customer_project',source.projectId);if(project)assertProjectNotTrashed(project);}matchesVersion(source,input.expectedVersion);const prior=await replay(s,m,action,input);if(prior)return prior;
   const before=all(s,'framework_notice_receipt').find(r=>r.targetId===source.id&&r.memberId===m.id);if(before?.sourceVersion===source.version)throw new AppError('你已经确认收阅该版本。',409);
   const row={id:before?.id||newId('framework_notice_receipt'),kind:'framework_notice_receipt',version:(before?.version||0)+1,targetId:source.id,sourceVersion:source.version,customerId:source.customerId,memberId:m.id,memberName:m.name,createdAt:now(),meaning:'本人收阅指定资料版本，不代表内容审批、财务到账或生产采用'};return persist(s,m,action,input,row,[],before);
  }
@@ -105,7 +105,7 @@ export async function frameworkPost(action:string,req:Request,s:State,m:Member):
   const {token:_,expectedVersion:__,...fields}=input,row={...before,...fields,id:configKey(input.type,input.key),kind:'framework_configuration',version:input.expectedVersion+1,updatedAt:now(),updatedBy:m.name,updatedById:m.id,executionEnabled:false};return persist(s,m,action,input,row,[],before);
  }
  if(action==='framework-account-save'){
-  if(!manager(m))throw new AppError('没有渠道账号配置权限。',403);const input=parse(accountSchema,body),before=input.id?all(s,'framework_channel_account').find(a=>a.id===input.id):undefined;
+  if(!manager(m))throw new AppError('没有渠道账号配置权限。',403);const input=parse(accountSchema,body),before=input.id?recordOfKind(s,'framework_channel_account',input.id):undefined;
   if(input.id&&!before)throw new AppError('账号配置不存在。');if(!all(s,'member').some(a=>a.id===input.ownerId&&a.active&&a.role!=='supplier')&&!(before?.ownerId===input.ownerId&&all(s,'member').some(a=>a.id===before.continuityMemberId&&a.active&&a.role!=='supplier')))throw new AppError('请选择在职内部账号负责人；原负责人离岗后的已有账号须保留原身份并通过有效持续负责人管理。');
   if(input.channel==='email'?!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.address):!/^\+[1-9]\d{6,14}$/.test(input.address))throw new AppError('请填写有效邮箱地址或带国家区号的WhatsApp号码。');
   const accountReplay=await replay(s,m,action,input);if(accountReplay)return accountReplay;

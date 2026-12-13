@@ -1,4 +1,3 @@
-// Synthetic fixtures only: exercise the real read-only download API and XLSX bytes.
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import {unzipSync,strFromU8} from 'fflate';

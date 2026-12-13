@@ -6,7 +6,6 @@ export type PersonalProjectAction={id:string;source:'project'|'followup';project
 export type PersonalResponsibleProject={id:string;customerId:string;title:string;code:string;customerLabel:string;status:string;dueDate:string;roles:('sales'|'service')[]};
 export type CustomerProjectPersonalWork={actions:PersonalProjectAction[];projects:PersonalResponsibleProject[]};
 
-/** Read projections retain original IDs and workflows; responsibility never creates a task or grants customer access. */
 export function customerProjectPersonalWork(s:State,m:Member):CustomerProjectPersonalWork{
  if(!m.active)return {actions:[],projects:[]};
  const customers=new Map(all(s,'customer_account').map(row=>[row.id,row]));

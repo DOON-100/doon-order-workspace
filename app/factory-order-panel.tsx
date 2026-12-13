@@ -1,4 +1,5 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {AcetateMaterialPicker,AcetateReferenceImages} from './acetate-materials-panel';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {businessTeamFetch} from './business-team-client';
@@ -20,7 +21,7 @@ export function FactoryOrderPanel({data,act,busy,onDirtyChange,initialContext={}
  const [checked,setChecked]=useState<string[]>([]),[context,setContext]=useState({customer:'',orderNo:'',customerPO:'',reference:''}),[job,setJob]=useState<any>(null),[templates,setTemplates]=useState<any[]>([]);
  const [baseline,setBaseline]=useState(''),[contextBaseline,setContextBaseline]=useState(JSON.stringify(context)),[baseVersion,setBaseVersion]=useState(0),[loaded,setLoaded]=useState(false),[loadFailed,setLoadFailed]=useState(false),loadSequence=useRef(0);
  const draftDirty=!!selected&&JSON.stringify(draft)!==baseline,dirty=draftDirty||JSON.stringify(context)!==contextBaseline||!!job||busy;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{const prevent=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[dirty]);
  const refresh=async(signal?:AbortSignal)=>{const sequence=++loadSequence.current;try{const response=await businessTeamFetch('/api/workspace/factory-orders',{cache:'no-store',signal}),value=await response.json() as {error?:string;items?:FactoryOrder[]};if(!response.ok)throw Error(value.error||'内部订单版本读取失败');if(sequence===loadSequence.current){setItems(value.items||[]);setLoaded(true);setLoadFailed(false);}}catch(e){if(signal?.aborted)return;if(sequence===loadSequence.current){setLoadFailed(true);setError((e as Error).message);}throw e;}};
  useEffect(()=>{businessTeamFetch('/api/workspace/factory-order-templates').then(r=>r.json()).then(v=>setTemplates((v as {templates?:any[]}).templates||[])).catch(()=>{});},[]);

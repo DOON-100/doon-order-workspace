@@ -7,7 +7,6 @@ const sampleStatuses={pending:'待内部接单',accepted:'已接单',making:'制
 const itemName=(item:CPRow)=>[item.customerModel||item.model,item.color,item.lens].filter(Boolean).join(' · ')||item.drawing||'未命名款色';
 type Context={project:CPRow;round?:CPRow;rounds:CPRow[];items:CPRow[];members:CPRow[];drawings:CPRow[];attachments:CPRow[];quotes:CPRow[];quoteLinks:CPRow[];samples:CPRow[];orders:CPRow[];openForm:CPOpenForm;onRoundSaved?:(result:any)=>void};
 
-/** Ordinary project records can be saved without executing the formal release workflow. */
 export function customerProjectEntryForms(ctx:Context){
  const {project,round,rounds,items,members,drawings,attachments,quotes,quoteLinks,samples,orders,openForm}=ctx;
  const itemOptions=cpOptions(items,itemName),memberOptions=cpOptions(members,m=>m.name),drawingOptions=cpOptions(drawings,d=>`${d.drawingNo||'未填写图号'} · ${d.revision||'未填写版本'}`),sampleOptions=cpOptions(samples,s=>s.sampleNo||'未填写样办号');

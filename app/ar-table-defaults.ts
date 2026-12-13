@@ -2,7 +2,6 @@
 import {useLayoutEffect,useState} from 'react';
 import {DEFAULT_EXCEL_PREFS,makeExcelPrefsKey,saveExcelPrefs} from './excel-table-prefs';
 
-/** Use the shared table's personal column settings, without changing its styles. */
 export function useArTableColumns(headers:readonly string[],visible:readonly number[],commandColumns:readonly number[]=[]){
  const schema=JSON.stringify(headers.map((label,column)=>[column,label]).filter(([column])=>!commandColumns.includes(column as number))),[ready,setReady]=useState(false);
  useLayoutEffect(()=>{

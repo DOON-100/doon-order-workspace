@@ -1,9 +1,8 @@
 import {all,clean,recordById,type Entity,type Member,type State} from './domain';
-import {arBaseCents,arMoneyMetadata} from './ar-ledger-money';
+import {arMoneyMetadata} from './ar-ledger-money';
 import {piReceiptActive,piReceiptAvailable,piSourceReserved,piLegacyUsed} from './ar-order-pi-cash';
 import {arAccess,arAttribution,arToday,type ArRow} from './ar-workspace';
 
-/** Refunds, other ledgers and source references continue sharing the same finite cash pool. */
 function sourceCurrent(s:State,r:Entity){
  if(r.sourceKind==='legacy_workbook'){const g=recordById(s,r.sourceId,'ar_hk_bank_group'),b=g&&recordById(s,g.batchId,'ar_hk_import');return !!g&&b?.hash===g.workbookHash&&g.fingerprint===r.sourceFingerprint;}
  if(r.sourceKind==='manual')return true;const src=recordById(s,r.sourceId,r.sourceKind);if(!src)return false;

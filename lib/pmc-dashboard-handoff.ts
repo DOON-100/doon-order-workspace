@@ -1,3 +1,4 @@
+import {getSoonCutoff} from './business-date';
 import type {Order, Report} from './domain';
 import {balance} from './ledger';
 import {pmcValue} from './pmc';
@@ -31,17 +32,7 @@ const HANDOFF_TTL_MS = 60_000;
 
 let pendingHandoff: PmcDashboardHandoff | null = null;
 
-let cachedToday = '';
-let cachedSoonCutoff = '';
 
-function getSoonCutoff(todayStr: string): string {
-  if (cachedToday === todayStr && cachedSoonCutoff) return cachedSoonCutoff;
-  const dt = new Date(`${todayStr}T12:00:00Z`);
-  dt.setUTCDate(dt.getUTCDate() + 7);
-  cachedToday = todayStr;
-  cachedSoonCutoff = dt.toISOString().slice(0, 10);
-  return cachedSoonCutoff;
-}
 
 export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'createdAt'>): void {
   const payload: PmcDashboardHandoff = {...handoff, createdAt: Date.now()};
@@ -50,7 +41,6 @@ export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'creat
     try {
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
-      // Ignore storage errors.
     }
   }
 }
@@ -66,7 +56,6 @@ export function consumePmcDashboardHandoff(): PmcDashboardHandoff | null {
         if (!item) item = JSON.parse(raw) as PmcDashboardHandoff;
       }
     } catch {
-      // Ignore storage errors.
     }
   }
   if (!item || typeof item.createdAt !== 'number') return null;
@@ -93,7 +82,7 @@ export function matchesPmcTimeRange(order: Order, range: PmcTimeRange | undefine
   const u = pmcValue(order, 'U').trim();
   const t = pmcValue(order, 'T').trim();
   const refDate = ISO_DATE_RE.test(u) ? u : ISO_DATE_RE.test(t) ? t : '';
-  if (!refDate) return true; // Keep unscheduled rows visible
+  if (!refDate) return true;
   return refDate >= getPmcTimeCutoff(range, todayStr);
 }
 

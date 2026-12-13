@@ -121,9 +121,6 @@ async function original(archive:Archive){
  return bytes;
 }
 
-// Older archives stored only populated rows. Recover their source positions
-// from the hash-checked original without rewriting the saved batch. Keep at
-// most one decoded workbook and share its read among concurrent requests.
 let legacyProjection:{fileKey:string;sha256:string;result:Promise<ReturnType<typeof projectRows>>}|undefined;
 function legacySourceRows(archive:Archive){
  if(legacyProjection?.fileKey===archive.fileKey&&legacyProjection.sha256===archive.sha256)return legacyProjection.result;
@@ -204,7 +201,6 @@ async function archiveWorkbook(file:File,operator:{id:string;name:string},s:Stat
  return {ok:true,alreadyPresent:false,archive:publicArchive(archive)};
 }
 
-/** Called only from a local runtime maintenance process with its own audited operator. */
 export async function archiveLocalArHistoryWorkbook(file:File,operator:{id:string;name:string}){
  return await archiveWorkbook(file,operator,await snapshot([archiveKind]));
 }

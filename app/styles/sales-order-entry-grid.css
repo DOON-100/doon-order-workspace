@@ -1,0 +1,213 @@
+.sales-order-entry .soe-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  color: var(--text);
+  min-width: 0;
+}
+.sales-order-entry :is(.soe-grid-head,.soe-grid-actions,.soe-grid-toolbar,.soe-grid-footer,.soe-image-slot,.soe-due-options) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sales-order-entry :is(.soe-grid-head,.soe-grid-toolbar,.soe-grid-footer) {
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.sales-order-entry .soe-grid-head strong,
+.sales-order-entry .soe-grid-toolbar output {
+  color: var(--brand-h);
+  font-weight: 600;
+}
+.sales-order-entry .soe-grid-toolbar {
+  border-block: 1px solid var(--border);
+  padding-block: 8px;
+}
+.sales-order-entry .soe-grid-toolbar output {
+  min-width: 112px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--brand-50);
+  text-align: center;
+  font-size: 12px;
+}
+.sales-order-entry .soe-grid-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.sales-order-entry .soe-grid-hints {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.sales-order-entry .soe-table-scroll {
+  overflow: auto;
+  max-height: min(72vh, 740px);
+  scroll-padding-top: 100px;
+  overscroll-behavior-x: contain;
+  scrollbar-color: var(--border-strong) var(--subtle);
+}
+.sales-order-entry .soe-table-scroll .excel-view-tip {display:none}
+.sales-order-entry .soe-table-scroll .excel-view-bar {margin-bottom:8px}
+.sales-order-entry .soe-table-scroll table.excel-table.soe-grid {
+  width: 1px;
+  min-width: 100%;
+  table-layout: fixed;
+  --soe-cell-height: 40px;
+}
+.sales-order-entry .soe-table-scroll table.soe-grid[data-excel-density="compact"] {--soe-cell-height:32px}
+.sales-order-entry .soe-table-scroll table.soe-grid > thead {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > thead > tr > th {
+  height: 38px;
+  position: relative;
+  top: auto;
+  background: #1e386b;
+  color: var(--on-brand);
+  padding: 2px 4px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-top: 0;
+  border-color: color-mix(in srgb, var(--on-brand) 22%, #1e386b);
+}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > thead > tr:nth-child(2) > th {
+  height: 28px;
+  color: var(--text);
+  background: #dae3f5;
+  border-color: var(--border-strong);
+}
+.sales-order-entry .soe-grid thead b {color:var(--danger-fg)}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > thead > tr:last-child > th {
+  height: 27px;
+  font-weight: 700;
+  color: var(--text);
+  background: #e3f2d9;
+  border-color: var(--border-strong);
+  white-space: nowrap;
+}
+.sales-order-entry .soe-grid .excel-filter-trigger:not(.is-sorted,.is-filtered) {color:var(--text-2)}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody:not([data-excel-ui]) > tr > td {
+  height: var(--soe-cell-height);
+  padding: 0;
+  text-align: left;
+  font-size: 13px;
+  vertical-align: middle;
+  scroll-margin-inline: 4px;
+}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody > tr > td[data-picked] {
+  background-color: var(--brand-50);
+  box-shadow: inset 0 0 0 1px var(--brand-100);
+}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody > tr > td:focus-within {
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody > tr > td[data-numeric] {text-align:right}
+.sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody > tr > td[aria-invalid="true"],
+.sales-order-entry .soe-row-form [aria-invalid="true"] .field :is(input,textarea) {
+  box-shadow: inset 0 0 0 2px var(--danger);
+  background-color: var(--danger-bg);
+}
+.sales-order-entry .soe-grid-error {
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  font-size: 13px;
+}
+.sales-order-entry .soe-editor table.soe-grid td[data-field] :is(input,textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: var(--soe-cell-height);
+  min-height: 0;
+  padding: 0 9px;
+  outline: none;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  font: inherit;
+  text-align: inherit;
+  color: inherit;
+  text-overflow: ellipsis;
+}
+.sales-order-entry .soe-editor table.soe-grid td[data-field] textarea {
+  resize: vertical;
+  padding-block: 6px;
+  line-height: 20px;
+  white-space: pre;
+}
+.sales-order-entry .soe-editor table.soe-grid[data-excel-wrap="1"] td[data-field] textarea {
+  field-sizing: content;
+  white-space: pre-wrap;
+  height: auto;
+  min-height: var(--soe-cell-height);
+}
+.sales-order-entry .soe-editor table.soe-grid td[data-field] .cp-search-input input {padding-right:26px}
+.sales-order-entry .soe-editor table.soe-grid td[data-field] .cp-search-input > button {
+  width: 22px;
+  color: var(--text-2);
+}
+.sales-order-entry .soe-editor table.soe-grid td[data-field] ::placeholder {color:var(--text-3);font-size:12px}
+.sales-order-entry .soe-amount {
+  display: block;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 8px;
+}
+.sales-order-entry .soe-row-number,
+.sales-order-entry .soe-inactive {
+  display: block;
+  width: 100%;
+  line-height: var(--soe-cell-height);
+  text-align: center;
+  color: var(--text-3);
+}
+.sales-order-entry .soe-row-number {color:var(--brand);font-weight:600;cursor:pointer}
+.sales-order-entry .soe-row-number:hover {text-decoration:underline}
+.sales-order-entry .soe-image-slot {justify-content:center;gap:3px}
+.sales-order-entry .soe-image-slot button {color:var(--brand);font-size:12px}
+.sales-order-entry .soe-product-image {display:inline-flex;align-items:center;justify-content:center;cursor:zoom-in}
+.sales-order-entry .soe-product-image img {
+  width: 50px;
+  height: 34px;
+  object-fit: contain;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.sales-order-entry .soe-row-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr));
+  gap: 14px;
+  padding-block: 16px;
+}
+.sales-order-entry .soe-row-form .field {display:grid;gap:6px;min-width:0}
+.sales-order-entry .soe-row-form .field :is(textarea,.cp-search-input input) {
+  padding: 6px 10px;
+  min-height: 36px;
+  width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  font: inherit;
+}
+.sales-order-entry .soe-row-form .field .cp-search-input input {padding-right:38px}
+.sales-order-entry .soe-row-form [aria-invalid="true"] label {color:var(--danger-fg)}
+.sales-order-entry .soe-row-form .soe-amount {background:var(--subtle);border-radius:var(--r-sm)}
+.sales-order-entry .soe-due-options {align-self:end;min-height:36px;gap:18px}
+.sales-order-entry .soe-due-options label {display:inline-flex;align-items:center;gap:5px;cursor:pointer}
+.sales-order-entry .soe-due-options input {accent-color:var(--brand)}
+.sales-order-entry .soe-grid-footer {gap:20px;font-variant-numeric:tabular-nums}
+.sales-order-entry .soe-grid-footer span:first-child {margin-right:auto;font-size:12px}
+.sales-order-entry .soe-grid-footer strong {margin-left:6px;font-size:16px;color:var(--text)}
+.sales-order-entry .soe-grid-footer span:last-child strong {color:var(--brand-h)}

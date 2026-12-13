@@ -1,4 +1,3 @@
-// Build artifacts only; never reads employee configuration or deploys a server.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -42,7 +41,7 @@ async function main() {
   if (commander.version !== pkg.dependencies.commander || Object.keys(commander.dependencies || {}).length) throw Error('Unexpected Commander runtime dependencies');
   const commit = run('git', ['rev-parse', 'HEAD'], repository).toString().trim();
   if (!/^[0-9a-f]{40}$/.test(commit)) throw Error('Invalid source revision');
-  const sourceDirty = !!run('git', ['status', '--porcelain', '--', 'cli', 'docs/cli-implementation-plan.md', 'docs/cli-execution-log.md', 'tsconfig.json', '.github/workflows/cli-ci.yml', 'README.md'], repository).toString().trim();
+  const sourceDirty = !!run('git', ['status', '--porcelain', '--', 'cli', 'docs/cli-write-coverage.md', 'docs/cli-execution-log.md', 'tsconfig.json', '.github/workflows/cli-ci.yml', 'README.md'], repository).toString().trim();
   const output = path.join(root, 'artifacts'); await fs.mkdir(output, {recursive: true});
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'doon-cli-package-'));
   try {
@@ -64,13 +63,11 @@ async function main() {
   await fs.copyFile(path.join(runtime, 'LICENSE'), path.join(stage, 'NODE-LICENSE.txt'));
   const distFiles = ['followup-backup.js','followup-backup-program.js','followup-backup-catalog.js','business-followup-write.js','business-followup-write-program.js','business-followup-write-catalog.js','service-record-write-program.js','service-record-write-catalog.js','project-collaboration-write.js','project-collaboration-write-program.js','project-collaboration-write-catalog.js','admin-schemas.js','admin-write.js','admin-write-program.js','admin-write-catalog.js','communication-schemas.js','communication-write.js','communication-write-program.js','communication-write-catalog.js','workspace-tools-schemas.js','workspace-tools-write.js','workspace-tools-program.js','workspace-tools-catalog.js','complaint-write.js','complaint-write-program.js','complaint-write-catalog.js','project-finance-write.js','project-finance-write-program.js','project-finance-write-catalog.js','project-finance-schemas.js','ar-write.js','ar-write-program.js','ar-write-catalog.js','ar-schemas.js','collection-write.js','collection-write-program.js','collection-write-catalog.js','delivery-write.js', 'delivery-write-program.js', 'delivery-write-catalog.js', 'process-write.js', 'process-write-program.js', 'process-write-catalog.js', 'process-schemas.js', 'production-write.js', 'production-write-program.js', 'production-write-catalog.js', 'supplier-write.js', 'supplier-write-program.js', 'supplier-write-catalog.js', 'supplier-schemas.js', 'planning-write.js', 'planning-write-program.js', 'planning-write-catalog.js', 'planning-schemas.js', 'purchase-write.js', 'purchase-write-catalog.js', 'purchase-write-program.js', 'engineering-write.js', 'engineering-schemas.js', 'project-engineering.js', 'engineering-records.js', 'engineering-write-catalog.js', 'engineering-write-program.js', 'documents-write.js', 'order-schemas.js', 'order-write.js', 'kingdee-sales.js', 'order-write-catalog.js', 'order-write-program.js', 'business.js', 'catalog.js', 'client.js', 'engineering.js', 'finance.js', 'errors.js', 'index.js', 'operations.js', 'orders.js', 'planning.js', 'project-child-write.js', 'project-entries.js', 'followup-actions.js', 'quote-write.js', 'quote-resources.js', 'quote-handoffs.js', 'quote-files.js', 'price-archive.js', 'quote-schemas.js', 'program.js', 'prompt.js', 'routes.js', 'sales.js', 'sales-write.js', 'service.js', 'state.js', 'write-input.js', 'write-operation.js'];
   distFiles.unshift('update.js','owner-username.js');
-  // The drawing module is built only on branches that contain its source.
   if(await fs.stat(path.join(root,'src/engineering-drawing-table.ts')).then(()=>true,()=>false))distFiles.unshift('engineering-drawing-table.js');
   const actualDist = Object.keys(await inventory(path.join(root, 'dist'))).sort();
   if (JSON.stringify(actualDist) !== JSON.stringify([...distFiles].sort())) throw Error('Unexpected CLI build files; rebuild into a clean dist directory');
   await fs.mkdir(path.join(stage, 'dist'));
   for (const filename of distFiles) await fs.copyFile(path.join(root, 'dist', filename), path.join(stage, 'dist', filename));
-  // Exact source allowlist: no npmrc, local settings, tests, databases, or checkout copy.
   for (const filename of ['README.md', 'docs/commands.md', 'docs/agent-usage.md', 'docs/sales.md', 'docs/orders.md', 'docs/engineering.md', 'docs/planning.md', 'docs/operations.md', 'docs/finance.md']) {
     await fs.mkdir(path.dirname(path.join(stage, filename)), {recursive: true});
     if (filename === 'README.md') {

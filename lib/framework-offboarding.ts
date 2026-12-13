@@ -1,5 +1,6 @@
+import {sha256Json as hash} from './sha256';
 import {z} from 'zod';
-import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
+import {recordById,recordOfKind,all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {canUseCustomerQuotes} from './customer-quote-access';
 import {canManageDrawings,drawingRevision,type EngineeringDrawing} from './engineering-drawings';
@@ -10,7 +11,6 @@ import {frameworkFinanceOpenStatuses,frameworkFinanceBusinessAccess,frameworkFin
 import {eligibleCollaborationOwner,collaborationTaskKind} from './project-collaboration';
 import {roles} from './domain';
 
-/** A plan is an inventory, not authorization to rewrite any original business record. */
 export type OffboardingItem={key:string;recordId:string;kind:string;field:string;label:string;category:string;customerId:string;projectId:string;orderId:string;version:number;sourceHash:string;mode:'id'|'ids'|'name'|'email'|'username'|'delegate'|'manual';roles:string[];requiresQuote:boolean;blocker:string;recipientId:string;acceptedBy:string;acceptedAt:string;acceptanceNote:string};
 export type OffboardingPlan=Entity&{kind:'framework_offboarding_plan';version:number;memberId:string;memberName:string;memberRole:string;reason:string;status:'draft'|'cancelled'|'completed';items:OffboardingItem[];createdAt:string;createdById:string;updatedAt:string;updatedBy:string};
 export const frameworkOffboardingPolicy={recipientConfirmation:'recipient_self_confirmation_required',canFinalize:true,requireCompletedHandoverForDisable:true} as const;
@@ -23,18 +23,16 @@ const manager=(m:Member)=>internal(m)&&m.role==='admin';
 const value=(r:Entity,path:string):any=>path.split('.').reduce((a,k)=>a?.[k],r);
 const sameName=(a:unknown,b:unknown)=>!!clean(a)&&clean(a).toLowerCase()===clean(b).toLowerCase();
 const ended=(r:Entity)=>r.active===false||r.lifecycle==='archived'||['done','completed','closed','cancelled','archived','已完成','已交接','已取消'].includes(r.status);
-async function hash(v:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(v))))).map(n=>n.toString(16).padStart(2,'0')).join('');}
+
 function parse<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>{const result=schema.safeParse(input);if(!result.success)throw new AppError(result.error.issues.slice(0,3).map(x=>x.path.join('.')+': '+x.message).join('；'));return result.data;}
-function departingMember(s:State,id:string){const m=all(s,'member').find(m=>m.id===id) as Member|undefined;if(!m||m.role==='supplier'||m.owner)throw new AppError('请选择非初始管理员的内部成员。',403);return m;}
+function departingMember(s:State,id:string){const m=recordOfKind<Member>(s,'member',id);if(!m||m.role==='supplier'||m.owner)throw new AppError('请选择非初始管理员的内部成员。',403);return m;}
 function title(r:Entity){return String(r.customerCode||r.code||r.orderNo||r.number||r.title||r.name||r.label||r.modelNo||r.sampleNo||r.id).slice(0,240);}
 function recycledProjectRecord(s:State,record:Entity):boolean{
  if(record.kind==='customer_project')return isProjectTrashed(record);
- if(record.projectId){const project=all(s,'customer_project').find(p=>p.id===record.projectId);if(project&&isProjectTrashed(project))return true;}
- // Source email ownership must not be reassigned around its recycled followup.
- return record.kind==='customer_project_followup_mail'&&Array.isArray(record.followupIds)&&record.followupIds.some((id:string)=>{const followup=all(s,'customer_project_followup').find(f=>f.id===id);return !!followup&&recycledProjectRecord(s,followup);});
+ if(record.projectId){const project=recordOfKind(s,'customer_project',record.projectId);if(project&&isProjectTrashed(project))return true;}
+ return record.kind==='customer_project_followup_mail'&&Array.isArray(record.followupIds)&&record.followupIds.some((id:string)=>{const followup=recordOfKind(s,'customer_project_followup',id);return !!followup&&recycledProjectRecord(s,followup);});
 }
 
-/** Explicit current responsibility fields only. Historical authors, messages, signatures and attachments never become assignments. */
 export async function frameworkOffboardingInventory(s:State,member:Member):Promise<OffboardingItem[]>{
  const items:OffboardingItem[]=[];
  const add=async(r:Entity,field:string,label:string,category:string,roles:string[],mode:OffboardingItem['mode']='id',blocker='',requiresQuote=false)=>{
@@ -46,10 +44,9 @@ export async function frameworkOffboardingInventory(s:State,member:Member):Promi
  const sales=['sales'],service=['sales','clerk','pmc'],engineering=['admin','clerk'],pmc=['pmc'],business=['sales','clerk','pmc'];
  for(const r of s.records){
   if(ended(r)||recycledProjectRecord(s,r))continue;
-  if(r.kind.startsWith('customer_project')&&r.projectId){const parent=all(s,'customer_project').find(p=>p.id===r.projectId);if(parent&&['archived','cancelled'].includes(parent.status))continue;}
+  if(r.kind.startsWith('customer_project')&&r.projectId){const parent=recordOfKind(s,'customer_project',r.projectId);if(parent&&['archived','cancelled'].includes(parent.status))continue;}
   if(r.kind==='customer_account'){
    await add(r,'salesMemberIds','负责销售','客户',sales,'ids');await add(r,'serviceMemberIds','负责客服','客户',service,'ids');await add(r,'quoteMemberIds','报价责任范围','客户',business,'ids','',true);
-   // A present ID list is authoritative; stale display names must not create another responsibility.
    for(const [field,list,label,roles] of [['salesName','salesMemberIds','负责销售',sales],['serviceName','serviceMemberIds','负责客服',service],['pmcName','','负责PMC',pmc]] as const)if(!list||!Array.isArray(r[list]))await add(r,field,label,'客户',[...roles],'name');
   }else if(r.kind==='customer_workflow_state')await add(r,'primarySalesMemberId','客户主负责人','客户',sales);
   else if(r.kind==='customer_workflow_task'&&customerTaskOpenStatuses.includes(r.status))await add(r,'ownerId','客户任务执行人','客户任务',['admin',...business]);
@@ -85,7 +82,6 @@ export async function frameworkOffboardingInventory(s:State,member:Member):Promi
    for(const field of ['drawingLeadMemberId','engineeringSupervisorMemberId'])if(r[field]===member.id)await add(r,field,'生产采用双签岗位','工程',[],'manual','双签岗位只能在审核与发送中明确重新配置，不能随离岗交接自动授予审核权。');
   }
  }
- // Access entitlements are not unfinished duties. Disabling revokes them; they are never copied to a recipient.
  return items.sort((a,b)=>a.key.localeCompare(b.key));
 }
 export function frameworkOffboardingCandidate(s:State,source:Member,item:OffboardingItem,target:Member):boolean{
@@ -94,19 +90,17 @@ export function frameworkOffboardingCandidate(s:State,source:Member,item:Offboar
  if(item.kind==='engineering_drawing'&&!canManageDrawings(target))return false;
  if(item.kind===collaborationTaskKind&&!eligibleCollaborationOwner(target))return false;
  if(item.kind==='customer_workflow_task'&&!customerTaskOwnerEligible(s,target,item.customerId)){
-  // Preview only: a new recipient may receive the customer's explicit responsibility
-  // in this same plan. finalTransfers rechecks the real projected assignments below.
-  const customer=all(s,'customer_account').find(c=>c.id===item.customerId);if(!customer)return false;
+  const customer=recordOfKind(s,'customer_account',item.customerId);if(!customer)return false;
   const preview=structuredClone(customer);let possible=false;
   for(const side of ['sales','service']){const ids=customer[side+'MemberIds'],owned=Array.isArray(ids)?ids.includes(source.id):sameName(customer[side+'Name'],source.name),eligible=side==='sales'?target.role==='sales':['sales','clerk','pmc'].includes(target.role);if(owned&&eligible){preview[side+'MemberIds']=[...new Set([...(Array.isArray(ids)?ids:[source.id]),target.id])];possible=true;}}
   if(!possible||!customerTaskOwnerEligible({...s,records:s.records.map(r=>r.id===preview.id?preview:r)},target,item.customerId))return false;
  }
- const record=s.records.find(r=>r.id===item.recordId);
+ const record=recordById(s,item.recordId);
  if(record&&recycledProjectRecord(s,record))return false;
  if(item.kind==='customer_project_task'&&record){const otherFields=item.field==='ownerId'?['serviceReviewerId','salesReviewerId']:['ownerId'];if(otherFields.some(k=>record[k]===target.id))return false;}
  return true;
 }
-function plan(s:State,id:string){const p=all(s,'framework_offboarding_plan').find(p=>p.id===id) as OffboardingPlan|undefined;if(!p)throw new AppError('交接清单不存在。',404);return p;}
+function plan(s:State,id:string){const p=recordOfKind<OffboardingPlan>(s,'framework_offboarding_plan',id);if(!p)throw new AppError('交接清单不存在。',404);return p;}
 function version(p:Entity|undefined,n:number){if((p?.version||0)!==n)throw new AppError('交接清单已更新，请刷新后重核。',409);}
 function requireManager(m:Member){if(!manager(m))throw new AppError('只有管理员可编制离岗交接清单。',403);}
 async function save(s:State,m:Member,action:string,input:{token:string},row:OffboardingPlan,before?:OffboardingPlan,extra:Entity[]=[]){
@@ -127,9 +121,9 @@ export async function frameworkOffboardingGet(action:string,req:Request,s:State,
 async function currentInventory(s:State,p:OffboardingPlan){const source=departingMember(s,p.memberId);if(!source.active)throw new AppError('离岗成员状态已变化，请核实原交接。',409);const current=await frameworkOffboardingInventory(s,source);if(current.length!==p.items.length||current.some(i=>!p.items.some(old=>old.key===i.key&&old.sourceHash===i.sourceHash)))throw new AppError('原业务责任或版本已变化，请管理员重读并保存清单，接收人重新核对。',409);return source;}
 function setValue(r:Entity,path:string,next:unknown){const keys=path.split('.');let obj=r;for(const key of keys.slice(0,-1)){obj[key]={...obj[key]};obj=obj[key];}obj[keys[keys.length-1]]=next;}
 function finalTransfers(s:State,m:Member,p:OffboardingPlan,source:Member):Entity[]{
- const at=now(),changed=new Map<string,Entity>(),beforeById=new Map<string,Entity>(),pick=(id:string)=>{if(!changed.has(id)){const before=s.records.find(r=>r.id===id);if(!before)throw new AppError('原责任不存在，须重新编制清单。',409);beforeById.set(id,before);changed.set(id,structuredClone(before));}return changed.get(id)!;};
+ const at=now(),changed=new Map<string,Entity>(),beforeById=new Map<string,Entity>(),pick=(id:string)=>{if(!changed.has(id)){const before=recordById(s,id);if(!before)throw new AppError('原责任不存在，须重新编制清单。',409);beforeById.set(id,before);changed.set(id,structuredClone(before));}return changed.get(id)!;};
  const accepted=p.items.every(i=>i.recipientId&&i.acceptedBy===i.recipientId&&i.acceptedAt&&!i.blocker&&i.mode!=='manual');if(!accepted)throw new AppError('每项责任必须由指定接收人本人确认，阻塞项须先处理。',409);
- for(const i of p.items){const target=all(s,'member').find(x=>x.id===i.recipientId) as Member|undefined;if(!target||!frameworkOffboardingCandidate(s,source,i,target))throw new AppError('接收人状态或权限已变化，须重核交接。',403);const r=pick(i.recordId);
+ for(const i of p.items){const target=recordOfKind<Member>(s,'member',i.recipientId);if(!target||!frameworkOffboardingCandidate(s,source,i,target))throw new AppError('接收人状态或权限已变化，须重核交接。',403);const r=pick(i.recordId);
   if(r.kind==='engineering_drawing'&&i.field.startsWith('assignees.')){
    const people=(r as EngineeringDrawing).assignees!;
    const transferred=people.map(person=>person.id===source.id?{id:target.id,name:target.name}:person);
@@ -152,7 +146,7 @@ function finalTransfers(s:State,m:Member,p:OffboardingPlan,source:Member):Entity
   if(r.kind==='customer_workflow_task'&&i.field==='ownerId')r.owner=target.name;
  }
  const projected:State={revision:s.revision,records:s.records.map(r=>changed.get(r.id)||r).concat([...changed.values()].filter(r=>!s.records.some(x=>x.id===r.id)))};
- for(const i of p.items){const target=all(s,'member').find(x=>x.id===i.recipientId) as Member,r=changed.get(i.recordId)!;
+ for(const i of p.items){const target=recordOfKind(s,'member',i.recipientId) as Member,r=changed.get(i.recordId)!;
   if(r.kind.startsWith('customer_project')&&r.customerId&&!['customer_project_sample',collaborationTaskKind].includes(r.kind)&&!projectAccess(projected,target,r.customerId).write)throw new AppError('接收人尚不具备该项目客户范围，请先在同一交接中明确客户责任或核实原权限。',403);
   if(r.kind===collaborationTaskKind&&!eligibleCollaborationOwner(target))throw new AppError('跨部门待办接收人须为在职内部成员。',403);
   if(r.kind==='customer_project_task'){const project=projected.records.find(x=>x.id===r.projectId&&x.kind==='customer_project') as CustomerProject|undefined;if(!project||!taskReviewConfigurationValid(projected,project,r as CustomerProjectTask))throw new AppError('交接后的任务执行人和核对人须保持独立，并全部具备现有客户范围。',403);}
@@ -198,11 +192,10 @@ export async function frameworkOffboardingPost(action:string,req:Request,s:State
  if(!before&&all(s,'framework_offboarding_plan').some(p=>p.memberId===source.id&&p.status==='draft'))throw new AppError('该成员已有交接草稿，请继续原清单。',409);
  if(new Set(input.assignments.map(a=>a.key)).size!==input.assignments.length)throw new AppError('交接事项不能重复。');
  const items=await frameworkOffboardingInventory(s,source),byKey=new Map(items.map(item=>[item.key,item]));
- for(const assignment of input.assignments){const item=byKey.get(assignment.key);if(!item)throw new AppError('业务责任已变化，请刷新清单后重核。',409);if(!assignment.recipientId)continue;const target=all(s,'member').find(m=>m.id===assignment.recipientId) as Member|undefined;if(!target||!frameworkOffboardingCandidate(s,source,item,target))throw new AppError('接收人不符合该项现有部门、报价或独立核对权限。',403);item.recipientId=target.id;}
+ for(const assignment of input.assignments){const item=byKey.get(assignment.key);if(!item)throw new AppError('业务责任已变化，请刷新清单后重核。',409);if(!assignment.recipientId)continue;const target=recordOfKind<Member>(s,'member',assignment.recipientId);if(!target||!frameworkOffboardingCandidate(s,source,item,target))throw new AppError('接收人不符合该项现有部门、报价或独立核对权限。',403);item.recipientId=target.id;}
  const at=now(),row:OffboardingPlan={id:before?.id||newId('framework_offboarding_plan'),kind:'framework_offboarding_plan',version:(before?.version||0)+1,memberId:source.id,memberName:source.name,memberRole:source.role,reason:input.reason,status:'draft',items,createdAt:before?.createdAt||at,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name};
  return save(s,m,action,input,row,before);
 }
-/** Confirmed policy: no unfinished duties permits ordinary disable; otherwise only the atomic handover transaction disables. */
 export async function assertFrameworkMemberDisableAllowed(s:State,member:Member){
  if(!member.active||member.role==='supplier')return;
  if((await frameworkOffboardingInventory(s,member)).length)throw new AppError('该成员仍有责任事项。须由指定接收人本人确认交接后，在离岗交接清单执行管理员最终停用。',409);

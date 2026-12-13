@@ -1,4 +1,3 @@
-// Synthetic field names, accounts and orders only; no production file or API access.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

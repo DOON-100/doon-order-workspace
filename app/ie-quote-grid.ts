@@ -1,4 +1,5 @@
 import type {KeyboardEvent} from 'react';
+import {parseExcelClipboard} from './excel-clipboard';
 import type {Line,Material,Outsource,Process} from './ie-quote-panel';
 
 export type IeGridKind='material'|'plating'|'general'|'process';
@@ -11,25 +12,8 @@ const columns:Record<IeGridKind,(GridField|null)[]>={
  process:[{key:'sequence',label:'顺序',numeric:true,max:10000,integer:true},name,{key:'standardSeconds',label:'标准秒',numeric:true},{key:'basePrice',label:'基价',numeric:true},{key:'difficulty',label:'难度',numeric:true},{key:'usage',label:'每副用量',numeric:true},null,source],
 };
 
-/** Parse the tab/newline clipboard format emitted by Excel, including quoted cells. */
 export function parseIeGridClipboard(text:string):string[][]{
- if(text.length>250000)throw new Error('粘贴内容过大，请分批填写。');
- const rows:string[][]=[],row:string[]= [];let value='',quoted=false,closed=false;
- const cell=()=>{row.push(value);value='';closed=false;};
- const record=()=>{cell();rows.push(row.splice(0));};
- for(let i=0;i<text.length;i++){
-  const ch=text[i];
-  if(quoted){if(ch==='"'){if(text[i+1]==='"'){value+='"';i++;}else{quoted=false;closed=true;}}else value+=ch;continue;}
-  if(ch==='"'&&!value&&!closed){quoted=true;continue;}
-  if(ch==='\t'){cell();continue;}
-  if(ch==='\r'||ch==='\n'){if(ch==='\r'&&text[i+1]==='\n')i++;record();continue;}
-  if(closed)throw new Error('粘贴格式不完整，请重新从 Excel 复制连续的单元格。');
-  value+=ch;
- }
- if(quoted)throw new Error('粘贴内容的引号未闭合，请重新从 Excel 复制。');
- if(value||row.length||!rows.length)record();
- if(rows.length>300||rows.some(r=>r.length!==rows[0].length))throw new Error('请复制完整的矩形区域，每行列数必须一致，最多 300 行。');
- return rows;
+ return parseExcelClipboard(text,300);
 }
 
 function fieldValue(field:GridField,raw:string,row:number):string|number|null{
@@ -43,7 +27,6 @@ function fieldValue(field:GridField,raw:string,row:number):string|number|null{
  return field.key==='lossRate'?Math.round((0.1+number/100)*1e6)/1e6:number;
 }
 
-/** One immutable patch: a bad cell rejects the entire paste, including appended rows. */
 export function applyIeGridPaste({line,kind,rowId,column,text,idFactory}:{line:Line;kind:IeGridKind;rowId:string;column:number;text:string;idFactory:()=>string}):{patch:Partial<Line>;rowCount:number;columnCount:number;added:number}{
  const matrix=parseIeGridClipboard(text),fields=columns[kind],width=matrix[0].length;
  if(column<0||column+width>fields.length)throw new Error('粘贴超出当前表格列，请缩小复制范围。');
@@ -87,6 +70,6 @@ export function handleIeGridKeyDown(event:KeyboardEvent<HTMLElement>){
  let next:HTMLInputElement|null=null;
  if(event.key==='Enter')next=primary(rows[rows.indexOf(row)+(event.shiftKey?-1:1)]?.cells[cell.cellIndex]);
  else {const inputs=rows.flatMap(item=>Array.from(item.cells).map(primary).filter((input):input is HTMLInputElement=>!!input));next=inputs[inputs.indexOf(current.input)+(event.shiftKey?-1:1)]||null;}
- if(next){event.preventDefault();next.focus();try{next.select();}catch{/* Some browser number inputs do not expose a text selection. */}}
+ if(next){event.preventDefault();next.focus();try{next.select();}catch{ }}
  else if(event.key==='Enter')event.preventDefault();
 }

@@ -1,4 +1,3 @@
-// Synthetic read-only workbench projections; no database, network or production files.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const output=await build({stdin:{contents:"export * from './lib/business-framework';export * from './lib/framework-business-query';",resolveDir:process.cwd(),loader:'ts'},write:false,bundle:true,platform:'node',format:'esm'});

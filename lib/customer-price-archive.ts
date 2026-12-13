@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,clean,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {assignedCustomerQuoteAccount,canSeeCustomerQuoteInternal,isCustomerQuoteAdministrator,customerServiceQuoteReader} from './customer-quote-access';
 
 const nullableText=z.string().max(8000).nullable().optional().default(null);
@@ -25,13 +25,12 @@ export type ConfigurationNotes={rx:string;solar:string};
 export type CustomerPriceSelection=Entity&{kind:'customer_price_selection';customerAccountId:string;invoicePreference:InvoicePreference|null;configurationNotes?:ConfigurationNotes;version:number;updatedAt:string;updatedById:string};
 export function customerPriceSelection(s:State,customerId:string){const records=all(s,'customer_price_selection').filter(r=>r.customerAccountId===customerId);return records.length===1?records[0] as CustomerPriceSelection:null;}
 export const canReadPriceArchive=(s:State,m:Member,archive:PriceArchive)=>{
- const account=all(s,'customer_account').find(a=>a.id===archive.customerAccountId) as CustomerAccount|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',archive.customerAccountId);
  return !!account&&(isCustomerQuoteAdministrator(m,s)||assignedCustomerQuoteAccount(s,m,account)||customerServiceQuoteReader(s,m,account));
 };
 export function canonicalPriceJson(value:unknown):string{return JSON.stringify(canonical(value));}
 function canonical(value:unknown):unknown{return Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])):value;}
 const key=(v:unknown)=>clean(v).toLowerCase();
-// An unidentified row must never be merged solely because its descriptive text matches.
 export const archiveProductKey=(p:ArchiveProduct)=>clean(p.sku)?canonicalPriceJson([key(p.productType),key(p.sku),key(p.factoryModel),key(p.customerModel),key(p.frameColor),key(p.lens),key(p.material),key(p.size),key(p.specVersion)]):canonicalPriceJson(['model',key(p.productType),key(p.factoryModel),key(p.customerModel),key(p.frameColor),key(p.lens),key(p.material),key(p.size),key(p.specVersion),!p.factoryModel&&!p.customerModel?p.id:'']);
 const validDate=(v:string|null)=>!!v&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 export const verifiedArchivePrice=(p:ArchivePrice)=>p.reviewStatus==='verified'&&p.unitPrice!==null&&!!p.sourceRefs.length&&!!p.currency&&/^[A-Z]{3}$/.test(p.currency)&&!!p.unit&&!['unknown','待核对'].includes(key(p.unit))&&validDate(p.documentDate);
@@ -40,7 +39,7 @@ const docRank=(type:string)=>type==='invoice'?0:type==='quote'?1:type==='order'?
 export function customerPriceArchiveRows(s:State,m:Member){
  const archives=(all(s,'customer_price_archive') as PriceArchive[]).filter(a=>canReadPriceArchive(s,m,a));
  const grouped=new Map<string,{id:string;customerAccountId:string;customer:string;customerCode:string;product:Record<string,unknown>;history:Record<string,any>[];issues:string[]}>();
- for(const archive of archives){const account=all(s,'customer_account').find(a=>a.id===archive.customerAccountId)! as CustomerAccount;const internal=canSeeCustomerQuoteInternal(s,m,account);const pricesByProduct=new Map<string,ArchivePrice[]>();for(const price of archive.dataset.prices){const list=pricesByProduct.get(price.productId)||[];list.push(price);pricesByProduct.set(price.productId,list);}
+ for(const archive of archives){const account=recordOfKind(s,'customer_account',archive.customerAccountId)! as CustomerAccount;const internal=canSeeCustomerQuoteInternal(s,m,account);const pricesByProduct=new Map<string,ArchivePrice[]>();for(const price of archive.dataset.prices){const list=pricesByProduct.get(price.productId)||[];list.push(price);pricesByProduct.set(price.productId,list);}
   const source=(refs:ArchiveProduct['sourceRefs'])=>refs.map(ref=>{const file=archive.dataset.files.find(f=>f.id===ref.fileId);return {fileId:ref.fileId,archiveId:archive.id,filename:clean(file?.relativePath).split(/[\\/]/).pop()||ref.fileId,sheet:ref.sheet,cell:ref.cell,page:ref.page,sha256:file?.sha256||null,hasFile:!!archive.files?.[ref.fileId],canDownload:isCustomerQuoteAdministrator(m,s)&&!!archive.files?.[ref.fileId]};});
   for(const p of archive.dataset.products){const groupKey=archive.customerAccountId+'|'+archiveProductKey(p);let row=grouped.get(groupKey);if(!row){const {id,factoryModel,customerModel,productName,productType,sku,frameColor,lens,material,size,specVersion,activity}=p;row={id:groupKey,customerAccountId:archive.customerAccountId,customer:account.customer,customerCode:account.customerCode||archive.dataset.customer.code,product:{id,factoryModel,customerModel,productName,productType,sku,frameColor,lens,material,size,specVersion,activity,sourceRefs:source(p.sourceRefs)},history:[],issues:[]};grouped.set(groupKey,row);}
    for(const p0 of (pricesByProduct.get(p.id)||[]).filter(price=>internal||salesType(price.documentType))){const verified=verifiedArchivePrice(p0),{id,scope,documentType,documentNo,version,documentDate,currency,unit,configuration,lensVariant,invoiceKind,quantity,quantityMin,quantityMax,quantityBasis,terms,sentStatus}=p0;
@@ -50,8 +49,6 @@ export function customerPriceArchiveRows(s:State,m:Member){
  }
  return [...grouped.values()].map(row=>{
   row.history.sort((a,b)=>docRank(a.documentType)-docRank(b.documentType)||(b.documentDate||'').localeCompare(a.documentDate||'')||(b.version||'').localeCompare(a.version||''));
-  // Keep quantity tiers and contractual terms alongside each other. Never substitute
-  // a verified old invoice for the latest invoice which still needs review.
   const groups=new Map<string,typeof row.history>();for(const p of row.history.filter(p=>salesType(p.documentType))){const condition=canonicalPriceJson([p.currency||'unknown',p.unit||'unknown',p.scope,p.configuration,p.lensVariant,p.quantity,p.quantityMin,p.quantityMax,p.quantityBasis,p.terms]);const list=groups.get(condition)||[];list.push(p);groups.set(condition,list);}
   const bases=[...groups.values()].map<Record<string,any>>(history=>{const invoice=history.filter(p=>p.documentType==='invoice');const candidates=invoice.length?invoice:history;const chosen=candidates[0];const relevant=history.filter(p=>p.documentType===chosen.documentType&&(p.documentDate||'')===(chosen.documentDate||''));const conflict=new Set(relevant.filter(p=>p._rawPrice!==null).map(p=>p._rawPrice)).size>1;return {...chosen,conflict,priceBasis:invoice.length?'INVOICE':'历史'+(chosen.documentType==='quote'?'报价':'订单'),applicabilityUnknown:!chosen.quantityBasis||chosen.quantityBasis==='unknown'||(chosen.quantity===null&&chosen.quantityMin===null)};}).sort((a,b)=>docRank(a.documentType)-docRank(b.documentType)||(b.documentDate||'').localeCompare(a.documentDate||''));
   const status=!row.history.length?'missing_price':bases.some(p=>p.reviewStatus==='needs_review'||p.conflict||p.applicabilityUnknown)?'needs_review':bases.length?'verified':'missing_price';
@@ -61,8 +58,6 @@ export function customerPriceArchiveRows(s:State,m:Member){
  }).sort((a,b)=>clean(a.product.factoryModel||a.product.customerModel).localeCompare(clean(b.product.factoryModel||b.product.customerModel))||clean(a.product.sku).localeCompare(clean(b.product.sku)));
 }
 
-// A compact view derived from the immutable evidence. Quantity, specifications and
-// lens variants never create another SKU row; their original facts remain in history.
 export function customerInvoiceSkuRows(s:State,m:Member){
  const historical=customerPriceArchiveRows(s,m),groups=new Map<string,typeof historical>();
  for(const row of historical){if(key(row.product.productType)!=='frame'||!clean(row.product.sku))continue;const id=row.customerAccountId+'|sku|'+key(row.product.sku);const list=groups.get(id)||[];list.push(row);groups.set(id,list);}

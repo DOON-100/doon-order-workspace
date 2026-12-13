@@ -1,4 +1,3 @@
-// Independent regression suite; synthetic records and an in-memory database only.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
@@ -150,6 +149,6 @@ for(const name of ['Synthetic newly identified','  SYNTHETIC NEWLY IDENTIFIED  '
 await assert.rejects(()=>saveCustomer({...customerInput,id:createdCustomer.id,notes:'ID overwrite prohibited'}),e=>e.status===409);
 assert.equal(customerHash(),savedHash);assert.equal(records().length,beforeConflictCount);assert.equal(records().some(r=>r.kind==='customer_account'&&Object.hasOwn(r,'createOnly')),false);
 console.log('PASS customer createOnly permits blank code and explicit owner, rejects trimmed/case duplicate without changing records');
-const {testCustomerProjectCrossTeam}=await import('./customer-project-cross-team-cases.mjs');
+const {testCustomerProjectCrossTeam}=await import('./cases/projects/customer-project-cross-team-cases.mjs');
 await testCustomerProjectCrossTeam({api,put,state,one,records,ok,denied,followup,uuid,admin});
 db.close();console.log('Customer followup regression suite passed.');

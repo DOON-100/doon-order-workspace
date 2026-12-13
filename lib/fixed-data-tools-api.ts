@@ -38,8 +38,6 @@ async function persistReadOnly(s:State,m:Member,job:FixedToolJob,result:unknown,
  await bucket().put(job.resultFileKey,bytes);await verifiedObject(job.resultFileKey,job.resultHash,resultLimit);
  job.receipt={resultHash:job.resultHash,sourceHash:job.sourceHash,verified:true};job.verification='verified';job.verifiedAt=now();
  const summary={id:job.id,kind:job.kind,operation:job.operation,actorId:job.actorId,customerIds:job.customerIds,requestHash:job.requestHash,sourceHash:job.sourceHash,resultHash:job.resultHash,status:job.status};
- // Immutable objects are private until this transaction publishes their keys.
- // A failed transaction may leave an unreferenced object, never overwrite a source.
  await commit(s.revision,[job,audit(m,summary,null,'固定工具生成只读结果','固定业务工具',summary)]);
  const saved=jobs(await snapshot()).find(v=>v.id===job.id);
  if(!saved||saved.requestHash!==job.requestHash||saved.resultHash!==job.resultHash)throw new AppError('结果回读未通过，请按原请求编号查询，不要重新执行。',503);
@@ -89,7 +87,6 @@ async function workbook(req:Request,s:State,m:Member){
  return persistReadOnly(s,m,job,{ruleVersion:fixedToolRuleVersion,source:{filename,sha256:sourceHash},result},bytes);
 }
 function workbookPreview(result:ReturnType<typeof inspectFixedWorkbook>){
- // Full bounded data stays in the download; list queries carry only a small preview.
  if(result&&typeof result==='object'&&'rows' in result&&Array.isArray(result.rows))return {...result,rows:result.rows.slice(0,20),previewRowLimit:20};
  return result;
 }

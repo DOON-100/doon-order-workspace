@@ -1,7 +1,8 @@
 'use client';
+import {today as date} from '@/lib/business-date';
 
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Download,Plus,Printer,RefreshCw} from 'lucide-react';
+import {Download,Printer,RefreshCw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {clientId} from '@/lib/client-id';
@@ -11,7 +12,7 @@ import type {MetalAction,MetalData,MetalPart,MetalPostInputs,MetalSourceGroup} f
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {request} from './ui';
 import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
-import './metal-outsourcing-panel.css';
+import './styles/metal-outsourcing-panel.css';
 import {MetalStatementPanel} from './metal-statement-panel';
 import {MetalFollowupPanel} from './metal-followup-panel';
 import {MetalHistoryPanel} from './metal-history-panel';
@@ -20,7 +21,7 @@ type Row=Record<string,any>;
 type Column={label:string;value:(row:Row)=>unknown;render?:(row:Row)=>ReactNode};
 type Draft={action:MetalAction;title:string;values:Row;lines:Row[];token:string;detail?:string};
 type PrintDocument={title:string;metadata:[string,string][];headers:string[];rows:unknown[][];notes:string[];signature:string[]};
-const date=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const num=(value:unknown)=>Number(value??0).toLocaleString('zh-CN',{maximumFractionDigits:6});
 const amount=(value:unknown)=>value==null?'':Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const states:Record<string,string>={draft:'草稿',approved:'已确认',retired:'已停用',active:'有效',cancelled:'已取消',confirmed:'已确认',dispatched:'已发出'};
@@ -31,7 +32,6 @@ const auditColumns:Column[]=[col('记录编号','id'),col('记录版本','versio
 const statusColumn:Column={label:'状态',value:r=>states[r.status]||r.status,render:r=><span className="metal-status">{states[r.status]||r.status}</span>};
 async function exportRows(title:string,rows:Row[],columns:Column[],filters:unknown){const XLSX=await import('xlsx');const fields=[{label:'稳定记录编号',value:(r:Row)=>r.id},...columns],sheet=XLSX.utils.aoa_to_sheet([fields.map(c=>c.label),...rows.map(r=>fields.map(c=>{const v=c.value(r);return v==null?'':typeof v==='number'||typeof v==='boolean'?v:String(v);}))]);sheet['!autofilter']={ref:XLSX.utils.encode_range({r:0,c:0},{r:rows.length,c:fields.length-1})};sheet['!cols']=fields.map(()=>({wch:22}));const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'筛选查询');XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['说明','内容'],['查询范围',title],['导出时间',new Date().toLocaleString('zh-CN')],['记录数',rows.length],['筛选条件',JSON.stringify(filters)],['用途','查询副本；不改变业务记录，不替代原始Excel或正式完整单据']]),'查询说明');const url=URL.createObjectURL(new Blob([XLSX.write(book,{type:'array',bookType:'xlsx'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download=`金属外发_${title}_筛选查询_${date()}.xlsx`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 
-/** The model always receives every authorized row; only its filtered result is paginated. */
 function MetalTable({title,description,rows,columns,actions,toolbar,selected,onSelect,pageSize=15}:{title:string;description?:string;rows:Row[];columns:Column[];actions?:(row:Row)=>ReactNode;toolbar?:ReactNode;selected?:string[];onSelect?:(ids:string[])=>void;pageSize?:number}){
  const [query,setQuery]=useState(''),[page,setPage]=useState(0),[exportError,setExportError]=useState(''),[exporting,setExporting]=useState(false);
  const all=useMemo(()=>rows.filter(row=>!query||columns.some(c=>text(c.value(row)).toLocaleLowerCase().includes(query.toLocaleLowerCase()))),[rows,columns,query]);

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,canRead,clean,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {assignedServiceCustomer,serviceOrderCustomerKeys} from './service-workspace';
 import {paymentTermsReadOnly} from './payment-terms';
 import {readableCustomerQuoteAccounts} from './customer-quote-access';
@@ -42,8 +42,6 @@ export const processSaveSchema=z.object({
 export type ProcessFields=Omit<z.output<typeof processSaveSchema>,'id'|'version'|'token'|'details'>&{details:Record<string,string|number>};
 export type ProcessRecord=Entity&ProcessFields&{kind:'process_record';version:number;createdAt:string;createdById:string;updatedAt:string;updatedById:string;updatedBy:string};
 export type ProcessRevision=Entity&{kind:'process_record_revision';recordId:string;customerId:string;orderId:string;teamId:string;version:number;action:string;actorId:string;actor:string;createdAt:string;snapshot:ProcessRecord;requestToken?:string;requestFingerprint?:string};
-// State is an immutable request snapshot. Avoid recomputing the entire original
-// customer directory for each visible workflow row and each assigned member.
 const customerScopeCache=new WeakMap<State,WeakMap<Member,CustomerAccount[]>>();
 const identityCache=new WeakMap<State,Map<string,string[]>>();
 function customerOrderKeys(s:State,account:CustomerAccount){
@@ -62,8 +60,6 @@ export function processCustomerAccounts(s:State,m:Member):CustomerAccount[]{
  if(!m.active||m.role==='supplier')return [];
  let cache=customerScopeCache.get(s);if(!cache){cache=new WeakMap();customerScopeCache.set(s,cache);}
  const cached=cache.get(m);if(cached)return cached;
- // Reuse the same source authorization helpers as the business-team directory.
- // Keep this shared module browser-safe; request-team enforcement lives in the API.
  const accounts=all(s,'customer_account') as CustomerAccount[];
  const ids=new Set([...readableCustomerQuoteAccounts(s,m),...drawingCustomers(s,m)].map(row=>row.id));
  for(const account of accounts)if(assignedServiceCustomer(s,m,account)||canVerifyProjectFinance(s,m,account.id))ids.add(account.id);
@@ -74,20 +70,17 @@ export function processCustomerAccounts(s:State,m:Member):CustomerAccount[]{
 export function processOrderMatchesCustomer(s:State,order:Order,account:CustomerAccount){
  return customerOrderKeys(s,account).some(key=>key.toLowerCase()===clean(order.customer).toLowerCase());
 }
-/** Directory membership inferred from one order is not a customer-wide grant. */
 export function canReadProcessCustomer(s:State,m:Member,account:CustomerAccount,type:ProcessKind){
  if(!m.active||m.role==='supplier')return false;
  if(m.role==='admin'||assignedServiceCustomer(s,m,account))return true;
- // Match the existing exact customer scope; never infer it from order ownership.
  if(customerOrderKeys(s,account).some(key=>m.customers.includes(key)))return true;
  if(type==='rfq'&&readableCustomerQuoteAccounts(s,m).some(row=>row.id===account.id))return true;
  if(['sample','engineering-change'].includes(type)&&drawingCustomers(s,m).some(row=>row.id===account.id))return true;
  return type==='supplier-reconciliation'&&canVerifyProjectFinance(s,m,account.id);
 }
-/** Source authorization is always checked; being assigned a process never grants access. */
 export function canReadProcessRecord(s:State,m:Member,record:Pick<ProcessRecord,'customerId'|'orderId'|'type'>){
  if(!m.active||m.role==='supplier'||!record.customerId&&!record.orderId)return false;
- const order=record.orderId?all(s,'order').find(row=>row.id===record.orderId) as Order|undefined:undefined;
+ const order=record.orderId?recordOfKind<Order>(s,'order',record.orderId):undefined;
  if(record.orderId&&(!order||!canRead(m,order)))return false;
  if(record.customerId){
   const account=processCustomerAccounts(s,m).find(row=>row.id===record.customerId);
@@ -96,8 +89,7 @@ export function canReadProcessRecord(s:State,m:Member,record:Pick<ProcessRecord,
  }
  if(record.type==='supplier-reconciliation')return canSeeSupplierPrice(m);
  if(!['rfq','sample','complaint'].includes(record.type)||m.role==='admin')return true;
- // A broad factory order scope must not expose commercial requirements or terms.
- const account=record.customerId?(all(s,'customer_account') as CustomerAccount[]).find(row=>row.id===record.customerId)
+ const account=record.customerId?recordOfKind<CustomerAccount>(s,'customer_account',record.customerId)
   :order?(all(s,'customer_account') as CustomerAccount[]).find(row=>processOrderMatchesCustomer(s,order,row)):undefined;
  if(!account)return false;
  if(assignedServiceCustomer(s,m,account))return true;
@@ -123,12 +115,12 @@ export function canWriteProcessKind(s:State,m:Member,type:ProcessKind){
 }
 export function canEditProcessRecord(s:State,m:Member,record:Pick<ProcessRecord,'customerId'|'orderId'|'type'>){
  if(!canReadProcessRecord(s,m,record)||!canWriteProcessKind(s,m,record.type))return false;
- if(record.customerId&&!all(s,'customer_account').find(row=>row.id===record.customerId)?.active)return false;
+ if(record.customerId&&!recordOfKind(s,'customer_account',record.customerId)?.active)return false;
  if(m.role==='admin'||!['rfq','sample','complaint'].includes(record.type))return true;
  if(record.type==='sample'&&m.role==='clerk'&&m.departments?.some(d=>['engineering','engineering_review'].includes(d)))return true;
- const account=all(s,'customer_account').find(row=>row.id===record.customerId) as CustomerAccount|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',record.customerId);
  if(account&&assignedServiceCustomer(s,m,account))return true;
- const order=all(s,'order').find(row=>row.id===record.orderId) as Order|undefined;
+ const order=recordOfKind<Order>(s,'order',record.orderId);
  return !!order&&(!!m.username&&order.ownerUsername===m.username||m.customers.includes(order.customer));
 }
 export function assertProcessCompletion(record:ProcessFields){

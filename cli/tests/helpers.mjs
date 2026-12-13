@@ -6,7 +6,6 @@ import {StateStore} from '../dist/state.js';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 const generated=new Set();
-// Clean only fresh directories created by this test process, including unit fixtures.
 process.on('beforeExit',()=>{
   if(!generated.size)return;
   const targets=[...generated];generated.clear();

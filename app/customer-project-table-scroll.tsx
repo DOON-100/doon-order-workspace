@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import './customer-project-table-scroll.css';
+import './styles/customer-project-table-scroll.css';
 
 type ColumnLayout={key:string;headers:string[];defaults:number[];widths:number[]};
 const clampWidth=(width:number)=>Math.max(80,Math.min(1200,Math.round(width)));
@@ -14,16 +14,15 @@ function bindColumnWidths(table:HTMLTableElement,storageKey:string,label:string,
  if(!layout||layout.key!==key||!sameHeaders(layout.headers,headers)){
   const defaults=cells.map((cell,index)=>clampWidth(typeof defaultWidths?.[index]==='number'&&Number.isFinite(defaultWidths[index])?defaultWidths[index]:cell.getBoundingClientRect().width));
   layout={key,headers,defaults,widths:[...defaults]};
-  if(key)try{const stored=JSON.parse(localStorage.getItem(key)||'null');if(stored?.version===1&&Array.isArray(stored.headers)&&sameHeaders(stored.headers,headers)&&Array.isArray(stored.widths)&&stored.widths.length===headers.length&&stored.widths.every((width:unknown)=>typeof width==='number'&&Number.isFinite(width)))layout.widths=stored.widths.map(clampWidth);}catch{/* Column preferences are optional when browser storage is unavailable. */}
+  if(key)try{const stored=JSON.parse(localStorage.getItem(key)||'null');if(stored?.version===1&&Array.isArray(stored.headers)&&sameHeaders(stored.headers,headers)&&Array.isArray(stored.widths)&&stored.widths.length===headers.length&&stored.widths.every((width:unknown)=>typeof width==='number'&&Number.isFinite(width)))layout.widths=stored.widths.map(clampWidth);}catch{ }
   cache.current=layout;
  }
- // New suggested baselines affect explicit reset only; saved/current user widths win.
  else if(defaultWidths)layout.defaults=layout.defaults.map((width,index)=>typeof defaultWidths[index]==='number'&&Number.isFinite(defaultWidths[index])?clampWidth(defaultWidths[index]):width);
  const current=layout,colgroup=document.createElement('colgroup');colgroup.setAttribute('data-excel-ui','');
  const columns=cells.map(()=>{const col=document.createElement('col');colgroup.appendChild(col);return col;});table.insertBefore(colgroup,table.firstChild);
  const handles=cells.map((cell,index)=>{const handle=document.createElement('span');handle.className='cp-project-column-resize';handle.setAttribute('data-excel-ui','');handle.setAttribute('role','separator');handle.setAttribute('aria-label',`调整${label}${headers[index]}列宽`);handle.setAttribute('aria-orientation','vertical');handle.setAttribute('aria-valuemin','80');handle.setAttribute('aria-valuemax','1200');handle.tabIndex=0;handle.title='拖动调整列宽，双击恢复默认';cell.appendChild(handle);return handle;});
  const apply=()=>{table.style.tableLayout='fixed';table.style.width=current.widths.reduce((sum,width)=>sum+width,0)+'px';current.widths.forEach((width,index)=>{columns[index].style.width=width+'px';handles[index].setAttribute('aria-valuenow',String(width));});onResize();};
- const save=()=>{if(key)try{localStorage.setItem(key,JSON.stringify({version:1,headers,widths:current.widths}));}catch{/* Keep working with in-memory widths. */}};
+ const save=()=>{if(key)try{localStorage.setItem(key,JSON.stringify({version:1,headers,widths:current.widths}));}catch{ }};
  const stops=handles.map((handle,index)=>{
   let drag:{id:number;x:number;width:number}|null=null;
   const change=(width:number)=>{current.widths[index]=clampWidth(width);apply();};
@@ -46,11 +45,9 @@ function bindFrozenColumns(table:HTMLTableElement,requestedCount:number){
  const update=()=>{
   const headers=Array.from(table.tHead?.rows[0]?.cells||[]),count=Math.min(headers.length,Math.max(0,Number.isFinite(requestedCount)?Math.floor(requestedCount):0));
   const offsets:number[]=[];let offset=0;
-  // Use actual border-box widths; browser rounding and border widths are shared by header and body.
   for(let index=0;index<count;index++){offsets.push(offset);offset+=headers[index].getBoundingClientRect().width;}
   const next=new Set<HTMLTableCellElement>();
   for(const row of Array.from(table.rows)){
-   // Empty-state, evidence and filter-summary rows span columns and must remain ordinary rows.
    if(row.closest('[data-excel-ui]')||row.cells.length!==headers.length||Array.from(row.cells).some(cell=>cell.colSpan!==1||cell.rowSpan!==1))continue;
    for(let index=0;index<count;index++){
     const cell=row.cells[index];next.add(cell);cell.setAttribute('data-cp-frozen',String(index));cell.style.setProperty('--cp-frozen-left',offsets[index]+'px');
@@ -65,7 +62,6 @@ function bindFrozenColumns(table:HTMLTableElement,requestedCount:number){
  return {update,cleanup:()=>{observer?.disconnect();marked.forEach(clear);marked.clear();}};
 }
 
-/** A second native scrollbar keeps wide project columns reachable above long lists. */
 export function CustomerProjectTableScroll({children,storageKey='',label='项目清单',defaultWidths,frozenColumns=0}:{children:ReactNode;storageKey?:string;label?:string;defaultWidths?:number[];frozenColumns?:number}){
  const root=useRef<HTMLDivElement>(null),rail=useRef<HTMLDivElement>(null),spacer=useRef<HTMLDivElement>(null),viewport=useRef<HTMLElement|null>(null);
  const columnLayout=useRef<ColumnLayout|null>(null);
@@ -83,7 +79,6 @@ export function CustomerProjectTableScroll({children,storageKey='',label='项目
   const fromTable=()=>{if(Math.abs(track.scrollLeft-tableViewport.scrollLeft)>.5)track.scrollLeft=tableViewport.scrollLeft;updatePosition();};
   const fromTrack=()=>{if(Math.abs(tableViewport.scrollLeft-track.scrollLeft)>.5)tableViewport.scrollLeft=track.scrollLeft;updatePosition();};
   const measure=()=>{
-   // Compensate for the table's vertical scrollbar so both horizontal ranges match.
    const trackWidth=track.clientWidth||tableViewport.clientWidth;
    fill.style.width=Math.max(0,tableViewport.scrollWidth+trackWidth-tableViewport.clientWidth)+'px';
    frozen?.update();

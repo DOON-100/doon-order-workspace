@@ -1,4 +1,3 @@
-// Synthetic component interaction; no network or business data.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';

@@ -1,0 +1,1 @@
+export async function auth(action:string,body?:unknown){const r=await fetch('/api/auth/'+action,{method:body===undefined?'GET':'POST',headers:body===undefined?undefined:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}),data:any=await r.json();if(!r.ok)throw new Error(data.error||'操作未完成');return data;}

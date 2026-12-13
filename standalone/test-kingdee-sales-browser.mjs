@@ -1,4 +1,3 @@
-// Isolated UI checks. No production data, accounts, ports or Kingdee network calls.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

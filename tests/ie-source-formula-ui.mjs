@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
-// Exercise the actual form callbacks with a synthetic React element tree. Real
-// browser checks still verify field editing, table navigation and saved versions.
 const built=await build({entryPoints:['app/ie-source-formula-panel.tsx'],bundle:true,platform:'node',format:'esm',write:false,loader:{'.css':'empty'},plugins:[{name:'source-formula-ui-harness',setup(b){
  b.onResolve({filter:/^react\/jsx-runtime$/},()=>({path:'jsx',namespace:'synthetic'}));
  b.onResolve({filter:/^\.\/excel-table$/},()=>({path:'table',namespace:'synthetic'}));

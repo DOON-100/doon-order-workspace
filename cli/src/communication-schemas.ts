@@ -1,296 +1,123 @@
-// Generated; server refinements remain authoritative.
-import type {WriteSchema} from './write-input.js';
-export const communicationSchemas={
+import type {WriteField, WriteSchema} from './write-input.js';
+
+const textMin1Max160 = () => ({type: "string", min: 1, max: 160} satisfies WriteField);
+const requiredTextMin1Max120 = () => ({type: "string", min: 1, max: 120, required: true} satisfies WriteField);
+const requiredTextMin1Max160 = () => ({type: "string", min: 1, max: 160, required: true} satisfies WriteField);
+const requiredBoolean = () => ({type: "boolean", required: true} satisfies WriteField);
+const requiredTextMin1Max3000 = () => ({type: "string", min: 1, max: 3000, required: true} satisfies WriteField);
+const textMax160 = () => ({type: "string", max: 160} satisfies WriteField);
+const textMax400 = () => ({type: "string", max: 400} satisfies WriteField);
+const requiredTextMin1Max300 = () => ({type: "string", min: 1, max: 300, required: true} satisfies WriteField);
+const textMax100000 = () => ({type: "string", max: 100000} satisfies WriteField);
+const textMax3000 = () => ({type: "string", max: 3000} satisfies WriteField);
+const requiredText = () => ({type: "string", required: true} satisfies WriteField);
+const textMax6000 = () => ({type: "string", max: 6000} satisfies WriteField);
+
+export const communicationSchemas = {
   "account": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160
-    },
+    "id": textMin1Max160(),
     "channel": {
       "type": "string",
-      "enum": [
-        "email",
-        "whatsapp"
-      ],
+      "enum": ["email","whatsapp"],
       "required": true
     },
-    "label": {
-      "type": "string",
-      "min": 1,
-      "max": 120,
-      "required": true
-    },
+    "label": requiredTextMin1Max120(),
     "address": {
       "type": "string",
       "min": 1,
       "max": 200,
       "required": true
     },
-    "ownerId": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "active": {
-      "type": "boolean",
-      "required": true
-    },
-    "reason": {
-      "type": "string",
-      "min": 1,
-      "max": 3000,
-      "required": true
-    },
+    "ownerId": requiredTextMin1Max160(),
+    "active": requiredBoolean(),
+    "reason": requiredTextMin1Max3000(),
     "grants": {
       "type": "json"
     }
   },
   "message": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160
-    },
-    "accountId": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "customerId": {
-      "type": "string",
-      "max": 160
-    },
-    "projectId": {
-      "type": "string",
-      "max": 160
-    },
-    "orderId": {
-      "type": "string",
-      "max": 160
-    },
+    "id": textMin1Max160(),
+    "accountId": requiredTextMin1Max160(),
+    "customerId": textMax160(),
+    "projectId": textMax160(),
+    "orderId": textMax160(),
     "direction": {
       "type": "string",
-      "enum": [
-        "incoming",
-        "outgoing"
-      ],
+      "enum": ["incoming","outgoing"],
       "required": true
     },
-    "sender": {
-      "type": "string",
-      "max": 400
-    },
-    "recipient": {
-      "type": "string",
-      "max": 400
-    },
+    "sender": textMax400(),
+    "recipient": textMax400(),
     "conversationType": {
       "type": "string",
-      "enum": [
-        "direct",
-        "customer_group",
-        "internal_group"
-      ],
+      "enum": ["direct","customer_group","internal_group"],
       "required": true
     },
-    "conversation": {
-      "type": "string",
-      "max": 400
-    },
+    "conversation": textMax400(),
     "occurredAt": {
       "type": "string",
       "min": 1,
       "max": 30,
       "required": true
     },
-    "title": {
-      "type": "string",
-      "min": 1,
-      "max": 300,
-      "required": true
-    },
-    "sourceText": {
-      "type": "string",
-      "max": 100000
-    },
-    "draftText": {
-      "type": "string",
-      "max": 100000
-    },
-    "sourceNote": {
-      "type": "string",
-      "max": 3000
-    },
-    "missingInfo": {
-      "type": "string",
-      "max": 3000
-    }
+    "title": requiredTextMin1Max300(),
+    "sourceText": textMax100000(),
+    "draftText": textMax100000(),
+    "sourceNote": textMax3000(),
+    "missingInfo": textMax3000()
   },
   "link": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "customerId": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "projectId": {
-      "type": "string",
-      "max": 160
-    },
-    "orderId": {
-      "type": "string",
-      "max": 160
-    },
-    "reason": {
-      "type": "string",
-      "min": 1,
-      "max": 3000,
-      "required": true
-    }
+    "id": requiredTextMin1Max160(),
+    "customerId": requiredTextMin1Max160(),
+    "projectId": textMax160(),
+    "orderId": textMax160(),
+    "reason": requiredTextMin1Max3000()
   },
   "process": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "processed": {
-      "type": "boolean",
-      "required": true
-    }
+    "id": requiredTextMin1Max160(),
+    "processed": requiredBoolean()
   },
   "bind": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "accountId": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "reason": {
-      "type": "string",
-      "min": 1,
-      "max": 3000,
-      "required": true
-    }
+    "id": requiredTextMin1Max160(),
+    "accountId": requiredTextMin1Max160(),
+    "reason": requiredTextMin1Max3000()
   },
   "receive": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    }
+    "id": requiredTextMin1Max160()
   },
   "unified": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160
-    },
-    "customerId": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "projectId": {
-      "type": "string",
-      "max": 160
-    },
-    "orderId": {
-      "type": "string",
-      "max": 160
-    },
+    "id": textMin1Max160(),
+    "customerId": requiredTextMin1Max160(),
+    "projectId": textMax160(),
+    "orderId": textMax160(),
     "channel": {
       "type": "string",
-      "enum": [
-        "email",
-        "whatsapp",
-        "wechat",
-        "phone",
-        "meeting",
-        "other"
-      ],
+      "enum": ["email","whatsapp","wechat","phone","meeting","other"],
       "required": true
     },
-    "title": {
-      "type": "string",
-      "min": 1,
-      "max": 300,
-      "required": true
-    },
-    "sourceText": {
-      "type": "string",
-      "max": 100000
-    },
-    "sourceReference": {
-      "type": "string",
-      "max": 3000
-    },
+    "title": requiredTextMin1Max300(),
+    "sourceText": textMax100000(),
+    "sourceReference": textMax3000(),
     "occurredAt": {
       "type": "string",
       "max": 10
     },
-    "draftText": {
-      "type": "string",
-      "max": 100000
-    },
+    "draftText": textMax100000(),
     "internalNote": {
       "type": "string",
       "max": 10000
     }
   },
   "submit": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "expectedSourceHash": {
-      "type": "string",
-      "required": true
-    },
-    "expectedContentHash": {
-      "type": "string",
-      "required": true
-    },
-    "comment": {
-      "type": "string",
-      "max": 6000
-    }
+    "id": requiredTextMin1Max160(),
+    "expectedSourceHash": requiredText(),
+    "expectedContentHash": requiredText(),
+    "comment": textMax6000()
   },
   "return": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "expectedSourceHash": {
-      "type": "string",
-      "required": true
-    },
-    "expectedContentHash": {
-      "type": "string",
-      "required": true
-    },
+    "id": requiredTextMin1Max160(),
+    "expectedSourceHash": requiredText(),
+    "expectedContentHash": requiredText(),
     "comment": {
       "type": "string",
       "min": 1,
@@ -299,32 +126,13 @@ export const communicationSchemas={
     }
   },
   "complete-review": {
-    "id": {
-      "type": "string",
-      "min": 1,
-      "max": 160,
-      "required": true
-    },
-    "expectedSourceHash": {
-      "type": "string",
-      "required": true
-    },
-    "expectedContentHash": {
-      "type": "string",
-      "required": true
-    },
-    "comment": {
-      "type": "string",
-      "max": 6000
-    }
+    "id": requiredTextMin1Max160(),
+    "expectedSourceHash": requiredText(),
+    "expectedContentHash": requiredText(),
+    "comment": textMax6000()
   },
   "mailbox": {
-    "memberId": {
-      "type": "string",
-      "min": 1,
-      "max": 120,
-      "required": true
-    },
+    "memberId": requiredTextMin1Max120(),
     "email": {
       "type": "string",
       "max": 254,
@@ -332,36 +140,23 @@ export const communicationSchemas={
     },
     "confirmed": {
       "type": "boolean",
-      "enum": [
-        true
-      ],
+      "enum": [true],
       "required": true
     }
   },
   "push": {
     "target": {
       "type": "string",
-      "enum": [
-        "engineering",
-        "sales_approval"
-      ]
+      "enum": ["engineering","sales_approval"]
     },
-    "quoteId": {
-      "type": "string",
-      "min": 1,
-      "max": 120,
-      "required": true
-    },
+    "quoteId": requiredTextMin1Max120(),
     "quoteVersion": {
       "type": "number",
       "integer": true,
       "min": 0,
       "required": true
     },
-    "fingerprint": {
-      "type": "string",
-      "required": true
-    }
+    "fingerprint": requiredText()
   }
-} satisfies Record<string,WriteSchema>;
-export const knowledgeRuleIds=["rule-01","rule-02","rule-03","rule-04","rule-05","rule-06","rule-07","rule-08","rule-09","rule-10","rule-11","rule-12","rule-13","rule-14","rule-15","rule-16","rule-17","source-research","source-reply","source-nda","context-linking","context-review"] as const;
+} satisfies Record<string, WriteSchema>;
+export const knowledgeRuleIds = ["rule-01","rule-02","rule-03","rule-04","rule-05","rule-06","rule-07","rule-08","rule-09","rule-10","rule-11","rule-12","rule-13","rule-14","rule-15","rule-16","rule-17","source-research","source-reply","source-nda","context-linking","context-review"] as const;

@@ -1,4 +1,3 @@
-// Synthetic workbooks, source dictionaries and identities only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';

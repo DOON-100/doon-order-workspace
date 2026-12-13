@@ -7,7 +7,7 @@ import {Button} from '@/components/ui/button';
 import type {CustomerAccount,Entity} from '@/lib/domain';
 import {customerBusinessFields,customerContactFields,customerFollowupChannels,customerGeneralGroups,workflowToday,type CustomerProfileData,type ProfileField} from '@/lib/customer-workflow';
 import type {Data} from './workspace';
-import './customer-workflow.css';
+import './styles/customer-workflow.css';
 
 export type CustomerWorkflowFeed={customer:{id:string;customer:string;customerCode:string;country:string};profile:{version:number;fields:CustomerProfileData};workflow:Entity|null;primarySalesMemberId:string;salesMemberIds:string[];followups:Entity[];events:Entity[];reminder:string;poolEligibility:{status:string;basis:string;start:string;due:string;eligible:boolean};capabilities:{writeProfile:boolean;readBank:boolean;writeBank:boolean;writeWorkflow:boolean;canAssign:boolean}};
 export class WorkflowRequestError extends Error{constructor(message:string,public status=0){super(message);}}

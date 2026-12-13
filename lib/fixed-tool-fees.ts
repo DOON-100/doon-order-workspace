@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,now,type Member,type State} from './domain';
+import {recordById,recordOfKind,now,type Member,type State} from './domain';
 import {AppError,commit,json,snapshot} from './store';
 import {customerQuoteInput,type CustomerQuote,type CustomerQuoteRevision} from './customer-quotes';
 import {buildCustomerQuotePersistenceRecords} from './customer-quote-api';
@@ -24,7 +24,7 @@ type Proposal=z.infer<typeof proposalSchema>;
 
 function quoteFor(s:State,m:Member,quoteId:string,requireDraft=true):CustomerQuote{
  assertFixedToolOwner(m);
- const quote=all(s,'customer_quote').find(row=>row.id===quoteId) as CustomerQuote|undefined;
+ const quote=recordOfKind<CustomerQuote>(s,'customer_quote',quoteId);
  if(!quote)throw new AppError('报价不存在或不可访问。',404);
  if(!quote.customerAccountId)throw new AppError('费用维护须先由管理员在报价工作台明确关联有效客户。',409);
  const [account]=fixedToolCustomers(s,m,[quote.customerAccountId]);
@@ -50,11 +50,8 @@ function proposedQuote(before:CustomerQuote,input:Proposal):CustomerQuote{
   ||charges.some((charge,index)=>charge.id!==input.customerCharges[index].id))throw new AppError('费用行的数量、顺序或编号已变化；不得新增、删除或重排报价行。',409);
  const quote=structuredClone(before);
  quote.lines=before.lines.map((line,index)=>({...line,toolingFee:input.lines[index].toolingFee}));
- // Preserve absent optional arrays and every non-amount property byte for byte.
  if(before.customerCharges!==undefined)quote.customerCharges=charges.map((charge,index)=>({...charge,amount:input.customerCharges[index].amount}));
  const fields=['id','version','companyEn','companyZh','collectionEn','collectionZh','customerCode','customerName','customerAccountId','contactName','brand','businessType','quoteMode','pricingBasis','currencyReviewed','quoteNo','quoteDate','validUntil','currency','internalNotesZh','exchangeRateCnyPerUsd','internalCosts','customerCharges','lines','terms','reviewNotes'];
- // Validate the complete business proposal without applying normalization to
- // unrelated original fields. Only the explicit fee whitelist is changed.
  parseFixedTool(customerQuoteInput,Object.fromEntries(fields.filter(key=>quote[key]!==undefined).map(key=>[key,quote[key]])));
  detachChangedQuoteTemplate(before,quote);
  return quote;
@@ -80,9 +77,9 @@ export async function verifyFixedToolFeeReceipt(s:State,job:FixedToolJob):Promis
  if(job.operation!==operation||job.status!=='completed')throw new AppError('费用任务尚未提交，不能确认执行回执。',409);
  const receipt=job.receipt;
  if(!receipt||typeof receipt.quoteId!=='string'||typeof receipt.revisionId!=='string'||typeof receipt.quoteHash!=='string')throw new AppError('任务已提交但回执缺失，请核查原任务，不要重新执行。',409);
- const current=all(s,'customer_quote').find(row=>row.id===receipt.quoteId);
+ const current=recordOfKind(s,'customer_quote',receipt.quoteId);
  if(job.customerIds.length!==1||!current||current.customerAccountId!==job.customerIds[0])throw new AppError('原任务报价的客户范围已变化，请人工核查。',403);
- const revision=s.records.find(row=>row.id===receipt.revisionId) as CustomerQuoteRevision|undefined;
+ const revision=recordById(s,receipt.revisionId) as CustomerQuoteRevision|undefined;
  if(revision?.kind!=='customer_quote_revision'||revision.quoteId!==receipt.quoteId||revision.version!==receipt.version
   ||await fixedToolHash(revision.snapshot)!==receipt.quoteHash)throw new AppError('已提交结果未通过历史版本回读，请核查原任务，不要重新执行。',409);
 }
@@ -124,7 +121,7 @@ export async function fixedToolFeesPost(action:string,req:Request,s:State,m:Memb
   return json({job:publicFixedToolJob(job)});
  }
  const input=parseFixedTool(decisionSchema,await readFixedToolJson(req));
- const job=all(s,'fixed_tool_job').find(row=>row.id===input.id) as FixedToolJob|undefined;
+ const job=recordOfKind<FixedToolJob>(s,'fixed_tool_job',input.id);
  if(!job||job.operation!==operation)throw new AppError('费用确认任务不存在。',404);
  assertFixedToolJobAccess(s,m,job);
  if(job.previewHash!==input.previewHash||await approvalHash(job)!==input.previewHash)throw new AppError('确认内容与原预览不一致，请重新预览。',409);
@@ -146,8 +143,6 @@ export async function fixedToolFeesPost(action:string,req:Request,s:State,m:Memb
  const records=buildCustomerQuotePersistenceRecords(m,after,before,'固定工具 · 确认报价费用');
  const revision=records.find(row=>row.kind==='customer_quote_revision')!;
  const completed:FixedToolJob={...job,status:'completed',updatedAt:at,decidedById:m.id,receipt:{quoteId:after.id,version:after.version,revisionId:revision.id,quoteHash:await fixedToolHash(after),committedAt:at}};
- // The fee update, immutable revision, audit and task receipt are one commit.
- // A failed revision guard leaves both the quote and pending job unchanged.
  await commit(s.revision,[...records,completed]);
  return verifiedResult(await snapshot(),m,completed);
 }

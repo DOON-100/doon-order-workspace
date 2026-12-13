@@ -1,13 +1,28 @@
 name: Native middle-platform CI
+run-name: Native release v2 / ${{ inputs.mode }}
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 构建和打包范围
+        type: choice
+        required: true
+        default: combined
+        options: [combined, frontend, backend]
+      tests:
+        description: 自动选择受影响的功能，或强制完整回归
+        type: choice
+        required: true
+        default: auto
+        options: [auto, full]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: native-ci-${{ github.workflow }}-${{ github.ref }}
+  group: native-ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode }}
   cancel-in-progress: true
 
 jobs:
@@ -16,33 +31,59 @@ jobs:
     timeout-minutes: 35
     env:
       DOON_BUILD_DIR: test-output/native-ci-build
+      DOON_RELEASE_MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 64
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24.14.0'
           cache: npm
+      - name: Choose affected test suites
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TEST_POLICY: ${{ inputs.tests }}
+        run: node scripts/native-ci.mjs plan
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+      - name: Validate module selection rules
+        run: node --test tests/native-ci.test.mjs
       - name: Business tests with synthetic data
-        run: node tests/run.mjs
+        env:
+          DOON_NATIVE_TEST_SCOPE: ${{ steps.plan.outputs.scope }}
+          DOON_TEST_MODULES: ${{ steps.plan.outputs.modules }}
+        run: node scripts/native-ci.mjs run
       - name: TypeScript
         run: node node_modules/typescript/bin/tsc --noEmit
       - name: CLI planning field contract
+        if: steps.plan.outputs.scope != 'modules' || contains(steps.plan.outputs.modules, 'planning')
         run: node scripts/generate-cli-planning-schemas.mjs --check
       - name: CLI process field contract
+        if: steps.plan.outputs.scope != 'modules' || contains(steps.plan.outputs.modules, 'planning')
         run: node scripts/generate-cli-process-schemas.mjs --check
       - name: CLI real business API integration (synthetic)
+        if: inputs.mode != 'frontend' && steps.plan.outputs.scope != 'modules'
         run: |
           npm --prefix cli ci --ignore-scripts --no-audit --no-fund
           npm --prefix cli run test:integration
       - name: Package integrity tests
-        run: node tests/native-release.mjs
+        if: steps.plan.outputs.scope != 'modules'
+        run: |
+          node tests/native-release.mjs
+          node --test deploy-tool/safety.test.mjs
       - name: Build in an isolated directory
-        run: node standalone/build.mjs
+        run: |
+          case "$DOON_RELEASE_MODE" in
+            frontend) node standalone/build-client.mjs ;;
+            backend) node standalone/build-server.mjs ;;
+            combined) node standalone/build.mjs ;;
+            *) exit 1 ;;
+          esac
       - name: Native HTTP and gateway tests
+        if: inputs.mode == 'combined' && steps.plan.outputs.scope != 'modules'
         run: |
           node standalone/test.mjs
           node standalone/test-cli-auth.mjs
@@ -51,12 +92,14 @@ jobs:
           node standalone/test-supplier-gateway.mjs
           node standalone/test-code-update.mjs
       - name: Package and test the extracted runtime
+        env:
+          DOON_NATIVE_TEST_SCOPE: ${{ steps.plan.outputs.scope }}
         run: node scripts/package-native-release.mjs
       - name: Upload validated main build
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: doon-native-linux-x64-${{ github.sha }}-${{ github.run_attempt }}
+          name: doon-native-${{ inputs.mode }}-linux-x64-${{ github.sha }}-${{ github.run_attempt }}
           path: |
             test-output/native-release/*.tar.gz
             test-output/native-release/SHA256SUMS

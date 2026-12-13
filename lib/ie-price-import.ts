@@ -15,24 +15,17 @@ function decimal(v:unknown):number|null{
 }
 export function parseIePriceWorkbook(bytes:Uint8Array,options:IePriceImportOptions){
  const archive=readIeWorkbookArchive(bytes);
- // Some XLSX writers declare unused macro MIME defaults. Reject actual program
- // parts and macro overrides, while allowing an unused extension declaration.
  if(Object.entries(archive).some(([name,data])=>/vbaProject|activeX|embeddings|xl\/workbook\.bin/i.test(name)||/\[Content_Types\]\.xml/i.test(name)&&/<Override\b[^>]*(?:macroEnabled|vbaProject|activeX|oleObject)/i.test(strFromU8(data))))throw new Error('只接受不含宏和嵌入程序的 XLSX 报价表。');
- // SheetJS reads values and formula text only: no formula evaluation or external fetch.
  const book=XLSX.read(bytes,{type:'array',cellFormula:true,cellHTML:false,cellText:false,bookVBA:false});
  if(book.SheetNames.length>100)throw new Error('工作表超过 100 个，请拆分上传。');
  if(options.sheetName&&!book.SheetNames.includes(options.sheetName))throw new Error('指定工作表不存在。');
  const result:IePriceImportRow[]=[],issues:string[]=[],sheets:string[]=[],seen=new Set<string>();
  for(const sheetName of book.SheetNames){
   if(options.sheetName&&sheetName!==options.sheetName)continue;
-  // Mixed cost workbooks contain STYLE calculations and several unrelated
-  // libraries. Do not turn another library's matching column into this category.
   if(!options.sheetName&&options.category==='material'&&!/BOM|材料|物料/i.test(sheetName))continue;
   if(!options.sheetName&&options.category==='general'&&!/外发|外协|加工报价|工艺报价/.test(sheetName))continue;
   if(!options.sheetName&&options.category==='process'&&!/标准.*人工|人工.*标准|标准.*工序|工序.*基价|人工基价/.test(sheetName))continue;
   const sheet=book.Sheets[sheetName];if(!sheet['!ref'])continue;
-  // Excel often formats whole columns (the source labor library ends at XFD).
-  // Bound meaningful cells, not formatting-only dimensions, without truncation.
   let lastRow=0,lastColumn=0,meaningful=0;
   for(const [address,cell] of Object.entries(sheet)){
    if(address.startsWith('!')||!cell||cell.v===undefined&&!cell.f||cell.v===''&&!cell.f)continue;

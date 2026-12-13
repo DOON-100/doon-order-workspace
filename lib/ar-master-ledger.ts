@@ -1,4 +1,5 @@
-import {all,clean,type Entity,type Member,type State} from './domain';
+import {sha256Json} from './sha256';
+import {recordOfKind,all,clean,type Entity,type Member,type State} from './domain';
 import {AppError} from './store';
 import {arAccess,arAttribution,arCurrencies,arDay,arReceivables} from './ar-workspace';
 import {arProfileCustomerReadable,arProfileTarget,arProfileTargetKinds} from './ar-customer-profiles';
@@ -20,10 +21,8 @@ function stable(value:any):any{
  return value;
 }
 export async function arMasterSourceHash(value:unknown){
- const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(stable(value))));
- return Array.from(new Uint8Array(bytes)).map(n=>n.toString(16).padStart(2,'0')).join('');
+ return sha256Json(stable(value));
 }
-/** The original decimal is never rounded and is never used as a confirmed amount. */
 export function arMasterExactAmount(value:unknown):{cents:number|null;issue:string}{
  if(value===null||value===undefined||value==='')return {cents:null,issue:'原表金额未填写'};
  if(typeof value!=='string'||value.length>120||!/^[-+]?\d+(?:\.\d+)?$/.test(value.trim()))return {cents:null,issue:'原表金额格式待核对'};
@@ -49,7 +48,7 @@ export function arMasterReadable(s:State,m:Member,row:Entity){
  return scope.allowed&&(scope.company||!!team&&scope.teamIds.includes(team));
 }
 export function arMasterRequire(s:State,m:Member,id:string){
- const row=all(s,'ar_master_entry').find(r=>r.id===id);
+ const row=recordOfKind(s,'ar_master_entry',id);
  if(!row||!arMasterReadable(s,m,row))throw new AppError('总表记录不存在或没有该记录的读取权限。',403);
  return row;
 }
@@ -57,7 +56,7 @@ export function arMasterSource(s:State,row:Entity){return s.records.find(r=>r.ki
 export async function arMasterSourceCurrent(s:State,row:Entity){
  if(row.sourceKind==='ar_invoice_group'){
   const invoices=all(s,'ar_invoice').filter(r=>r.customerId===row.invoiceSourceCustomerId&&arInvoiceKey(r.invoiceNo)===row.invoiceKey).sort((a,b)=>a.id.localeCompare(b.id));
-  const legacy=(row.additionalSources||[]).map((r:Entity)=>all(s,'ar_legacy_pending').find(l=>l.id===r.id));
+  const legacy=(row.additionalSources||[]).map((r:Entity)=>recordOfKind(s,'ar_legacy_pending',r.id));
   if(legacy.some((r:Entity|undefined)=>!r))return false;
   const batches=all(s,'ar_invoice_import').filter(b=>invoices.some(r=>r.batchId===b.id)).sort((a,b)=>a.id.localeCompare(b.id)).map(b=>({id:b.id,sourceAsOf:b.sourceAsOf??null,hash:b.hash||''}));
   return await arMasterSourceHash({invoices,legacy:legacy.sort((a:Entity,b:Entity)=>a.id.localeCompare(b.id))})===row.sourceHash&&JSON.stringify(batches)===JSON.stringify(row.sourceBatchSnapshots||[]);
@@ -65,7 +64,6 @@ export async function arMasterSourceCurrent(s:State,row:Entity){
  const source=arMasterSource(s,row);return !!source&&await arMasterSourceHash(source)===row.sourceHash;
 }
 export type ArMasterPlanEntry={sourceKind:string;sourceId:string;sourceHash:string;sourceSnapshot:Entity;sourceSnapshots?:Entity[];additionalSources?:Entity[];sourceBatchSnapshots?:any[];invoiceSourceCustomerId?:string;invoiceKey?:string;customerId:string;currency:string};
-/** Exact customer directory code + invoice number are the only cross-source grouping evidence. */
 export async function arMasterRegistrationPlan(s:State,m:Member,sourceIds:string[],invoiceCustomerIds:string[]){
  if(new Set(sourceIds).size!==sourceIds.length||new Set(invoiceCustomerIds).size!==invoiceCustomerIds.length)throw new AppError('登记范围不能包含重复来源或客户。');
  const legacy=sourceIds.map(id=>{const r=all(s,'ar_legacy_pending').find(r=>r.id===id&&r.status==='pending');if(!r||!arMasterReadable(s,m,r))throw new AppError('历史暂存来源不存在、已变化或不可读取。',409);return r;}).sort((a,b)=>a.id.localeCompare(b.id));
@@ -75,7 +73,7 @@ export async function arMasterRegistrationPlan(s:State,m:Member,sourceIds:string
  const groups=new Map<string,Entity[]>();for(const invoice of allInvoices){const key=invoice.customerId+'|'+arInvoiceKey(invoice.invoiceNo);groups.set(key,[...(groups.get(key)||[]),invoice]);}
  const groupedLegacy=new Set<string>(),entries:ArMasterPlanEntry[]=[];
  for(const [key,unsorted] of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){
-  const invoices=unsorted.sort((a,b)=>a.id.localeCompare(b.id)),customerId=invoices[0].customerId,invoiceKey=arInvoiceKey(invoices[0].invoiceNo),customer=all(s,'customer_account').find(c=>c.id===customerId)!;
+  const invoices=unsorted.sort((a,b)=>a.id.localeCompare(b.id)),customerId=invoices[0].customerId,invoiceKey=arInvoiceKey(invoices[0].invoiceNo),customer=recordOfKind(s,'customer_account',customerId)!;
   const additionalSources=legacy.filter(source=>{
    if(source.customerId)return source.customerId===customerId&&arInvoiceKey(source.title)===invoiceKey;
    const code=clean(source.customerLabel).normalize('NFKC').toUpperCase(),matches=all(s,'customer_account').filter(c=>code&&clean(c.customerCode).normalize('NFKC').toUpperCase()===code);
@@ -129,7 +127,7 @@ export function arMasterLinks(s:State,m:Member,row:Entity):Entity[]{
  });
 }
 export async function arMasterDto(s:State,m:Member,row:Entity):Promise<Entity&{amountCents:number|null;receivedCents:number|null;balanceCents:number|null;links:Entity[];sourceAmountExactCents:number|null;sourceAmountIssue:string;includedInTotals:boolean;issues:string[]} >{
- const sourceChanged=!await arMasterSourceCurrent(s,row),customer=all(s,'customer_account').find(c=>c.id===row.customerId),team=all(s,'customer_project_team').find(t=>t.id===row.teamId);
+ const sourceChanged=!await arMasterSourceCurrent(s,row),customer=recordOfKind(s,'customer_account',row.customerId),team=recordOfKind(s,'customer_project_team',row.teamId);
  const sourceAmount=row.sourceKind==='ar_invoice_group'?{cents:null,issue:''}:arMasterExactAmount(row.sourceSnapshot?.originalAmountDecimal),links=arMasterLinks(s,m,row),same=links.filter(l=>l.status==='active'&&l.relation==='same_receivable'),issues:string[]=[];
  if(!customer)issues.push('客户待手工匹配');if(!row.teamId)issues.push('历史所属组待核对');
  if(!arCurrencies.includes(row.currency))issues.push('币种待核对');if(row.amountBasis==='unknown')issues.push('原金额是应收总额还是期初未收余额待核对');

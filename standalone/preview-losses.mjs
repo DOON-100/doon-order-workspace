@@ -1,5 +1,3 @@
-// Temporary synthetic browser acceptance; never uses the live database or listener.
-// Build into test-output/loss-build (or DOON_BUILD_DIR under test-output) first.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
@@ -51,7 +49,6 @@ try{
  const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)?.[1];
  assert(initial,'Synthetic initial credential was not created');
  server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:['ignore','ignore','pipe'],windowsHide:true});
- // Do not forward child output: synthetic credentials must never enter logs.
  server.stderr.resume();
  exited=new Promise(resolve=>{
   server.once('error',error=>{serverError=error;});
@@ -62,7 +59,6 @@ try{
   if(serverDone)throw serverError||Error('Synthetic server stopped before startup');
   try{
    const status=JSON.parse(await fs.readFile(path.join(root,'server-status.json'),'utf8'));
-   // Check our child before making any request, even if the selected port was taken.
    if(status.pid===server.pid&&status.port===port&&(await request(origin+'/health')).ok){ready=true;break;}
   }catch(error){if(controller.signal.aborted)throw error;}
   await new Promise(resolve=>setTimeout(resolve,100));
@@ -96,7 +92,6 @@ finally{
  if(server&&!serverDone){server.kill();if(!forceStop)forceStop=setTimeout(()=>{if(!serverDone)server.kill('SIGKILL');},2000);await exited;}
  clearTimeout(forceStop);
  process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);
- // Only remove this invocation's temporary directory and status, never a build or another run.
  const resolvedRoot=await fs.realpath(root);
  assert.equal(path.dirname(resolvedRoot),outputReal);assert(path.basename(resolvedRoot).startsWith('loss-preview-'));
  await fs.rm(resolvedRoot,{recursive:true,force:true,maxRetries:3,retryDelay:100});

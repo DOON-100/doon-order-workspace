@@ -1,4 +1,3 @@
-// Read-only source connection: never updates backup metadata or initializes tables.
 import {DatabaseSync,backup} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +8,7 @@ const source=path.resolve(process.env.DOON_RELEASE_BACKUP_SOURCE||'lan-data');
 const target=path.resolve(process.argv[2]||'');
 assert(source===path.resolve('lan-data')||source.startsWith(path.resolve('test-output')+path.sep),'Unexpected backup source');
 assert(target.startsWith(path.resolve('test-output/customer-project-data-backup-')),'Unexpected backup destination');
-await fs.mkdir(target); // A fresh destination only; never overwrite a backup.
+await fs.mkdir(target);
 const original=new DatabaseSync(path.join(source,'workspace.sqlite'),{readOnly:true});
 try{await backup(original,path.join(target,'workspace.sqlite'));}finally{original.close();}
 await fs.cp(path.join(source,'files'),path.join(target,'files'),{recursive:true,errorOnExist:true,force:false});

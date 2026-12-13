@@ -1,4 +1,3 @@
-// Isolated synthetic archive tests; never imports a production runtime or data directory.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -79,8 +78,6 @@ const malicious=zipSync({...archive,'xl/worksheets/sheet1.xml':strToU8(strFromU8
 assert.equal((await call('outsourcing-workbook-sheet?id='+id+'&sheet=Sheet1&headerRow=-1')).status,400);
 pass('macro, malformed XML, oversized uploads/inflation and invalid header selection fail closed');
 
-// Format-only cells at the Excel boundary must not hide real columns, formula
-// tails or data. Inspection still reports the original full stored dimension.
 const paddedBook=XLSX.utils.book_new(),paddedSheet=XLSX.utils.aoa_to_sheet([['订单','编号','数量'],['SYNTHETIC-PAD','001',0]]);
 paddedSheet.D2={t:'b',v:false};paddedSheet.AT4={t:'n',f:'1+2',v:3};paddedSheet['!ref']='A1:AT4';
 XLSX.utils.book_append_sheet(paddedBook,paddedSheet,'Padded');

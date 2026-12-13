@@ -8,7 +8,6 @@ export function normalizeOwnerUsername(value: unknown): string {
   return value.trim().toLowerCase();
 }
 
-// Login names are supplied by the account directory, never inferred from email.
 export function ownerUsername(member: {username?: unknown}): string | null {
   return typeof member.username==='string' && usernamePattern.test(member.username) ? member.username : null;
 }

@@ -1,149 +1,49 @@
 # 度昂订单协作中台
 
-员工 CLI 的批次范围、当前状态和验收记录见 [CLI 实施计划](docs/cli-implementation-plan.md) 与 [执行记录](docs/cli-execution-log.md)。客户端使用独立 `cli/` 包，按中台栏目和订单流程逐步接入。
+中台覆盖从客户项目、工程报价、销售订单、采购和 PMC 排期到生产交付、对账收款的协作流程。原生服务通过同一地址提供登录、业务 API 和静态页面，业务记录存入 SQLite，附件和运行配置独立保管。
 
-Agent 的目标能力、Mastra 前期验证、架构、触发、上下文、Memory、权限及实施验收方案见 [Agent 系统设计构想](docs/agent-system-design.md)。该文档是待分阶段实施的设计基线，不代表功能已上线。
+从[文档导航](docs/README.md)查找业务手册和接口说明。开发前阅读 [AGENTS.md](AGENTS.md)。[固定本地测试环境](docs/local-test-environment.md)使用 [8797](http://127.0.0.1:8797/engineering-drawings)，数据为服务器副本，修改不回写。
 
-第一阶段按“固定程序优先、LLM 按需辅助、人工确认关键判断”推进，职责、脚本使用场景、任务顺序与验收门槛见 [第一阶段实施清单](docs/phase-one-implementation-checklist.md)。固定业务保持主线，Agent 功能使用测试分支；文档与代码提交不触发 8787 正式服务部署。
+## 项目目录
 
-中台 `main` 的自动测试与 Linux 运行包说明见 [中台 CI](docs/native-ci.md)：成功后生成带文件哈希的下载包，保留 30 天；服务器安装、数据备份和回退仍属于独立发布流程。
-
-日常本地测试统一使用 [8797](http://127.0.0.1:8797/engineering-drawings)，维护约定见 [固定本地测试环境](docs/local-test-environment.md)：复用持久数据和账号，按用户授权刷新服务器数据副本，测试修改不回写服务器，不再另开临时预览。
-
-T01 已完成 [19 项脚本操作登记及首批封装范围](docs/data-tools-operation-register.md)。首批三个固定功能已实现：业务工具页中的 XLSX 检查/提取、指定客户归属导出、单张草稿费用预览与人工确认；访问范围、任务回执及阿里云迁移注意事项见 [首批固定程序工具](docs/fixed-data-tools.md)。代码交付不代表正式服务已部署。
-
-本轮整理的可复用 Excel 与数据维护工具统一放在 [scripts/data-tools](scripts/data-tools/README.md)，按需运行，不接入网站启动流程。客户原表、图片、任务配置与结果保存在私有目录，和代码分开管理。
-
-“中英对照内部订单”中提供[销售颜色字段库](docs/sales-color-fields.md)：按标准中英文名称或客户模板别名查找、查看独立部位和组合栏目、复制字段标题。真实字典通过独立版本化配置上传，原订单、颜色值及032R2输出逻辑保持原样。
-
-## 客户报价（双语草稿与确认归档）
-
-### IE 工程报价（独立验收，未因代码提交而部署）
-
-`/ie-quotes` 提供结构和工艺分析、分项核价、复核释放、不可变版本及逐字段修改日志。管理员在工程流程配置中绑定填报人、工程复核人和总经理的真实成员 ID；名称提示本身不授予权限。替补复核人参与填报时由总经理复核。业务在原客户责任范围内查看成本，明确采用已释放工程版本后自行填写客价，总经理批准该客价。新工程草稿不改变旧发布价，新工程发布后客价批准前须重新核对来源版本。
-
-所有材料的正常损耗均为 10%，每行“本项额外损耗”默认 0。例如仅材料 A 填 15 个百分点，则 A 合计 25%，其余材料仍为 10%。调整原因随版本保存。生产成本包含逐项材料损耗及每副固定间接费 13.70 元，出厂参考价为生产成本乘以 1.3；模具和一次性费用按稳定编号单列，共用只收一次。汇率由人填写并保存日期和来源。
-
-原版 Excel 下载及邮件附件需要管理员上传与客户、款式和图纸版本相符的私有打印模板。模板清理历史辅助资料，保留原报价页的行列、合并和打印设置，附页列出单独费用及材料损耗。未匹配模板时阻止导出和发信，不以通用空白表冒充原版。原工作簿、模板及客户数据不得提交到公开仓库。
-
-报价通知须先预览固定收件人、版本及 Excel 附件，再点击推送；保存、复核和释放本身不自动发信。通知邮箱单独绑定，不修改登录身份。腾讯企业邮箱通道由服务器管理员配置以下环境变量，浏览器不接收或存储邮箱授权码：
-
-| 环境变量 | 内容 |
+| 范围 | 入口 |
 | --- | --- |
-| `DOON_IE_MAIL_ENABLED` | 配置并验收完成后设为 `1`，缺省关闭 |
-| `DOON_IE_MAIL_FROM` | 经确认的工程填报人真实邮箱，须与成员通知邮箱一致 |
-| `DOON_IE_MAIL_AUTH_CODE` | 腾讯企业邮箱 SMTP 授权码，只写入服务器受限环境或秘密存储 |
-| `DOON_IE_WORKSPACE_URL` | 员工可访问的中台地址；不得用 localhost 或 127.0.0.1 |
+| 页面和交互 | [app](app/) 下的 [工作区](app/workspace.tsx)、[路由](app/workspace-routes.ts)、[业务样式](app/styles/) 与 [设计变量](app/design-tokens.css) |
+| 复用组件与状态 | [通用组件](components/ui/)、[表单状态](app/use-dirty-change.ts)、[类型声明](types/)、[静态资源](public/) |
+| 接口与业务 | [工作区分发](app/api/workspace/%5Baction%5D/route.ts)、[业务规则和计算](lib/)、[原生服务](standalone/server.mjs) |
+| 数据和集成 | [数据定义](db/)、[迁移](drizzle/)、[外部集成](integrations/) |
+| 员工工具 | [CLI](cli/README.md)、[金蝶桌面工作台](desktop/kingdee-workbench/README.md)、[数据工具](scripts/data-tools/README.md) |
+| 构建与发布 | [构建插件源码](build/)、[原生运行时和打包](standalone/)、[部署工具](deploy-tool/README.md)、[CI 工作流](.github/workflows/) |
+| 测试与维护 | [测试入口](tests/run.mjs)、[分模块用例](tests/cases/)、[自动选择测试](scripts/native-ci.mjs)、[维护脚本](scripts/) |
 
-通道固定使用 `smtp.exmail.qq.com:465` 和 TLS。授权码不粘贴到聊天、命令历史、源码或日志。内网服务不会自动加载任意 `.env`；应通过现有服务管理方式注入环境变量，并在获准部署时使新配置生效。发信后“已发送”仅表示邮件服务器接受全部收件人；部分接受或传输结果不明须人工核查，系统不自动重发。收件人、模板或版本变化后必须重新预览。当前开发验收只使用合成数据和本机模拟 SMTP，正式邮箱和实际打印机仍需在获准上线时验收。
+以 MES 看板为例，页面在 [app](app/mes-dashboard-panel.tsx)，样式在 [app/styles](app/styles/mes-dashboard.css)，接口和指标计算分别在 [mes-dashboard-api](lib/mes-dashboard-api.ts) 和 [mes-dashboard-analytics](lib/mes-dashboard-analytics.ts)。核对数字看[指标测试](tests/mes-dashboard-analytics.mjs)，核对点击和权限看[浏览器回归](standalone/test-mes-dashboard-browser.mjs)。
 
-工程回归：`node tests/run-ie.mjs`；全量回归：`node tests/run.mjs`、`node node_modules/typescript/bin/tsc --noEmit`。内网运行时在显式指定的独立 `DOON_BUILD_DIR` 构建后运行 `node standalone/test.mjs`，不得用正式 `lan-dist` 或生产数据库进行验收。
+## 本地开发与验证
 
-现有侧栏的“客户报价”入口对应 `/customer-quotes`，使用同一账号、共享数据库及文件存储，不是独立中台。支持无码新客草稿、每色／尺寸报价基准、单列费用和中英文描述／条款。中文内部版可存放供应商备注、人民币成本及参考汇率；这些内部字段不进入英文预览或英文打印。英文售价允许人工修改，汇率不自动覆盖售价。目前支持网页打印，不自动生成修改后的 Excel。
-
-保存草稿不等于最终确认。管理员须在 English 页审核已保存的当前版本并明确确认，后台同时核验待确认事项、数量、售价、有效期、双语条款和附加费用；确认后锁定版本并原子生成“已完成报价清单总表”。确认不会自动发送或把“已报价客户”标为 Y。修订创建新草稿，旧确认版本和总表记录不覆盖。
-
-客服报价默认只读；管理员可通过报价策略的 `writableMemberIds` 为已有报价名单中的业务／客服明确开通负责客户的报价维护。该配置仍须满足当前客户报价责任范围，不授予内部核价或最终确认权限。受限客服编辑时，服务端保留不可见的内部公式与核对说明。旧客户端省略授权字段不会清除已有配置。订单客户范围支持最多 1,000 项精确客户身份；全表查看权限仍不自动授予全表写入。
-
-草稿预览中的“修改全部内容”打开完整业务编辑表单；顶部“确认保存”和滚动时常驻的保存栏只保存本次草稿修改。无修改时不重复生成版本。已绑定客户名称／编码仍由关联客户档案管理，不借编辑入口改变客户责任权限；已确认的旧版仍须新建修订草稿后再编辑。
-
-每次保存及原文件上传都保留不可变历史快照与审计；旧版本提交返回冲突。附件支持 Excel、PDF、PNG/JPEG 参考图片，仅作原件归档，不自动改写报价内容。新增报价不创建、覆盖或自动绑定客户主档，不修改订单。报价使用专属授权名单，并按客户责任清单的业务／客服负责人隔离；全订单、PMC、财务或创建人身份不会额外授予报价权。未绑定的新客草稿仅管理员可见，客户责任及已保存报价的客户关联仅由管理员核对。报价权限配置缺失时非管理员默认拒绝。
-
-报价回归：`node tests/run.mjs`；设置 `DOON_BUILD_DIR=test-output/quote-review-build` 后构建，运行 `node standalone/test.mjs`、`node standalone/test-customer-quotes-browser.mjs` 和 `node standalone/test-customer-quote-import.mjs`（浏览器依赖可由 `DOON_PLAYWRIGHT_MODULE` 指定）。`scripts/data-tools/import-customer-quote.mjs` 仅用于明确授权的私有草稿导入，参数为 `--build-dir`、`--draft`、`--source`；校验来源摘要和草稿内容，重复报价不覆盖，并逐条验证所有既有记录未变。部署脚本先备份，再停服追加一致性备份与数据校验；可通过 `AccessConfigPath` 应用单独确认的权限配置／首次客户绑定，其独立保全检查不允许修改报价内容或旧版本。不要将私有 JSON、原始报价或数据库提交到公开仓库。
-
-仅更新代码时运行 `standalone/部署客户报价.ps1 -CodeOnly`，不传草稿、附件或权限配置参数；该模式不运行导入或权限维护，并要求全部业务记录、附件和账号身份元数据保持不变。保全门槛的合成测试为 `node standalone/test-customer-quote-preservation.mjs`。不要用重新导入替代用户在线编辑报价。
-
-2026-09-14 文件导入试用版。网页、共享后台、权限、导入版本与报表属于同一应用。生产数据保存在 Sites 提供的 D1 / R2；浏览器不保存生产总表。本地演示数据不打包发布。
-
-## 使用流程
-
-1. 创建者打开私有站点并登录，首次进入成为管理员。之后只允许已授权成员进入；不会让任意登录者加入。
-2. 在“成员与权限”按实际登录邮箱添加文员、PMC 和客服/销售，填写客户范围。再由站点所有者在 Sites 分享设置中开放给指定成员；仅添加应用成员不改变站点访问范围。首次发布保持创建者私有。此托管版使用 ChatGPT 登录；企业微信单点登录和内网身份系统尚未接入。
-3. PMC 下载订单模板，或上传自己的工作表。选择工作表及实际表头行，确认列名映射后生成差异预览。每批最多 200 行、10 MB；支持 XLSX、XLS、UTF-8 CSV。映射的事实字段不接受公式，请先粘贴为值。
-4. 核对新增、可合并、冲突和错误行。冲突默认不选择，选择后必须填写来源依据。空白不清空现值，文件缺行不删除订单。已有明细用系统明细编号，初次导入用订单/图纸/圈色/镜片/交货批次匹配。
-5. 文员从“我的订单”打开明细，保存跟进、待办和附件。管理员/PMC 分配负责人，客服/销售确认对客交期。正式客户、订单数量和要求日期通过源单更正及导入维护；文员不能直接修改。
-6. 后续表格协作优先导出“可回传工作表”。后台保存导出基线，导回时比较基线、总表和建议值。不同字段可合并，同一字段冲突不静默覆盖。
-7. 在“上传与更新”选择 MES 包装报工。官方 lightMES 导出与带报工编号的整理模板均可导入。AC / SUN 镜片对应由操作者依据实际业务明确选择，不猜映射。未匹配保留在 MES 核对页，关联后才计数。
-8. 包装报表只累计已关联且已审批的良品记录。相同来源标识重复导入不累加；更正/撤销须导入相应来源记录。未出现的记录不自动删除。本地复合标识不是 MES 原生报工 ID，期间若身份字段改变，需人工核对撤销和重建关系。
-9. 文员提出 MES 更正，PMC 审核后状态为“待 MES 人工处理”。有权限人员在 MES 完成更正并重新导出；数量与建议值一致、版本更新且已审批后，才能标为“导出回读已核验”。本版不会发送 MES 写入请求。
-10. 报表中心按客户/订单/负责人/进度筛选，导出客户复期、客户进度、包装明细及订单完工汇总。包装明细可按报工日期筛选。客户报表只含对客字段，未确认回复交期显示待确认。导出保存历史版本；PDF 使用浏览器打印。
-
-## 验证范围与尚待验收
-
-- API 集成测试以实际处理器和 SQLite 运行，16 项业务断言覆盖权限、两个身份的协作、原子冲突、旧基线、重复创建/报工、撤销、更正核验、客户导出及历史文件撤权。
-- 本地浏览器验证了 XLSX 上传、字段识别、差异预览、提交总表、跟进日期、在线预计完工日期和客户报表生成；本地共享 D1 中导入 120 副测试订单及 60 副测试报工，显示部分完成。
-- WebMCP 的查询和筛选工具已在可用浏览器上下文验证合法输入、错误输入和页面回读。
-- 尚未用两位实际员工的独立托管账号完成生产协作验收。需成员名单、站点访问范围、完整原表及代表性文员样本。
-- 未取得原订单表的完整字段、公式、下拉及提醒清单。导入保留有名的补充字段，支持显示/隐藏列和列宽调整；不能把本版视为原表所有功能已逐项复刻。
-- MES / 金蝶正式接口、实时同步、自动回写尚未开通；现有每天 09:00 人工确认提醒没有被网页替换。
-- 包装足量不代表完成验收、入仓或出货；返工重报、合单分摊、短装关闭规则仍需业务确认。
-- 快照下载是人工归档工具，附件原文件需同时保留。自动备份、恢复演练和正式环境运维交接尚待实施。
-- 当前采用整工作空间修订号协调写入，适合试用阶段；生产大批量导入及历史规模需容量测试后再提高限制。
-
-## 开发与运行
-
-页面读取采用前台优先队列：当前页面最多两个并行请求，切页取消旧页面读取；空闲至少 3 秒后才逐个预取其他已开放页面的小型列表。隐藏标签页不启动预取，附件、历史及大归档按需读取。预取仅在当前账号和工作组的内存中保留至多 5 分钟、合计 4 MB，复用前校验当前成员状态及数据库修订号；保存、切组、退出或版本变化时失效。共享数据按当前页面每 30–60 秒刷新，入组检查每次打开工作空间只做一次。GET 使用单次请求内的记录类型索引，服务端不跨请求缓存业务数据，不改变写入与权限规则。
-
-加载策略回归：`node tests/workspace-loading.mjs`；隔离构建后设置 `DOON_BUILD_DIR=test-output/page-priority-build`，运行 `node standalone/test-page-priority-browser.mjs` 验证当前页优先、后台让路、切页及原记录哈希保全。
-
-内网运行时对 JSON 和页面文本资源协商 gzip；带构建指纹的 JS / CSS 可长期缓存，HTML、业务 API 和附件继续沿用原有不缓存策略。压缩不修改内容或业务记录，正式部署仍须独立备份、校验及发布。
-
-需要 Node.js 22.13+，测试使用 Node.js 的 `node:sqlite`。依赖锁定在 package-lock.json；SheetJS 使用官方 0.20.3 分发地址，参考 https://docs.sheetjs.com/docs/getting-started/installation/nodejs/ 。
-
-```powershell
-npm run install:ci
-npm run build
-node --import ./scripts/sites-env.mjs ./node_modules/wrangler/bin/wrangler.js d1 execute DB --local --config dist/server/wrangler.json --persist-to .wrangler/state --file drizzle/0000_skinny_maria_hill.sql
-npm run dev -- --host 127.0.0.1
-```
-
-本地预览登录只在 loopback 生效，用于开发；不能把开发服务器暴露到局域网作为员工生产入口。正式托管依赖 Sites 认证头和访问策略。不要绕过认证直接信任公网客户端提交的身份头。
-
-```powershell
-node tests/run.mjs
-node node_modules/typescript/bin/tsc --noEmit
-node scripts/run-framework.mjs build
-```
-
-本地状态 `.wrangler/`、测试输出 `test-output/`、缓存 `.npm-cache/`、凭据和环境文件均不提交。数据库结构由 Drizzle 迁移管理；运行时不建表或改表。发布由 Sites 技能完成，并保持现有受众范围。
-
-## 2026-09-14 原表协作版
-
-新增独立路由：`/dashboard` 欠数与异常看板、`/department` 部门录入、`/completed` 已完成档案、`/receiving` 供应商收货。主页保留动态订单总表；全部页面使用同一共享数据库。
-
-原表专用导入在 `/imports`：读取 `动态表` 第 3 行，按订单号存在的行导入，保留列编号、原值、计算缓存、源行号和原文件。数据存入 D1 / R2，真实工作簿不打包到前端、源码或静态资源中。同一文件重复导入可续传且不会重复建立记录；初次导入中的同键多行全部保留，后续原版工作簿与已有业务组合重合的记录不会自动覆盖。通用可回传工作表仍限制每批 200 行；部门日常录入可直接在线完成。
-
-原表验收核对导入行数、订单数量及归档范围；公开源码不包含生产统计或原始工作簿。归档按用户指定范围保存，原文件不修改。
-
-口径：欠数按订单数量减包装入仓 BF 重算，正欠数和超量分开；MES 包装报工另列，不与 BF 重复相加。阶段 WIP 为可确认上道量减本工序量，非法/负值/非整数数量不加入有效 WIP。并行路径不相加作为全厂库存。日期按上海时区；PMC 排期优先，缺失用原客户交期。原表错误缓存保留为异常提示，不继续执行 Excel 公式。参考日产能 400 仅用于页面情景计算。
-
-部门职责：PMC AC–AF、AQ、BC；钛架 AG–AJ；外发 AK；电镀 AL–AN、AO；半成品仓 AO；胶架 AR–BA（去除自动列 BB）、BD–BE；成品 BF–BI。AP / BB 自动计算。成员部门由管理员配置；生产文员可读总表，但服务端只允许所属部门字段写入。客服/销售仍按授权客户读取。原表跟单员名称可通过成员页绑定到真实登录账号，不自动创建虚构邮箱。
-
-供应商收货：先登记外发明细，再上传照片/PDF，人工核对供应商、送货单号、订单工序、合格/不良数量，确认后在同一事务内更新外发余欠及对应工序累计量。当前未接 OCR，照片不会自行识别；未连接 MES，不声称回写。重复照片、供应商单号、幂等请求、超外发合格余欠及跨工序部门写入均由后台检查。收货错误需 PMC 核对，当前版本没有送货单撤销界面，不应重复录单纠错。
-
-多人工序使用版本校验，阻止旧表单覆盖新数据；源订单主数据仍通过 PMC 导入。归档/恢复需要 PMC 或管理员及明确依据，沿用同一明细编号与关联凭证。站点发布仍保持原有 owner-private 范围；添加成员后需在 Sites 分享设置中授权指定账号，未自行对外开放。
-
-验证：`node node_modules/typescript/bin/tsc --noEmit`、`node tests/run.mjs`。设置 `DOON_TEST_ORIGINALS=1` 额外验证本机两份提供工作簿的完整导入与数量合计。测试中的账号、凭证和订单仅存在于临时内存数据库，不写入线上。
-
-## GitHub 与公开源码
-
-仓库：https://github.com/DOON-100/doon-order-workspace 。此公开仓库只保存源码、合成测试及脱敏说明。生产订单、采购原表、账号、附件、备份（包括密文与清单）、私有运维材料及构建输出均留在受控私有位置。备份和还原说明见 `encrypted-backups/README.md`，解密密钥只留在本机。提交前运行 `node scripts/check-public-repository.mjs` 检查暂存文件；此路径检查不能替代内容审查或秘密扫描。
-
-`.openai/hosting.json` 中的 `project_id` 是示例值，使用 Sites 托管前需配置自己的项目；内网版不使用该项目编号。内网版需要 Node.js 22.18+，推荐 Node.js 24 LTS。
+使用 Node.js 22.18 或更高版本。每次构建选择新的隔离输出目录。以下三条构建命令可单独执行。
 
 ```powershell
 npm run install:ci
 node tests/run.mjs
 node node_modules/typescript/bin/tsc --noEmit
-node standalone/build.mjs
+
+$env:DOON_BUILD_DIR = "test-output/client-$(New-Guid)"
+npm run build:client
+$env:DOON_BUILD_DIR = "test-output/server-$(New-Guid)"
+npm run build:server
+$env:DOON_BUILD_DIR = "test-output/native-$(New-Guid)"
+npm run build:native
 node standalone/test.mjs
+node standalone/test-frontend-release-browser.mjs
 node standalone/test-service-host.mjs
 ```
 
-在独立测试环境运行上述命令，业务测试使用合成采购表及内存数据库，HTTP 测试使用临时数据库和 18787 端口。正式启动参见 `standalone/内网版使用说明.md`。真实原表验收需设置 `DOON_TEST_ORIGINALS=1` 和 `DOON_TEST_ORIGINALS_MANIFEST`，后者指向不提交的 JSON 清单，每项为 `[文件路径, active或archived, 预期行数, 预期数量]`。
+浏览器回归需要 Playwright 与 Chromium，路径配置和性能测试见[首屏验收](docs/first-screen-performance.md)。历史 Sites 的开发和构建命令使用独立环境，不用于原生服务更新。
 
-后续改动按 `AGENTS.md` 完成检查后提交并推送到 `origin/main`；GitHub 同步不自动部署或重启正式服务。
+首次启用分包需要联合发布。后续可分别更新前端或后端，版本不兼容时联合更新。见[构建和 CI 选择规则](docs/native-ci.md)、[正式运行说明](standalone/内网版使用说明.md)和[发布流程](docs/operations/code-only-release.md)。提交、推送和打包均不会部署或重启服务。
 
-本机提交前保护：执行 `git config --local core.hooksPath .githooks` 后，Git 提交会先检查暂存路径；已有自定义钩子时先整合，不覆盖原检查。GitHub 上的轻量检查作为补充，不能撤回已经上传的内容，也不能替代内容审查。
+## 数据与仓库
 
-采购下的[板料清单](docs/acetate-materials.md)统一基础资料，并向整副BOM、中英内部订单提供版本化用料引用和颜色图。
+[公开仓库](https://github.com/DOON-100/doon-order-workspace)仅收录源码、合成测试和脱敏说明。提交前按 [AGENTS.md](AGENTS.md) 执行检查。私有配置、业务记录、原件、账号和[备份](encrypted-backups/README.md)均留在受控位置。
+
+`lan-data/` 保存运行数据，`lan-dist/` 保存运行产物，`test-output/` 保存本机测试结果。开发和回归使用隔离目录。自动回归仅使用合成数据，不占用正式服务及固定测试端口。

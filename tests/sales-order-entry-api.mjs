@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import {createProcessChangeHarness} from './helpers/process-change-harness.mjs'
+import './deepseek-config.mjs'
+
+const h=await createProcessChangeHarness(), token=()=>crypto.randomUUID()
+const seller=id=>({...h.viewer,id,userId:id,username:id,name:id,role:'sales'})
+const alice=seller('SYN-A'), bob=seller('SYN-B')
+const teamId='SYN-TEAM-A', customerId='SYN-C'
+const team=(id,sales,customer)=>({kind:'customer_project_team',id,name:id,active:true,
+  salesMemberIds:[sales.id],serviceMemberIds:[],leaderIds:[],customerIds:[customer]})
+const request=(path,body,user=alice,group='')=>h.request('sales-entry'+path,body,user,'https://synthetic.test',{'X-Workspace-Team':group})
+async function ok(...args) {
+  const response=await request(...args), data=await response.json()
+  assert.equal(response.status,200,data.error)
+  return data
+}
+async function fails(status,...args) {
+  const response=await request(...args)
+  assert.equal(response.status,status,(await response.json()).error)
+}
+try {
+  for (const row of [alice,bob,team(teamId,alice,customerId),team('SYN-TEAM-B',bob,'SYN-C2'),
+    {kind:'customer_account',id:'SYN-C2',customer:'Second',customerCode:'SYN-CODE-B',active:true},
+    {kind:'order',id:'SYN-PREV',orderNo:'2026-SYN-CODE-WEB-012'}]) h.put(row)
+  const original=h.rows()
+  await fails(401,'',undefined,null)
+  await fails(403,'',undefined,h.viewer)
+  await fails(403,'',undefined,bob,teamId)
+  await fails(403,'?teamId='+teamId,undefined,bob)
+  await fails(409,'?teamId='+teamId,undefined,h.admin,'SYN-TEAM-B')
+  assert.equal((await ok('?teamId='+teamId,undefined,h.admin)).teamId,teamId)
+  assert.equal((await (await h.request('data?scope=navigation',undefined,alice)).json()).canUseSalesEntry,true)
+  assert.equal((await (await h.request('data?scope=navigation',undefined,h.viewer)).json()).canUseSalesEntry,false)
+  const data=await ok('')
+  assert.equal(data.teamId,teamId)
+  assert.equal(data.customers.length,1)
+  assert.deepEqual(data.customers[0].salespeople,[alice.name])
+  assert.equal((await ok('',undefined,h.admin)).teams.length,2)
+  const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
+  const order={po:'',customerPo:'SYN-PO',customer:'SYN-CODE',salesperson:alice.name,billDate:'2026-01-15',deliveryDate:'TBC',
+    collection:'',orderType:'大货单',styleCode:'CP',customerGrade:'AAA',qualityGrade:'3Q'}
+  const line={drawing:'SYN-D',model:'SYN-M',color:'SYN-BLACK',material:'AC',lensType:'sun',quantity:'3',
+    sourcePrice:'1.335',unit:'副',requestedDelivery:'',urgent:false,image,remark:'',pFields:{P10:'Black'}}
+  const draft={order,lines:[line],pColumns:['P10'],zhOverrides:{'0:P10':'黑色'},layoutReady:true}
+  const approve={token:token(),teamId,customerId,reviewer:'合成签名',draft,glossaryVersion:0}
+  await fails(403,'-approve',approve,bob)
+  await fails(403,'-approve',{...approve,customerId:'SYN-C2'})
+  await fails(403,'-approve',{...approve,draft:{...draft,order:{...order,salesperson:bob.name}}})
+  await fails(409,'-approve',approve,h.admin,'SYN-TEAM-B')
+  await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,image:'data:image/png;base64,YQ=='}]}})
+  await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,sourcePrice:''}]}})
+  await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,pFields:{P10:'Black SYN-123'}}]}})
+  await fails(400,'-approve',{...approve,draft:{...draft,order:{...order,po:'SYN-FORGED'}}})
+  const first=await ok('-approve',approve), {id,po}=first.row
+  assert.equal(po,'2026-SYN-CODE-WEB-013')
+  assert.equal(first.row.reviewedBy,alice.name)
+  assert.equal(first.row.reviewer,approve.reviewer)
+  assert.equal(first.row.total,4.01)
+  assert.equal(first.draft.order.reviewedAt,first.row.reviewedAt)
+  assert.deepEqual(await ok('-approve',approve),first)
+  assert.equal(h.files.size,2)
+  await fails(409,'-approve',{...approve,reviewer:'修改签名'})
+  const detail='-detail?id='+id
+  await fails(403,detail,undefined,bob)
+  await fails(403,detail,undefined,h.admin,'SYN-TEAM-B')
+  assert.deepEqual((await ok('',undefined,bob)).orders,[])
+  assert.deepEqual((await ok('',undefined,h.admin)).orders,[first.row])
+  const dict={token:token(),teamId,glossaryVersion:0,glossary:{...data.glossary,black:'新黑'}}
+  const saved=await ok('-glossary',dict)
+  assert.equal(saved.glossaryVersion,1)
+  assert.deepEqual(await ok('-glossary',dict),saved)
+  await fails(409,'-glossary',{...dict,token:token()})
+  await fails(403,'-glossary',dict,bob)
+  await fails(409,'-approve',{...approve,token:token()})
+  assert.deepEqual(await ok(detail+'&version=1'),first)
+  const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,lines:[{...line,quantity:'4'}]}}
+  await fails(403,'-approve',revision,bob)
+  const second=await ok('-approve',revision)
+  assert.equal(second.row.po,po)
+  assert.equal(second.glossary.black,'新黑')
+  assert.deepEqual(second.versions,[2,1])
+  assert.deepEqual((await ok(detail+'&version=1')).draft,first.draft)
+  await fails(409,'-approve',{...revision,token:token()})
+  const copy={...approve,token:token(),sourceId:id,sourceVersion:1,glossaryVersion:1,
+    draft:{...draft,order:{...order,orderType:'大货单-翻单'}}}
+  await fails(403,'-approve',{...copy,teamId:'SYN-TEAM-B',customerId:'SYN-C2',glossaryVersion:0},bob)
+  assert.equal((await ok('-approve',copy)).row.po,'2026-SYN-CODE-WEB-014')
+  const status={id,teamId,token:token(),revision:2,version:2,status:'void'}
+  await fails(403,'-status',status,bob)
+  assert.equal((await ok('-status',status)).status,'void')
+  assert.equal((await ok('-status',status)).revision,3)
+  await fails(409,'-approve',{...copy,token:token()})
+  const restored=await ok('-status',{...status,token:token(),revision:3,status:'approved'})
+  assert.equal(restored.version,2)
+  assert.equal(restored.revision,4)
+  await fails(409,'-status',{...status,token:token()})
+  await fails(503,'-translate',{teamId,texts:['unlisted phrase']})
+  const fetch=globalThis.fetch
+  h.env.DOON_DEEPSEEK_API_KEY=token()
+  let sent
+  try {
+    const current=await ok('')
+    assert.equal(current.aiAvailable,true)
+    assert.ok(!JSON.stringify(current).includes(h.env.DOON_DEEPSEEK_API_KEY))
+    globalThis.fetch=async (_url,options)=>{
+      const payload=JSON.parse(options.body)
+      assert.equal(payload.model,'deepseek-flash')
+      assert.equal(payload.thinking.type,'disabled')
+      assert.equal(payload.response_format.type,'json_object')
+      sent=JSON.parse(payload.messages[1].content)
+      const translations={'unlisted phrase SYN-77':'合成词条 SYN-77','changed code SYN-78':'合成词条 SYN-79',extra:'无关词'}
+      return Response.json({choices:[{message:{content:JSON.stringify({translations})}}]})
+    }
+    const translated=await ok('-translate',{teamId,texts:['black','unlisted phrase SYN-77','changed code SYN-78','unlisted phrase SYN-77']})
+    assert.deepEqual(sent,['unlisted phrase SYN-77','changed code SYN-78'])
+    assert.deepEqual(translated.translations,{'unlisted phrase SYN-77':'合成词条 SYN-77'})
+  } finally {
+    globalThis.fetch=fetch
+    delete h.env.DOON_DEEPSEEK_API_KEY
+  }
+  const rows=h.rows()
+  assert.deepEqual(rows.filter(row=>original.some(o=>o.id===row.id)),original)
+  assert.equal(rows.filter(row=>row.kind==='audit' && row.actorId===alice.id).length,6)
+  assert.equal(rows.filter(row=>row.kind==='sales_entry_version').length,3)
+  assert.ok(!JSON.stringify(rows).includes(image))
+  const originalPut=h.env.BUCKET.put, size=h.files.size
+  let arrivals=0,resume
+  const ready=new Promise(resolve=>{resume=resolve})
+  h.env.BUCKET.put=async (key,bytes)=>{
+    await originalPut(key,bytes)
+    if (++arrivals===2) resume()
+    await ready
+  }
+  const concurrent={...approve,glossaryVersion:1,draft:{...draft,order:{...order,orderType:'样板单'}}}
+  const results=await Promise.all([1,2].map(()=>request('-approve',{...concurrent,token:token()})))
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
+  assert.equal((await results.find(r=>r.ok).json()).row.po,'2026-SYN-CODE-WEB-YB-001')
+  assert.equal(h.files.size,size+1)
+  h.env.BUCKET.put=originalPut
+  const snap=rows.find(row=>row.kind==='sales_entry_version' && row.version===2)
+  h.files.set(snap.fileKey,'{}')
+  await fails(409,detail)
+  console.log('销售开单 API 权限、客户与工作组、审核归档、并发版本、复制翻单、词库与附件校验通过。')
+} finally {
+  await h.close()
+}

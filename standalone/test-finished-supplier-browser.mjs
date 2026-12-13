@@ -1,5 +1,3 @@
-// Real-browser regression against an isolated synthetic database and test build.
-// This script never opens lan-data, production credentials, or port 8787.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -19,7 +17,6 @@ const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/
 const checks=[],errors=[],pass=text=>{checks.push(text);console.log('PASS '+text);};
 const buildEvidence=await verifyCustomerPriceBuildEvidence(dist);
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
-// Only a freshly generated credential in this temporary synthetic database.
 const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1];
 const admin={cookie:''},backup={cookie:''};
 const personal='Synthetic-Jinbo-Personal-2026!',firstPassword='Synthetic-Jinbo-Initial-2026!';
@@ -94,8 +91,6 @@ try{
  const creation=company.waitForResponse(r=>r.url().endsWith('/finished-supplier-task-create')&&r.request().method()==='POST');await panel.getByRole('button',{name:'确认基线并下发任务',exact:true}).click();const created=await creation;assert.equal(created.status(),200,JSON.stringify(await created.json()));
  await panel.locator('.fs-success').waitFor();let records=await api('workspace/finished-supplier-data'),main=records.tasks.find(t=>t.lineId===order.id);assert(main);assert.equal(records.shipments.find(s=>s.taskId===main.id).source,'baseline-transit');assert.equal(records.shipments.find(s=>s.taskId===main.id).quantity,2);pass('Real company UI publishes a task with an explicit non-empty initial-transit array accepted by the strict API.');
  await api('workspace/finished-supplier-task-create',{lineId:secondOrder.id,supplierId:master.id,orderVersion:secondOrder.version,template:'metal',steps:[{id:'packing',label:'包装'}],dueDate:next,baseline:{cutoffDate:date,confirmed:true,stepCompleted:{packing:0},inTransit:[],pendingInspection:[],reworks:[],note:'合成第二任务用于草稿隔离'},token:crypto.randomUUID()});
- // Synthetic Meiluo orders begin with an incorrect imported product type and
- // unknown BF. Business clarification and pending release never infer zero.
  let meiluoOrders=(await api('workspace/data')).orders.filter(o=>o.orderNo.startsWith('SYN-ML-UI-'));
  assert.equal(meiluoOrders.length,2);
  for(const o of meiluoOrders)await api('workspace/finished-supplier-order-confirm',{lineId:o.id,orderVersion:o.version,productType:'成品',businessType:'finished_full_outsource',unit:'付',note:'合成用户确认：成品送货，单位付，成品整单外发',token:crypto.randomUUID()});
@@ -148,7 +143,6 @@ try{
  await phone.locator('.sp-task-card').filter({hasText:'SYN-JB-UI-1'}).waitFor();assert.equal(await phone.locator('.rail').count(),0);assert.doesNotMatch(await phone.locator('body').innerText(),/INTERNAL-CUSTOMER|INTERNAL-NOTE|PMC 排期总表|成员与权限/);await noOverflow(phone);pass('Phone login enforces initial password change, exposes only the supplier portal and has no 390px horizontal overflow.');
  await chooseSupplierTask(phone,'SYN-JB-UI-1');await phone.getByLabel('供应商本次操作',{exact:true}).selectOption('accept');await phone.getByLabel('供应商本次说明',{exact:true}).fill('已收到合成任务和技术资料');await supplierSave(phone,'accept');records=await api('workspace/finished-supplier-data');assert(records.tasks.find(t=>t.id===main.id).acceptedAt);pass('Supplier accepts the released task through the phone UI.');
  await phone.getByLabel('供应商本次操作',{exact:true}).selectOption('progress');await phone.getByLabel('本次报工工序',{exact:true}).selectOption('packing');await phone.getByLabel('本次新增有效完成数',{exact:true}).fill('6');await phone.getByLabel('供应商本次说明',{exact:true}).fill('包装新增6副，模拟回执丢失');
- // The server commits successfully, but the browser loses the response.
  const lostRoute='**/api/workspace/finished-supplier-progress';let submittedToken='';
  await phone.route(lostRoute,async route=>{submittedToken=route.request().postDataJSON().token;const response=await route.fetch();assert.equal(response.status(),200);await route.abort('failed');});
  await phone.getByRole('button',{name:'提交并保存到中台',exact:true}).click();await phone.getByText('提交结果待确认',{exact:true}).waitFor();records=await api('workspace/finished-supplier-data');assert.equal(records.tasks.find(t=>t.id===main.id).stages.find(s=>s.id==='packing').completed,8);
@@ -168,7 +162,6 @@ try{
  await companyTask(company,panel,'SYN-JB-UI-1');await companyOperation(company,panel,'receive','SYN-JB-REWORK-1',{quantity:1});await companyOperation(company,panel,'qc','SYN-JB-REWORK-1',{accepted:1,rejected:0});await companyOperation(company,panel,'stock','SYN-JB-REWORK-1',{quantity:1});
  records=await api('workspace/finished-supplier-data');source=(await api('workspace/data')).orders.find(o=>o.id===order.id);assert.equal(source.ledger.columns.BF,'8');assert.equal(records.tasks.find(t=>t.id===main.id).stocked,8);assert.equal(records.tasks.find(t=>t.id===main.id).stages.find(s=>s.id==='packing').completed,8);assert.equal(records.reworks.find(r=>r.id===rework.id).status,'已关闭');pass('QC rejection, phone rework confirmation and reshipment complete one rework round without counting the original process quantity twice.');
  await company.screenshot({path:path.join(root,'company-receiving.png'),fullPage:true});
- // Task isolation and account isolation use one browser origin, as on a shared phone.
  await phone.getByRole('button',{name:'刷新我的任务',exact:true}).click();await phone.getByLabel('供应商本次说明',{exact:true}).fill('草稿-A-任务1');await phone.getByRole('button',{name:'我的任务',exact:true}).click();await chooseSupplierTask(phone,'SYN-JB-UI-2');await phone.getByLabel('供应商本次说明',{exact:true}).fill('草稿-A-任务2');await phone.getByRole('button',{name:'我的任务',exact:true}).click();await chooseSupplierTask(phone,'SYN-JB-UI-1');assert.equal(await phone.getByLabel('供应商本次说明',{exact:true}).inputValue(),'草稿-A-任务1');
  await phone.waitForFunction(()=>Object.keys(localStorage).filter(k=>k.startsWith('doon-finished-supplier-draft:jinbo_primary:')).length===2);const primaryCookies=await phoneContext.cookies(origin);pass('Unsubmitted drafts stay separate for two different tasks in the same supplier account.');
  await useCookie(phoneContext,backup.cookie);await phone.reload();await phone.locator('.sp-task-card').filter({hasText:'SYN-JB-UI-1'}).waitFor();await chooseSupplierTask(phone,'SYN-JB-UI-1');assert.equal(await phone.getByLabel('供应商本次说明',{exact:true}).inputValue(),'');await phone.getByLabel('供应商本次说明',{exact:true}).fill('草稿-B-任务1');await phone.waitForFunction(()=>Object.keys(localStorage).some(k=>k.startsWith('doon-finished-supplier-draft:jinbo_backup:')));

@@ -24,13 +24,16 @@ import {
 } from './excel-table-icons';
 import {Popover as PopoverPrimitive} from 'radix-ui';
 import {Popover,PopoverTrigger} from '@/components/ui/popover';
-import {normalizeExcelValue,matchesExcelFilters,excelConditionError,describeExcelFilter,type ExcelColumnFilter,type ExcelCondition,type ExcelFilters} from '@/lib/excel-filters';
+import {normalizeExcelValue,compileExcelFilters,excelConditionError,describeExcelFilter,type ExcelColumnFilter,type ExcelCondition,type ExcelFilters} from '@/lib/excel-filters';
 import {
   compareExcelValues,
   copyPlainText,
   DEFAULT_EXCEL_PREFS,
   EXCEL_COND_OPS,
+  EXCEL_FREEZE_LIMIT,
+  EXCEL_MARK_COLORS,
   EXCEL_MARK_LABELS,
+  EXCEL_RULE_LIMIT,
   isDefaultExcelPrefs,
   loadExcelPrefs,
   makeExcelPrefsKey,
@@ -46,7 +49,7 @@ import {
   type ExcelTablePrefs,
   type ExcelTableStyle,
 } from './excel-table-prefs';
-import './excel-table.css';
+import './styles/excel-table.css';
 
 export {normalizeExcelValue,matchesExcelFilters} from '@/lib/excel-filters';
 export type {ExcelColumnFilter,ExcelCondition,ExcelFilters} from '@/lib/excel-filters';
@@ -60,29 +63,44 @@ export type ExcelFilterModel<T=unknown>={
   values:(column:number)=>string[];
   sort?:{value:ExcelSortState;set:(value:ExcelSortState)=>void};
 };
-const unique=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
+const collator=new Intl.Collator('zh-CN',{numeric:true});
+const unique=(values:string[])=>[...new Set(values)].sort(collator.compare);
 
-/** Filter the complete authorized list before a caller paginates or virtualizes it. */
 export function useExcelColumnFilters<T>(records:T[],getValues:(row:T)=>unknown[]):ExcelFilterModel<T> {
   const [filters,setFilters]=useState<ExcelFilters>({});
-  const prepared=useMemo(()=>records.map(row=>({row,values:getValues(row)})),[records,getValues]);
-  const rows=useMemo(()=>prepared.filter(entry=>matchesExcelFilters(entry.values,filters)).map(entry=>entry.row),[prepared,filters]);
+  const rows=useMemo(()=>{
+    if(!Object.keys(filters).length)return records.slice();
+    const accepts=compileExcelFilters(filters);
+    return records.filter(row=>accepts(getValues(row)));
+  },[records,getValues,filters]);
   const setFilter=useCallback((column:number,values:ExcelColumnFilter|null)=>setFilters(previous=>{
     const next={...previous};
     if(values===null)delete next[column];else next[column]=Array.isArray(values)?[...new Set(values.map(normalizeExcelValue))]:{...values};
     return next;
   }),[]);
   const clearFilters=useCallback(()=>setFilters(previous=>Object.keys(previous).length?{}:previous),[]);
-  const values=useCallback((column:number)=>unique(prepared.map(entry=>normalizeExcelValue(entry.values[column]))),[prepared]);
+  const values=useCallback((column:number)=>unique(records.map(row=>normalizeExcelValue(getValues(row)[column]))),[records,getValues]);
   return {rows,total:records.length,filters,setFilter,clearFilters,values};
 }
 
-type Header={cell:HTMLTableCellElement;host:HTMLSpanElement|null;column:number;label:string;externalFilter?:boolean};
+export function useSortedExcelColumnFilters<T>(records:T[],getValues:(row:T)=>unknown[]){
+  const model=useExcelColumnFilters(records,getValues)
+  const [sort,setSort]=useState<ExcelSortState>(null)
+  const rows=useMemo(()=>{
+    if(!sort)return model.rows
+    const sign=sort.dir==='asc'?1:-1
+    return model.rows.map(row=>({row,key:getValues(row)[sort.column]})).sort((a,b)=>sign*(
+      typeof a.key==='number'&&typeof b.key==='number'?a.key-b.key:collator.compare(String(a.key??''),String(b.key??''))
+    )).map(entry=>entry.row)
+  },[model.rows,getValues,sort])
+  return {...model,rows,sort:{value:sort,set:setSort}}
+}
+
+type Header={cell:HTMLTableCellElement;host:HTMLSpanElement|null;column:number;label:string};
 type RowGroup={rows:HTMLTableRowElement[];values:string[][]};
 type Snapshot={headers:Header[];groups:RowGroup[];columns:number};
 const emptySnapshot:Snapshot={headers:[],groups:[],columns:1};
 
-/** Read displayed values, including current editors, without invoking a cell component. */
 function cellText(node:Node):string {
   if(node.nodeType===Node.TEXT_NODE)return node.textContent||'';
   if(!(node instanceof Element))return '';
@@ -116,60 +134,73 @@ function isSimpleReorderableTable(table:HTMLTableElement):boolean {
 }
 
 function normalizeColOrder(order:number[],totalCols:number):number[] {
-  const seen=new Set<number>();
-  const out:number[]=[];
-  for(const col of order){
-    if(Number.isInteger(col)&&col>=0&&col<totalCols&&!seen.has(col)){
-      seen.add(col);
-      out.push(col);
-    }
-  }
-  for(let col=0;col<totalCols;col++){
-    if(!seen.has(col))out.push(col);
-  }
-  return out;
+  const columns=new Set(order.filter(col=>Number.isInteger(col)&&col>=0&&col<totalCols));
+  for(let col=0;col<totalCols;col++)columns.add(col);
+  return [...columns];
 }
 
 function isIdentityOrder(order:number[]):boolean {
   return order.every((v,i)=>v===i);
 }
 
-function ensureOrigColTags(items:Element[],totalCols:number):boolean {
-  if(items.length!==totalCols)return false;
-  let valid=true;
-  const seen=new Set<number>();
+function indexOriginalColumns(items:Element[]):Element[] {
+  const byOrig:Element[]=[];
   for(const item of items){
-    const raw=item.getAttribute('data-excel-orig-col');
-    if(raw===null){valid=false;break;}
-    const n=Number(raw);
-    if(!Number.isInteger(n)||n<0||n>=totalCols||seen.has(n)){valid=false;break;}
-    seen.add(n);
+    const n=origColOf(item,-1);
+    if(n<0||n>=items.length||byOrig[n]){
+      items.forEach((cell,idx)=>cell.setAttribute('data-excel-orig-col',String(idx)));
+      return items;
+    }
+    byOrig[n]=item;
   }
-  if(!valid){
-    items.forEach((item,idx)=>item.setAttribute('data-excel-orig-col',String(idx)));
-  }
-  return true;
+  return byOrig;
 }
 
 function reorderElementsByOrder(parent:Element,items:Element[],targetOrder:number[]):boolean {
   if(items.length!==targetOrder.length)return false;
-  const byOrig=new Map<number,Element>();
-  items.forEach((item,idx)=>byOrig.set(origColOf(item,idx),item));
-  if(byOrig.size!==targetOrder.length)return false;
-  let same=true;
-  for(let i=0;i<targetOrder.length;i++){
-    if(items[i]!==byOrig.get(targetOrder[i])){same=false;break;}
-  }
-  if(same)return false;
-  for(const col of targetOrder){
-    const el=byOrig.get(col);
-    if(el)parent.appendChild(el);
-  }
+  const byOrig=indexOriginalColumns(items);
+  if(targetOrder.every((col,i)=>items[i]===byOrig[col]))return false;
+  for(const col of targetOrder)parent.appendChild(byOrig[col]);
   return true;
 }
 
 function findColElement(cols:HTMLTableColElement[],origCol:number):HTMLTableColElement|undefined {
   return cols.find((col,idx)=>origColOf(col,idx)===origCol);
+}
+
+function setExcelAttribute(element:Element,name:string,value?:string) {
+  const current=element.getAttribute(name);
+  if(value){
+    if(current!==value)element.setAttribute(name,value);
+  }else if(current!==null)element.removeAttribute(name);
+}
+
+function applyColumnWidth(cell:HTMLTableCellElement,col:HTMLTableColElement|undefined,width:number|undefined,dragging=false) {
+  const target=col??cell;
+  if(col&&!dragging&&!col.hasAttribute('data-excel-orig-width'))col.setAttribute('data-excel-orig-width',col.style.width);
+  if(!width&&!target.hasAttribute('data-excel-resized'))return;
+  const size=width?`${width}px`:'';
+  target.style.width=size||col?.getAttribute('data-excel-orig-width')||'';
+  if(!col){
+    cell.style.minWidth=size;
+    if(!dragging)cell.style.maxWidth=size;
+  }
+  setExcelAttribute(target,'data-excel-resized',width?'1':undefined);
+}
+
+function visualPosition({cell,column}:Header) {
+  return (cell.parentElement?Array.from(cell.parentElement.children).indexOf(cell):column)+1;
+}
+
+function headerControl(cell:HTMLTableCellElement,kind:'header-host'|'resizer') {
+  const attribute='data-excel-'+kind;
+  for(const child of cell.children)if(child.hasAttribute(attribute))return child as HTMLSpanElement;
+  const control=document.createElement('span');
+  control.setAttribute(attribute,'');
+  control.setAttribute('data-excel-ui','');
+  control.className=kind==='header-host'?'excel-header-filter':'excel-col-resizer';
+  if(kind==='resizer')control.title='拖动调整列宽（双击恢复默认）';
+  return cell.appendChild(control);
 }
 
 function tableSnapshot(table:HTMLTableElement):Snapshot {
@@ -181,8 +212,6 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
       while(headerGrid[rowIndex][column])column++;
       for(let down=0;down<cell.rowSpan;down++)for(let across=0;across<cell.colSpan;across++){
         headerGrid[rowIndex+down]??=[];
-        // Some workspaces keep a second row of existing filter <td>s in thead.
-        // Only actual header cells define the business field labels.
         if(cell.tagName==='TH')headerGrid[rowIndex+down][column+across]=cell;
       }
       column+=cell.colSpan;
@@ -195,15 +224,8 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
     const column=origColOf(cell,visualCol);
     const hasExternal=!!cell.querySelector('.pmc-filter-trigger');
     const label=normalizeExcelValue(cellText(cell));
-    // Selection checkboxes are commands, not business fields (unless external PMC filter trigger is present).
     if(!label||(!hasExternal&&cell.querySelector('input[type="checkbox"],[role="checkbox"]')))continue;
-    if(hasExternal){
-      headers.push({cell,host:null,column,label,externalFilter:true});
-      continue;
-    }
-    let host=Array.from(cell.children).find(child=>child.hasAttribute('data-excel-header-host')) as HTMLSpanElement|undefined;
-    if(!host){host=document.createElement('span');host.setAttribute('data-excel-header-host','');host.setAttribute('data-excel-ui','');host.className='excel-header-filter';cell.appendChild(host);}
-    headers.push({cell,host,column,label});
+    headers.push({cell,host:hasExternal?null:headerControl(cell,'header-host'),column,label});
   }
   const groups:RowGroup[]=[];
   for(const body of Array.from(table.tBodies)){
@@ -215,11 +237,13 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
       const cells=Array.from(row.cells);
       const companion=row.classList.contains('business-followup-record-row')||(cells.length===1&&cells[0].colSpan>=columns&&columns>1);
       if(companion){if(group)group.rows.push(row);continue;}
+      if(!group||rowIndex>joinedUntil){group={rows:[],values:[]};groups.push(group);}
       const values:string[]=[],occupied=new Set<number>();
       for(const [column,span] of spans){values[column]=span.value;occupied.add(column);if(--span.remaining<=0)spans.delete(column);}
       let column=0;
       for(const cell of cells){
         while(occupied.has(column))column++;
+        joinedUntil=Math.max(joinedUntil,rowIndex+cell.rowSpan-1);
         const value=normalizeExcelValue(cellText(cell));
         if(cell.colSpan===1&&cell.rowSpan===1&&cell.hasAttribute('data-excel-orig-col')){
           values[origColOf(cell,column)]=value;
@@ -231,21 +255,27 @@ function tableSnapshot(table:HTMLTableElement):Snapshot {
         }
         column+=cell.colSpan;
       }
-      // Connected merged rows remain one unit, preserving the meaning of rowspans.
-      if(!group||rowIndex>joinedUntil){group={rows:[],values:[]};groups.push(group);}
       group.rows.push(row);group.values.push(values);
-      joinedUntil=Math.max(joinedUntil,...cells.map(cell=>rowIndex+cell.rowSpan-1));
     }
   }
   return {headers,groups,columns};
 }
+function sameValues(a:string[],b:string[]):boolean {
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;
+  return true;
+}
+
 function sameSnapshot(a:Snapshot,b:Snapshot):boolean {
   return a.columns===b.columns&&a.headers.length===b.headers.length&&a.groups.length===b.groups.length&&
     a.headers.every((header,index)=>{const next=b.headers[index];return header.host===next.host&&header.column===next.column&&header.label===next.label;})&&
-    a.groups.every((group,index)=>{const next=b.groups[index];return group.rows.length===next.rows.length&&group.rows.every((row,i)=>row===next.rows[i])&&JSON.stringify(group.values)===JSON.stringify(next.values);});
+    a.groups.every((group,index)=>{
+      const next=b.groups[index];
+      return group.rows.length===next.rows.length&&group.rows.every((row,i)=>row===next.rows[i])&&
+        group.values.length===next.values.length&&group.values.every((values,i)=>sameValues(values,next.values[i]));
+    });
 }
 
-/** Iterate every visual cell with its starting column index across a section (thead/tbody). */
 function forEachGridCell(rows:HTMLTableRowElement[],visit:(cell:HTMLTableCellElement,column:number,row:HTMLTableRowElement)=>void):void {
   const occupied=new Map<number,number>();
   for(const row of rows){
@@ -282,7 +312,7 @@ function initialCondition(kind:ExcelCondition['kind']):ExcelCondition {
 type ColumnFilterProps={
   label:string;
   column:number;
-  options:string[];
+  getOptions:(column:number)=>string[];
   selected:ExcelColumnFilter|undefined;
   onChange:(values:ExcelColumnFilter|null)=>void;
   disabled:boolean;
@@ -299,7 +329,8 @@ type ColumnFilterProps={
 
 function ColumnFilter({
   label,
-  options,
+  column,
+  getOptions,
   selected,
   onChange,
   disabled,
@@ -313,13 +344,16 @@ function ColumnFilter({
   onHideColumn,
   canHide,
 }:ColumnFilterProps){
-  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[draft,setDraft]=useState<string[]>([]);
+  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[draft,setDraft]=useState<string[]|null>(null);
   const [mode,setMode]=useState<'values'|'condition'>('values'),[condition,setCondition]=useState<ExcelCondition>(initialCondition('text'));
-  const choices=unique([...options,...(Array.isArray(selected)?selected:[])]);
-  const shown=choices.filter(value=>(value||'（空白）').toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+  const options=useMemo(()=>open?getOptions(column):[],[open,getOptions,column]);
+  const choices=useMemo(()=>open&&Array.isArray(selected)?unique([...options,...selected]):options,[open,options,selected]);
+  const checked=useMemo(()=>new Set(draft??options),[draft,options]);
+  const query=search.toLocaleLowerCase();
+  const shown=query?choices.filter(value=>(value||'（空白）').toLocaleLowerCase().includes(query)):choices;
   const problem=mode==='condition'?excelConditionError(condition):'';
   const updateBound=(key:'value'|'to',value:string)=>setCondition(previous=>({...previous,[key]:value} as ExcelCondition));
-  const begin=(next:boolean)=>{setOpen(next);if(next){setSearch('');setDraft(Array.isArray(selected)?[...selected]:[...options]);setMode(selected&&!Array.isArray(selected)?'condition':'values');setCondition(selected&&!Array.isArray(selected)?{...selected}:initialCondition('text'));}};
+  const begin=(next:boolean)=>{setOpen(next);if(next){setSearch('');setDraft(Array.isArray(selected)?selected:null);setMode(selected&&!Array.isArray(selected)?'condition':'values');setCondition(selected&&!Array.isArray(selected)?{...selected}:initialCondition('text'));}};
   const toggleAlign=(next:ExcelAlign)=>onAlignChange(align===next?undefined:next);
   return <Popover open={open&&!disabled} onOpenChange={begin}>
     <PopoverTrigger asChild><button type="button" disabled={disabled} className={'excel-filter-trigger'+(selected!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={label+(selected===undefined?'：列设置、排序与筛选':'：'+describeExcelFilter(selected))} onClick={event=>event.stopPropagation()}>{selected!==undefined?<Filter size={12} aria-hidden="true"/>:sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button></PopoverTrigger>
@@ -349,8 +383,8 @@ function ColumnFilter({
       <div className="excel-filter-modes" aria-label="筛选方式"><button type="button" aria-pressed={mode==='values'} onClick={()=>setMode('values')}>按值选择</button><button type="button" aria-pressed={mode==='condition'} onClick={()=>setMode('condition')}>按条件筛选</button></div>
       {mode==='values'?<>
       <input type="search" aria-label={'搜索'+label+'筛选值'} placeholder="搜索筛选值" value={search} onChange={event=>setSearch(event.target.value)}/>
-      <div className="excel-filter-select-actions"><button type="button" onClick={()=>setDraft([...choices])}>全选</button><button type="button" onClick={()=>setDraft(choices.filter(value=>!draft.includes(value)))}>反选</button>{search&&<button type="button" onClick={()=>setDraft([...shown])}>仅选搜索结果</button>}<button type="button" onClick={()=>setDraft([])}>全不选</button></div>
-      <div className="excel-filter-options">{shown.map(value=><label key={value} title={value||'（空白）'}><input type="checkbox" checked={draft.includes(value)} onChange={event=>setDraft(previous=>event.target.checked?[...previous,value]:previous.filter(item=>item!==value))}/><span>{value||'（空白）'}</span></label>)}{!shown.length&&<p>没有匹配的值</p>}</div>
+      <div className="excel-filter-select-actions"><button type="button" onClick={()=>setDraft(choices)}>全选</button><button type="button" onClick={()=>setDraft(choices.filter(value=>!checked.has(value)))}>反选</button>{search&&<button type="button" onClick={()=>setDraft(shown)}>仅选搜索结果</button>}<button type="button" onClick={()=>setDraft([])}>全不选</button></div>
+      <div className="excel-filter-options">{shown.map(value=><label key={value} title={value||'（空白）'}><input type="checkbox" checked={checked.has(value)} onChange={event=>setDraft(event.currentTarget.checked?[...checked,value]:[...checked].filter(item=>item!==value))}/><span>{value||'（空白）'}</span></label>)}{!shown.length&&<p>没有匹配的值</p>}</div>
       </>:<div className="excel-filter-condition">
         <label>字段类型<select aria-label={'筛选'+label+'字段类型'} value={condition.kind} onChange={event=>setCondition(initialCondition(event.target.value as ExcelCondition['kind']))}><option value="text">文字</option><option value="number">数值</option><option value="date">日期</option><option value="blank">空白 / 非空</option></select></label>
         <label>条件<select aria-label={'筛选'+label+'条件'} value={condition.operator} onChange={event=>{const operator=event.target.value;setCondition(previous=>({...previous,operator} as ExcelCondition));}}>{conditionOperators[condition.kind].map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>
@@ -362,7 +396,7 @@ function ColumnFilter({
       </div>}
       <small className="excel-filter-hint">同列多选满足任一值；不同列条件同时满足。</small>
       <button type="button" className="excel-filter-clear" disabled={selected===undefined} onClick={()=>{onChange(null);setOpen(false);}}>清除此列筛选</button>
-      <div className="excel-filter-confirm"><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" disabled={!!problem} onClick={()=>{if(disabled||problem)return;onChange(mode==='condition'?condition:options.length>0&&options.every(value=>draft.includes(value))?null:draft);setOpen(false);}}>确定</button></div>
+      <div className="excel-filter-confirm"><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" disabled={!!problem} onClick={()=>{if(disabled||problem)return;onChange(mode==='condition'?condition:options.length>0&&options.every(value=>checked.has(value))?null:[...checked]);setOpen(false);}}>确定</button></div>
     </PopoverPrimitive.Content></PopoverPrimitive.Portal>
   </Popover>;
 }
@@ -378,12 +412,9 @@ type ContextMenuState={
   columnLabel:string;
 };
 
-const MARK_COLORS:ExcelMarkColor[]=['yellow','red','blue','green'];
-
 export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null};
 function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|null){if(typeof ref==='function')ref(value);else if(ref)ref.current=value;}
 
-/** A native table with read-only Excel-style filtering & personal view extensions; its business children stay intact. */
 export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
   const table=useRef<HTMLTableElement|null>(null),scan=useRef<()=>void>(()=>{}),schema=useRef('');
   const sortingDom=useRef(false),origRowOrder=useRef(new WeakMap<HTMLTableRowElement,number>()),origRowSeq=useRef(0);
@@ -406,6 +437,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
   });
 
   const activeFilters=filterModel?.filters||filters;
+  const domOptions=useCallback((column:number)=>unique(snapshot.groups.flatMap(group=>group.values.map(values=>values[column]??''))),[snapshot]);
   const setFilter=filterModel?.setFilter||((column:number,values:ExcelColumnFilter|null)=>setFilters(previous=>{const next={...previous};if(values===null)delete next[column];else next[column]=values;return next;}));
   const clearFilters=filterModel?.clearFilters||(()=>setFilters({}));
   const controller=useRef({clearFilters});controller.current={clearFilters};
@@ -416,7 +448,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     return makeExcelPrefsKey(window.location.pathname,schemaKey);
   },[schemaKey]);
 
-  // Load personal preferences whenever the table schema changes.
   useEffect(()=>{
     if(!storageKey)return;
     setPrefs(loadExcelPrefs(storageKey));
@@ -430,7 +461,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     });
   },[storageKey]);
 
-  // Keep condDraft.column valid when headers change.
   useEffect(()=>{
     if(!snapshot.headers.length)return;
     setCondDraft(prev=>snapshot.headers.some(h=>h.column===prev.column)?prev:{...prev,column:snapshot.headers[0].column});
@@ -447,7 +477,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       setSchemaKey(prev=>prev===nextSchema?prev:nextSchema);
       setSnapshot(previous=>sameSnapshot(previous,next)?previous:next);
     };
-    scan.current=update;
     const schedule=()=>{if(!frame)frame=requestAnimationFrame(()=>{frame=0;update();});};
     const observer=new MutationObserver(mutations=>{
       if(sortingDom.current)return;
@@ -459,7 +488,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }))schedule();
     });
     observer.observe(element,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['value','checked','selected','data-filter-value','colspan','rowspan','open']});
-    element.addEventListener('input',schedule);element.addEventListener('change',schedule);update();
+    scan.current=()=>{observer.takeRecords();cancelAnimationFrame(frame);frame=0;update();};
+    element.addEventListener('input',schedule);element.addEventListener('change',schedule);
     return()=>{
       disposed=true;observer.disconnect();cancelAnimationFrame(frame);scan.current=()=>{};
       element.removeEventListener('input',schedule);element.removeEventListener('change',schedule);
@@ -467,18 +497,21 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       element.querySelectorAll('[data-excel-header-host]').forEach(host=>{if(host.closest('table')===element)host.remove();});
     };
   },[enhance]);
-  useLayoutEffect(()=>{scan.current();},[children]);
+  useLayoutEffect(()=>{scan.current();},[children,enhance]);
 
-  // Apply filter visibility.
+  const active=enhance&&Object.keys(activeFilters).length>0;
+  const hiddenGroups=useMemo(()=>{
+    if(!active||filterModel)return null;
+    const accepts=compileExcelFilters(activeFilters);
+    return new Set(snapshot.groups.filter(group=>!group.values.some(accepts)));
+  },[active,filterModel,snapshot,activeFilters]);
   useLayoutEffect(()=>{
-    if(!enhance)return;
-    for(const group of snapshot.groups){
-      const hidden=!filterModel&&!group.values.some(values=>matchesExcelFilters(values,activeFilters));
-      for(const row of group.rows)row.classList.toggle('excel-filtered-row',hidden);
-    }
-  },[snapshot,activeFilters,filterModel,enhance]);
+    if(!hiddenGroups)return;
+    const hide=(hidden:boolean)=>{for(const group of hiddenGroups)for(const row of group.rows)row.classList.toggle('excel-filtered-row',hidden);};
+    hide(true);
+    return ()=>hide(false);
+  },[hiddenGroups]);
 
-  // Apply DOM sorting for full-DOM (non-windowed) tables, keeping merged RowGroups atomic.
   const canDomSort=enhance&&!filterModel&&!className?.includes('excel-table-windowed');
   const everSorted=useRef(false);
   useLayoutEffect(()=>{
@@ -486,16 +519,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     if(!element||!canDomSort||!snapshot.groups.length)return;
     if(!sort&&!everSorted.current)return;
     everSorted.current=true;
-    // Record first-seen original order for each group's lead row.
-    for(const group of snapshot.groups){
-      const lead=group.rows[0];
-      if(lead&&!origRowOrder.current.has(lead)){
-        origRowOrder.current.set(lead,origRowSeq.current++);
-      }
-    }
     const byBody=new Map<HTMLTableSectionElement,RowGroup[]>();
     for(const group of snapshot.groups){
-      const body=group.rows[0]?.parentElement;
+      const lead=group.rows[0];
+      if(!origRowOrder.current.has(lead))origRowOrder.current.set(lead,origRowSeq.current++);
+      const body=lead.parentElement;
       if(body instanceof HTMLTableSectionElement&&body.tagName==='TBODY'){
         const list=byBody.get(body)||[];
         list.push(group);
@@ -506,14 +534,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     try{
       for(const [body,groups] of byBody){
         if(groups.length<=1)continue;
-        const ordered=[...groups].sort((a,b)=>{
-          if(!sort)return (origRowOrder.current.get(a.rows[0])??0)-(origRowOrder.current.get(b.rows[0])??0);
-          const cmp=compareExcelValues(a.values[0]?.[sort.column]??'',b.values[0]?.[sort.column]??'',sort.dir);
-          if(cmp!==0)return cmp;
-          return (origRowOrder.current.get(a.rows[0])??0)-(origRowOrder.current.get(b.rows[0])??0);
+        groups.sort((a,b)=>{
+          const cmp=sort?compareExcelValues(a.values[0][sort.column]??'',b.values[0][sort.column]??'',sort.dir):0;
+          return cmp||(origRowOrder.current.get(a.rows[0])??0)-(origRowOrder.current.get(b.rows[0])??0);
         });
-        // Only touch DOM if order actually differs.
-        const flatTarget=ordered.flatMap(g=>g.rows);
+        const flatTarget=groups.flatMap(g=>g.rows);
         const currentRows=Array.from(body.rows).filter(r=>!r.hasAttribute('data-excel-ui'));
         const changed=flatTarget.length===currentRows.length&&flatTarget.some((r,i)=>r!==currentRows[i]);
         if(changed){
@@ -527,10 +552,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     }
   },[snapshot,sort,canDomSort]);
 
-  // Track whether personal DOM attributes were ever applied so we can short-circuit default state with O(1) cost.
   const appliedDomPrefs=useRef(false);
 
-  // Apply personal-view DOM attributes (column order, alignment, hidden columns, frozen columns, conditional & manual row highlights).
   useLayoutEffect(()=>{
     const element=table.current;
     if(!element||!enhance)return;
@@ -547,9 +570,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const headCells=headRow?Array.from(headRow.cells):[];
     const totalCols=headCells.length;
 
-    // 0. Tag canonical column indices & mark simple headers draggable; apply custom column order in DOM.
-    if(canReorder&&headRow&&totalCols>=2){
-      ensureOrigColTags(headCells,totalCols);
+    if(headRow){
       for(const th of headCells){
         if(!th.hasAttribute('data-excel-no-reorder')){
           if(th.getAttribute('draggable')!=='true')th.setAttribute('draggable','true');
@@ -557,7 +578,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         }
       }
       if(hasColOrder||appliedColOrder.current){
-        const targetOrder=hasColOrder?normalizeColOrder(prefs.colOrder,totalCols):Array.from({length:totalCols},(_,i)=>i);
+        const targetOrder=normalizeColOrder(prefs.colOrder,totalCols);
         let headChanged=false;
         sortingDom.current=true;
         try{
@@ -566,7 +587,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           if(colgroup){
             const cgCols=Array.from(colgroup.querySelectorAll(':scope > col')) as HTMLTableColElement[];
             if(cgCols.length===totalCols&&cgCols.every(c=>c.span<=1)){
-              ensureOrigColTags(cgCols,totalCols);
               reorderElementsByOrder(colgroup,cgCols,targetOrder);
             }
           }
@@ -576,7 +596,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
               const cells=Array.from(row.cells);
               if(cells.length!==totalCols)continue;
               if(cells.some(c=>c.colSpan>1||c.rowSpan>1))continue;
-              ensureOrigColTags(cells,totalCols);
               reorderElementsByOrder(row,cells,targetOrder);
             }
           };
@@ -590,51 +609,15 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         }
         appliedColOrder.current=hasColOrder&&!isIdentityOrder(targetOrder);
         if(headChanged)scan.current();
-      }
+      }else indexOriginalColumns(headCells);
     }
 
     const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
-    // Mount lightweight drag-to-resize handles on leaf header cells only (typically 5~20 cells, O(cols)).
     for(const h of snapshot.headers){
-      let handle=Array.from(h.cell.children).find(child=>child.hasAttribute('data-excel-resizer')) as HTMLSpanElement|undefined;
-      if(!handle){
-        handle=document.createElement('span');
-        handle.setAttribute('data-excel-resizer','');
-        handle.setAttribute('data-excel-ui','');
-        handle.className='excel-col-resizer';
-        handle.title='拖动调整列宽（双击恢复默认）';
-        h.cell.appendChild(handle);
-      }
-      if(hasWidths||appliedDomPrefs.current){
-        const w=prefs.widths[h.column];
-        const colEl=findColElement(cols,h.column);
-        if(colEl){
-          if(!colEl.hasAttribute('data-excel-orig-width'))colEl.setAttribute('data-excel-orig-width',colEl.style.width||'');
-          if(w){
-            colEl.style.width=`${w}px`;
-            colEl.setAttribute('data-excel-resized','1');
-          }else if(colEl.hasAttribute('data-excel-resized')){
-            colEl.style.width=colEl.getAttribute('data-excel-orig-width')||'';
-            colEl.removeAttribute('data-excel-resized');
-          }
-        }else{
-          if(w){
-            h.cell.style.width=`${w}px`;
-            h.cell.style.minWidth=`${w}px`;
-            h.cell.style.maxWidth=`${w}px`;
-            h.cell.setAttribute('data-excel-resized','1');
-          }else if(h.cell.hasAttribute('data-excel-resized')){
-            h.cell.style.width='';
-            h.cell.style.minWidth='';
-            h.cell.style.maxWidth='';
-            h.cell.removeAttribute('data-excel-resized');
-          }
-        }
-      }
+      headerControl(h.cell,'resizer');
+      if(hasWidths||appliedDomPrefs.current)applyColumnWidth(h.cell,findColElement(cols,h.column),prefs.widths[h.column]);
     }
 
-    // Fast path: when user has no alignment/hide/freeze/row-highlight prefs and none were applied before,
-    // skip the O(rows * cols) DOM traversal completely!
     if(!hasAnyCellOrRowPrefs&&!appliedDomPrefs.current){
       return;
     }
@@ -643,7 +626,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
 
-    // 1. Compute sticky left offsets from visible leaf headers in visual order (supports reordered & leading columns).
     const stickyLeft=new Map<number,number>();
     let lastFrozenCol=-1;
     if(frozenCount>0){
@@ -681,16 +663,16 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       const applyCellPrefs=(cell:HTMLTableCellElement,gridCol:number)=>{
         const column=cell.colSpan===1&&cell.rowSpan===1?origColOf(cell,gridCol):gridCol;
         const align=cell.colSpan===1?prefs.aligns[column]:undefined;
-        if(align)cell.setAttribute('data-excel-align',align);else if(cell.hasAttribute('data-excel-align'))cell.removeAttribute('data-excel-align');
+        setExcelAttribute(cell,'data-excel-align',align);
 
         const isHidden=cell.colSpan===1&&hiddenSet.has(column);
-        if(isHidden)cell.setAttribute('data-excel-hidden','1');else if(cell.hasAttribute('data-excel-hidden'))cell.removeAttribute('data-excel-hidden');
+        setExcelAttribute(cell,'data-excel-hidden',isHidden?'1':undefined);
 
         const left=cell.colSpan===1&&!isHidden?stickyLeft.get(column):undefined;
         if(left!==undefined){
-          cell.setAttribute('data-excel-sticky','1');
+          setExcelAttribute(cell,'data-excel-sticky','1');
           cell.style.left=`${Math.round(left)}px`;
-          if(column===lastFrozenCol)cell.setAttribute('data-excel-sticky-edge','1');else if(cell.hasAttribute('data-excel-sticky-edge'))cell.removeAttribute('data-excel-sticky-edge');
+          setExcelAttribute(cell,'data-excel-sticky-edge',column===lastFrozenCol?'1':undefined);
         }else if(cell.hasAttribute('data-excel-sticky')){
           cell.removeAttribute('data-excel-sticky');
           cell.removeAttribute('data-excel-sticky-edge');
@@ -719,34 +701,24 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
       cols.forEach((col,idx)=>{
         const origCol=origColOf(col,idx);
-        if(hiddenSet.has(origCol))col.setAttribute('data-excel-hidden','1');else if(col.hasAttribute('data-excel-hidden'))col.removeAttribute('data-excel-hidden');
+        setExcelAttribute(col,'data-excel-hidden',hiddenSet.has(origCol)?'1':undefined);
       });
     }
 
-    // 2. Apply conditional formatting rules & personal manual row marks (skip if none & clean).
     if(hasRowHighlights||!hasAnyCellOrRowPrefs){
       let rowCounter=0;
       for(const group of snapshot.groups){
         group.rows.forEach((row,idx)=>{
           const values=group.values[idx]||group.values[0]||[];
           const rowKey=makeRowMarkKey(values,rowCounter++);
-          const manualMark=prefs.rowMarks[rowKey];
-          if(manualMark)row.setAttribute('data-excel-mark',manualMark);else if(row.hasAttribute('data-excel-mark'))row.removeAttribute('data-excel-mark');
-
-          let condColor:ExcelMarkColor|undefined;
-          for(const rule of prefs.condRules){
-            if(matchExcelCondRule(values[rule.column]??'',rule)){
-              condColor=rule.color;
-              break;
-            }
-          }
-          if(condColor)row.setAttribute('data-excel-cond',condColor);else if(row.hasAttribute('data-excel-cond'))row.removeAttribute('data-excel-cond');
+          const match=prefs.condRules.find(rule=>matchExcelCondRule(values[rule.column]??'',rule));
+          setExcelAttribute(row,'data-excel-mark',prefs.rowMarks[rowKey]);
+          setExcelAttribute(row,'data-excel-cond',match?.color);
         });
       }
     }
   },[snapshot,prefs,enhance]);
 
-  // Clear stale selected cells if DOM nodes are detached.
   useEffect(()=>{
     setSelectedCells(prev=>{
       const alive=prev.filter(cell=>cell.isConnected);
@@ -769,7 +741,18 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     });
   },[snapshot.headers.length,updatePrefs]);
 
-  // Wire Shift+Wheel horizontal scroll, Ctrl/Cmd+Click multi-cell selection, and Row Context Menu.
+  const setColumnAlign=useCallback((column:number,align?:ExcelAlign)=>{
+    updatePrefs(prev=>{
+      const aligns={...prev.aligns};
+      if(align)aligns[column]=align;else delete aligns[column];
+      return {...prev,aligns};
+    });
+  },[updatePrefs]);
+
+  const toggleFreeze=useCallback((position:number)=>{
+    updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===position?0:Math.min(EXCEL_FREEZE_LIMIT,position)}));
+  },[updatePrefs]);
+
   useEffect(()=>{
     const element=table.current;
     if(!element||!enhance)return;
@@ -794,12 +777,18 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       event.preventDefault();
     };
 
-    const onClick=(event:MouseEvent)=>{
-      if(!(event.ctrlKey||event.metaKey))return;
+    const dataCell=(event:MouseEvent,exclude:string)=>{
       const target=event.target as HTMLElement|null;
-      if(!target||target.closest('button,a,input,select,textarea,[data-excel-ui]'))return;
+      if(!target||target.closest(exclude))return;
       const td=target.closest('td');
       if(!td||td.closest('table')!==element||td.closest('tbody[data-excel-ui]')||!td.closest('tbody'))return;
+      return td;
+    };
+
+    const onClick=(event:MouseEvent)=>{
+      if(!(event.ctrlKey||event.metaKey))return;
+      const td=dataCell(event,'button,a,input,select,textarea,[data-excel-ui]');
+      if(!td)return;
       event.preventDefault();
       setSelectedCells(prev=>{
         if(prev.includes(td)){
@@ -813,26 +802,21 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
     const onContextMenu=(event:MouseEvent)=>{
       if(window.getSelection()?.toString().trim())return;
-      const target=event.target as HTMLElement|null;
-      if(!target||target.closest('input,textarea,select,a[href],[contenteditable="true"],[data-excel-ui]'))return;
-      const td=target.closest('td');
+      const td=dataCell(event,'input,textarea,select,a[href],[contenteditable="true"],[data-excel-ui]');
       const tr=td?.closest('tr');
-      if(!td||!tr||td.closest('table')!==element||td.closest('tbody[data-excel-ui]')||!td.closest('tbody'))return;
+      if(!td||!tr)return;
 
-      // Locate row values & column index.
       let rowValues:string[]=[];
       let rowKey='';
       let counter=0;
-      outer:for(const group of snapshot.groups){
-        for(let i=0;i<group.rows.length;i++){
-          const vals=group.values[i]||group.values[0]||[];
-          const key=makeRowMarkKey(vals,counter++);
-          if(group.rows[i]===tr){
-            rowValues=vals;
-            rowKey=key;
-            break outer;
-          }
+      for(const group of snapshot.groups){
+        const index=group.rows.indexOf(tr);
+        if(index>=0){
+          rowValues=group.values[index]||group.values[0];
+          rowKey=makeRowMarkKey(rowValues,counter+index);
+          break;
         }
+        counter+=group.rows.length;
       }
       if(!rowKey)return;
       const colIndex=origColOf(td,Array.from(tr.cells).indexOf(td));
@@ -858,56 +842,47 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(!detail?.th)return;
       const match=snapshot.headers.find(h=>h.cell===detail.th);
       if(!match)return;
-      if(detail.action==='align'){
-        updatePrefs(prev=>{
-          const next={...prev.aligns};
-          if(!detail.align)delete next[match.column];else next[match.column]=detail.align;
-          return {...prev,aligns:next};
-        });
-      }else if(detail.action==='hide'){
-        toggleHiddenCol(match.column);
-      }else if(detail.action==='freeze'){
-        updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===match.column+1?0:Math.min(24,match.column+1)}));
-      }
+      if(detail.action==='align')setColumnAlign(match.column,detail.align);
+      else if(detail.action==='hide')toggleHiddenCol(match.column);
+      else if(detail.action==='freeze')toggleFreeze(match.column+1);
+    };
+
+    const resizeTarget=(event:MouseEvent)=>{
+      const resizer=(event.target as HTMLElement|null)?.closest('[data-excel-resizer]');
+      const th=resizer?.closest('th');
+      if(!resizer||!th||th.closest('table')!==element)return;
+      const match=snapshot.headers.find(h=>h.cell===th);
+      if(!match)return;
+      event.preventDefault();
+      event.stopPropagation();
+      return {resizer,th,column:match.column};
     };
 
     const onMouseDown=(event:MouseEvent)=>{
       const target=event.target as HTMLElement|null;
       dragBlockedRef.current=!!target?.closest('[data-excel-resizer],button,a,input,select,textarea,[data-excel-ui]');
-      const resizer=target?.closest('[data-excel-resizer]') as HTMLElement|null;
-      if(!resizer)return;
-      const th=resizer.closest('th') as HTMLTableCellElement|null;
-      if(!th||th.closest('table')!==element)return;
-      const match=snapshot.headers.find(h=>h.cell===th);
-      if(!match)return;
-      event.preventDefault();
-      event.stopPropagation();
+      const resize=resizeTarget(event);
+      if(!resize)return;
+      const {resizer,th,column}=resize;
       resizer.classList.add('is-resizing');
       const startX=event.clientX;
       const startWidth=Math.max(48,Math.round(th.getBoundingClientRect().width));
       const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
-      const colEl=findColElement(cols,match.column);
+      const colEl=findColElement(cols,column);
       const startTableW=cols.length?Math.round(element.getBoundingClientRect().width):0;
       let latestWidth=startWidth;
 
       const onMove=(moveEvent:MouseEvent)=>{
         latestWidth=Math.max(56,Math.min(900,Math.round(startWidth+(moveEvent.clientX-startX))));
-        if(colEl){
-          colEl.style.width=`${latestWidth}px`;
-          colEl.setAttribute('data-excel-resized','1');
-          if(startTableW>0)element.style.width=`${Math.max(300,startTableW+(latestWidth-startWidth))}px`;
-        }else{
-          th.style.width=`${latestWidth}px`;
-          th.style.minWidth=`${latestWidth}px`;
-          th.setAttribute('data-excel-resized','1');
-        }
+        applyColumnWidth(th,colEl,latestWidth,true);
+        if(colEl&&startTableW>0)element.style.width=`${Math.max(300,startTableW+(latestWidth-startWidth))}px`;
       };
       const onUp=()=>{
         resizer.classList.remove('is-resizing');
         window.removeEventListener('mousemove',onMove);
         window.removeEventListener('mouseup',onUp);
         if(latestWidth!==startWidth){
-          updatePrefs(prev=>({...prev,widths:{...prev.widths,[match.column]:latestWidth}}));
+          updatePrefs(prev=>({...prev,widths:{...prev.widths,[column]:latestWidth}}));
         }
       };
       window.addEventListener('mousemove',onMove);
@@ -915,19 +890,12 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     };
 
     const onDblClick=(event:MouseEvent)=>{
-      const target=event.target as HTMLElement|null;
-      const resizer=target?.closest('[data-excel-resizer]');
-      if(!resizer)return;
-      const th=resizer.closest('th') as HTMLTableCellElement|null;
-      if(!th||th.closest('table')!==element)return;
-      const match=snapshot.headers.find(h=>h.cell===th);
-      if(!match)return;
-      event.preventDefault();
-      event.stopPropagation();
+      const resize=resizeTarget(event);
+      if(!resize)return;
       updatePrefs(prev=>{
-        if(!(match.column in prev.widths))return prev;
+        if(!(resize.column in prev.widths))return prev;
         const next={...prev.widths};
-        delete next[match.column];
+        delete next[resize.column];
         return {...prev,widths:next};
       });
     };
@@ -935,6 +903,19 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     let dragSrcCol:number|null=null;
     let dragOverTh:HTMLTableCellElement|null=null;
     let dragSide:'before'|'after'='before';
+
+    const dragHeader=(event:DragEvent,fallback:HTMLTableCellElement|null=null)=>{
+      const target=event.target as HTMLElement|null;
+      const th=target?.closest<HTMLTableCellElement>('th[data-excel-draggable="1"]')||fallback;
+      const row=element.tHead?.rows[0];
+      if(!th||!row||th.closest('table')!==element)return;
+      return {th,cells:Array.from(row.cells)};
+    };
+
+    const clearDrop=()=>{
+      dragOverTh?.removeAttribute('data-excel-drop');
+      dragOverTh=null;
+    };
 
     const clearDragVisuals=()=>{
       element.querySelectorAll('th[data-excel-dragging],th[data-excel-drop]').forEach(node=>{
@@ -946,20 +927,13 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     };
 
     const onDragStart=(event:DragEvent)=>{
-      if(dragBlockedRef.current||!isSimpleReorderableTable(element)){
+      const header=dragHeader(event);
+      if(!header||dragBlockedRef.current||!isSimpleReorderableTable(element)){
         event.preventDefault();
         return;
       }
-      const target=event.target as HTMLElement|null;
-      const th=target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null;
-      if(!th||th.closest('table')!==element){
-        event.preventDefault();
-        return;
-      }
-      const headRow=element.tHead?.rows[0];
-      if(!headRow)return;
-      const cells=Array.from(headRow.cells);
-      ensureOrigColTags(cells,cells.length);
+      const {th,cells}=header;
+      indexOriginalColumns(cells);
       const srcCol=origColOf(th,cells.indexOf(th));
       dragSrcCol=srcCol;
       th.setAttribute('data-excel-dragging','1');
@@ -971,17 +945,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
     const onDragOver=(event:DragEvent)=>{
       if(dragSrcCol===null)return;
-      const target=event.target as HTMLElement|null;
-      const th=target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null;
-      if(!th||th.closest('table')!==element)return;
-      const headRow=element.tHead?.rows[0];
-      if(!headRow)return;
-      const cells=Array.from(headRow.cells);
+      const header=dragHeader(event);
+      if(!header)return;
+      const {th,cells}=header;
       const targetCol=origColOf(th,cells.indexOf(th));
-      if(targetCol===dragSrcCol){
-        if(dragOverTh){dragOverTh.removeAttribute('data-excel-drop');dragOverTh=null;}
-        return;
-      }
+      if(targetCol===dragSrcCol)return clearDrop();
       event.preventDefault();
       if(event.dataTransfer)event.dataTransfer.dropEffect='move';
       const rect=th.getBoundingClientRect();
@@ -996,33 +964,25 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(dragSrcCol===null)return;
       const related=event.relatedTarget as Node|null;
       if(related&&element.tHead?.contains(related))return;
-      if(dragOverTh){dragOverTh.removeAttribute('data-excel-drop');dragOverTh=null;}
+      clearDrop();
     };
 
     const onDrop=(event:DragEvent)=>{
       if(dragSrcCol===null)return;
-      const target=event.target as HTMLElement|null;
-      const th=(target?.closest('th[data-excel-draggable="1"]') as HTMLTableCellElement|null)||dragOverTh;
+      const header=dragHeader(event,dragOverTh);
       const srcCol=dragSrcCol;
       const side=dragSide;
       clearDragVisuals();
-      if(!th||th.closest('table')!==element)return;
-      const headRow=element.tHead?.rows[0];
-      if(!headRow)return;
-      const cells=Array.from(headRow.cells);
-      const totalCols=cells.length;
-      if(totalCols<2)return;
+      if(!header||header.cells.length<2)return;
+      const {th,cells}=header;
       const targetCol=origColOf(th,cells.indexOf(th));
       if(targetCol===srcCol)return;
       event.preventDefault();
-      const currentVisual=cells.map((c,i)=>origColOf(c,i));
-      const withoutSrc=currentVisual.filter(c=>c!==srcCol);
+      const withoutSrc=cells.map(origColOf).filter(c=>c!==srcCol);
       const targetIdx=withoutSrc.indexOf(targetCol);
       if(targetIdx<0)return;
-      const insertAt=side==='after'?targetIdx+1:targetIdx;
-      withoutSrc.splice(insertAt,0,srcCol);
-      const nextOrder=isIdentityOrder(withoutSrc)?[]:withoutSrc;
-      updatePrefs(prev=>({...prev,colOrder:nextOrder}));
+      withoutSrc.splice(side==='after'?targetIdx+1:targetIdx,0,srcCol);
+      updatePrefs(prev=>({...prev,colOrder:isIdentityOrder(withoutSrc)?[]:withoutSrc}));
     };
 
     const onDragEnd=()=>{
@@ -1055,9 +1015,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       element.removeEventListener('dragend',onDragEnd);
       element.removeEventListener('doon-excel-col-action',onExternalColAction);
     };
-  },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol]);
+  },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol,setColumnAlign,toggleFreeze]);
 
-  // Global Escape / click-away handler for context menu & cell selection.
   useEffect(()=>{
     if(!contextMenu&&!selectedCells.length)return;
     const onKey=(event:KeyboardEvent)=>{
@@ -1079,9 +1038,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     };
   },[contextMenu,selectedCells.length,clearSelectedCells]);
 
-  const active=enhance&&Object.keys(activeFilters).length>0;
   const total=filterModel?.total??snapshot.groups.reduce((sum,group)=>sum+group.values.length,0);
-  const visible=filterModel?.rows.length??snapshot.groups.reduce((sum,group)=>sum+(group.values.some(values=>matchesExcelFilters(values,activeFilters))?group.values.length:0),0);
+  const visible=filterModel?.rows.length??(hiddenGroups?total-[...hiddenGroups].reduce((sum,group)=>sum+group.values.length,0):total);
   const hasCustomPrefs=!isDefaultExcelPrefs(prefs);
   const showViewBar=enhance&&snapshot.headers.length>=2;
   const hiddenCount=prefs.hidden.filter(col=>snapshot.headers.some(h=>h.column===col)).length;
@@ -1092,31 +1050,32 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     return {texts,...summarizeSelectedTexts(texts)};
   },[selectedCells]);
 
-  const handleCopyVisibleTable=useCallback(async()=>{
+  const copyWithFeedback=useCallback(async(text:string,source:'table'|'sel')=>{
+    if(!await copyPlainText(text))return;
+    setCopiedState(source);
+    window.setTimeout(()=>setCopiedState(s=>s===source?'idle':s),source==='table'?1800:1500);
+  },[]);
+
+  const handleCopyVisibleTable=useCallback(()=>{
     const hiddenSet=new Set(prefs.hidden);
     const visibleHeaders=snapshot.headers.filter(h=>!hiddenSet.has(h.column));
     const lines:string[]=[toTsvLine(visibleHeaders.map(h=>h.label))];
     for(const group of snapshot.groups){
-      if(!filterModel&&!group.values.some(values=>matchesExcelFilters(values,activeFilters)))continue;
+      if(hiddenGroups?.has(group))continue;
       for(const values of group.values){
         lines.push(toTsvLine(visibleHeaders.map(h=>values[h.column]??'')));
       }
     }
-    if(await copyPlainText(lines.join('\n'))){
-      setCopiedState('table');
-      window.setTimeout(()=>setCopiedState(s=>s==='table'?'idle':s),1800);
-    }
-  },[prefs.hidden,snapshot,filterModel,activeFilters]);
+    return copyWithFeedback(lines.join('\n'),'table');
+  },[prefs.hidden,snapshot,hiddenGroups,copyWithFeedback]);
 
   const handleAddCondRule=useCallback(()=>{
-    if(prefs.condRules.length>=5)return;
-    if(condDraft.op!=='empty'&&!condDraft.value.trim())return;
+    const value=condDraft.op==='empty'?'':condDraft.value.trim();
+    if(prefs.condRules.length>=EXCEL_RULE_LIMIT||(condDraft.op!=='empty'&&!value))return;
     const rule:ExcelCondRule={
       id:`r_${Date.now().toString(36)}`,
-      column:condDraft.column,
-      op:condDraft.op,
-      value:condDraft.op==='empty'?'':condDraft.value.trim(),
-      color:condDraft.color,
+      ...condDraft,
+      value,
     };
     updatePrefs(prev=>({...prev,condRules:[...prev.condRules,rule]}));
     setCondDraft(prev=>({...prev,value:''}));
@@ -1149,7 +1108,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         {prefs.frozenCount>0?<IconPinOff size={13}/>:<IconPin size={13}/>}<span>{prefs.frozenCount>0?`已冻结 ${prefs.frozenCount} 列`:'冻结首列'}</span>
       </button>
 
-      {/* Column visibility manager */}
       <Popover>
         <PopoverTrigger asChild>
           <button type="button" className={'excel-view-btn'+(hiddenCount>0?' is-active':'')} title="显示或隐藏列（仅影响个人视图）">
@@ -1176,7 +1134,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         </PopoverPrimitive.Portal>
       </Popover>
 
-      {/* Personal conditional formatting rules */}
       <Popover>
         <PopoverTrigger asChild>
           <button type="button" className={'excel-view-btn'+(prefs.condRules.length>0?' is-active':'')} title="按条件自动标记柔和底色（仅本地视图，不改数据）">
@@ -1201,7 +1158,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
                 </div>;
               })}
             </div>}
-            {prefs.condRules.length<5&&<div className="excel-cond-form">
+            {prefs.condRules.length<EXCEL_RULE_LIMIT&&<div className="excel-cond-form">
               <div className="excel-cond-row">
                 <select aria-label="规则字段" value={condDraft.column} onChange={e=>setCondDraft(p=>({...p,column:Number(e.target.value)}))}>
                   {snapshot.headers.map(h=><option key={h.column} value={h.column}>{h.label}</option>)}
@@ -1213,7 +1170,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
               {condDraft.op!=='empty'&&<input type="text" placeholder="输入关键词或数值（如：逾期 / 1000）" value={condDraft.value} onChange={e=>setCondDraft(p=>({...p,value:e.target.value}))} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();handleAddCondRule();}}}/>}
               <div className="excel-cond-colors">
                 <div className="excel-swatch-group" role="group" aria-label="底色选择">
-                  {MARK_COLORS.map(c=>
+                  {EXCEL_MARK_COLORS.map(c=>
                     <button key={c} type="button" className={`excel-swatch-btn excel-swatch-${c}${condDraft.color===c?' is-selected':''}`} title={EXCEL_MARK_LABELS[c]} aria-label={EXCEL_MARK_LABELS[c]} onClick={()=>setCondDraft(p=>({...p,color:c}))}/>
                   )}
                 </div>
@@ -1252,25 +1209,21 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       {active&&<tbody data-excel-ui="" className="excel-filter-status"><tr><td colSpan={snapshot.columns}><span role="status">{visible===0?'没有匹配记录 · ':''}已筛选 {visible} / {total} 条</span><button type="button" disabled={filterDisabled} onClick={clearFilters}>清除全部筛选</button><div className="excel-filter-summary">{Object.entries(activeFilters).map(([column,filter])=><span key={column} title={describeExcelFilter(filter)}>{snapshot.headers.find(header=>header.column===Number(column))?.label||'字段 '+(Number(column)+1)}：{describeExcelFilter(filter)}</span>)}</div></td></tr></tbody>}
     </table>
 
-    {enhance&&snapshot.headers.filter((header):header is Header&{host:HTMLSpanElement}=>!!header.host&&!header.externalFilter).map(header=>createPortal(
+    {enhance&&snapshot.headers.filter((header):header is Header&{host:HTMLSpanElement}=>!!header.host).map(header=>createPortal(
       <ColumnFilter
         label={header.label}
         column={header.column}
-        options={filterModel?filterModel.values(header.column):unique(snapshot.groups.flatMap(group=>group.values.map(values=>values[header.column]??'')))}
+        getOptions={filterModel?.values??domOptions}
         selected={activeFilters[header.column]}
         onChange={values=>setFilter(header.column,values)}
         disabled={filterDisabled}
         container={header.cell.closest('dialog')||undefined}
         align={prefs.aligns[header.column]}
-        onAlignChange={nextAlign=>updatePrefs(prev=>{
-          const next={...prev.aligns};
-          if(!nextAlign)delete next[header.column];else next[header.column]=nextAlign;
-          return {...prev,aligns:next};
-        })}
+        onAlignChange={nextAlign=>setColumnAlign(header.column,nextAlign)}
         sortDir={sort?.column===header.column?sort.dir:undefined}
         onSortChange={canDomSort||filterModel?.sort?dir=>setSort(dir?{column:header.column,dir}:null):undefined}
-        isFrozenEdge={prefs.frozenCount===((header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1)}
-        onToggleFreeze={()=>{const visualPos=(header.cell.parentElement?Array.from(header.cell.parentElement.children).indexOf(header.cell):header.column)+1;updatePrefs(prev=>({...prev,frozenCount:prev.frozenCount===visualPos?0:Math.min(24,visualPos)}));}}
+        isFrozenEdge={prefs.frozenCount===visualPosition(header)}
+        onToggleFreeze={()=>toggleFreeze(visualPosition(header))}
         onHideColumn={()=>toggleHiddenCol(header.column)}
         canHide={snapshot.headers.length-prefs.hidden.length>1}
       />,
@@ -1278,13 +1231,12 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       String(header.column)+':'+header.label,
     ))}
 
-    {/* Row right-click context menu */}
     {contextMenu&&typeof document!=='undefined'&&createPortal(
       <div data-excel-ui="" className="excel-context-menu" style={{left:contextMenu.x,top:contextMenu.y}} role="menu">
         <div className="excel-context-section-label">个人行底色标记（仅本机可见）</div>
         <div className="excel-context-swatches">
           <button type="button" className={'excel-swatch-btn excel-swatch-none'+(!contextMenu.currentMark?' is-selected':'')} title="无底色" onClick={()=>{setRowMark(contextMenu.rowKey,null);setContextMenu(null);}}>×</button>
-          {MARK_COLORS.map(c=>
+          {EXCEL_MARK_COLORS.map(c=>
             <button key={c} type="button" className={`excel-swatch-btn excel-swatch-${c}${contextMenu.currentMark===c?' is-selected':''}`} title={EXCEL_MARK_LABELS[c]} onClick={()=>{setRowMark(contextMenu.rowKey,c);setContextMenu(null);}}/>
           )}
         </div>
@@ -1302,7 +1254,6 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       dialogContainer||document.body,
     )}
 
-    {/* Multi-cell Ctrl+Click Excel summary pill */}
     {selectionSummary&&typeof document!=='undefined'&&createPortal(
       <div data-excel-ui="" className="excel-summary-pill" role="status" aria-live="polite">
         <span>已选 <strong>{selectionSummary.count}</strong> 格</span>
@@ -1314,12 +1265,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           <span className="excel-summary-sep">·</span>
           <span>均值 <strong>{selectionSummary.avg.toLocaleString('zh-CN',{maximumFractionDigits:4})}</strong></span>
         </>}
-        <button type="button" onClick={async()=>{
-          if(await copyPlainText(selectionSummary.texts.join('\t'))){
-            setCopiedState('sel');
-            window.setTimeout(()=>setCopiedState(s=>s==='sel'?'idle':s),1500);
-          }
-        }}>{copiedState==='sel'?'已复制':'复制'}</button>
+        <button type="button" onClick={()=>copyWithFeedback(selectionSummary.texts.join('\t'),'sel')}>{copiedState==='sel'?'已复制':'复制'}</button>
         <button type="button" className="excel-summary-close" aria-label="清除选择" title="清除选择 (Esc)" onClick={clearSelectedCells}><IconClose size={13}/></button>
       </div>,
       dialogContainer||document.body,

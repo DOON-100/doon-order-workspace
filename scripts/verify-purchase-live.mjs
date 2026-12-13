@@ -1,4 +1,3 @@
-// Read-only post-deployment verification through production GET handlers; no passwords or session tokens.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {db,records,context} from '../lan-dist/runtime.mjs';

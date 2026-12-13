@@ -39,7 +39,6 @@ export async function createGateway(config){
  async function authenticate(req){
   const raw=cookies(req.headers.cookie)[sessionCookieName];
   if(!raw||!/^[-\w]{43}$/.test(raw))throw fail(401,'请先登录中台。');
-  // Only merge in-flight checks. Never cache successful authorization.
   const key=digest(raw);
   let check=inFlight.get(key);
   if(!check){
@@ -87,7 +86,6 @@ export async function createGateway(config){
   const link=await api('/platform/api/v1/users/'+identity.id+'/login');
   const url=new URL(link.url);
   if(url.origin!==origin.origin||url.pathname!=='/app/login'||url.searchParams.get('email')!==identity.email||!url.searchParams.get('sso_auth_token'))throw fail(503,'Chatwoot 登录响应校验失败。');
-  // Consume the one-use SSO token on the server. It never appears in browser URLs.
   const login=await fetch(new URL('/auth/sign_in',upstream),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:identity.email,sso_auth_token:url.searchParams.get('sso_auth_token')}),signal:AbortSignal.timeout(15000),redirect:'error'});
   if(!login.ok)throw fail(503,'Chatwoot 身份衔接失败，请返回邮箱页面重试。');
   const payload=await login.json(),credentials=Object.fromEntries(['access-token','token-type','client','expiry','uid'].map(key=>[key,login.headers.get(key)]));
@@ -112,8 +110,6 @@ export async function createGateway(config){
   delete options.headers['x-doon-gmail-key'];
   if(gmailKey){options.headers['x-doon-gmail-key']=gmailKey;delete options.headers.cookie;}
   const target=(upstream.protocol==='https:'?https:http).request(options,response=>{
-   // Only fingerprinted, user-independent build assets may be cached. HTML,
-   // API responses, attachments and authorization failures remain no-store.
    const staticType=/^(?:application\/(?:javascript|font-woff|x-font-woff)|text\/(?:javascript|css)|font\/woff2?|image\/(?:svg\+xml|png|webp|jpeg))(?:;|$)/.test(response.headers['content-type']||'');
    const asset=['GET','HEAD'].includes(req.method)&&/^\/vite\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css|woff2?|svg|png|webp|jpg|jpeg)$/.test(new URL(req.url,origin).pathname)&&[200,304].includes(response.statusCode)&&staticType&&!response.headers['set-cookie'];
    const output={...response.headers,'cache-control':asset?'private, max-age=31536000, immutable':'no-store','referrer-policy':'no-referrer'};
@@ -170,7 +166,6 @@ export async function createGateway(config){
    client.on('message',(bytes,binary)=>{try{
     if(binary)throw Error('Text commands required');
     const command=JSON.parse(bytes.toString()),identifier=JSON.parse(command.identifier);
-    // Native ActionCable carries identity in the subscription frame, not its URL.
     if(!identifier||identifier.channel!=='RoomChannel'||identifier.pubsub_token!==binding.pubsub||!binding.accounts.includes(Number(identifier.account_id))||String(identifier.user_id)!==String(binding.id)||Object.keys(identifier).some(key=>!['channel','pubsub_token','account_id','user_id'].includes(key)))throw Error('Identity mismatch');
     if(command.command==='subscribe'){if(subscription&&subscription!==command.identifier)throw Error('Multiple subscriptions');subscription=command.identifier;}
     else if(command.command==='unsubscribe'){if(subscription!==command.identifier)throw Error('Unknown subscription');subscription=null;}

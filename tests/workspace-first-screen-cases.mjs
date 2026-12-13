@@ -4,6 +4,11 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
  const key=name=>'synthetic_first_screen_'+name;
  const user={userId:key('user'),email:'first-screen-reader@test.invalid',username:'first-screen-reader',displayName:'Synthetic first screen reader'};
  const reader={id:key('reader'),kind:'member',userId:user.userId,email:user.email,username:user.username,name:user.displayName,role:'viewer',active:true,customers:[]};
+ const account=role=>({...reader,id:key(role),userId:key(role),username:key(role),email:role+'@test.invalid',role});
+ const clerk=account('clerk'),pmc=account('pmc'),supplier=account('supplier'),manager=account('admin');
+ const batch=(member,suffix,statuses)=>({id:key(suffix),kind:'import',actorId:member.id,rows:statuses.map((status,index)=>({status,index}))});
+ const own=batch(clerk,'own',['new','update','new','skip','error','conflict']),another=batch(pmc,'another',[]);
+ const ledger={id:key('ledger'),kind:'ledger_import',actorId:pmc.id};
  const customer=(name)=>({id:key('customer_'+name),kind:'customer_account',customer:'Synthetic first screen '+name,customerCode:name,active:true,salesName:'',serviceName:''});
  const a=customer('FS-A'),b=customer('FS-B');
  const team=(name,customer)=>({id:key(name),kind:'customer_project_team',name,customerIds:[customer.id],active:true,leaderIds:[],salesMemberIds:[],serviceMemberIds:[]});
@@ -14,7 +19,9 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
  const audit=(name,line=current,target=line)=>({id:key(name),kind:'audit',lineId:line.id,targetId:target.id,after:{kind:line.kind,customer:line.customer}});
  const currentAudits=Array.from({length:270},(_,i)=>audit('audit_'+i));
  const inserted=[
-  reader,a,b,group,otherGroup,current,sibling,restricted,restrictedTarget,
+  reader,a,b,group,otherGroup,current,sibling,restricted,restrictedTarget,clerk,pmc,supplier,manager,own,another,ledger,
+  {id:key('plan'),kind:'framework_offboarding_plan',memberId:clerk.id,status:'draft'},
+  {id:key('mailbox'),kind:'ie_quote_notification_mailbox',memberId:clerk.id,email:'notify@test.invalid',version:1},
   {id:key('report'),kind:'report',lineId:current.id,quantity:3},
   {id:key('sibling_report'),kind:'report',lineId:sibling.id,quantity:7},
   ...currentAudits,...Array.from({length:300},(_,i)=>audit('other_audit_'+i,sibling)),
@@ -23,14 +30,15 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
  const put=db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)');
  const bump=()=>db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();
  const facade=globalThis.__testEnv.DB,prepare=facade.prepare;
- const sqlReads=[];
+ const sqlReads=[],kindReads=[];
  let changeDuringHistory=false,historyChanges=0,firstHistoryBatches=0;
- const call=(action,teamId='')=>identity.run(user,()=>api.GET(new Request('https://orders.test/api/workspace/'+action,{
+ const call=(action,teamId='',actor=user)=>identity.run(actor,()=>api.GET(new Request('https://orders.test/api/workspace/'+action,{
   headers:teamId?{'X-Workspace-Team':teamId}:{},
  }),{params:Promise.resolve({action:action.split('?')[0]})}));
- const read=async(action,teamId='')=>{
-  const response=await call(action,teamId),body=await response.json();
+ const read=async(action,teamId='',actor=user)=>{
+  const response=await call(action,teamId,actor),body=await response.json();
   assert.equal(response.status,200,JSON.stringify(body));
+  if(action.startsWith('data?'))assert.equal(response.headers.get('X-Workspace-Revision'),String(body.revision));
   return body;
  };
  try{
@@ -39,6 +47,10 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
   facade.prepare=sql=>{
    sqlReads.push(sql);
    const statement=prepare(sql);
+   if(sql.includes('FROM records WHERE kind IN')){
+    const bind=statement.bind.bind(statement);
+    statement.bind=(...params)=>{kindReads.push(params);return bind(...params);};
+   }
    if(sql.includes("WHERE kind='audit'")&&sql.includes("json_extract(data,'$.lineId')")){
     const bind=statement.bind.bind(statement);
     statement.bind=(...params)=>{
@@ -63,6 +75,44 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
   assert.deepEqual(navigation.orders,[]);
   assert.equal((await call('data?scope=navigation',otherGroup.id)).status,403);
 
+  const importPath='data?includeAudit=0&scope=imports';
+  const full=await read('data?includeAudit=0','',pmc);
+  kindReads.length=0;
+  const historyView=await read(importPath,'',pmc);
+  assert.equal(kindReads.length,1);
+  assert(['import','ledger_import'].every(kind=>kindReads[0].includes(kind)));
+  assert(!kindReads[0].some(kind=>['audit','order','report','attachment'].includes(kind)));
+  assert.deepEqual(historyView.imports,full.imports);
+  assert.deepEqual(historyView.ledgerImports,full.ledgerImports);
+  assert.deepEqual(historyView.imports.slice(0,2).map(row=>row.id),[another.id,own.id]);
+  assert.equal(historyView.ledgerImports.at(-1).id,ledger.id);
+  for(const field of ['orders','reports','audits','attachments'])assert.deepEqual(historyView[field],[]);
+  const limited=await read(importPath,'',clerk);
+  assert.deepEqual(limited.imports,[{id:own.id,kind:own.kind,actorId:clerk.id,counts:{new:2,update:1,conflict:1,skip:1,error:1}}]);
+  assert.deepEqual(limited.ledgerImports,[]);
+  assert.deepEqual((await read('data?scope=navigation','',clerk)).imports,[]);
+  const grouped=await read(importPath,group.id,pmc);
+  assert.deepEqual(grouped.imports,[]);
+  assert.deepEqual(grouped.ledgerImports,[]);
+  assert.deepEqual(grouped.orders,[]);
+  assert(!kindReads.at(-1).some(kind=>['import','ledger_import','audit'].includes(kind)));
+  assert.equal((await call(importPath,otherGroup.id)).status,403);
+  assert.equal((await call(importPath,'',null)).status,401);
+  assert.equal((await call(importPath,'',supplier)).status,403);
+  pass('导入页仅读取授权批次和目录，工作组内不返回批次，原有订单列表与导航数据保持独立');
+
+  const directoryPlans=await read('framework-offboarding','',manager);
+  assert(directoryPlans.plans.some(plan=>plan.id===key('plan')));
+  assert.deepEqual(directoryPlans.items,[]);
+  assert.deepEqual(kindReads.at(-1),['member','framework_offboarding_plan','framework_offboarding_history']);
+  const inboxes=await read('member-notification-mailboxes','',manager);
+  assert(inboxes.mailboxes.some(box=>box.memberId===clerk.id&&box.email==='notify@test.invalid'));
+  assert(!kindReads.at(-1).includes('audit'));
+  assert.equal((await call('member-notification-mailboxes')).status,403);
+  assert.equal((await call('framework-offboarding')).status,403);
+  assert(Array.isArray((await read('ie-quote-handoffs','',manager)).handoffs));
+  pass('系统设置目录和工程报价交接保留授权范围及旧通知邮箱，启动时不读取审计历史');
+
   const list=await read('data?includeAudit=0',group.id);
   assert.deepEqual(list.orders.map(o=>o.id),[current.id,sibling.id]);
   assert.deepEqual(list.audits,[]);
@@ -83,6 +133,7 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
 
   db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify({...reader,active:false}),reader.id);
   bump();
+  assert.equal((await call(importPath)).status,403);
   assert.equal((await call('order-detail?id='+current.id,group.id)).status,403);
   assert.equal((await call('order-history?id='+current.id,group.id)).status,403);
   pass('仅有订单授权的工作组可打开轻量入口；列表不读审计；详情与历史按明细授权，历史遇并发会重试');

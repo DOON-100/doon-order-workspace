@@ -10,7 +10,6 @@ export type DatePickerMode = 'date' | 'year-month';
 export type DatePickerInputProps = {
   value: string;
   onChange: (next: string) => void;
-  /** Fired when user selects a value from the calendar/month popup (useful for auto-saving inline cells). */
   onCommit?: (next: string) => void;
   onBlur?: () => void;
   onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
@@ -21,10 +20,10 @@ export type DatePickerInputProps = {
   autoFocus?: boolean;
   selectOnFocus?: boolean;
   maxLength?: number;
+  minDate?: string;
   disabled?: boolean;
   compact?: boolean;
   className?: string;
-  /** Optional portal container (e.g. inside native <dialog>). */
   container?: HTMLElement;
 };
 
@@ -56,6 +55,11 @@ function parseIsoDate(raw: string): {year: number; month: number; day: number} |
   return {year, month, day};
 }
 
+export function normalizedPickerDate(raw: string) {
+  const date = parseIsoDate(raw);
+  return date ? formatIsoDate(date.year, date.month, date.day) : null;
+}
+
 function parseYearMonth(raw: string): {year: number; month: number} | null {
   const trimmed = raw.trim();
   const short = trimmed.match(/^(\d{2})-(\d{1,2})$/);
@@ -78,7 +82,7 @@ function formatShortYearMonth(year: number, month: number): string {
 }
 
 function buildMonthGrid(year: number, month: number): Array<{year: number; month: number; day: number; outside: boolean}> {
-  const firstDow = (new Date(year, month - 1, 1).getDay() + 6) % 7; // Monday = 0
+  const firstDow = (new Date(year, month - 1, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(year, month, 0).getDate();
   const prevMonthDays = new Date(year, month - 1, 0).getDate();
   const prevYear = month === 1 ? year - 1 : year;
@@ -100,7 +104,6 @@ function buildMonthGrid(year: number, month: number): Array<{year: number; month
   return cells;
 }
 
-/** Shared Apple-minimalist date / year-month picker input for tables and forms. */
 export function DatePickerInput({
   value,
   onChange,
@@ -114,12 +117,15 @@ export function DatePickerInput({
   autoFocus = false,
   selectOnFocus = false,
   maxLength = 32,
+  minDate,
   disabled = false,
   compact = false,
   className,
   container,
 }: DatePickerInputProps) {
   const today = useMemo(() => todayParts(), []);
+  const todayIso = formatIsoDate(today.year, today.month, today.day);
+  const minimum = useMemo(() => mode === 'date' && minDate ? normalizedPickerDate(minDate) : null, [mode, minDate]);
   const parsedDate = useMemo(() => (mode === 'date' ? parseIsoDate(value) : null), [mode, value]);
   const parsedYm = useMemo(() => (mode === 'year-month' ? parseYearMonth(value) : null), [mode, value]);
 
@@ -130,14 +136,17 @@ export function DatePickerInput({
 
   useEffect(() => {
     if (!open) return;
-    if (mode === 'date' && parsedDate) {
+    if (minimum && (normalizedPickerDate(value) ?? todayIso) < minimum) {
+      setViewYear(Number(minimum.slice(0, 4)));
+      setViewMonth(Number(minimum.slice(5, 7)));
+    } else if (mode === 'date' && parsedDate) {
       setViewYear(parsedDate.year);
       setViewMonth(parsedDate.month);
     } else if (mode === 'year-month' && parsedYm) {
       setViewYear(parsedYm.year);
       setViewMonth(parsedYm.month);
     }
-  }, [open, mode, parsedDate, parsedYm]);
+  }, [open, mode, parsedDate, parsedYm, minimum, todayIso, value]);
 
   const grid = useMemo(() => (mode === 'date' ? buildMonthGrid(viewYear, viewMonth) : []), [mode, viewYear, viewMonth]);
 
@@ -204,6 +213,8 @@ export function DatePickerInput({
                 </div>
                 <div className="doon-dp-grid">
                   {grid.map(cell => {
+                    const iso = formatIsoDate(cell.year, cell.month, cell.day);
+                    const tooEarly = minimum !== null && iso < minimum;
                     const isSelected =
                       parsedDate?.year === cell.year &&
                       parsedDate?.month === cell.month &&
@@ -218,11 +229,12 @@ export function DatePickerInput({
                         type="button"
                         className={[
                           'doon-dp-day',
-                          cell.outside && 'is-outside',
+                          (cell.outside || tooEarly) && 'is-outside',
                           isToday && 'is-today',
                           isSelected && 'is-selected',
                         ].filter(Boolean).join(' ')}
-                        onClick={() => pick(formatIsoDate(cell.year, cell.month, cell.day))}
+                        disabled={tooEarly}
+                        onClick={() => pick(iso)}
                       >
                         {cell.day}
                       </button>
@@ -230,7 +242,7 @@ export function DatePickerInput({
                   })}
                 </div>
                 <div className="doon-dp-foot">
-                  <button type="button" onClick={() => pick(formatIsoDate(today.year, today.month, today.day))}>今天</button>
+                  <button type="button" disabled={minimum !== null && todayIso < minimum} onClick={() => pick(todayIso)}>今天</button>
                   {allowDash && <button type="button" onClick={() => pick('-')}>不适用 (-)</button>}
                   <button type="button" className="doon-dp-clear" onClick={() => pick('')}>清空</button>
                 </div>

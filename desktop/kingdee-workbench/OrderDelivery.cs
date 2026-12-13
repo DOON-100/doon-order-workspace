@@ -23,7 +23,6 @@ namespace DoonPanelPreview {
   }
   static bool Make(int year,int month,int day,out DateTime date){try{date=new DateTime(year,month,day);return true;}catch(ArgumentOutOfRangeException){date=DateTime.MinValue;return false;}}
   static OrderSourceField Field(OrderLine line){return line.Source==null||line.Source.Fields==null?null:line.Source.Fields.Values.FirstOrDefault(f=>f!=null&&f.Meaning=="RequestedDelivery");}
-  // Old drafts lack format IDs. Read their archived originals without changing the draft or database.
   public static Dictionary<string,string> SourceFormats(OrderDraft draft,OrderContext context){
    var result=new Dictionary<string,string>();var books=new Dictionary<string,List<SourceSheet>>();
    foreach(var line in draft.Lines){var field=Field(line);if(field==null||field.Cell==null)continue;
@@ -48,7 +47,6 @@ namespace DoonPanelPreview {
     format=Regex.Replace(format,@"""[^""]*""|\[[^\]]*\]|\\.","").ToLowerInvariant();
     return format.Contains("m")&&format.Contains("d")&&!Regex.IsMatch(format,"[yeg]");
    }
-   // Simplified-Chinese Excel built-ins; notably 58 displays m月d日, without the stored year.
    string id=string.IsNullOrEmpty(field.NumberFormatId)?fallback:field.NumberFormatId;
    return new[]{"16","28","29","51","53","54","58"}.Contains(id);
   }

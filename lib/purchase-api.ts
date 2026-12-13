@@ -2,7 +2,7 @@ import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
 import {z} from 'zod';
 import * as XLSX from 'xlsx';
-import {all,broad,newId,now,strictDate,type State,type Member,type Entity} from './domain';
+import {recordOfKind,all,broad,newId,now,strictDate,type State,type Member,type Entity} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {parsePurchases} from './purchase-import';
 import {purchaseHeaders,purchaseKey,visiblePurchases,filterPurchases,followFields,remaining,full,sourceClosed,purchaseStatus,roundQty,type Purchase} from './purchases';
@@ -40,7 +40,7 @@ async function post(action:string,req:Request,s:State,m:Member):Promise<Response
   await bucket().put(job.rowsKey,JSON.stringify({changes,held}));await bucket().put(job.fileKey,await file.arrayBuffer());await commit(s.revision,[job]);return json(job);
  }
  if(action==='purchase-commit'){
-  const input=z.object({id:z.string(),offset:z.number().int().min(0)}).parse(await req.json()),job=all(s,'purchase_import').find(r=>r.id===input.id);if(!job)throw new AppError('批次不存在。');if(job.status==='已完成'||job.offset!==input.offset)return json(job);
+  const input=z.object({id:z.string(),offset:z.number().int().min(0)}).parse(await req.json()),job=recordOfKind(s,'purchase_import',input.id);if(!job)throw new AppError('批次不存在。');if(job.status==='已完成'||job.offset!==input.offset)return json(job);
   const blob=await bucket().get(job.rowsKey);if(!blob)throw new AppError('导入文件未找到。');const plan=await blob.json<any>(),batch=plan.changes.slice(job.offset,job.offset+40),updates:Entity[]=[];
   for(const change of batch){const p=change.row as Purchase,old=existing.find(r=>r.id===change.id);
    if(change.expectedSourceVersion){if(!old||old.sourceVersion!==change.expectedSourceVersion)throw new AppError('源数据已由其他导入更新，请重新核对批次。',409);
@@ -55,7 +55,6 @@ async function post(action:string,req:Request,s:State,m:Member):Promise<Response
 }
 export async function purchasePost(action:string,req:Request,s:State,m:Member){try{return await post(action,req,s,m);}catch(e){if(e instanceof z.ZodError)throw new AppError('请完整填写有效的数量、日期、单据号和核对说明。');throw e;}}
 
-// Shared validation and write plan; callers choose the single atomic commit.
 export function buildPurchaseWrite(action:string,body:unknown,s:State,m:Member){
  if(!m.active)throw new AppError('账号已停用。',403);manage(m);
  const existing=visiblePurchases(s,m),get=(id:string)=>{const p=existing.find(row=>row.id===id);if(!p)throw new AppError('采购明细不存在或无权维护。',403);return p;};

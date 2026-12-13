@@ -41,7 +41,6 @@ async function timedPackage(t,headers=true){
   return new Response(new ReadableStream({start(controller){stream=controller;signal.addEventListener('abort',()=>controller.error(signal.reason),{once:true});}}));
  },30000);
  const result=client.request('/api/cli-update/package',session(origin));
- // Observe errors immediately; clock advancement can reject between assertions.
  result.catch(()=>{});await turn();
  return {result,get signal(){return signal;},async progress(){stream.enqueue(new Uint8Array([1]));await turn();},async finish(){stream.close();return result;}};
 }

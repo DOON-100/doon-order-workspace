@@ -1,4 +1,3 @@
-// Synthetic, independent backend contract tests. No production data or running service is used.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

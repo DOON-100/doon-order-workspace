@@ -1,4 +1,3 @@
-// Exercise the dynamic order table against an isolated native server and synthetic orders.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import fs from 'node:fs/promises';

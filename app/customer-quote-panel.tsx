@@ -14,7 +14,7 @@ import {resolveWorkspaceRecordContext} from '@/lib/workspace-record-context';
 import {CustomerQuoteTemplatePanel,type QuoteTemplateBinding} from './customer-quote-template-panel';
 import {CustomerQuoteIePanel,type IeSalesReference} from './customer-quote-ie-panel';
 import {IeQuoteBusinessInbox} from './ie-quote-handoff-panel';
-import './customer-quotes.css';
+import './styles/customer-quotes.css';
 
 type NumericDraft=number|string|null;
 type QuoteUnit='piece'|'pair'|'set'|'unknown';
@@ -213,7 +213,6 @@ function QuoteDocument({quote:q,view}:{quote:Quote;view:Exclude<View,'edit'>}){
   const fit=()=>{
    const doc=documentRef.current;if(!doc)return;
    reset();
-   // A4 portrait minus 10 mm margins, with a small rounding allowance.
    const availableHeight=275*96/25.4;
    const height=doc.getBoundingClientRect().height;
    doc.style.setProperty('--cq-print-scale',String(Math.min(1,availableHeight/Math.max(height,1))));

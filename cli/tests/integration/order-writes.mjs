@@ -1,4 +1,3 @@
-// Real native API, isolated synthetic data, no production or external ERP calls.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -26,7 +25,6 @@ export async function verifyOrderWrites({services,dir,origin,env,root,pass,nativ
    try{value=JSON.parse(execFileSync(binary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:(actor==='candy'?candyState:actor==='arAdmin'?arState:state).directory},windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024}));}
    catch(error){if(error.stdout)throw Error('Synthetic W3 command failed: '+expected+' '+error.stdout);throw error;}
   }else{
-   // Reuse the synthetic service's in-memory codec. The production CLI still requires DPAPI.
    let output='';const write=process.stdout.write;
    process.stdout.write=(chunk,encoding,callback)=>{output+=chunk.toString();if(typeof encoding==='function')encoding();else callback?.();return true;};
    try{assert.equal(await main([...args,'--json'],actor==='candy'?candy:actor==='arAdmin'?arAdmin:admin),0,output);value=JSON.parse(output);}

@@ -1,4 +1,3 @@
-// Synthetic browser acceptance only. All credentials and records belong to this temporary database.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

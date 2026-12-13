@@ -1,4 +1,5 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
@@ -7,7 +8,7 @@ import type {Member} from '@/lib/domain';
 import type {CatalogEntry,CatalogEntryInput,CatalogGrant,CatalogSetting} from '@/lib/outsourcing-catalog';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {dateTime,request} from './ui';
-import './outsourcing-catalog-panel.css';
+import './styles/outsourcing-catalog-panel.css';
 import {OutsourcingCatalogImportPanel} from './outsourcing-catalog-import-panel';
 
 type Row=CatalogEntry&{canEdit:boolean};
@@ -29,7 +30,7 @@ export function OutsourcingCatalogPanel({me,onDirtyChange}:{me:Member;onDirtyCha
  const [draft,setDraft]=useState<Draft|null>(null),[setting,setSetting]=useState<SettingDraft|null>(null),[grant,setGrant]=useState<GrantDraft|null>(null),[history,setHistory]=useState<any[]|null>(null),[historyName,setHistoryName]=useState('');
  const generation=useRef(0),historyGeneration=useRef(0),busyRef=useRef(false),actorRef=useRef(me.id);actorRef.current=me.id;
  const dirty=!!(draft||setting||grant);
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  const load=useCallback(async()=>{const round=++generation.current,actor=actorRef.current;try{const result=await request('outsourcing-catalog') as Data;if(round===generation.current&&actor===actorRef.current){loadedActor.current=actor;setData(result);setError('');}}catch(e){if(round===generation.current&&actor===actorRef.current){setData(null);setError((e as Error).message);}}},[]);
  useEffect(()=>{historyGeneration.current++;setData(null);setDetailSelection(null);setDraft(null);setSetting(null);setGrant(null);setHistory(null);setPage(0);void load();return()=>{generation.current++;historyGeneration.current++;};},[me.id,load]);
  async function save(action:string,payload:Record<string,unknown>){if(busyRef.current)return;const actor=actorRef.current;busyRef.current=true;setBusy(true);setError('');try{await request(action,{...payload,token:clientId()});if(actor!==actorRef.current)return;setDraft(null);setSetting(null);setGrant(null);setNotice('已保存，新业务可使用有效资料，历史版本仍保留。');await load();}catch(e){if(actor===actorRef.current)setError((e as Error).message);}finally{busyRef.current=false;setBusy(false);}}

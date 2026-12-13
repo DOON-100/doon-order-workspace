@@ -5,7 +5,7 @@ import {Button} from '@/components/ui/button';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {request,dateTime} from './ui';
 import {workbookFilterValue} from '@/lib/excel-workbook-filter-value';
-import './outsourcing-workbook-panel.css';
+import './styles/outsourcing-workbook-panel.css';
 
 type Sheet={name:string;state:string;dimension:string|null;formulaCells:number;rows:number;columns:number};
 type Archive={id:string;title:string;filename:string;sha256:string;size:number;version:number;createdAt:string;sheets:Sheet[];viewMemberIds?:string[]};

@@ -6,7 +6,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Isolated, synthetic route regression: no production DB, files or account credentials.
 const output=path.resolve('test-output','customer-workflow-tasks-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');
@@ -102,13 +101,11 @@ await reject('customer-workflow-task-history?id='+item.id,undefined,user('sales2
 await reject('customer-workflow-task-save',save({id:item.id,version:2,ownerId:sales2.id}),user('sales2'),403);
 assert.equal((await ok('customer-workflow-tasks',undefined,user('sales2'))).tasks.some(t=>t.id===item.id),false);
 pass('责任撤销立即隐藏任务及历史；任务owner不能保留已撤销客户权限');
-// Admin rebinding is versioned and cannot expose a former customer's snapshot.
 insert({id:'other_customer',kind:'customer_account',customer:'合成另一客户',customerCode:'OTHER',salesName:sales2.name,salesMemberIds:[sales2.id],serviceMemberIds:[],quoteMemberIds:[],active:true,version:1});
 item=(await ok('customer-workflow-task-save',save({id:item.id,version:2,customerId:'other_customer',ownerId:sales2.id,notes:'新客户独立说明'}))).item;
 const rebound=await ok('customer-workflow-task-history?id='+item.id,undefined,user('sales2'));assert.deepEqual(rebound.revisions.map(r=>r.version),[3]);
 assert.equal((await ok('customer-workflow-task-history?id='+item.id)).revisions.length,3);
 pass('管理员改关联客户保留全历史，新的客户范围不泄漏此前客户版本');
-// Inject a write error inside the actual database transaction, not a mock success.
 const beforeFail=raw(),revFail=revision();db.exec("CREATE TRIGGER task_test_abort BEFORE INSERT ON records WHEN NEW.kind='customer_workflow_task_revision' BEGIN SELECT RAISE(ABORT,'synthetic task atomic failure'); END;");
 const failed=await call('customer-workflow-task-save',save({title:'事务必须回滚'}),user('sales'));assert.equal(failed.status,500);assert.deepEqual(raw(),beforeFail);assert.equal(revision(),revFail);db.exec('DROP TRIGGER task_test_abort');
 pass('任务/版本快照/审计同事务；数据库中途失败无部分任务和revision写入');

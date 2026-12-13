@@ -1,4 +1,3 @@
-// Acceptance uses an isolated database and synthetic records; never production accounts/data.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

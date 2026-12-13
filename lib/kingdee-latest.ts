@@ -14,7 +14,6 @@ function createdAt(value:unknown){
  return Date.parse(text.replace(' ','T')+'+08:00');
 }
 
-/** Apply report conditions before taking the latest 30 eligible lines. */
 export async function latestKingdeeRows(config:KingdeeConfig,signal:AbortSignal,cutoff:number,window:KingdeePendingWindow){
  const sourceAsOf=new Date(cutoff).toISOString(),rows:KingdeeQueryRow[]=[];
  const receiptLookups:ReturnType<typeof kingdeePendingReceiptLookups>=[];

@@ -3,7 +3,7 @@ import {resolveAcetateMaterial} from './acetate-materials-api';
 import {acetateMaterialReferenceSchema} from './acetate-materials';
 import {assertHandoffProductionGate} from './handoff-production-gate';
 import {z} from 'zod';
-import {all,broad,canRead,clean,newId,now,productTypeOf,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,broad,canRead,clean,newId,now,productTypeOf,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {detectHeader,makeWorkbook,openWorkbook,sheetRows,sha} from './workbooks';
 import {factoryWorkbook,inspectFactoryTemplate,readFactoryRows} from './factory-order-workbook';
@@ -27,7 +27,6 @@ function requireResponsibilityAdministrator(m:Member,before:CustomerAccount|unde
  if(m.role==='admin')return;
  if(customerResponsibilityListsChanged(before,next))throw new AppError('客户责任成员名单变更须由管理员确认并操作。',403);
  if((['salesName','serviceName','pmcName'] as const).some(k=>clean(before?.[k])!==clean(next[k])))throw new AppError('客户责任人变更须由管理员确认并操作；你仍可维护其他客户资料。',403);
- // Re-enabling a disabled responsibility mapping also restores its quotation access.
  if(before?.active===false&&next.active!==false)throw new AppError('重新启用客户责任关系须由管理员确认。',403);
 }
 function responsibilityLists(s:State,before:CustomerAccount|undefined,next:Pick<CustomerAccount,'salesName'|'serviceName'>&CustomerResponsibilityInput){
@@ -43,8 +42,6 @@ function assigned(s:State,account:CustomerAccount|undefined,m:Member,side:'sales
  const policy=customerQuoteAccessPolicy(s),aliases=policy&&Object.prototype.hasOwnProperty.call(policy.aliasesByMember,m.id)?policy.aliasesByMember[m.id]:[];
  return matchesCustomerResponsibility(account,m,side,aliases);
 }
-// Build the explicit identity index once per immutable request snapshot. Exports
-// may resolve the same account for many cells; they must not rescan every record.
 const accountIndexes=new WeakMap<State,{accounts:CustomerAccount[];keys:Map<string,string[]>;byIdentity:Map<string,CustomerAccount|null>}>();
 function accountIndex(s:State){
  const cached=accountIndexes.get(s);if(cached)return cached;
@@ -56,8 +53,6 @@ function accountIndex(s:State){
  const index={accounts,keys,byIdentity};accountIndexes.set(s,index);return index;
 }
 function accountFor(s:State,customer:string){return accountIndex(s).byIdentity.get(responsibilityKey(customer))||undefined;}
-// Customer-master editing keeps exact-name semantics. A supplied customer code
-// must never silently select and rename another existing master record.
 function customerAccountByName(s:State,customer:string){return all(s,'customer_account').find(v=>responsibilityKey(v.customer)===responsibilityKey(customer)) as CustomerAccount|undefined;}
 export function collaborationAssignments(s:State,m:Member){
  if(!m.active)return [];
@@ -66,12 +61,12 @@ export function collaborationAssignments(s:State,m:Member){
   sales:assigned(s,account,m,'sales'),service:assigned(s,account,m,'service'),pmc:broad(m)}))
   .filter(row=>row.sales||row.service||row.pmc);
 }
-function orderFor(s:State,id:string){const o=all(s,'order').find(v=>v.id===id) as Order|undefined;if(!o)throw new AppError('订单不存在。',404);return o;}
+function orderFor(s:State,id:string){const o=recordOfKind(s,'order',id) as Order|undefined;if(!o)throw new AppError('订单不存在。',404);return o;}
 function customerRows(bytes:ArrayBuffer){const book=openWorkbook(bytes),sheetName=book.SheetNames[0];let header=1;for(let i=1;i<=30;i++){const h=sheetRows(book,sheetName,i).headers.map(clean);if(h.some(v=>['客户','客户名称'].includes(v))&&h.some(v=>['业务员','业务负责人','业务'].includes(v))){header=i;break;}}const {headers,body}=sheetRows(book,sheetName,header);const find=(names:string[])=>headers.findIndex(h=>names.includes(clean(h))),indexes={customer:find(['客户','客户名称']),customerCode:find(['客户编码','客户代码']),salesName:find(['业务员','业务负责人','业务']),serviceName:find(['客服','客服负责人']),pmcName:find(['PMC','PMC跟进人']),notes:find(['备注','说明']),expectedVersion:find(['当前版本','版本'])};for(const k of ['customer','salesName','serviceName','pmcName'] as const)if(indexes[k]<0)throw new AppError(`客户清单缺少“${{customer:'客户',salesName:'业务员',serviceName:'客服',pmcName:'PMC'}[k]}”列。`);return body.map(r=>({customer:clean(r.values[indexes.customer]),customerCode:indexes.customerCode<0?undefined:clean(r.values[indexes.customerCode]),salesName:clean(r.values[indexes.salesName]),serviceName:clean(r.values[indexes.serviceName]),pmcName:clean(r.values[indexes.pmcName]),notes:indexes.notes<0?undefined:clean(r.values[indexes.notes]),expectedVersion:indexes.expectedVersion<0?undefined:Number(clean(r.values[indexes.expectedVersion]))})).filter(r=>r.customer);}
 
 export async function collaborationGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(action==='customer-master-data'){
-  const id=new URL(req.url).searchParams.get('id')||'',customer=all(s,'customer_account').find(row=>row.id===id) as CustomerAccount|undefined;
+  const id=new URL(req.url).searchParams.get('id')||'',customer=recordOfKind(s,'customer_account',id) as CustomerAccount|undefined;
   const rights=customer?customerMasterCapabilities(s,m,customer):null;
   if(!customer||paymentTermsReadOnly(s,m)||!rights||!rights.master&&!rights.directory)throw new AppError('客户不存在或没有主档维护权限。',403);
   return json({customer:masterCustomerDto(customer),capabilities:rights});
@@ -98,7 +93,7 @@ export async function collaborationGet(action:string,req:Request,s:State,m:Membe
   const response=download(makeWorkbook(rows,template.sheet||'金蝶订单导入',columns),`金蝶订单导入_${now().slice(0,10)}.xlsx`);response.headers.set('Vary',businessTeamHeader);return response;
  }
  if(action==='factory-order-export'){
-  if(!roles(m))throw new AppError('无权导出工厂内部订单。',403);const id=new URL(req.url).searchParams.get('id'),item=all(s,'factory_order').find(v=>v.id===id);if(!item)throw new AppError('内部订单版本不存在。',404);const o=orderFor(s,item.lineId);if(!canRead(m,o))throw new AppError('无权导出该订单。',403);const files=all(s,'attachment').filter(v=>v.lineId===o.id).map(v=>v.filename).join('、');const rows=[{'客户':o.customer,'客户 PO':o.customerPO,'订单号':o.orderNo,'产品类型':productTypeOf(o),'图纸编号':o.drawing,'客款号':o.extra?.['客款号']||'','客色号':o.color,'客户英文原文':item.sourceEnglish,'工厂中文工艺':item.chineseProcess,'板料规格':item.materialSpec,'电镀规格':item.platingSpec,'镜片规格':item.lensSpec||o.lens,'数量':o.quantity,'交期':o.promisedDate||o.requestedDate,'特殊要求':o.specialRequirements||'','生产资料附件':files,'版本':`R${item.version}`,'状态':item.status,'客服确认':item.serviceConfirmedBy||'','PMC确认':item.pmcConfirmedBy||''}];return download(await appendAcetateAdoptions(makeWorkbook(rows,'中英对照内部订单'),[o],new Map([[o.id,item]])),`工厂内部订单_${safe(o.orderNo)}_R${item.version}.xlsx`);
+  if(!roles(m))throw new AppError('无权导出工厂内部订单。',403);const id=new URL(req.url).searchParams.get('id'),item=recordOfKind(s,'factory_order',id);if(!item)throw new AppError('内部订单版本不存在。',404);const o=orderFor(s,item.lineId);if(!canRead(m,o))throw new AppError('无权导出该订单。',403);const files=all(s,'attachment').filter(v=>v.lineId===o.id).map(v=>v.filename).join('、');const rows=[{'客户':o.customer,'客户 PO':o.customerPO,'订单号':o.orderNo,'产品类型':productTypeOf(o),'图纸编号':o.drawing,'客款号':o.extra?.['客款号']||'','客色号':o.color,'客户英文原文':item.sourceEnglish,'工厂中文工艺':item.chineseProcess,'板料规格':item.materialSpec,'电镀规格':item.platingSpec,'镜片规格':item.lensSpec||o.lens,'数量':o.quantity,'交期':o.promisedDate||o.requestedDate,'特殊要求':o.specialRequirements||'','生产资料附件':files,'版本':`R${item.version}`,'状态':item.status,'客服确认':item.serviceConfirmedBy||'','PMC确认':item.pmcConfirmedBy||''}];return download(await appendAcetateAdoptions(makeWorkbook(rows,'中英对照内部订单'),[o],new Map([[o.id,item]])),`工厂内部订单_${safe(o.orderNo)}_R${item.version}.xlsx`);
  }
  return null;
 }
@@ -107,7 +102,7 @@ export async function collaborationPost(action:string,req:Request,s:State,m:Memb
  if(action==='customer-master-patch'){
   const parsed=z.object({id:z.string().trim().min(1).max(160),version:z.number().int().positive(),patch:z.object({customer:z.string().trim().min(1).max(120).optional(),customerCode:z.string().trim().max(80).optional(),notes:z.string().max(1000).optional(),salesName:z.string().trim().max(80).optional(),serviceName:z.string().trim().max(80).optional(),pmcName:z.string().trim().max(80).optional(),...customerResponsibilityFields,directory:customerDirectorySchema.optional(),active:z.boolean().optional()}).strict().refine(v=>Object.keys(v).length>0)}).strict().safeParse(await req.json());
   if(!parsed.success)throw new AppError('客户主档字段或版本无效。');
-  const {id,version,patch}=parsed.data,before=all(s,'customer_account').find(row=>row.id===id) as CustomerAccount|undefined;
+  const {id,version,patch}=parsed.data,before=recordOfKind(s,'customer_account',id) as CustomerAccount|undefined;
   const rights=before?customerMasterCapabilities(s,m,before):null;
   if(!before||paymentTermsReadOnly(s,m)||!rights||!rights.master&&!rights.directory)throw new AppError('客户不存在或没有主档维护权限。',403);
   if(before.version!==version)throw new AppError('客户资料已更新，请刷新后重试。',409);
@@ -142,7 +137,6 @@ export async function collaborationPost(action:string,req:Request,s:State,m:Memb
    if(before&&!canRead(m,before)||!before&&!broad(m)&&!m.customers.includes(r.customer))throw new AppError('文件包含无权维护的客户订单。',403);
    if(before?.lifecycle==='archived')throw new AppError(`第${r.index}行已归档，不能导入新草稿。`);
    if(before&&before.drawing!==r.drawing)throw new AppError(`第${r.index}行图纸编号与当前订单不一致，请重新导出；更正图号须在订单详情的“修改图纸编号”入口办理。`);
-   // Changing source quantities or identities requires the normal source-order workflow.
    if(before&&[before.customer,before.orderNo,before.customerPO,before.drawing,before.color,before.lens,before.quantity,before.requestedDate,before.batch].join('\u001f')!==[r.customer,r.orderNo,r.customerPO,r.drawing,r.color,r.lens,r.quantity,r.requestedDate,r.batch].join('\u001f'))throw new AppError(`第${r.index}行源订单字段已变化，请在订单表导入入口核对后更新。`);
    const prior=all(s,'factory_order').filter(v=>v.lineId===before?.id).sort((a,b)=>b.version-a.version)[0];
    if(r.orderVersion&&Number(r.orderVersion)!==before?.version||r.factoryVersion&&Number(r.factoryVersion)!==(prior?.version||0))throw new AppError(`第${r.index}行已过期，请重新导出。`,409);
@@ -153,7 +147,7 @@ export async function collaborationPost(action:string,req:Request,s:State,m:Memb
  }
  if(action==='factory-order-table-commit'){
   if(!roles(m))throw new AppError('无权导入内部订单。',403);const {id}=z.object({id:z.string()}).parse(await req.json()),job=s.records.find(r=>r.kind==='factory_import'&&r.id===id);if(!job||job.actorId!==m.id)throw new AppError('导入预览不存在或不属于你。',403);const results=job.rows.map((r:any)=>({orderId:r.order.id,orderVersion:r.order.version,factoryId:r.item.id,factoryVersion:r.item.version}));if(job.status==='已提交')return json({ok:true,count:job.rows.length,items:results,repeated:true});const updates:Entity[]=[];
-  for(const r of job.rows){const before=all(s,'order').find(o=>o.id===r.order.id) as Order|undefined,prior=all(s,'factory_order').filter(v=>v.lineId===r.order.id).sort((a,b)=>b.version-a.version)[0];
+  for(const r of job.rows){const before=recordOfKind(s,'order',r.order.id) as Order|undefined,prior=all(s,'factory_order').filter(v=>v.lineId===r.order.id).sort((a,b)=>b.version-a.version)[0];
    if(before&&!canRead(m,before)||!before&&!broad(m)&&!m.customers.includes(r.order.customer))throw new AppError('订单权限已变化。',403);
    if((before?.version||0)!==r.expectedOrderVersion||(prior?.version||0)!==r.expectedFactoryVersion||!before&&all(s,'order').some(o=>matchesOrderIdentity(o as Order,r.order)))throw new AppError('预览后订单已变化或历史图号已有对应明细，请重新上传核对。',409);
    if(before&&before.drawing!==r.order.drawing)throw new AppError('图纸编号已更正，请重新导出；内部订单导入不能回退图号。',409);
@@ -190,7 +184,7 @@ export async function collaborationPost(action:string,req:Request,s:State,m:Memb
   const parsed=z.object({id:z.string().optional(),expectedVersion:z.number().int().positive().optional(),createOnly:z.boolean().optional(),customer:z.string().trim().min(1).max(120),customerCode:z.string().trim().max(80).default(''),salesName:z.string().trim().max(80).default(''),serviceName:z.string().trim().max(80).default(''),pmcName:z.string().trim().max(80).default(''),...customerResponsibilityFields,directory:customerDirectorySchema.optional(),workflow:customerWorkflowMasterInputSchema.optional(),notes:z.string().max(1000).default(''),active:z.boolean().default(true)}).safeParse(await req.json());
   if(!parsed.success)throw new AppError(parsed.error.issues.slice(0,4).map(issue=>`${issue.path.join('.')||'客户资料'}：${issue.message}`).join('；'));
   const input=parsed.data;
-  const before=(input.id?all(s,'customer_account').find(v=>v.id===input.id):customerAccountByName(s,input.customer)) as CustomerAccount|undefined;
+  const before=(input.id?recordOfKind(s,'customer_account',input.id):customerAccountByName(s,input.customer)) as CustomerAccount|undefined;
   if(input.createOnly&&before)throw new AppError('客户名称已存在，本次仅新增，不覆盖已有客户。',409);
   if(input.id&&!before)throw new AppError('客户记录不存在。');
   const selectedPaymentTerm=input.directory?.defaultPaymentTermId;
@@ -211,15 +205,13 @@ export async function collaborationPost(action:string,req:Request,s:State,m:Memb
   if(!roles(m))throw new AppError('仅业务、客服、PMC 或管理员可维护内部订单。',403);
   const input=z.object({materials:z.array(acetateMaterialReferenceSchema).max(40).optional(),lineId:z.string(),sourceEnglish:z.string().max(12000).default(''),chineseProcess:z.string().max(12000).default(''),materialSpec:z.string().max(4000).default(''),platingSpec:z.string().max(4000).default(''),lensSpec:z.string().max(4000).default(''),materialImageConfirmed:z.boolean().default(false),action:z.enum(['draft','service-confirm','pmc-confirm','release']),token:z.string().uuid().optional(),expectedVersion:z.number().int().nonnegative().optional(),orderVersion:z.number().int().positive().optional()}).parse(await req.json()),o=orderFor(s,input.lineId);
   if(!canRead(m,o))throw new AppError('该订单不在你的可见范围内。',403);
-  // Legacy website saves remain compatible; protected callers provide all three fields.
   const {token,expectedVersion,orderVersion,...values}=input;
   if([token,expectedVersion,orderVersion].some(v=>v!==undefined)&&[token,expectedVersion,orderVersion].some(v=>v===undefined))throw new AppError('操作标识、内部订单版本及源订单版本须同时提供。');
   if(['pmc-confirm','release'].includes(input.action)&&!broad(m))throw new AppError('仅 PMC 或管理员可确认生产资料或下发工厂。',403);
   const fingerprint=token?await sha(JSON.stringify({values,expectedVersion,orderVersion})):'';
-  // Authenticate current scope before replaying an immutable historical result.
   const priorRequest=token?all(s,'factory_order_request').find(r=>r.token===token):null;
   if(priorRequest){if(priorRequest.actorId!==m.id||priorRequest.lineId!==o.id||priorRequest.fingerprint!==fingerprint)throw new AppError('操作标识已用于不同内容或账号。',409);
-  const item=all(s,'factory_order').find(r=>r.id===priorRequest.itemId);
+  const item=recordOfKind(s,'factory_order',priorRequest.itemId);
   if(!item)throw new AppError('原操作记录缺失，请核查，不能重复提交。',409);
   return json({ok:true,item,idempotent:true});
   }const history=all(s,'factory_order').filter(v=>v.lineId===o.id).sort((x,y)=>y.version-x.version),before=history[0];

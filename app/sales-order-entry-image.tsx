@@ -1,0 +1,50 @@
+'use client'
+
+import {useState} from 'react'
+import {OriginalFilePreviewDialog, type OriginalFilePreview} from './original-file-preview-dialog'
+
+export async function salesEntryImage(file:File) {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) throw new Error('请选择 PNG、JPEG 或 WebP 图片。')
+  if (file.size > 20 * 1024 * 1024) throw new Error('请使用 20 MB 以内的产品图片。')
+  const image = await createImageBitmap(file)
+  try {
+    const scale = Math.min(1, 960 / image.width, 720 / image.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1,Math.round(image.width * scale))
+    canvas.height = Math.max(1,Math.round(image.height * scale))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('当前浏览器无法处理图片。')
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(0,0,canvas.width,canvas.height)
+    ctx.drawImage(image,0,0,canvas.width,canvas.height)
+    return canvas.toDataURL('image/jpeg',0.88)
+  } finally {
+    image.close()
+  }
+}
+
+export function SalesEntryImage({src,row}:{src:string;row:number}) {
+  const [dialog,setDialog] = useState<{preview:OriginalFilePreview;trigger:HTMLButtonElement}|null>(null)
+  const title = '第 ' + (row + 1) + ' 行产品图'
+  const contentType = src.startsWith('data:image/png;') ? 'image/png' : 'image/jpeg'
+  const filename = title + (contentType === 'image/png' ? '.png' : '.jpg')
+  function update(error:string,mediaLoading = false) {
+    setDialog(current => current && {...current,preview:{...current.preview,error,mediaLoading}})
+  }
+  return <>
+    <button className="soe-product-image" type="button" aria-label={'查看' + title} title="点击放大" onClick={event => setDialog({
+      trigger:event.currentTarget,preview:{filename,contentType,url:src,loading:false,mediaLoading:true,error:''}
+    })}><img src={src} alt={title}/></button>
+    {dialog && dialog.preview.url === src && <OriginalFilePreviewDialog title={title} preview={dialog.preview}
+      details={[{label:'图片格式',value:contentType},{label:'来源',value:'销售订单明细'}]}
+      onClose={() => setDialog(null)} returnFocus={() => dialog.trigger.focus()}
+      onMediaLoaded={() => update('')} onMediaError={() => update('产品图加载失败。')} onRetry={() => update('',true)}
+      onDownload={() => {
+        const link = document.createElement('a')
+        link.href = src
+        link.download = filename
+        link.click()
+      }}/>
+    }
+  </>
+}

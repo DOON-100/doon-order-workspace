@@ -1,11 +1,7 @@
 import {customerDocumentStyles} from './customer-document-styles';
 import type {Entity} from './domain';
-const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+import {escapeHtml as esc} from './markup-escape';
 const money=(n:number)=>(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-/** Open-item structure: Sage Accounting Settings, page 16.
- * https://www.sage.com/en-ca/-/media/files/sagedotcom/canada/documents/pdf/module4sagebusinesscloudaccountingsettingscad.pdf#page=16
- * Selected PI scope and partial requests are labelled DOON extensions, not full-account balances.
- */
 export function arPiStatementDocumentV2(d:Entity,approved:boolean){
  const bank=d.bank,lines=d.lines as Entity[],totals=lines.reduce((t,l)=>({amount:t.amount+l.chargeCents,paid:t.paid+l.receivedCents,balance:t.balance+l.balanceCents}),{amount:0,paid:0,balance:0});
  const ageing=[0,0,0,0,0,0],asAt=Date.parse(d.date+'T00:00:00Z');

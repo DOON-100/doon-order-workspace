@@ -2,9 +2,8 @@ import {customerDocumentStyles} from './customer-document-styles';
 import {arPiStatementDocumentV2} from './ar-pi-statement-document-v2';
 import type {Entity} from './domain';
 
-const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+import {escapeHtml as esc} from './markup-escape';
 const money=(n:number)=>(n/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
-/** Customer-facing whitelist: no staff, team, source, approval, internal notes or storage keys. */
 export function arPiStatementDocument(d:Entity,approved:boolean){
  if(d.templateVersion===2)return arPiStatementDocumentV2(d,approved);
  const b=d.bank,rows=d.lines as Entity[];

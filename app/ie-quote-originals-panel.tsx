@@ -5,7 +5,7 @@ import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/u
 import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
 import {useBusinessTeamScope} from './business-team-context';
 import {dateTime} from './ui';
-import './ie-quote-originals.css';
+import './styles/ie-quote-originals.css';
 
 type TemplateStatus={configured?:boolean;filename?:string;templateVersion?:number;registeredQuoteVersion?:number;registeredAt?:string;canDownloadSource?:boolean;canDownloadPrepared?:boolean;message?:string};
 type Quote={id?:string;version?:number;customerAccountId:string;templateStatus?:TemplateStatus};
@@ -20,9 +20,6 @@ async function readJson<T>(action:string,signal:AbortSignal):Promise<T>{
  const result=await response.json().catch(()=>null);if(!response.ok)throw failure(response,result);if(!result||typeof result!=='object')throw new Error('原件列表响应不完整，请重新读取。');return result as T;
 }
 
-/** Quote-version template files and separately authorized record-level originals.
- * No append/edit operation is exposed; changing identity or scope withdraws old reads.
- */
 export function IeQuoteOriginalsPanel({quote,identityKey='',active=true}:{quote:Quote;identityKey?:string;active?:boolean}){
  const businessScope=useBusinessTeamScope(),team=businessScope?.teamId??getBusinessTeamScope();
  const scope=JSON.stringify([quote.id,quote.version,quote.customerAccountId,team,identityKey,active]);

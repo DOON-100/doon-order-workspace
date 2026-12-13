@@ -1,4 +1,3 @@
-// Synthetic original approvals and bank amounts, never live8797 data.
 import fs from 'node:fs/promises';import path from 'node:path';import {pathToFileURL} from 'node:url';import {build} from 'esbuild';import assert from 'node:assert/strict';
 const dir=await fs.mkdtemp(path.resolve('test-output/ar-legacy-pi-')),file=path.join(dir,'model.mjs');
 const store=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status}}export const json=v=>Response.json(v);export const bucket=()=>({get:async()=>({body:globalThis.__legacyBytes})});export const audit=(m,r,before,action)=>({id:'audit_'+crypto.randomUUID(),kind:'audit',actorId:m.id,targetId:r.id,before,action});export async function commit(revision,rows){const s=globalThis.__legacyState;if(s.revision!==revision)throw new AppError('stale',409);for(const r of rows){const i=s.records.findIndex(v=>v.id===r.id);if(i<0)s.records.push(r);else s.records[i]=r;}s.revision++;}`;

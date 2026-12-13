@@ -37,12 +37,10 @@ export function classifyKingdeeRow(row:KingdeeQueryRow,id:string,index:Awaited<R
  if(index.legacyKeys.has(apiLegacyKey(row)))return 'existing';
  if(index.legacyOrders.has(normalized(row.values[0])))return 'uncertain';
  if(row.uncertain||!['未入库','部分入库'].includes(row.values[11])||[0,2,5,8,9,14,15].some(i=>!row.values[i]?.trim()))return 'uncertain';
- // Missing/invalid quantities are not invented; quantity is never a dedup key.
  if(!/^\d+(?:\.\d+)?$/.test(row.values[9])||!Number.isFinite(Number(row.values[9])))return 'uncertain';
  return 'new';
 }
 
-/** The current API table never appends Excel snapshots or historical row copies. */
 export function appendKingdeeView(s:State,selected:KingdeePendingSnapshot|undefined,originalRows:KingdeePendingRow[]){
  const latest=all(s,'kingdee_pending_sync_state').slice().sort((a,b)=>b.committedRevision-a.committedRevision)[0];
  const records=apiRecords(s).filter(r=>!latest||r.accountId===latest.accountId&&r.instanceId===latest.instanceId&&r.clientId===latest.clientId).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Uses only the in-memory SQLite API harness and synthetic identities/files.
 export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert,rawUpdate,pass}){
  const at='2026-10-30T00:00:00.000Z',prefix='synthetic_rfq_',id=name=>prefix+name;
  const make=(name,role='sales',extra={})=>({id:id(name),kind:'member',userId:id(name),name:'Synthetic '+name,email:name+'@rfq.test.invalid',role,customers:[],active:true,createdAt:at,...extra});
@@ -51,7 +50,6 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
   const history=(await ok('quote-request-detail?id='+r.id,undefined,engineer)).history;assert(history.some(v=>v.snapshot.status==='draft'));assert(!JSON.stringify(history).includes('fileKey'));assert(!JSON.stringify(history).includes('fingerprint'));
   pass('提交需求按配置的工程师 ID 投递跨组待办，同名账号无权接收；开始报价原子创建一笔草稿，重复点击不重复建单');
 
-  // Exercise the existing costing/review workflow against this newly created draft.
   const seed=rawRecords().find(x=>x.kind==='ie_quote'&&x.quoteNo==='IE-SYNTHETIC-01');assert(seed);
   const fields=Object.fromEntries(['quoteNo','quoteDate','validUntil','batchId','exchangeRateCnyPerUsd','exchangeRateDate','exchangeRateSource','notes','lines','tooling'].map(k=>[k,structuredClone(seed[k])]));
   fields.quoteNo='IE-SYNTHETIC-RFQ-COMPLETE';q=(await ok('ie-quote-save',{...fields,id:q.id,version:q.version,customerAccountId:account.id,materialPricingMode:'checklist'},engineer)).quote;
@@ -65,8 +63,6 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
  }finally{rawUpdate(oldPolicy);rawUpdate(oldAccess);}
 }
 
-// A focused run keeps this workflow verifiable without depending on unrelated
-// integration suites. It still uses the actual HTTP handlers and SQLite CAS.
 if(process.argv[1]?.replaceAll('\\','/').endsWith('/quote-request-cases.mjs')){
  const {build}=await import('esbuild'),{DatabaseSync}=await import('node:sqlite'),{AsyncLocalStorage}=await import('node:async_hooks'),fs=await import('node:fs/promises');
  await fs.mkdir('test-output',{recursive:true});const db=new DatabaseSync(':memory:');for(const name of (await fs.readdir('drizzle')).filter(n=>n.endsWith('.sql')).sort())db.exec(await fs.readFile('drizzle/'+name,'utf8'));

@@ -44,8 +44,6 @@ $ReleaseId = $Version + '-' + $Commit.Substring(0, 12) + $(if ($Manifest.sourceD
 $Programs = Join-Path $InstallRoot 'programs'
 $Bin = Join-Path $InstallRoot 'bin'
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
-# Keep the lock file in place: the OS releases the exclusive handle even if the
-# installer exits unexpectedly. Removing it would race with waiting installers.
 $LockPath = Join-Path $InstallRoot '.install.lock'
 if ((Test-Path -LiteralPath $LockPath) -and ((Get-Item -LiteralPath $LockPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Install lock cannot be a link.' }
 $InstallLock = $null
@@ -87,8 +85,6 @@ if (Test-Path -LiteralPath $Target) {
   foreach ($MovePath in @($Stage, $Target)) {
     if (-not ([IO.Path]::GetFullPath($MovePath)).StartsWith($Programs + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unsafe program installation path.' }
   }
-  # Unlike Move-Item, Directory.Move refuses to nest the stage inside an
-  # existing target if an older installer without locking races with us.
   [IO.Directory]::Move($Stage, $Target)
   } finally {
     if (Test-Path -LiteralPath $Stage) {

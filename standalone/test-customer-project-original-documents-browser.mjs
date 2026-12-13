@@ -1,4 +1,3 @@
-// Synthetic records, accounts and file bytes only; isolated DB and an ephemeral loopback port.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

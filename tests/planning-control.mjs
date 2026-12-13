@@ -1,4 +1,3 @@
-// Synthetic in-memory tests only. No production database, credentials or files are opened.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';

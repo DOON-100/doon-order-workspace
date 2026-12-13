@@ -5,7 +5,6 @@ import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 
-// 测试环境，不含正式业务数据；独立目录、端口及合成客户。
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/service-customer-search-build');
 const dir=await fs.mkdtemp(path.resolve('test-output/service-customer-search-'));
 const origin='http://127.0.0.1:18826';
@@ -66,13 +65,11 @@ try{
  assert.equal(await editor.getByRole('combobox',{name:'客服审核人',exact:true}).inputValue(),'未指定','Same person cannot remain their own reviewer');
  assert.equal(await editor.getByRole('combobox',{name:'业务审核人',exact:true}).inputValue(),'未指定');
  await choose('等待谁回复','业务','等待业务');await choose('处理状态','进行','进行中');
- // Arbitrary filter text never replaces any stored option, including optional fields.
  for(const label of await editor.getByRole('combobox').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-label')))){
   const control=editor.getByRole('combobox',{name:label,exact:true});console.log('Checking no custom:',label);
   if(await control.isDisabled())continue;const before=await control.inputValue();
   await control.fill('绝不自定义xyz');await empty().waitFor();await control.press('Escape');assert.equal(await control.inputValue(),before);
  }
- // A slow post-save read must not hold the editing lock or overwrite a later save.
  let heldRead,releaseRead,holdRead=true,failRead=false;
  const readHeld=new Promise(resolve=>{heldRead=resolve;});
  await page.route('**/api/workspace/service-data',async route=>{
@@ -113,7 +110,6 @@ try{
  const persisted=(await api('workspace/service-data')).records.find(r=>r.id===saved.record.id);
  assert.equal(persisted.title,'合成刷新失败后仍已保存');assert.equal(persisted.version,3);
  await page.unroute('**/api/workspace/service-data');
- // A rejected write must retain input and never display a success toast.
  await page.getByRole('button',{name:'合成刷新失败后仍已保存',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'编辑跟进',exact:true}).click();
  await title.fill('合成写入被拒绝');
  await page.route('**/api/workspace/service-save',route=>route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({error:'Synthetic version conflict'})}),{times:1});

@@ -9,12 +9,10 @@ import {supplierGatewayConfig,supplierEndpoint} from './supplier-gateway.mjs';
 const dir=await fs.mkdtemp(path.resolve('test-output/supplier-gateway-'));
 const build=path.join(dir,'build'),dataDir=path.join(dir,'data'),publicOrigin='https://supplier.test';
 await fs.mkdir(build,{recursive:true});await fs.mkdir(path.join(build,'client','assets'),{recursive:true});
-for(const file of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','agent-schedules.mjs'])await fs.copyFile(path.resolve('standalone',file),path.join(build,file));
+for(const file of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','cli-audit.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','agent-schedules.mjs'])await fs.copyFile(path.resolve('standalone',file),path.join(build,file));
 await fs.cp(path.resolve('standalone/schedule-engine'),path.join(build,'schedule-engine'),{recursive:true});
 await fs.writeFile(path.join(build,'client','index.html'),'<html><body>synthetic supplier portal</body></html>');
 await fs.writeFile(path.join(build,'client','assets','test.js'),'/* synthetic asset */');
-// Transport tests use a deliberately tiny synthetic API; business ACL and attachment
-// namespaces are verified separately by the finished-supplier API test suite.
 await fs.writeFile(path.join(build,'workspace-api.mjs'),`import {context,db,saveRecords} from './runtime.mjs';
 export async function GET(req,ctx){const {action}=await ctx.params;const current=context.getStore();if(action==='data'||action==='finished-supplier-data')return Response.json({role:current.member.role,supplierId:current.member.supplierId||null});return Response.json({error:'synthetic handler not found'}, {status:404});}
 export async function POST(req,ctx){const {action}=await ctx.params;const body=await req.json();if(action==='member'||action==='supplier-save'){const row=db.prepare('SELECT data FROM records WHERE id=?').get(body.id);if(!row)return Response.json({error:'missing'}, {status:404});saveRecords([{...JSON.parse(row.data),active:body.active}]);return Response.json({ok:true});}return Response.json({error:'synthetic handler not found'}, {status:404});}

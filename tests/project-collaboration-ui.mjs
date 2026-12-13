@@ -1,5 +1,3 @@
-// Exercise the actual new components with synthetic hooks and a memory-only API.
-// No running server, database, production files or credentials are used.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const H={slots:[],effects:[],index:0,changed:false,auxiliaryReads:0};globalThis.__pctHooks=H;
@@ -10,8 +8,6 @@ const bundled=await build({entryPoints:['app/project-collaboration-panel.tsx'],b
  b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'synthetic'}));
  b.onResolve({filter:/business-followup-panel$/},()=>({path:'followup-slot',namespace:'synthetic'}));
  b.onResolve({filter:/excel-table$/},()=>({path:'excel-table',namespace:'synthetic'}));
- // Engineering reads are disabled for these collaboration-only actors. Keep the
- // query helper, but fail unexpected auxiliary reads without loading Radix/DOM.
  b.onResolve({filter:/^\.\/ui$/},()=>({path:'auxiliary-request',namespace:'synthetic'}));
  b.onLoad({filter:/^auxiliary-request$/,namespace:'synthetic'},()=>({contents:`export async function request(){globalThis.__pctHooks.auxiliaryReads++;throw Error('Unexpected auxiliary read in collaboration-only fixture');}`}));
  b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='react'?react:a.path==='react/jsx-runtime'?`export const Fragment='fragment';export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;`:a.path==='followup-slot'?`export function BusinessFollowupSlot(){return null;}`:a.path==='excel-table'?`export const ExcelTable='table';export function useExcelColumnFilters(rows){return {rows,total:rows.length,clearFilters(){},filters:{}};}`:a.path==='button'?`export const Button='button';`:a.path==='@tanstack/react-query'?`export const useQuery=options=>globalThis.__pctQuery(options);export const useQueryClient=()=>({invalidateQueries:async options=>{globalThis.__pctInvalidations.push(options);}});`:''}));

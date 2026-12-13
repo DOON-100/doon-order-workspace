@@ -67,7 +67,6 @@ export class QuoteFileService{
  }
  async export(kind:QuoteKind,type:string,quoteId:string,rawVersion:string,output:string){
   if(kind==='ie'?!['draft','released'].includes(type):type!=='template')throw new CliError('UNSUPPORTED_OPERATION','该报价导出类型未接入。',2);const version=positive(rawVersion),row=await this.quote(kind,quoteId,version),{api,session}=await this.client(),data=await api.request(kind==='customer'?'/api/workspace/customer-quote-template-export':type==='draft'?'/api/workspace/ie-quote-draft-export':'/api/workspace/ie-quote-export',session,undefined,{query:kind==='customer'?{quoteId,quoteVersion:String(version)}:{id:quoteId,version:String(version)}});
-  // A writable customer's template export also archives output on the server.
   if(kind==='customer'&&row.canRegisterSent){try{const read=await this.quote(kind,quoteId,version);if(!read.templateOutputs?.some((value:any)=>value.sourceHash===digest(data.data)))throw Error('archive missing');}catch{throw new CliError('READBACK_FAILED','模板已导出响应，但归档回读未完成，请先查询报价文件。',5,{outcomeUnknown:true});}}
   try{return {scope:{customerId:row.customerAccountId},file:await writeNewQuoteFile(data.data as Buffer,output),serverMayArchive:kind==='customer'};}catch(error){if(kind==='customer'&&error instanceof CliError)Object.assign(error.details,{serverMayArchive:true,quoteId,quoteVersion:version});throw error;}
  }

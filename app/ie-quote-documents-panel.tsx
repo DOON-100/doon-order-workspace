@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
 import {dateTime} from './ui';
-import './ie-quote-documents.css';
+import './styles/ie-quote-documents.css';
 import {IeDocumentThumbnail} from './ie-document-thumbnail';
 import {OriginalFilePreviewDialog} from './original-file-preview-dialog';
 

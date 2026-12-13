@@ -1,5 +1,6 @@
+import {sha256Json} from './sha256';
 import {z} from 'zod';
-import {all,newId,now,type Member,type State} from './domain';
+import {recordOfKind,newId,now,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {canConfigureIeQuotes,canUseIeQuotes} from './ie-quote-access';
 import {ieMaterialNameCatalog,latestIeMaterialNameCatalog,searchIeMaterialNames,searchIeMaterialParts,type IeMaterialNameCatalogRecord} from './ie-material-names';
@@ -9,7 +10,6 @@ export function ieMaterialNamesGet(action:string,url:URL,s:State,m:Member):Respo
  if(!canUseIeQuotes(s,m))throw new AppError('没有 IE 工程报价权限。',403);
  const catalog=latestIeMaterialNameCatalog(s),query=url.searchParams.get('q')||'',kind=url.searchParams.get('kind')||'raw';if(query.length>100)throw new AppError('查询名称不能超过100字。');
  if(!['raw','part'].includes(kind))throw new AppError('名称查询类型无效。');
- // Preserve the website's full checklist; explicit CLI pages retain their bounds.
  const rawOffset=url.searchParams.get('offset')||'0',rawLimit=url.searchParams.get('limit'),offset=Number(rawOffset),limit=rawLimit===null?2000:Number(rawLimit);
  if(!/^\d+$/.test(rawOffset)||rawLimit!==null&&!/^\d+$/.test(rawLimit)||!Number.isSafeInteger(offset)||offset<0||offset>2000||!Number.isSafeInteger(limit)||limit<1||limit>(rawLimit===null?2000:100))throw new AppError('名称资料分页范围无效。');
  const result=kind==='part'?searchIeMaterialParts(catalog,query):searchIeMaterialNames(catalog,query,2000);
@@ -23,8 +23,8 @@ export async function ieMaterialNamesPost(action:string,req:Request,s:State,m:Me
  let parsed:unknown;try{parsed=JSON.parse(raw);}catch{throw new AppError('参考资料不是有效 JSON。');}
  const result=inputSchema.safeParse(parsed);if(!result.success)throw new AppError('请提供完整的资料版本、来源文件摘要、名称与原始行号；编号必须唯一。');
  const input=result.data;
- const fingerprint=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(input))))).map(v=>v.toString(16).padStart(2,'0')).join('');
- const requestId='ie_material_name_request_'+input.token,prior=all(s,'ie_material_name_request').find(r=>r.id===requestId);
+ const fingerprint=await sha256Json(input);
+ const requestId='ie_material_name_request_'+input.token,prior=recordOfKind(s,'ie_material_name_request',requestId);
  if(prior){if(prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('请求标识已用于其他内容或人员。',409);return json({...prior.result,idempotent:true});}
  const before=latestIeMaterialNameCatalog(s);if((before?.version||0)!==input.version)throw new AppError('名称资料已更新，请刷新后重新导入。',409);
  const item:IeMaterialNameCatalogRecord={id:newId('ie_material_name_catalog'),kind:'ie_material_name_catalog',version:input.version+1,previousId:before?.id||'',catalog:input.catalog,createdAt:now(),createdById:m.id};

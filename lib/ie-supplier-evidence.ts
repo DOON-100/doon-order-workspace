@@ -4,12 +4,8 @@ import {AppError,audit,bucket,commit,json} from './store';
 import {canFillIeQuote} from './ie-quote-access';
 import {IE_ATTACHMENT_MAX_BYTES,ieAttachmentHash,validateIeAttachment} from './ie-quote-attachments';
 
-/** Original supplier evidence is independent of drawings and price interpretation. */
 export type IeSupplierEvidence=Entity & {kind:'ie_quote_supplier_evidence';version:1;supplier:string;drawingNo:string;quoteDate:string;notes:string;category:'material'|'plating'|'general'|'process';filename:string;contentType:string;size:number;sha256:string;fileKey:string;createdAt:string;createdBy:string;createdById:string};
 const text=(max:number)=>z.string().trim().max(max).default('');
-/** Some supplier camera originals retain a small metadata trailer after JPEG EOI.
- * Validate the JPEG body without changing the bytes archived, hashed or served.
- * This exception is intentionally local to supplier evidence, never drawings. */
 export function validateIeSupplierEvidence(bytes:Uint8Array,filename:string,declaredType:string){
  try{return validateIeAttachment(bytes,filename,declaredType);}catch(cause){
   if(!bytes.length||bytes.length>IE_ATTACHMENT_MAX_BYTES||bytes[0]!==255||bytes[1]!==216)throw cause;

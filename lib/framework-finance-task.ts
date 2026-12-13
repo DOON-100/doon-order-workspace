@@ -1,6 +1,7 @@
+import {sha256Json as hash} from './sha256';
 import {arModuleAccess,arModuleAdmin,arModuleCustomerAllowed,arModuleActor,arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
-import {all,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {businessAccess,businessOrder} from './handoff-business';
 import {serviceOrderCustomerKeys,canReadServiceRecord,publicServiceRecord,type ServiceRecord} from './service-workspace';
@@ -15,22 +16,20 @@ export function frameworkFinanceBusinessAccess(s:State,m:Member,t:Pick<Framework
 const businessParticipant=(s:State,m:Member,t:FrameworkFinanceTask)=>frameworkFinanceBusinessAccess(s,m,t);
 const worker=(s:State,m:Member,t:FrameworkFinanceTask)=>live(m)&&(manager(s,m)||m.role==='finance'&&t.recipientId===m.id);
 function visible(s:State,m:Member,t:FrameworkFinanceTask){return arModuleCustomerAllowed(s,m,t.customerId)&&(businessParticipant(s,m,t)||t.status!=='草稿'&&worker(s,m,t));}
-function requireTask(s:State,m:Member,id:string){const row=all(s,'framework_finance_task').find(r=>r.id===id) as FrameworkFinanceTask|undefined;if(!row||!visible(s,m,row))throw new AppError('财务任务不存在或当前无权读取。',403);return row;}
+function requireTask(s:State,m:Member,id:string){const row=recordOfKind<FrameworkFinanceTask>(s,'framework_finance_task',id);if(!row||!visible(s,m,row))throw new AppError('财务任务不存在或当前无权读取。',403);return row;}
 function version(row:Entity|undefined,n:number){if((row?.version||0)!==n)throw new AppError('财务任务已更新，请刷新当前阶段和版本后重核。',409);}
 function assignee(s:State,id:string){return all(s,'member').find(m=>m.id===id&&m.active&&m.role==='finance');}
-/** Private server-side source basis. Selected recipients never receive it or gain customer permissions. */
 function sourceSnapshot(s:State,t:Pick<FrameworkFinanceTask,'customerId'|'orderId'|'sourceRequestId'>){
- const o=all(s,'order').find(o=>o.id===t.orderId);if(!o)return '';
+ const o=recordOfKind(s,'order',t.orderId);if(!o)return '';
  const pi=all(s,'handoff_business_document').filter(r=>r.type==='pi'&&r.customerId===t.customerId&&(r.orderId===t.orderId||r.lines?.some((l:Entity)=>l.orderLineId===t.orderId)));
  const receivables=all(s,'service_record').filter(r=>r.type==='receivable'&&r.customerId===t.customerId&&r.orderId===t.orderId),receivableIds=new Set(receivables.map(r=>r.id));
  const receipts=all(s,'service_receipt').filter(r=>receivableIds.has(r.recordId));
- const source=t.sourceRequestId?all(s,'handoff_business_source').find(r=>r.id===t.sourceRequestId):undefined;
+ const source=t.sourceRequestId?recordOfKind(s,'handoff_business_source',t.sourceRequestId):undefined;
  return JSON.stringify({order:{id:o.id,customer:o.customer,orderNo:o.orderNo,customerPO:o.customerPO,drawing:o.drawing,color:o.color,lens:o.lens,quantity:o.quantity,batch:o.batch,unit:o.unit,productCode:o.productCode,productType:o.productType,specialRequirements:o.specialRequirements,requestedDate:o.requestedDate},pi,receivables,receipts,source});
 }
 export function frameworkFinanceTaskDto(s:State,m:Member,t:FrameworkFinanceTask){
  const business=businessParticipant(s,m,t),work=worker(s,m,t),current=sourceSnapshot(s,t),sourceChanged=!current||current!==t.sourceSnapshot;
- // Deliberate whitelist: no stored snapshot, credentials, customer records, other tasks or private source fields.
- return {id:t.id,version:t.version,customerId:t.customerId,customerLabel:t.customerLabel,orderId:t.orderId,orderLabel:t.orderLabel,type:t.type,recipientId:t.recipientId,recipientName:all(s,'member').find(x=>x.id===t.recipientId)?.name||'原财务接收人',businessOwnerId:t.businessOwnerId,requesterName:t.requesterName,due:t.due,body:t.body,evidence:t.evidence,status:t.status,result:t.result,resultPath:t.resultPath,sourceRequestId:business?t.sourceRequestId:'',sourceRequestVersion:t.sourceRequestVersion,createdAt:t.createdAt,updatedAt:t.updatedAt,updatedBy:t.updatedBy,sourceChanged,canEdit:!arModuleAccess(s,m).readOnly&&business&&t.status==='草稿',canSubmit:!arModuleAccess(s,m).readOnly&&business&&t.status==='草稿'&&!sourceChanged,canAccept:!arModuleAccess(s,m).readOnly&&work&&t.status==='待财务接收',canReturn:!arModuleAccess(s,m).readOnly&&work&&t.status==='财务处理中',canReview:!arModuleAccess(s,m).readOnly&&business&&t.status==='待业务核对'&&!sourceChanged,canCancel:!arModuleAccess(s,m).readOnly&&business&&frameworkFinanceOpenStatuses.includes(t.status as any),canOpenOrder:business};
+ return {id:t.id,version:t.version,customerId:t.customerId,customerLabel:t.customerLabel,orderId:t.orderId,orderLabel:t.orderLabel,type:t.type,recipientId:t.recipientId,recipientName:recordOfKind(s,'member',t.recipientId)?.name||'原财务接收人',businessOwnerId:t.businessOwnerId,requesterName:t.requesterName,due:t.due,body:t.body,evidence:t.evidence,status:t.status,result:t.result,resultPath:t.resultPath,sourceRequestId:business?t.sourceRequestId:'',sourceRequestVersion:t.sourceRequestVersion,createdAt:t.createdAt,updatedAt:t.updatedAt,updatedBy:t.updatedBy,sourceChanged,canEdit:!arModuleAccess(s,m).readOnly&&business&&t.status==='草稿',canSubmit:!arModuleAccess(s,m).readOnly&&business&&t.status==='草稿'&&!sourceChanged,canAccept:!arModuleAccess(s,m).readOnly&&work&&t.status==='待财务接收',canReturn:!arModuleAccess(s,m).readOnly&&work&&t.status==='财务处理中',canReview:!arModuleAccess(s,m).readOnly&&business&&t.status==='待业务核对'&&!sourceChanged,canCancel:!arModuleAccess(s,m).readOnly&&business&&frameworkFinanceOpenStatuses.includes(t.status as any),canOpenOrder:business};
 }
 export function frameworkFinanceTaskRevision(s:State,m:Member,before:FrameworkFinanceTask|undefined,t:FrameworkFinanceTask,action:string,note:string){return {id:newId('framework_finance_task_history'),kind:'framework_finance_task_history',taskId:t.id,version:t.version,action,note,actorId:m.id,actor:m.name,createdAt:now(),snapshot:structuredClone(t)};}
 const id=z.string().trim().min(1).max(160),token=z.string().uuid(),expectedVersion=z.number().int().nonnegative(),note=z.string().trim().min(1).max(12000);
@@ -38,7 +37,7 @@ const saveSchema=z.object({token,id:id.optional(),expectedVersion,customerId:id,
 const actionSchema=z.object({token,id,expectedVersion,note}).strict();
 const returnSchema=actionSchema.extend({path:z.string().trim().min(1).max(2000)}).strict();
 function parse<T extends z.ZodTypeAny>(schema:T,body:unknown):z.output<T>{const r=schema.safeParse(body);if(!r.success)throw new AppError(r.error.issues.slice(0,3).map(i=>i.path.join('.')+': '+i.message).join('；'));return r.data;}
-async function hash(x:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x))))).map(x=>x.toString(16).padStart(2,'0')).join('');}
+
 async function replay(s:State,m:Member,action:string,input:{token:string}){const r=s.records.find(r=>r.id==='framework_finance_task_request_'+input.token);if(!r)return null;if(r.kind!=='framework_finance_task_request'||r.actorId!==m.id||r.action!==action||r.hash!==await hash(input))throw new AppError('请求标识已用于其他内容。',409);const t=requireTask(s,m,r.taskId);return json({ok:true,idempotent:true,item:frameworkFinanceTaskDto(s,m,t)});}
 async function save(s:State,m:Member,action:string,input:{token:string},t:FrameworkFinanceTask,before?:FrameworkFinanceTask,note=''){
  const request={id:'framework_finance_task_request_'+input.token,kind:'framework_finance_task_request',taskId:t.id,actorId:m.id,action,hash:await hash(input),createdAt:now()};
@@ -50,7 +49,7 @@ export async function frameworkFinanceTaskGet(action:string,req:Request,s:State,
   const query=new URL(req.url).searchParams,customerId=query.get('customerId')||'',orderId=query.get('orderId')||'',type=query.get('type')||'收款核对',o=businessOrder(s,m,customerId,orderId);
   if(!o||!frameworkFinanceBusinessAccess(s,m,{customerId,orderId}))throw new AppError('没有该订单核对资料的业务权限。',403);
   const items=s.records.filter(r=>['handoff_business_source','handoff_business_document'].includes(r.kind)&&r.customerId===customerId&&r.orderId===orderId&&businessAccess(s,m,{customerId:r.customerId,orderId:r.orderId,projectId:r.projectId||'',type:r.type})).map(r=>({...r,sourceChanged:!businessEvidenceCurrent(s,r)})),service=(all(s,'service_record') as ServiceRecord[]).filter(r=>r.customerId===customerId&&r.orderId===orderId&&canReadServiceRecord(s,m,r)).map(r=>publicServiceRecord(s,r));
-  const rows=buildFrameworkFinancialQuery({items,customers:[],orders:[],projects:[],members:[],queues:{service}},now().slice(0,10)),basis=rows.length===1?rows[0]:undefined,amount=(n:number|null)=>n===null?'待核实':(n/100).toFixed(2),c=all(s,'customer_account').find(c=>c.id===customerId);
+  const rows=buildFrameworkFinancialQuery({items,customers:[],orders:[],projects:[],members:[],queues:{service}},now().slice(0,10)),basis=rows.length===1?rows[0]:undefined,amount=(n:number|null)=>n===null?'待核实':(n/100).toFixed(2),c=recordOfKind(s,'customer_account',customerId);
   const details=basis?['确认 PI：'+basis.piNumber,'币种：'+basis.currency,'正式净收款：'+amount(basis.receivedCents),'整单未收余额：'+amount(basis.balanceCents),...(basis.problems.length?['待核实：'+basis.problems.join('；')]:[])]:['待核实：尚无唯一且明确关联的当前确认 PI、生产单及原应收依据。'];
   return json({body:['客户：'+(c?.customer||''),'订单：'+o.orderNo,'事项：'+type,...details,'请按正式财务资料核实并回传依据；本段为核对草稿，不代表新的到账确认。'].join('\n')});
  }
@@ -75,7 +74,7 @@ export async function frameworkFinanceTaskPost(action:string,req:Request,s:State
   const source=input.sourceRequestId?all(s,'handoff_business_source').find(r=>r.id===input.sourceRequestId&&r.type==='finance_request'&&r.customerId===input.customerId&&r.orderId===input.orderId):undefined;
   if(input.sourceRequestId&&(!source||!businessAccess(s,m,{type:source.type,customerId:source.customerId,orderId:source.orderId,projectId:source.projectId||''},true)))throw new AppError('原财务核对资料不在同一客户及订单授权范围。',403);
   const prior=await replay(s,m,action,input);if(prior)return prior;version(before,input.expectedVersion);
-  const c=all(s,'customer_account').find(c=>c.id===input.customerId)!,o=all(s,'order').find(o=>o.id===input.orderId)!,at=now(),t:FrameworkFinanceTask={...before,id:before?.id||newId('framework_finance_task'),kind:'framework_finance_task',version:input.expectedVersion+1,customerId:c.id,customerLabel:c.customer,orderId:o.id,orderLabel:[o.orderNo,o.customerPO,o.drawing].filter(Boolean).join(' / '),type:input.type,recipientId:input.recipientId,businessOwnerId:before?.businessOwnerId||m.id,requesterId:before?.requesterId||m.id,requesterName:before?.requesterName||m.name,due:input.due,body:input.body,evidence:input.evidence,status:'草稿',sourceRequestId:source?.id||'',sourceRequestVersion:source?.version||0,sourceSnapshot:'',result:'',resultPath:'',createdAt:before?.createdAt||at,updatedAt:at,updatedBy:m.name};t.sourceSnapshot=sourceSnapshot(s,t);return save(s,m,action,input,t,before,'准备内容与来源；尚未交财务');
+  const c=recordOfKind(s,'customer_account',input.customerId)!,o=recordOfKind(s,'order',input.orderId)!,at=now(),t:FrameworkFinanceTask={...before,id:before?.id||newId('framework_finance_task'),kind:'framework_finance_task',version:input.expectedVersion+1,customerId:c.id,customerLabel:c.customer,orderId:o.id,orderLabel:[o.orderNo,o.customerPO,o.drawing].filter(Boolean).join(' / '),type:input.type,recipientId:input.recipientId,businessOwnerId:before?.businessOwnerId||m.id,requesterId:before?.requesterId||m.id,requesterName:before?.requesterName||m.name,due:input.due,body:input.body,evidence:input.evidence,status:'草稿',sourceRequestId:source?.id||'',sourceRequestVersion:source?.version||0,sourceSnapshot:'',result:'',resultPath:'',createdAt:before?.createdAt||at,updatedAt:at,updatedBy:m.name};t.sourceSnapshot=sourceSnapshot(s,t);return save(s,m,action,input,t,before,'准备内容与来源；尚未交财务');
  }
  const input=action==='framework-finance-task-return'?parse(returnSchema,body):parse(actionSchema,body),before=requireTask(s,m,input.id),business=businessParticipant(s,m,before),work=worker(s,m,before);
  if(['framework-finance-task-submit','framework-finance-task-review','framework-finance-task-cancel'].includes(action)?!business:!work)throw new AppError('当前成员不能执行此财务任务阶段。',403);

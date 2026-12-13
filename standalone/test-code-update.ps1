@@ -1,4 +1,3 @@
-# Extract selected functions only. Service/process/network commands below are pure stubs.
 $ErrorActionPreference='Stop'
 $tokens=$null
 $errors=$null
@@ -24,7 +23,6 @@ Check ('"'+$nodePath+'" lan-dist/server.mjs') $nodePath $false
 Check ('"'+$nodePath+'" '+$server) 'C:\another\node.exe' $false
 $passed=8
 
-# Fail closed if a later implementation adds an unstubbed command to either function.
 function Import-TestFunction([string]$Name,[string[]]$AllowedCommands) {
  $definition=$ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $Name},$true)
  if (-not $definition) { throw ('Missing function: '+$Name) }
@@ -53,7 +51,7 @@ function Stop-Process {
  $script:stopCalls+=@($Id)
  if (-not $Force -or $Id -notin @(111,222)) { throw 'Unexpected stop target' }
  if ($script:scenario -eq 'still-present') { throw 'Synthetic access denied; process still exists' }
- if ($Id -eq 111) { $script:existing=@{}; return } # Host stop also finishes its child.
+ if ($Id -eq 111) { $script:existing=@{}; return }
  throw 'Synthetic process already exited'
 }
 function Get-Process { [CmdletBinding()]param([int]$Id) $script:lookupCalls+=@($Id); if ($script:existing.ContainsKey($Id)) { return [pscustomobject]@{Id=$Id} } }
@@ -66,7 +64,6 @@ function Invoke-WebRequest {
  if (-not $UseBasicParsing) { throw 'Unexpected request mode' }
  if ($Uri -eq 'http://127.0.0.1:8787/health') {
   $script:healthCalls++
-  # Actual non-ASCII UTF-8 bytes, no charset; Content is deliberately decoded incorrectly.
   $name=[string]::Concat([char[]]@(0x5EA6,0x6602,0x8BA2,0x5355,0x534F,0x4F5C,0x4E2D,0x53F0,0x00B7,0x5185,0x7F51,0x7248))
   if ($script:invalidHealth) { $name='unrelated-service' }
   $bytes=[Text.Encoding]::UTF8.GetBytes(([pscustomobject]@{ok=$true;service=$name} | ConvertTo-Json -Compress))
@@ -75,7 +72,6 @@ function Invoke-WebRequest {
  if ($Uri -eq ('http://127.0.0.1:8787'+$SmokePath)) { $script:pageCalls++; return [pscustomobject]@{StatusCode=200} }
  throw 'Unexpected URL; no network call is permitted'
 }
-# Ensure command resolution cannot fall through to real process, service, or network cmdlets.
 foreach ($name in @('Disable-ScheduledTask','Stop-ScheduledTask','Get-CimInstance','Stop-Process','Get-Process','Wait-Stopped','Assert-Owners','Start-Sleep','Invoke-WebRequest','Invoke-RestMethod')) {
  if ((Get-Command $name).CommandType -ne 'Function') { throw ('Missing stub: '+$name) }
 }

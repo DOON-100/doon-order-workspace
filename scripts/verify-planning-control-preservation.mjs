@@ -1,4 +1,3 @@
-// Private hash-only checkpoints. Never import application runtime or select credentials.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -41,7 +40,6 @@ export async function fingerprint(directory,connection){
  try{
   const integrity=db.prepare('PRAGMA integrity_check').all();
   if(integrity.length!==1||Object.values(integrity[0])[0]!=='ok')fail('Database integrity check failed.');
-  // CAST AS BLOB hashes the stored JSON bytes, without parsing or normalizing them.
   const rows=db.prepare('SELECT id,kind,CAST(data AS BLOB) raw FROM records ORDER BY id').all();
   const accounts=db.prepare('SELECT id,username,member_id,must_change,created_at FROM local_accounts ORDER BY id').all();
   const schema=db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all();

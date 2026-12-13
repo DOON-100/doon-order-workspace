@@ -2,7 +2,7 @@ import {customerDocumentStyles} from './customer-document-styles';
 import {arModuleActor,arModuleAdmin,arModuleCustomerAllowed,arModuleRecordAllowed} from './ar-module-access';
 import {piSourceReceipts} from './ar-order-pi-cash';
 import {z} from 'zod';
-import {all,canRead,clean,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,canRead,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,commit,json} from './store';
 import {sha} from './workbooks';
 import {assignedServiceCustomer,serviceOrderCustomerKeys} from './service-workspace';
@@ -52,7 +52,7 @@ const financialKinds=new Set(['project_charge','project_payment_requirement','pr
 const recordedPiSource=(s:State,id:string)=>piSourceReceipts(s,'project_receipt',id).length>0;
 function accountAccess(s:State,m:Member,customerId:string){
  m=arModuleActor(s,m);
- const c=all(s,'customer_account').find(r=>r.id===customerId),verify=canVerifyProjectFinance(s,m,customerId);
+ const c=recordOfKind(s,'customer_account',customerId),verify=canVerifyProjectFinance(s,m,customerId);
  const commercial=!!c&&arModuleCustomerAllowed(s,m,customerId)&&m.active&&['sales','clerk','pmc'].includes(m.role)&&assignedServiceCustomer(s,m,c as any)&&projectAccess(s,m,customerId).read;
  return {read:canReadProjectFinance(s,m,customerId)||commercial||(arModuleAdmin(s,m)&&!!c),write:!paymentTermsReadOnly(s,m)&&(verify||(commercial&&projectAccess(s,m,customerId).write)),verify,customer:c};
 }
@@ -60,7 +60,7 @@ function access(s:State,m:Member,customerId:string,mode:'read'|'write'|'verify'=
  const result=accountAccess(s,m,customerId);if(!result[mode])throw new AppError(mode==='verify'?'只有明确获授权的财务或核实人可以确认收款及财务调整。':'没有该客户项目财务的访问权限。',403);return result;
 }
 function project(s:State,m:Member,projectId:string,roundId?:string,mode:'read'|'write'|'verify'='read'){
- const p=all(s,'customer_project').find(r=>r.id===projectId);if(!p||!arModuleRecordAllowed(s,m,p))throw new AppError('项目不存在或不可访问。',403);access(s,m,p.customerId,mode);
+ const p=recordOfKind(s,'customer_project',projectId);if(!p||!arModuleRecordAllowed(s,m,p))throw new AppError('项目不存在或不可访问。',403);access(s,m,p.customerId,mode);
  if(mode!=='read')assertProjectNotTrashed(p);
  const r=roundId?all(s,'customer_project_round').find(r=>r.id===roundId&&r.projectId===p.id&&r.customerId===p.customerId):null;
  if(roundId&&!r)throw new AppError('开发轮次与项目不一致。');
@@ -69,11 +69,9 @@ function project(s:State,m:Member,projectId:string,roundId?:string,mode:'read'|'
 function row(s:State,m:Member,kind:string,id:string,mode:'read'|'write'|'verify'='read'){
  const r=all(s,kind).find(r=>r.id===id);if(!r||!arModuleRecordAllowed(s,m,r))throw new AppError('记录不存在或不可访问。',403);access(s,m,r.customerId,mode);if(mode!=='read')assertFinancialProjectsWritable(s,r);return r;
 }
-// Documents may contain several projects, and customer-level receipts may link
-// payment notices. Follow explicit sources without locking unrelated receipts.
 function assertFinancialProjectsWritable(s:State,record:Entity,seen=new Set<string>()){
  if(record.id){if(seen.has(record.id))return;seen.add(record.id);}
- if(record.projectId){const p=all(s,'customer_project').find(p=>p.id===record.projectId);if(p)assertProjectNotTrashed(p);}
+ if(record.projectId){const p=recordOfKind(s,'customer_project',record.projectId);if(p)assertProjectNotTrashed(p);}
  const references=[record.chargeId,record.sourceChargeId,record.targetChargeId,record.caseId,record.receiptId,record.documentId,...(record.chargeIds||[]),...(record.adjustmentIds||[]),...(record.noticeIds||[])].filter(Boolean);
  for(const id of references){const linked=s.records.find(r=>r.id===id&&financialKinds.has(r.kind));if(linked)assertFinancialProjectsWritable(s,linked,seen);}
  if(record.kind==='project_receipt'){
@@ -131,7 +129,7 @@ export async function customerProjectFinanceGet(action:string,req:Request,s:Stat
  const entries=visible('project_finance_entry').filter(r=>!projectId||r.projectId===projectId);
  const withEntries=(type:keyof typeof entryKinds,records:Entity[])=>[...records,...entries.filter(r=>r.entryType===type).map(r=>({...financialDto(s,m,r),independent:true,status:'draft',availableCents:0,refundedCents:0,remainingCents:0,reversed:false,entryType:type==='allocations'?'allocate':r.entryType}))];
  const publicReceipt=(r:ProjectReceipt)=>{const verified=accountAccess(s,m,r.customerId).verify,{account,payer,...safe}=r;return {...safe,...(verified?{account,payer}:{}),availableCents:projectReceiptAvailable(s,r),refundedCents:projectReceiptRefunded(s,r.id),reversed:projectReceiptReversed(s,r.id)};};
- const afterSaleReferences=projectId?{orders:all(s,'order').filter(o=>canRead(m,o as any)&&serviceOrderCustomerKeys(s,all(s,'customer_account').find(c=>c.id===customerId) as any).map(projectKey).includes(projectKey(o.customer))).map(o=>({id:o.id,version:o.version,orderNo:o.orderNo,customer:o.customer,quantity:o.quantity,drawing:o.drawing})),members:all(s,'member').filter(u=>u.active&&u.role!=='supplier'&&(projectAccess(s,u as Member,customerId).read||projectAccess(s,u as Member,customerId).internal||canVerifyProjectFinance(s,u as Member,customerId))).map(u=>({id:u.id,name:u.name,role:u.role})),documents:visible('project_billing_document').filter(d=>d.projectId===projectId||d.lines?.some((l:any)=>l.projectId===projectId)).map(d=>({id:d.id,version:d.version,documentType:d.documentType,documentNo:d.documentNo,status:d.status})),followups:getVisibleProjectFollowups(s,m).filter(f=>f.projectId===projectId&&f.customerId===customerId).map(f=>({id:f.id,version:f.version,projectId:f.projectId,customerId:f.customerId,title:f.title,ownerId:f.ownerId,status:f.status,followUpDate:f.followUpDate})),attachments:projectAccess(s,m,customerId).read?all(s,'customer_project_attachment').filter(a=>a.projectId===projectId&&a.customerId===customerId).map(a=>({id:a.id,version:a.version,projectId:a.projectId,customerId:a.customerId,filename:a.filename,category:a.category,hash:a.hash,size:a.size})):[],semantics:'项目级既有授权只读引用；不自动建立售后单据外键、创建回访或对外发送'}:null;
+ const afterSaleReferences=projectId?{orders:all(s,'order').filter(o=>canRead(m,o as any)&&serviceOrderCustomerKeys(s,recordOfKind(s,'customer_account',customerId) as any).map(projectKey).includes(projectKey(o.customer))).map(o=>({id:o.id,version:o.version,orderNo:o.orderNo,customer:o.customer,quantity:o.quantity,drawing:o.drawing})),members:all(s,'member').filter(u=>u.active&&u.role!=='supplier'&&(projectAccess(s,u as Member,customerId).read||projectAccess(s,u as Member,customerId).internal||canVerifyProjectFinance(s,u as Member,customerId))).map(u=>({id:u.id,name:u.name,role:u.role})),documents:visible('project_billing_document').filter(d=>d.projectId===projectId||d.lines?.some((l:any)=>l.projectId===projectId)).map(d=>({id:d.id,version:d.version,documentType:d.documentType,documentNo:d.documentNo,status:d.status})),followups:getVisibleProjectFollowups(s,m).filter(f=>f.projectId===projectId&&f.customerId===customerId).map(f=>({id:f.id,version:f.version,projectId:f.projectId,customerId:f.customerId,title:f.title,ownerId:f.ownerId,status:f.status,followUpDate:f.followUpDate})),attachments:projectAccess(s,m,customerId).read?all(s,'customer_project_attachment').filter(a=>a.projectId===projectId&&a.customerId===customerId).map(a=>({id:a.id,version:a.version,projectId:a.projectId,customerId:a.customerId,filename:a.filename,category:a.category,hash:a.hash,size:a.size})):[],semantics:'项目级既有授权只读引用；不自动建立售后单据外键、创建回访或对外发送'}:null;
  return json({cliWriteProtocol:'doon-project-finance-write-v1',afterSaleWriteProtocol:'doon-project-after-sale-write-v1',afterSaleReferences,customers:customers.map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,canWrite:accountAccess(s,m,c.id).write,canVerify:accountAccess(s,m,c.id).verify})),
   projects:liveProjects.map(p=>({id:p.id,customerId:p.customerId,title:p.title,code:p.code,status:p.status})),rounds:all(s,'customer_project_round').filter(r=>ids.has(r.customerId)&&liveProjectIds.has(r.projectId)).map(r=>({id:r.id,projectId:r.projectId,title:r.title,type:r.type,status:r.status})),
   charges:charges.map(c=>({...c,net:projectChargeAmounts(s,c),creditSourceAvailableCents:projectCreditSourceAvailable(s,c)})),receipts:withEntries('receipts',receipts.map(publicReceipt)),allocations:withEntries('allocations',visible('project_allocation').map(a=>({...a,currency:a.currency||charges.find(c=>c.id===a.chargeId)?.currency||'USD',remainingCents:projectAllocationNet(s,a)}))),adjustments:withEntries('adjustments',visible('project_adjustment')),creditApplications:withEntries('creditApplications',visible('project_credit_application')),documents:visible('project_billing_document'),notices:visible('project_payment_notice'),cases:visible('project_after_sale'),costs:visible('project_after_sale_cost'),refunds:withEntries('refunds',visible('project_refund').map(r=>financialDto(s,m,r))),requirements:visible('project_payment_requirement'),sends:visible('project_document_send'),reversals:visible('project_receipt_reversal'),
@@ -161,7 +159,7 @@ export async function customerProjectFinancePost(action:string,req:Request,s:Sta
   if(!arModuleAdmin(s,m))throw new AppError('仅管理员可配置财务核实授权。',403);
   const member=all(s,'member').find(r=>r.id===input.memberId&&r.active&&!['supplier','viewer','programmer','production'].includes(r.role));if(!member)throw new AppError('核实人须为有效内部业务或财务成员。');
   if(new Set(input.customerIds).size!==input.customerIds.length||input.customerIds.some((id:string)=>!all(s,'customer_account').some(c=>c.id===id&&c.active)))throw new AppError('客户范围包含重复或无效客户。');
-  const before=input.id?all(s,'project_finance_grant').find(r=>r.id===input.id):null;if(input.id&&!before)throw new AppError('授权不存在。');if(before){current(before,input.version);if(before.memberId!==input.memberId)throw new AppError('不能换绑授权成员。');}
+  const before=input.id?recordOfKind(s,'project_finance_grant',input.id):null;if(input.id&&!before)throw new AppError('授权不存在。');if(before){current(before,input.version);if(before.memberId!==input.memberId)throw new AppError('不能换绑授权成员。');}
   if(all(s,'project_finance_grant').some(r=>r.id!==before?.id&&r.memberId===input.memberId))throw new AppError('该成员已有财务授权，请修改原记录。',409);
   const record={...before,id:before?.id||newId('project_finance_grant'),kind:'project_finance_grant',memberId:input.memberId,customerIds:input.customerIds,active:input.active,version:(before?.version||0)+1,...meta()};
   return save('',[record,{id:newId('project_finance_grant_history'),kind:'project_finance_grant_history',before,after:record,...meta()}],{record},before||null);
@@ -182,8 +180,6 @@ export async function customerProjectFinancePost(action:string,req:Request,s:Sta
    const record={...details,id:before?.id||newId('project_finance_entry'),kind:'project_finance_entry',entryType,customerId,projectId:input.projectId,roundId:input.roundId,amountCents:amount,status:'draft',independent:true,version:(before?.version||0)+1,...(before?{createdAt:before.createdAt,createdBy:before.createdBy,createdById:before.createdById}:meta()),updatedAt:now(),updatedBy:m.name};
    return save(customerId,[record],{record:financialDto(s,m,record)},before||null);
   }
-  // Existing verified records are edited in place only after their accounting
-  // invariants are rechecked. No allocation, release or reversal is manufactured.
   access(s,m,customerId,'verify');
   if(amount<=0)throw new AppError('已核实账务金额须大于零；尚待核实的内容可新增为独立记录。');
   if(details.currency!==before.currency&&before.currency)throw new AppError('已核实账务币种不能改换，请登记对应币种的新记录。');
@@ -349,15 +345,13 @@ export async function customerProjectFinancePost(action:string,req:Request,s:Sta
   const documentProjects=new Set([linkedDocument?.projectId,...(linkedDocument?.lines||[]).map((line:any)=>line.projectId)].filter(Boolean));
   if(documentProjects.size&&projectId&&!documentProjects.has(projectId))throw new AppError('发送记录须属于关联单据包含的项目。');
   if(input.roundId&&!projectId)throw new AppError('关联开发轮次时须同时指定所属项目。');
-  // The document snapshot is frozen when the send is registered. Editing delivery
-  // details never rewrites the version that was actually sent.
   const record={...before,id:before?.id||newId('project_document_send'),kind:'project_document_send',customerId,projectId,roundId:input.roundId,documentId,documentVersion:before&&before.documentId===documentId?before.documentVersion:document?.version||0,documentSnapshot:before&&before.documentId===documentId?before.documentSnapshot||null:document?structuredClone(document):null,date:input.date,recipient:input.recipient,reference:input.reference,version:(before?.version||0)+1,...(before?{}:meta()),updatedAt:now(),updatedBy:m.name};
   return save(customerId,[record],{record},before);
  }
  if(action==='project-after-sale-save'){
   const {p,customerId}=project(s,m,input.projectId,input.roundId,'write'),before=input.id?row(s,m,'project_after_sale',input.id,'write'):null;
   if(before){current(before,input.version);if(before.projectId!==p.id||before.roundId!==input.roundId)throw new AppError('售后归属不能改换。');}
-  if(input.orderId){const order=all(s,'order').find(o=>o.id===input.orderId),customer=projectAccess(s,m,customerId).customer!,keys=serviceOrderCustomerKeys(s,customer).map(projectKey);if(!order||!canRead(m,order as any)||!keys.includes(projectKey(order.customer)))throw new AppError('售后订单不属于当前客户或没有读取权限。',403);}
+  if(input.orderId){const order=recordOfKind(s,'order',input.orderId),customer=projectAccess(s,m,customerId).customer!,keys=serviceOrderCustomerKeys(s,customer).map(projectKey);if(!order||!canRead(m,order as any)||!keys.includes(projectKey(order.customer)))throw new AppError('售后订单不属于当前客户或没有读取权限。',403);}
   const owner=all(s,'member').find(r=>r.id===input.ownerMemberId&&r.active&&r.role!=='supplier') as Member|undefined;if(input.ownerMemberId&&(!owner||!(projectAccess(s,owner,customerId).read||projectAccess(s,owner,customerId).internal||canVerifyProjectFinance(s,owner,customerId))))throw new AppError('请选择有本客户权限或内部执行职责的有效责任人。');
   const {token,id,version,...fields}=input,record={...before,...fields,id:before?.id||newId('project_after_sale'),kind:'project_after_sale',customerId,version:(before?.version||0)+1,...(before?{createdAt:before.createdAt,createdBy:before.createdBy,createdById:before.createdById}:meta()),updatedAt:now(),updatedBy:m.name};return save(customerId,[record],{record},before);
  }

@@ -1,4 +1,3 @@
-// Synthetic fixtures only. No production runtime, filesystem database or credentials.
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
 import {AsyncLocalStorage} from 'node:async_hooks';

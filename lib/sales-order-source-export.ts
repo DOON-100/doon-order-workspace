@@ -33,17 +33,8 @@ function sourceAmount(line:SalesOrderSourceLine):{value:CellValue;note?:string}{
  if(formula&&blank(value))return {value:null,note:'原金额公式无缓存，未重新计算'};
  return {value:value??null,...(formula?{note:'原金额为原文件缓存，未重新计算'}:{})};
 }
-function colorEntries(line:SalesOrderSourceLine){
- const occurrences=new Map<string,number>();
- return line.colorFields.map(field=>{
-  // Match the grid's physical slot identity, never a translated-name join.
-  const identity=JSON.stringify([field.sourceColumn,field.sourceLabel,field.standardZh,field.standardEn,field.qualifier,field.status]);
-  const occurrence=occurrences.get(identity)||0;occurrences.set(identity,occurrence+1);
-  return {key:identity+':'+occurrence,field};
- });
-}
+import {colorEntries} from './sales-order-color-fields';
 
-/** All source rows, in source order. Only whole-order empty columns are omitted. */
 export function salesOrderSourceExportColumns(source:SalesOrderSource,labels:SalesOrderDisplayLabels={}):SalesOrderSourceExportColumn[]{
  const lines=source.lines,columns:SalesOrderSourceExportColumn[]=[];
  const add=(key:string,width:number,group:Group,value:(line:SalesOrderSourceLine)=>CellValue)=>columns.push({key,label:title(labelFor(key,labels)),group,width,values:lines.map(value)});
@@ -74,7 +65,6 @@ function quantitySummary(source:SalesOrderSource,field:'quantity'|'sampleQuantit
 }
 function checkedText(value:string){
  if(value.length>salesOrderSourceExportLimits.cellText)throw new AppError('销售原单有超过 Excel 单元格长度上限的内容，已停止导出，请先核对来源。',422);
- // Refuse unsupported XML characters instead of silently corrupting source text.
  if(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u.test(value)||/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(value))throw new AppError('销售原单含有 Excel 无法保留的控制字符，请先核对来源。',422);
  return value;
 }
@@ -85,8 +75,6 @@ function cell(row:number,column:number,value:CellValue,style:number){
  const address=XLSX.utils.encode_cell({r:row-1,c:column});
  if(blank(value))return `<c r="${address}" s="${style}"/>`;
  if(typeof value==='number'){if(!Number.isFinite(value))throw new AppError('销售原单含有无效数字，已停止导出。',422);return `<c r="${address}" s="${style}" t="n"><v>${value}</v></c>`;}
- // All text is inlineStr, including leading '=', '+', '-', '@', URLs and codes.
- // No source formula, hyperlink, macro or external relationship is copied.
  return `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${xml(value!)}</t></is></c>`;
 }
 const styles=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -137,7 +125,6 @@ export function salesOrderSourceWorkbook(record:SalesOrderSourceRecord,labels:Sa
  const freezeColumns=columns.filter(column=>['sourceRow','drawing','color'].includes(column.key)).length;
  files['xl/worksheets/sheet1.xml']=strToU8(worksheet(rows,columns.map(column=>column.width),`A1:${last}${source.lines.length+7}`,freezeColumns,7,merges,`A7:${last}${source.lines.length+7}`));
  files['xl/worksheets/sheet2.xml']=strToU8(worksheet(noteRows,[28,100],`A1:B${notes.length}`,0,1,[],'A1:B'+notes.length));
- // Repeat the source headers on print pages. Nothing outside this fresh workbook is copied.
  files['xl/workbook.xml']=strToU8(strFromU8(files['xl/workbook.xml']).replace('</workbook>','<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'中英订单明细\'!$1:$7</definedName></definedNames></workbook>'));
  const output=zipSync(files,{level:6});return output.buffer.slice(output.byteOffset,output.byteOffset+output.byteLength) as ArrayBuffer;
 }

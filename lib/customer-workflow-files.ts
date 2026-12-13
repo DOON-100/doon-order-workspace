@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {assertProjectNotTrashed} from './customer-projects';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {actor,AppError,bucket,json,snapshot} from './store';
 import {sha} from './workbooks';
 import {assignedCustomerQuoteAccount,canSeeCustomerQuoteInternal,customerServiceQuoteReader,canMaintainCustomerQuoteAccount} from './customer-quote-access';
@@ -48,10 +48,7 @@ export async function customerWorkflowFileGet(action:string,req:Request,s:State,
  }
  const file=all(s,'customer_workflow_attachment').find(r=>r.id===params.get('id'));if(!file)throw new AppError('附件不存在。',404);workflowFileAccess(s,m,file as any);
  const stored=await bucket().get(file.fileKey);if(!stored)throw new AppError('原附件暂不可用，请核对存储。',404);const bytes=await stored.arrayBuffer();if(bytes.byteLength!==file.size||await sha(bytes)!==file.hash)throw new AppError('附件完整性校验未通过，未提供下载。',409);
- const fresh=await snapshot(),current=await actor(fresh),latest=all(fresh,'customer_workflow_attachment').find(r=>r.id===file.id);if(!latest||current.id!==m.id||latest.fileKey!==file.fileKey||latest.hash!==file.hash)throw new AppError('附件或登录状态已变化，请重新读取。',409);workflowFileAccess(fresh,current,latest as any);
- // Preview has the same fresh authorization and immutable-byte checks as download.
- // Only raster images and small plain text are rendered; HTML/SVG/office/PDF
- // remain attachments and cannot become an executable same-origin document.
+ const fresh=await snapshot(),current=await actor(fresh),latest=recordOfKind(fresh,'customer_workflow_attachment',file.id);if(!latest||current.id!==m.id||latest.fileKey!==file.fileKey||latest.hash!==file.hash)throw new AppError('附件或登录状态已变化，请重新读取。',409);workflowFileAccess(fresh,current,latest as any);
  const preview=params.get('preview')==='1',image=/^image\/(png|jpeg|webp|gif)$/.test(file.contentType),plain=['text/plain','text/csv'].includes(file.contentType);
  if(preview&&(!(image||plain)||bytes.byteLength>2*1024*1024))throw new AppError('此格式或大小请下载后查看；仅支持 2 MB 内的图片和纯文本预览。');
  return new Response(bytes,{headers:{'Content-Type':preview&&plain?'text/plain; charset=utf-8':file.contentType,'Content-Disposition':`${preview?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; img-src 'self' data:; sandbox"}});

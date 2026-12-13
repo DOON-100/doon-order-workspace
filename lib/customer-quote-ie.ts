@@ -8,8 +8,6 @@ import {customerQuoteLineDetails,type CustomerQuote,type CustomerQuoteLine,type 
 const key=z.string().trim().min(1).max(120);
 export const adoptIeInput=z.object({id:key,version:z.number().int().positive(),ieQuoteId:key,ieQuoteVersion:z.number().int().positive(),scopeAcknowledged:z.literal(true),mappings:z.array(z.object({customerLineId:key,ieLineId:key}).strict()).min(1).max(200),toolingMappings:z.array(z.object({toolingId:key,customerChargeId:key}).strict()).max(100)}).strict();
 export type CustomerQuoteIeSource={quoteId:string;version:number;quoteNo:string;batchId:string;customerAccountId:string;adoptedAt:string;adoptedBy:string;adoptedById:string;mappings:{customerLineId:string;ieLineId:string;scopeFingerprint:string}[];toolingMappings:{toolingId:string;customerChargeId:string}[]};
-// The product, drawing interpretation and quantity must be explicitly rechecked
-// after a sales draft changes scope. Sales price remains independently editable.
 function scopeFingerprint(q:CustomerQuote,l:CustomerQuoteLine){return JSON.stringify({model:l.model,descriptionZh:l.descriptionZh,descriptionEn:l.descriptionEn,quantity:l.quantity,...customerQuoteLineDetails(l,q)});}
 export function latestReleasedIeQuotes(s:State,m:Member,customerAccountId:string){
  const latest=new Map<string,IeQuote>();
@@ -49,8 +47,6 @@ export function assertCustomerQuoteIeApproval(s:State,m:Member,q:CustomerQuote){
  validateCustomerQuoteIeSource(s,m,q);const binding=q.ieSource;
  const charged=new Set(binding.toolingMappings.map(v=>v.toolingId));
  if(all(s,'ie_quote_tooling').some(t=>t.customerAccountId===q.customerAccountId&&charged.has(t.id)&&t.chargeStatus==='collected'))throw new AppError('所引用模具已有实际收费凭证，请重新发布已收费工程依据并更新客价，不能再次列费。',409);
- // A draft revision does not revoke the prior customer-facing approval. Read
- // the latest confirmed snapshot for every other quote, even while editing it.
  const approved=new Map<string,CustomerQuote>();
  for(const r of all(s,'customer_quote_revision') as CustomerQuoteRevision[]){const other=r.snapshot;if(other?.status==='confirmed'&&(!approved.has(other.id)||approved.get(other.id)!.version<other.version))approved.set(other.id,other);}
  for(const other of all(s,'customer_quote') as CustomerQuote[])if(other.status==='confirmed'&&(!approved.has(other.id)||approved.get(other.id)!.version<other.version))approved.set(other.id,other);

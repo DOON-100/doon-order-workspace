@@ -32,7 +32,6 @@ export function AcetateMaterialsPanel(){
   {detail&&data?.catalog&&<AcetateMaterialDetail key={detail.id} item={detail} catalog={data.catalog} onClose={()=>setDetail(null)}/>}
  </section>;
 }
-/** A deliberate choice edits only the caller's unsaved draft. */
 export function AcetateMaterialPicker({disabled,onSelect}:{disabled?:boolean;onSelect:(r:AcetateMaterial,ref:AcetateMaterialReference)=>void}){
  const [open,setOpen]=useState(false),[q,setQ]=useState(''),[data,setData]=useState<Result|null>(null),[error,setError]=useState(''),[chosen,setChosen]=useState<AcetateMaterial|null>(null),[thickness,setThickness]=useState(''),[descriptionZh,setDescriptionZh]=useState(''),[part,setPart]=useState<'圈料'|'脾料'|'庄头拼料'|'其他'>('圈料');const scope=getBusinessTeamScope();
  useEffect(()=>{setOpen(false);setChosen(null);setData(null);},[scope]);

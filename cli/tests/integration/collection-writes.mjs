@@ -1,4 +1,3 @@
-// W8 C: synthetic collection and terms only. No bank, ERP, permissions configuration API, or external request.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID} from 'node:crypto';import {execFileSync} from 'node:child_process';import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {CollectionWriteService} from '../../dist/collection-write.js';import {collectionWriteCommands} from '../../dist/collection-write-catalog.js';import {main} from '../../dist/program.js';import {testCodec} from '../helpers.mjs';
 export async function verifyCollectionWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32',runtime}){
  if(!runtime||env.DOON_SYNTHETIC_ONLY!=='1')throw Error('W8 collection requires synthetic isolated runtime');

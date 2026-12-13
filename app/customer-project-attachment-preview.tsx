@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Download,Maximize2,RefreshCw,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import type {CPRow} from './customer-project-ui';
-import './customer-project-attachment-preview.css';
+import './styles/customer-project-attachment-preview.css';
 
 type PreviewKind='image'|'pdf'|'unsupported'|'missing';
 const imageTypes=new Set(['image/png','image/jpeg','image/webp','image/gif']);
@@ -39,8 +39,6 @@ function AttachmentMedium({row,large=false,onOpen}:{row:CPRow;large?:boolean;onO
   const timeout=setTimeout(()=>{timedOut=true;controller.abort();},20000);
   void (async()=>{
    try{
-    // Same-origin HEAD performs the same authorization and file-signature checks
-    // as preview GET, without treating an iframe load event as proof of success.
     const response=await fetch(url,{method:'HEAD',credentials:'same-origin',cache:'no-store',redirect:'error',signal:controller.signal});
     if(!response.ok)throw new Error(failureFor(response.status));
     const mime=response.headers.get('Content-Type')?.split(';')[0].trim();

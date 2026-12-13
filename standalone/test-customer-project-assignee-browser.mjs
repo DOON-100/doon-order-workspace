@@ -1,4 +1,3 @@
-// All accounts, customers and tasks are synthetic. Never points at an existing data directory.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
@@ -60,7 +59,6 @@ try{
  const context=await browser.newContext({viewport:{width:1536,height:1050}}),split=cookie.indexOf('=');
  await context.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
  page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));
- // Test-only injection of one explicitly configured extra follower, with synthetic IDs only.
  const escapedIds=JSON.stringify([members.b.id]).replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
  await page.route(origin+'/customer-projects',async route=>{
   const response=await route.fetch(),html=await response.text();assert(html.includes('<head>'));

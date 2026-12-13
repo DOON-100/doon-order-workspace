@@ -1,3 +1,4 @@
+import {sha256Hex,sha256Json} from './sha256';
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
 import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesResultColumns} from './mes-dashboard';
@@ -7,9 +8,8 @@ export type {MesConfig} from './mes-dashboard-config';
 type Settings=Record<string,unknown>;
 export function mesSettings(){return env as unknown as Settings;}
 export function mesConfiguration(){return mesConfigurationFor(mesSettings());}
-export async function mesHash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(typeof value==='string'?value:JSON.stringify(value)))),n=>n.toString(16).padStart(2,'0')).join('');}
+export const mesHash=(value:unknown)=>typeof value==='string'?sha256Hex(value):sha256Json(value);
 export function mesBinding(config:MesConfig){return mesHash(config);}
-/** Preserve int64 identifiers before JSON.parse can round them; do not alter string tokens. */
 export function parseMesJson(raw:string):any{return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>token[0]!=='"'&&/^-?\d+$/.test(token)&&!Number.isSafeInteger(Number(token))?JSON.stringify(token):token));}
 const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',orderResults:'/open/workorderController/selectWorkorderReportDataByTime',procedureResults:'/open/workorderController/selectProceduresReportDataByTime',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours',materialUses:'/open/workorderController/selectTaskUseMaterial'} as const;
 export type MesCollection=keyof typeof paths;

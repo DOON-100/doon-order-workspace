@@ -12,14 +12,10 @@ export type IeMaterialNameEntry=z.infer<typeof ieMaterialNameEntry>;
 export type IeMaterialNameCatalogRecord=Entity&{kind:'ie_material_name_catalog';version:number;previousId:string;catalog:z.infer<typeof ieMaterialNameCatalog>;createdAt:string;createdById:string};
 export function latestIeMaterialNameCatalog(s:State){return (all(s,'ie_material_name_catalog') as IeMaterialNameCatalogRecord[]).sort((a,b)=>b.version-a.version)[0]||null;}
 export type IeMaterialPartItem=IeMaterialNameEntry&{catalogId:string;version:number;sourceName:string;nameUsage:'part-v1'};
-/** Versioned interpretation of source field labels, never a rewrite of the source
- * catalog. Keep this rule stable: existing part-v1 references are validated by it. */
 export function materialPartName(sourceName:string):string|null{
  const name=sourceName.normalize('NFKC').trim().replace(/(?:颜色|色)(\d*)$/u,'$1');
  if(!name||/(?:条(?:形)?码(?:号)?|编码|批次(?:号)?|色号|CAT\s*值)$/iu.test(name))return null;
  if(/(?:镭射抹油|烫印|滴油|喷油|丝印|注塑)$/u.test(name)||/^(?:LOGO|其[他它])$/iu.test(name))return null;
- // A plating label names its underlying part; other process-only labels above
- // belong in process/outsourcing sheets. No prices or usage are inferred here.
  return name.replace(/电镀$/u,'').trim()||null;
 }
 export function materialPartChecklist(catalog:IeMaterialNameCatalogRecord|null):IeMaterialPartItem[]{

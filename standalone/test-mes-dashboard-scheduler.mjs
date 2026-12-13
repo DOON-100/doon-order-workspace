@@ -1,5 +1,3 @@
-// Built native code, a disposable SQLite database and an in-memory fake MES.
-// No real credentials, employee account, business server or production path.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +7,6 @@ import {DatabaseSync} from 'node:sqlite';
 import {createServer} from 'node:net';
 import http from 'node:http';
 
-// CI also runs against an extracted package outside the checkout.
 const base=path.resolve('test-output'),dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/mes-dashboard-build');
 await fs.mkdir(base,{recursive:true});
 const dir=await fs.mkdtemp(path.join(base,'mes-scheduler-'));
@@ -69,7 +66,6 @@ try{
  console.log('PASS MES failures back off, keep the last successful data, conceal secrets, recover without growing history and honor a disabled task.');
 }finally{scheduler?.stop();globalThis.fetch=originalFetch;db.close();for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name];Object.assign(process.env,originalEnv);}
 
-// Actual server startup guards, using fresh synthetic databases and random ports.
 const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_|^IE_MAIL_|^SMTP_/i.test(key)));
 for(const mode of ['disabled','missing-keys','review','supplier','ready']){
  const dataDir=await fs.mkdtemp(path.join(base,'mes-mode-'+mode+'-'));

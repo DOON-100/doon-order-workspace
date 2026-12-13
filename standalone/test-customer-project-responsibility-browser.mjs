@@ -1,4 +1,3 @@
-// Synthetic data only. This suite never opens the persistent 8797 test copy or production storage.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
@@ -145,7 +144,6 @@ try{
  for(let move=0;move<30;move++){
   const remaining=await listWidths.locator(':scope > .cp-table-scroll').evaluate(node=>node.scrollWidth-node.clientWidth-node.scrollLeft);
   if(remaining<=1)break;
-  // The prior click may disable this button between observing and dispatching the next click.
   await right.evaluate(button=>{if(!button.disabled)button.click();});
  }
  await eventually(async()=>assert.equal(await right.isEnabled(),false,'Horizontal controls must reach the final columns'));
@@ -179,7 +177,6 @@ try{
  assert.equal(await recipientPage.getByRole('region',{name:'我的待办',exact:true}).getByRole('button',{name:/查看任务/}).count(),0);
  pass('项目客服登录后可找到我负责的项目，项目归属不会伪造具体待办');
 
- // Every preexisting record/file is protected from the assignment/completion workflow below.
  const before=await capturePreservation(dir);
  await multipleRow.getByRole('button',{name:'指派待办',exact:true}).click();
  const multipleTaskDialog=page.getByRole('dialog',{name:'项目待办 · '+multiple.title,exact:true});
@@ -237,8 +234,6 @@ try{
  assert.equal(await cell(singleRow,'下一步事项'),'尚未安排下一步');
  assert(!/待指定/.test(await singleRow.innerText()));
  assert.equal(await columnWidth(listWidths,'项目'),listColumn.after,'A browser reload must retain the saved project-column width');
- // A reload may calculate a new natural default after progress text changes. Restore and
- // record that default on this mount before checking later cross-table isolation/reset.
  const reloadedListHandle=await reachableColumnHandle(listWidths,'项目');await reloadedListHandle.dblclick();
  listColumn=await dragColumn(page,listWidths,'项目');
  const completed=(await workspace('project-collaboration-data?projectId='+single.id)).tasks.find(row=>row.id===assigned.id);

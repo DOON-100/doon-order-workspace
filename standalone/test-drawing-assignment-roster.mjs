@@ -1,4 +1,3 @@
-// Isolated synthetic accounts and database only; never points at the production service.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -49,12 +48,10 @@ try{
  pass('邓铠可分配非工程成员并保存成员ID；其他工程账号、英文账号名冒充姓名、停用或外部目标均被服务端拒绝，日期不变');
  record=(await call(deng,'workspace/drawing-save',{id:record.id,version:record.version,assigneeId:'',assignee:''})).record;
  await call(deng,'workspace/drawing-save',{token:crypto.randomUUID(),tableEntry:true,customerCode:'示例客户 B',drawingType:'改图',requestedDate:'2026-11-17',requester:'dengkai',modelNo:'DEMO-1002',drawingNotes:'合成测试：已有负责人保持不变',assigneeId:members.drawing_huang,assignee:'黄智翔'});
- // Deactivation after the roster has been read must be rejected on save.
  await call(admin,'workspace/member',{...allMembers.find(m=>m.id===members.zw_synthetic),active:false});
  await call(deng,'workspace/drawing-save',{id:record.id,version:record.version,assigneeId:members.zw_synthetic,assignee:'张伟'},400);
  assert(!(await call(deng,'workspace/drawing-data')).assignmentMembers.some(m=>m.id===members.zw_synthetic));
  pass('打开名单后目标被停用，提交时再次校验并拒绝');
- // Custom names and multi-selection are persisted atomically with the drawing.
  const select=[{id:work.assignmentMembers.find(m=>m.name==='黄智翔').id,name:'黄智翔'},{id:'',name:'陈师傅'}];
  record=(await call(deng,'workspace/drawing-save',{id:record.id,version:record.version,assignees:select})).record;
  assert.equal(record.assignee,'黄智翔、陈师傅');assert.equal(record.assigneeId,'');assert.equal(record.assignees.length,2);assert.equal(record.deadline,due);
@@ -105,7 +102,6 @@ try{
  record=(await call(deng,'workspace/drawing-save',{id:record.id,version:record.version,assignees:[]})).record;
  pass('仅邓铠可删除自定义候选；默认姓名不可删除，表格与历史不受影响，删除重试幂等且旧版本不能删除重新添加的姓名');
  pass('多选与自定义姓名落库、重复姓名合并、清空和删行后名单保留；越权、停用、错误姓名和版本冲突均不产生名单');
- // Show unique fixture names in screenshots while preserving the spoof-account check above.
  await call(admin,'workspace/member',{...allMembers.find(m=>m.id===members.pretend_dengkai),active:false});
  const playwright=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(path.resolve(process.env.DOON_PLAYWRIGHT_MODULE)).href:'playwright');
  browser=await playwright.chromium.launch({headless:true,channel:'chrome',args:['--no-proxy-server']});
@@ -155,7 +151,6 @@ try{
  const assigneeCell=rowB.locator('td').filter({has:page.getByRole('button',{name:'画图人员 示例客户 B',exact:true})});
  const list=page.getByRole('listbox',{name:'画图人员姓名',exact:true});
  const expectedNames=(await call(deng,'workspace/drawing-data')).assignmentMembers.map(p=>p.name);
- // Click actual whitespace inside the flex container, then the surrounding cell padding.
  for(const area of [assigneeCell.locator('.ed-assignee-cell'),assigneeCell]){
   const point=await area.evaluate(el=>{
    const rect=el.getBoundingClientRect();

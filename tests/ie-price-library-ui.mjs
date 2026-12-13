@@ -1,4 +1,3 @@
-// Synthetic component interactions and SSR only; this is not a browser or end-to-end test.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import React from 'react';
@@ -48,8 +47,6 @@ try{
  console.log('PASS IE price library component/SSR: read-only controls, typed zero, discard refusal, upload preview selection, cancel without commit, permission removal. Browser/E2E not exercised.');
 }finally{delete globalThis.__iePriceLibraryUi;if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;}
 
-// Use the actual comparison and ExcelTable components for read-only SSR output.
-// No hook mocks here; filtering popovers still need separate browser validation.
 const comparisonFile=path.join(output,'comparison.mjs');
 await build({entryPoints:['app/ie-catalog-comparison.tsx'],outfile:comparisonFile,bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},jsx:'automatic',loader:{'.css':'empty'}});
 const {IeCatalogComparison}=await import(pathToFileURL(comparisonFile).href);

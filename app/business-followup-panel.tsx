@@ -6,7 +6,7 @@ import {Button} from '@/components/ui/button';
 import {clientId} from '@/lib/client-id';
 import {businessTeamFetch,downloadBusinessTeamFile,getBusinessTeamScope} from './business-team-client';
 import {useBusinessTeamScope} from './business-team-context';
-import './business-followup-panel.css';
+import './styles/business-followup-panel.css';
 
 export type BusinessFollowupPanelProps={module:string;collection?:string;recordId?:string;sectionKey?:string;title?:string;onDirtyChange?:(dirty:boolean)=>void};
 type Target={module:string;collection:string;recordId:string;label:string;sectionKey:string;sectionLabel:string;canAppend:boolean};
@@ -40,7 +40,6 @@ async function followupRequest(action:string,options:{signal?:AbortSignal;body?:
  return result;
 }
 
-/** A provider owns its dialog so switching the section that launched it cannot discard a draft. */
 export function BusinessFollowupProvider({children,module,collection,recordId,sectionKey='record',title,onDirtyChange,identityKey='',enabled=true,suppressSlots=false}:ProviderProps){
  const parent=useContext(FollowupContext),id=useId(),[active,setActive]=useState<{props:BusinessFollowupPanelProps;intent:Intent;id:string}|null>(null),dirtyIds=useRef(new Set<string>()),opener=useRef<HTMLElement|null>(null);
  const callbacks=useRef({onDirtyChange,parent});callbacks.current={onDirtyChange,parent};
@@ -52,7 +51,6 @@ export function BusinessFollowupProvider({children,module,collection,recordId,se
  return <FollowupContext.Provider value={{defaults,identityKey:identityKey||parent?.identityKey||'',enabled,suppressSlots,open,reportDirty}}>{children}{active&&<div className="bf-dialog-backdrop"><div className="bf-dialog" role="dialog" aria-modal="true" aria-label={active.props.title||'附件与沟通记录'}><BusinessFollowupPanel key={active.id} {...active.props} initialIntent={active.intent} onClose={close}/></div></div>}</FollowupContext.Provider>;
 }
 
-/** Global bottom/inline "附件与沟通" slot disabled per user request; historical data & backend APIs remain intact. */
 export function BusinessFollowupSlot(_props:Partial<BusinessFollowupPanelProps>&{enabled?:boolean}){
  return null;
 }

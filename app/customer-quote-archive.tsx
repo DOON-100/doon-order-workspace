@@ -1,4 +1,5 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 
 import {useEffect,useRef,useState,type ReactNode} from 'react';
@@ -16,7 +17,7 @@ export type CompletedQuote={id:string;quoteId:string;quoteVersion:number;lineId:
 type ArchiveQuote={id:string;version:number;status:string;quoteNo:string;customerName:string;customerCode:string;contactName?:string;quoteDate:string;validUntil:string;currency:string;quoteMode?:'order'|'price_list';brand?:string;businessType?:string;templateBinding?:QuoteTemplateBinding;confirmedAt?:string;canRegisterSent?:boolean;canSupplementArchive?:boolean;canRevise?:boolean;lines:{id:string;model:string;factoryModel?:string;customerModel?:string;materialNumber?:string;component?:string;side?:'left'|'right'|'none';supplyStage?:'raw'|'semi_finished'|'finished'|'unknown';scopeNotesZh?:string;scopeNotesEn?:string;descriptionZh:string;descriptionEn:string;unitPrice:number|null;toolingFee?:number|null;quantity:number|null;unit?:QuoteUnit;quantityBasisZh?:string;quantityBasisEn?:string}[];customerCharges?:{id:string;labelEn:string;amount:number|null;basisEn:string;conditional?:boolean}[];terms?:{id:string;labelEn:string;en:string}[]};
 type ArchiveVersion={quote:ArchiveQuote;media:QuoteMedia[];sentHistory:QuoteSentRecord[]};
 type Request=(action:string,body?:unknown)=>Promise<any>;
-const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const amount=(value:number|null|undefined)=>value==null?'待确认':Number(value).toFixed(2);
 const fileHref=(media:QuoteMedia,download=false)=>'/api/workspace/customer-quote-media-file?id='+encodeURIComponent(media.id)+(download?'&download=1':'');
 const isImage=(media:QuoteMedia)=>media.contentType==='image/png'||media.contentType==='image/jpeg';

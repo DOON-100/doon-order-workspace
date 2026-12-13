@@ -1,7 +1,5 @@
 import {AppError,database} from './store';
 
-// Login names come from the server's account directory, never from member names,
-// request headers, or client-supplied candidate lists.
 export async function drawingRequesters():Promise<string[]|null>{
  const db=database() as ReturnType<typeof database>&{drawingRequesters?:()=>string[]|Promise<string[]>};
  return db.drawingRequesters?await db.drawingRequesters():null;

@@ -1,4 +1,3 @@
-// Synthetic component events and SSR: no browser, business server, or persistent records.
 import assert from 'node:assert/strict';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';

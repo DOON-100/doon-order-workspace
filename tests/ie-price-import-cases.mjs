@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 
-// Synthetic supplier offers only; never import company source files in regression runs.
 export async function testIePriceImports({ok,call,pass,rawRecords,rawInsert}){
  const at='2026-10-01T00:00:00.000Z',stranger={id:'price_import_stranger',kind:'member',userId:'price_import_stranger',email:'price_import_stranger@test.invalid',name:'合成无权限成员',role:'production',active:true,customers:[],createdAt:at};rawInsert(stranger);
  const strangerUser={userId:stranger.userId,email:stranger.email,displayName:stranger.name};

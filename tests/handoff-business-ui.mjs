@@ -1,4 +1,3 @@
-// Synthetic React state harness: no browser, production data or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -11,7 +10,6 @@ globalThis.__hbHooks=hooks;
 await build({entryPoints:['app/handoff-business-panel.tsx'],outfile:'test-output/handoff-business-ui.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'synthetic-hooks',setup(b){
  b.onResolve({filter:/^(react|react\/jsx-runtime|@tanstack\/react-query)$/},a=>({path:a.path,namespace:'synthetic'}));
  b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));
- // This harness checks handoff editing and review guards; table DOM and finance child panels are isolated.
  b.onResolve({filter:/excel-table$/},()=>({path:'excel-table',namespace:'synthetic'}));
  b.onResolve({filter:/framework-finance-task-panel$/},()=>({path:'finance-panel',namespace:'synthetic'}));
  b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'synthetic'}));

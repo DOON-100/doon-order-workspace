@@ -19,8 +19,6 @@ export async function testIeMail({pass}){
  for(const [error,status] of [[{code:'EAUTH'},'failed'],[{code:'ECONNECTION',command:'DATA'},'unknown'],[{code:'ETIMEDOUT',command:'DATA'},'unknown']]){const result=await createIeMailAdapter(env,{createTransport:async()=>({sendMail:async()=>{throw {...error,message:'SENSITIVE smtp auth code'};},close(){}})}).send(payload);assert.equal(result.status,status);assert(!JSON.stringify(result).includes('SENSITIVE'));}
  pass('腾讯SMTP默认关闭，限定TLS发送端与本机配置；附表哈希、收件地址与头注入校验，失败/部分接受/结果不明不伪记成功');
 
- // Real Nodemailer MIME/SMTP path, only a loopback synthetic sink. The injected
- // test factory redirects the fixed production options; app code has no override.
  const nodemailer=createRequire(import.meta.url)('nodemailer'),messages=[],sockets=new Set();
  const server=net.createServer(socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));socket.setEncoding('utf8');socket.write('220 localhost synthetic SMTP\r\n');let buffer='',dataMode=false,data='';socket.on('data',chunk=>{buffer+=chunk;while(buffer.includes('\r\n')){const index=buffer.indexOf('\r\n'),line=buffer.slice(0,index);buffer=buffer.slice(index+2);if(dataMode){if(line==='.'){messages.push(data);data='';dataMode=false;socket.write('250 2.0.0 synthetic accepted\r\n');}else data+=line+'\r\n';continue;}if(/^EHLO|^HELO/.test(line))socket.write('250-localhost\r\n250 SIZE 20000000\r\n');else if(/^MAIL FROM:|^RCPT TO:/.test(line))socket.write('250 2.1.0 OK\r\n');else if(line==='DATA'){dataMode=true;socket.write('354 End with dot\r\n');}else if(line==='QUIT'){socket.end('221 Bye\r\n');}else socket.write('250 OK\r\n');}});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

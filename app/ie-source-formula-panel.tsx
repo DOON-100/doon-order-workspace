@@ -3,7 +3,7 @@ import type {ReactNode} from 'react';
 import {ExcelTable} from './excel-table';
 import type {Costs,Quote,SourceFormulaDraft} from './ie-quote-panel';
 import {IE_OFFLINE_CONFIRMED_LABEL,isIeOfflineConfirmed} from './ie-quote-confirmation';
-import './ie-source-formula.css';
+import './styles/ie-source-formula.css';
 
 const price=(value:number|null|undefined)=>value==null||!Number.isFinite(value)?'待计算':value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const defaults=():SourceFormulaDraft=>({version:'ie-source-excel-v1',sourceFilename:'',sourceSha256:'',costExchangeRateCnyPerUsd:6.5,quoteExchangeRateCnyPerUsd:6.5,finalExchangeRateCnyPerUsd:6.5,factoryMarkupRate:0.3,resultBasis:'source-C73-D73'});

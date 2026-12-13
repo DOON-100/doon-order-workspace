@@ -1,4 +1,3 @@
-// Actual component event regression with synthetic React hooks; no server, files or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const hooks={slots:[],effects:[],index:0,changed:false};
@@ -7,7 +6,6 @@ const react=`const H=globalThis.__cpaHooks;export function useState(initial){con
 const bundled=await build({entryPoints:['app/customer-price-archive-panel.tsx'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'synthetic-hooks',setup(b){
  b.onResolve({filter:/^(react|react\/jsx-runtime|lucide-react)$/},a=>({path:a.path,namespace:'synthetic'}));
  b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));
- // Keep this business-rule harness independent of the separately tested table DOM and filtering hooks.
  b.onResolve({filter:/excel-table$/},()=>({path:'excel',namespace:'synthetic'}));
  b.onResolve({filter:/business-team-client$/},()=>({path:'client',namespace:'synthetic'}));
  b.onResolve({filter:/\.css$/},()=>({path:'css',namespace:'synthetic'}));

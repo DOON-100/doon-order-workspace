@@ -1,5 +1,3 @@
-# Loaded as an initializer only in the independent Chatwoot containers.
-# Google credentials never reach this process. All Gmail I/O runs on Windows.
 require 'base64'
 require 'json'
 require 'digest'
@@ -49,8 +47,6 @@ module DoonGmail
           account = Account.create!(name: '个人 Gmail · 本机同步', locale: account.locale)
           AccountUser.create!(account: account, user: user, role: :administrator)
         end
-        # A native Email channel address is globally unique. Keep any existing
-        # channel intact; this adapter has its own internal routing identifier.
         channel_email = Channel::Email.exists?(email: email) ? "doon-gmail-#{SecureRandom.hex(16)}@connector.invalid" : email
         channel = Channel::Email.create!(account: account, email: channel_email, imap_enabled: false, smtp_enabled: false)
         inbox = account.inboxes.create!(name: '个人 Gmail · 本机同步', channel: channel, enable_auto_assignment: false)
@@ -94,7 +90,6 @@ module DoonGmail
     def sync_conversation(conversation)
       maps = MessageMap.where(link_id: 1, conversation_id: conversation.id, missing: false).to_a
       return if maps.empty?
-      # Do not overwrite an explicit offline user action with an older Gmail snapshot.
       return if Job.where(link_id: 1, conversation_id: conversation.id, kind: 'labels', state: %w[queued leased]).exists?
       unread = maps.select { |m| m.labels.include?('UNREAD') }.map { |m| Message.find(m.message_id).created_at }.min
       last_seen = unread ? unread - 1.second : Time.current
@@ -121,7 +116,6 @@ module DoonGmail
         original = Base64.urlsafe_decode64(data['raw'])
         raise 'Email exceeds supported maximum size' if original.bytesize > 50 * 1024 * 1024
         mail = Mail.read_from_string(original)
-        # An outbound Gmail echo must bind to the original Chatwoot bubble.
         own = Job.where(link_id: l.id, kind: 'send').where("payload->>'rfc_message_id' = ?", "<#{mail.message_id}>").first
         if own
           complete_send(own, data)
@@ -136,8 +130,6 @@ module DoonGmail
           identifier = "doon-gmail:#{l.id}:#{Digest::SHA256.hexdigest(address)}"
           contact = Contact.find_by(account_id: l.account_id, identifier: identifier)
           unless contact
-            # Reusing a different channel's contact would update its activity.
-            # Create our own record; do not change an original contact on collision.
             usable_email = address.match?(Devise.email_regexp) && !Contact.exists?(account_id: l.account_id, email: address)
             contact = Contact.create!(account_id: l.account_id, identifier: identifier,
                                       email: usable_email ? address : nil, name: address.presence || 'Gmail 邮件',
@@ -159,14 +151,12 @@ module DoonGmail
                    content_attributes: { email: serialized, doon_gmail_id: id })
         message.attachments.build(account_id: l.account_id, file_type: 'file',
                                    file: { io: StringIO.new(original), filename: "original-#{id}.eml", content_type: 'message/rfc822' })
-        # Chatwoot permits 15 attachments. The full EML always preserves all parts.
         mail.attachments.first(14).each do |part|
           message.attachments.build(account_id: l.account_id, file_type: attachment_type(part.mime_type),
                                      file: { io: StringIO.new(part.decoded), filename: part.filename.presence || 'attachment', content_type: part.mime_type })
         end
         message.content_attributes['doon_gmail_attachment_note'] = '附件超过界面上限，全部附件保留在 original.eml 中。' if mail.attachments.size > 14
         message.save!
-        # Inline CID images use the same authenticated original-file route.
         mail.attachments.first(14).zip(message.attachments.to_a.drop(1)).each do |part, attachment|
           next if part.content_id.blank?
           cid = part.content_id.delete_prefix('<').delete_suffix('>')
@@ -208,7 +198,6 @@ module DoonGmail
       return super unless DoonGmail.bound?(message.inbox_id)
       DoonGmail.enqueue_send(message)
     rescue StandardError
-      # Logs deliberately exclude MIME, recipients, tokens and exception payloads.
       raise unless DoonGmail.bound?(message.inbox_id)
       message.update!(status: 'failed', content_attributes: message.content_attributes.merge('external_error' => '本机 Gmail 作业创建失败，请检查连接器状态。'))
     end
@@ -226,7 +215,6 @@ module DoonGmail
   end
   module MessageStatus
     def status
-      # `progress` is an existing native Chatwoot UI status. No schema/enum change.
       return 'progress' if outgoing? && !private? && source_id.blank? && self[:status] != 'failed' && DoonGmail.bound?(inbox_id)
       super
     end
@@ -259,7 +247,6 @@ module DoonGmail
     private
     def gmail_action(add, remove)
       return yield unless DoonGmail.bound?(@conversation.inbox_id)
-      # Viewing by a different administrator never mutates the owner's Gmail.
       return yield unless Current.user.id == DoonGmail.link.user_id
       Conversation.transaction { @conversation.lock!; yield; DoonGmail.enqueue_labels(@conversation, add, remove) }
     end
@@ -295,7 +282,6 @@ module DoonGmail
       result = []
       Job.transaction do
         ActiveRecord::Base.connection.execute('SELECT pg_advisory_xact_lock(783426110)')
-        # Only one live request owns the queue, preserving label-action order.
         active = Job.where(link_id: 1, state: 'leased').where('lease_until > ?', Time.current).exists?
         unless active
           job = Job.where(link_id: 1).where("state = 'queued' OR (state = 'leased' AND lease_until <= ?) OR (state = 'uncertain' AND updated_at < ?)", Time.current, 30.seconds.ago).order(:created_at).lock('FOR UPDATE SKIP LOCKED').first

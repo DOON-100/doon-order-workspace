@@ -1,4 +1,5 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
@@ -15,7 +16,7 @@ import {resolveWorkspaceRecordContext} from '@/lib/workspace-record-context';
 import {useBusinessTeamScope} from './business-team-context';
 import {ServiceFollowupBoard} from './service-followup-board';
 import {ServiceSearchSelect} from './service-search-select';
-import './service-workspace.css';
+import './styles/service-workspace.css';
 
 type RecordType='customer_profile'|'followup'|'project'|'sample'|'shipment'|'receivable';
 type Waiting='none'|'customer'|'factory'|'jennifer';
@@ -46,7 +47,7 @@ const detailFields:Record<RecordType,DetailField[]>={
  shipment:[{key:'invoiceNo',label:'发票 / Invoice 号'},{key:'quantity',label:'出货数量（副）',type:'number'},{key:'shipDate',label:'出货日期',type:'date'},{key:'carrier',label:'承运商 / 货代'},{key:'trackingNo',label:'运单 / 提单号'},{key:'packingNote',label:'装箱 / 出货说明',type:'textarea'}],
  receivable:[{key:'invoiceNo',label:'发票 / Invoice 号'},{key:'terms',label:'付款条款',type:'textarea'}],
 };
-const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
 const money=(cents:number|undefined,currency='')=>`${currency} ${((cents||0)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}`.trim();
 const blank=(type:RecordType,customerId=''):Draft=>({type,customerId,orderId:'',teamId:'',ownerId:'',serviceReviewerId:'',salesReviewerId:'',title:'',description:'',status:'open',waitingFor:'none',dueDate:'',nextFollowUp:today(),details:type==='receivable'?{invoiceNo:'',currency:'USD',amount:'',terms:''}:{}});
@@ -97,9 +98,6 @@ export function ServiceWorkspacePanel({data,openOrder,children,onDirtyChange,ini
  const currentOrder=draft?.orderId?orderMap.get(draft.orderId):undefined;
  const editorOrders=visibleOrders.filter(o=>selectedCustomer&&customerOrderKeys(selectedCustomer).some(s=>s.toLowerCase()===o.customer.toLowerCase()));
  const activeTeams=service.teams.filter(t=>t.active);
- // A business team carries the people list and the visibility scope, so only the
- // customer's own teams may be selected. The rest stay listed but disabled, so a
- // shorter list reads as "this customer is not in that team" instead of a bug.
  const customerTeamIds=draft?.customerId?new Set(activeTeams.filter(t=>t.customerIds.includes(draft.customerId)).map(t=>t.id)):null;
  const editorTeams=activeTeams.filter(t=>!customerTeamIds||customerTeamIds.has(t.id));
  const assignments=service.assignmentOptions.find(a=>a.customerId===draft?.customerId&&a.teamId===(draft?.teamId||''));
@@ -120,8 +118,6 @@ export function ServiceWorkspacePanel({data,openOrder,children,onDirtyChange,ini
 
  const clearExtras=()=>{setFile(null);setFileNote('');setFileInputVersion(v=>v+1);setReceiptMode(false);setReceiptAcknowledged(false);setReverseId('');setReverseReason('');setHistory([]);historySequence.current++;};
  const [leaveConfirm,setLeaveConfirm]=useState<null|{title:string;message:string;confirmLabel:string;run:()=>void}>(null);
- // Leaving only needs confirmation when the form actually differs from what was
- // opened; an untouched new record closes straight away.
  const guard=(run:()=>void)=>{if(!dirty){run();return;}setLeaveConfirm({title:'放弃未保存的输入？',message:'有尚未保存的输入。离开会放弃这些输入，是否继续？',confirmLabel:'放弃并离开',run});};
  useEffect(()=>{if(!leaveConfirm)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setLeaveConfirm(null);};window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);},[leaveConfirm]);
  const installDraft=(value:Draft)=>{setDraft(value);setSavedDraft(JSON.stringify(value));clearExtras();setError('');};
@@ -163,8 +159,6 @@ export function ServiceWorkspacePanel({data,openOrder,children,onDirtyChange,ini
    next.orderId='';
    const stillValid=!!next.teamId&&service.teams.some(t=>t.id===next.teamId&&t.active&&t.customerIds.includes(next.customerId));
    if(!stillValid){
-    // A customer that belongs to exactly one team never needs a manual choice;
-    // filling it in keeps the record out of the ungrouped bucket by default.
     const own=next.customerId?service.teams.filter(t=>t.active&&t.customerIds.includes(next.customerId)):[];
     next.teamId=own.length===1?own[0].id:'';
    }
@@ -180,15 +174,11 @@ export function ServiceWorkspacePanel({data,openOrder,children,onDirtyChange,ini
  const beginMutation=()=>{loadSequence.current++;setLoading(false);setSaveToast(null);setBusy(true);setError('');};
  const afterMutation=async(result:{record?:ServiceRecord;item?:ServiceRecord},message:string,background=false)=>{
   const record=result.record||result.item;if(record){setService(s=>({...s,records:[record,...s.records.filter(r=>r.id!==record.id)]}));if(background){draftRef.current=null;setDraft(null);setSavedDraft('');clearExtras();}else installDraft(toDraft(record));}if(background){setNotice('');setSaveToast({sequence:++toastSequence.current,message:'保存成功'});}else setNotice(message);
-  // The committed record is already returned by the server. Refresh receipts,
-  // attachments and directories in the background without holding the save lock.
   const refreshing=reload(),sequence=loadSequence.current;
   const refreshed=refreshing.catch(e=>{if(sequence===loadSequence.current)setError('本次操作已保存，但列表刷新失败：'+(e as Error).message+' 请点击刷新数据，不要重复登记。');});
   if(!background)await refreshed;
  };
  const performSave=async(target:Draft)=>{beginMutation();setNotice('');try{const payload=clone(target);if(payload.type==='shipment'){const raw=String(payload.details.quantity??'').trim();if(raw){if(!/^\d+$/.test(raw)||Number(raw)<1)throw new Error('出货数量须填写大于零的整数。');payload.details.quantity=Number(raw);}else delete payload.details.quantity;}const result=await request('service-save',payload);await afterMutation(result,'已保存，历史版本和原有订单数据均保留。',true);}catch(e){setError(`${(e as Error).message} 当前输入仍保留；如为版本冲突，请先复制需保留的内容，再读取最新版本后重新核对。`);}finally{setBusy(false);}};
- // Saving a customer that belongs to a team as 「未分组」 drops the record out of
- // that team's list and totals, so ask once before letting it through.
  const save=async()=>{const target=draft;if(!target||!service.canWrite||busy)return;
   const own=target.customerId?service.teams.filter(t=>t.active&&t.customerIds.includes(target.customerId)):[];
   if(own.length&&!target.teamId){const customer=customerMap.get(target.customerId);setLeaveConfirm({title:'业务组未选择',message:`${customer?[customer.customerCode,customer.customer].filter(Boolean).join(' · '):'该客户'} 归属${own.map(t=>'「'+t.name+'」').join('、')}，这条记录将存为「未分组」，不会出现在该组的列表与统计中。是否仍然保存？`,confirmLabel:'仍然保存',run:()=>void performSave(target)});return;}

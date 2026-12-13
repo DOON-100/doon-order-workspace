@@ -1,4 +1,5 @@
 'use client';
+import {today} from '@/lib/business-date';
 import {useCallback,useEffect,useId,useMemo,useRef,useState,type ReactNode,type ComponentProps} from 'react';
 import {ArrowRight,Check,ClipboardList,Download,Plus,RefreshCw,Save,ShieldCheck} from 'lucide-react';
 import {Button} from '@/components/ui/button';
@@ -7,7 +8,7 @@ import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-n
 import type {Data} from './workspace';
 import {businessTeamFetch,downloadBusinessTeamFile,getBusinessTeamScope} from './business-team-client';
 import {dateTime} from './ui';
-import './ie-quotes.css';
+import './styles/ie-quotes.css';
 import {IeQuoteChangeLog} from './ie-quote-change-log';
 import {IeQuoteNotificationPanel} from './ie-quote-notification-panel';
 import {IeQuoteSheet} from './ie-quote-sheet';
@@ -45,7 +46,7 @@ type Registry={id:string;version:number;customerAccountId:string;name:string;ref
 export type Catalog={supplier?:string;frameType?:string;processType?:string;color?:string;currency?:string;taxBasis?:'exclusive'|'inclusive';taxRate?:number|null;notes?:string;sourceImportId?:string;sourceSheet?:string;sourceRow?:number;evidenceId?:string;id?:string;version?:number;category:'material'|'process'|'plating'|'general';name:string;specification:string;unit:string;basePrice:NumberValue;standardSeconds:NumberValue;priceSource:string;effectiveDate:string;active:boolean};
 type Index={materialChecklist?:IeMaterialNameItem[];canUse:boolean;quotes:Quote[];toolingChargeSources:Quote[];customers:Customer[];policy:Policy;capabilities:{canCreate?:boolean;canConfigure?:boolean;canReview?:boolean;canFinalApprove?:boolean};toolingRegistry:Registry[];catalog:Catalog[];processPresets:Preset[]};
 const clone=<T,>(value:T):T=>JSON.parse(JSON.stringify(value));
-const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const number=(value:NumberValue|undefined)=>value==null||String(value).trim()===''?null:Number(value);
 const money=(value:NumberValue|undefined)=>number(value)==null?'待确认':Number(value).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const statusLabels=IE_QUOTE_STATUS_LABELS;
@@ -89,7 +90,7 @@ export function IeQuotePanel({data,onDirtyChange,initialContext={},onNavigate}:{
  const editable=authorized&&!historical&&!!draft?.canEdit&&!busy&&!handoffDirty,canCreate=authorized&&!!index?.capabilities.canCreate;
  const fillNames=(index?.policy.boundMembers||[]).filter(member=>member.role==='engineer'||member.role==='reviewer'||member.role==='finalApprover').map(member=>member.name).filter(Boolean).join('、');
  const editingReason=editable&&documentsDirty?'已选择附件，可继续填写报价；完成后点击“上传并保存”。':editable?'点击单元格即可填写，Ctrl+S 保存草稿。金额默认自动计算，也可人工调整并记录原因。':busy?'正在处理，请稍候。':historical?'当前是历史版本，只读；返回当前版本后可继续填写。':documentsDirty?'图纸附件尚有待保存选择，请完成上传或取消本次选择后继续填写。':handoffDirty?'业务下推尚有待保存选择，请完成或取消选择后继续填写。':draft?.status==='submitted'?'这份报价正在审核，退回后可继续修改。':draft?.status==='released'?'这份报价已审核，创建修订草稿后可继续修改，原版保留。':!authorized?'正在核对连接和填写权限，请重新读取。':`当前账号没有填报权限。可填写人员：${fillNames||'已配置填报人'}及管理员。`;
- const patch=(values:Partial<Quote>)=>{if(editable)setDraft(q=>{if(!q)return q;const next={...q,...values};if(values.tooling&&!next.tooling.some(item=>item.chargeMode==='charge'))next.manualAdjustments=(next.manualAdjustments||[]).filter(item=>item.target!==ieAdjustmentTargets.tooling);if(values.lines&&next.manualAdjustments?.length){try{const targets=new Set(calculateIeQuote(payload(next)).adjustmentCells.map(cell=>cell.target));next.manualAdjustments=next.manualAdjustments.filter(item=>targets.has(item.target));}catch{/* Keep entered values for validation; never discard on incomplete input. */}}return next;});};
+ const patch=(values:Partial<Quote>)=>{if(editable)setDraft(q=>{if(!q)return q;const next={...q,...values};if(values.tooling&&!next.tooling.some(item=>item.chargeMode==='charge'))next.manualAdjustments=(next.manualAdjustments||[]).filter(item=>item.target!==ieAdjustmentTargets.tooling);if(values.lines&&next.manualAdjustments?.length){try{const targets=new Set(calculateIeQuote(payload(next)).adjustmentCells.map(cell=>cell.target));next.manualAdjustments=next.manualAdjustments.filter(item=>targets.has(item.target));}catch{ }}return next;});};
  const setAdjustment:IeAdjustmentChange=(target,value,reason,sourceSignature)=>{if(!draft)return;const remaining=(draft.manualAdjustments||[]).filter(item=>item.target!==target);patch({manualAdjustments:number(value)===null?remaining:[...remaining,{target,value,reason,sourceSignature}]});};
  const line=draft?.lines.find(l=>l.id===lineId)||draft?.lines[0];
  const patchLine=(values:Partial<Line>)=>{if(line)patch({lines:draft!.lines.map(l=>l.id===line.id?{...l,...values}:l)});};
@@ -197,7 +198,6 @@ export function IeQuotePanel({data,onDirtyChange,initialContext={},onNavigate}:{
  </div>;
 }
 
-/** Personal tasks show work metadata only; costs remain inside the authorized quote panel. */
 export function IeQuoteTasksPanel({data,onNavigate}:{data:Data;onNavigate?:WorkspaceNavigate}){
  const skipForSystemAdmin=(data.me.username||'').trim().toLowerCase()==='it_admin';
  const [quotes,setQuotes]=useState<Quote[]>([]),[available,setAvailable]=useState(false),[failed,setFailed]=useState(false),requestId=useRef(0),headingId=useId();

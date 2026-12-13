@@ -1,5 +1,3 @@
-// Local maintenance import. Uses the initialized owner, as manage.mjs import does;
-// never reads passwords or sessions. Defaults to a SQLite snapshot rehearsal.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -90,7 +88,6 @@ try{
   const item=await call('customer-project-followup-promote',{token:randomUUID(),id,version:row.version,customerId:entry.customerId,title:entry.title,description:entry.description,code:entry.code});
   promoted.push({sourceId:entry.sourceId,followupId:id,projectId:item.project.id});
  }
- // Reimport with a fresh request token exercises source identity, not token replay.
  const repeated=await call('customer-project-followup-import',{...payload,token:randomUUID()});
  assert.equal(Object.values(repeated.created).reduce((a,b)=>a+b,0),0,'Repeat import created duplicates');
  const after=recordRows(),afterMap=new Map(after.map(row=>[row.id,row]));

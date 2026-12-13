@@ -5,7 +5,6 @@ import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 
-// All fixtures are synthetic; no customer workbook, material number or price is embedded.
 function fixture({conflict=false,formula=false}={}){
  const sheet=XLSX.utils.aoa_to_sheet([
   ['Synthetic spare part quotation'],[],[],[],

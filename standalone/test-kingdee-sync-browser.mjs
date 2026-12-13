@@ -1,4 +1,3 @@
-// UI acceptance against a temporary native server; all query results are synthetic.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

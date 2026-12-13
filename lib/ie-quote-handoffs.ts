@@ -1,4 +1,4 @@
-import {all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount,customerQuoteAccessPolicy} from './customer-quote-access';
 import {explicitCustomerResponsibility,matchesCustomerResponsibility} from './customer-responsibility';
 import {canReadIeQuote,iePolicyMember,isIeApprover,isIeEngineeringMember} from './ie-quote-access';
@@ -6,7 +6,7 @@ import {currentIeQuote,latestReleasedIeVersion,releasedIeSnapshot,type IeQuote} 
 
 export type IeSalesHandoff=Entity & {kind:'ie_quote_sales_handoff';version:number;quoteId:string;quoteVersion:number;customerAccountId:string;recipientMemberIds:string[];recipientNames:string[];createdAt:string;createdBy:string;createdById:string;acceptedBy:{memberId:string;name:string;at:string}[];sourceSnapshot:IeQuote};
 export function ieHandoffCandidates(s:State,q:Pick<IeQuote,'customerAccountId'>){
- const account=all(s,'customer_account').find(a=>a.id===q.customerAccountId) as CustomerAccount|undefined;if(!account?.active)return [];
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',q.customerAccountId);if(!account?.active)return [];
  const excluded=new Set((['engineer','reviewer','finalApprover'] as const).map(role=>iePolicyMember(s,role)?.id));
  const policy=customerQuoteAccessPolicy(s);
  return (all(s,'member') as Member[]).flatMap(m=>{

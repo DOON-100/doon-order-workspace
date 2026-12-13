@@ -5,7 +5,6 @@ import {businessTeamFetch} from './business-team-client';
 
 export type IeMaterialNameItem={catalogId:string;id:string;version:number;name:string;code:string;nameEn:string;sourceSheet:string;sourceRow:number;sourceName?:string;nameUsage?:'part-v1'};
 export type IeMaterialNameReference={catalogId:string;catalogVersion:number;entryId:string;nameUsage?:'part-v1'};
-/** Browsing/searching never changes the quotation. Only a deliberate choice confirms a name. */
 export function IeMaterialPicker({value,label,disabled,onChange,onSelect,reference}:{value:string;label:string;disabled:boolean;onChange:(value:string)=>void;onSelect:(item:IeMaterialNameItem)=>void;reference?:IeMaterialNameReference|null}){
  const listId=useId(),anchor=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),search=useRef<HTMLInputElement>(null),popup=useRef<HTMLDivElement>(null);
  const [open,setOpen]=useState(false),[query,setQuery]=useState(''),[items,setItems]=useState<IeMaterialNameItem[]>([]),[active,setActive]=useState(-1),[loading,setLoading]=useState(false),[error,setError]=useState(''),[total,setTotal]=useState(0),[position,setPosition]=useState({top:0,left:0,width:360,maxHeight:300});

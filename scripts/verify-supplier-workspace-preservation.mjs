@@ -1,5 +1,3 @@
-// Hash-only, read-only checkpoints around the first preview + commit of one source file.
-// Run before the preview, and after its successful commit. Never import the application runtime.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -20,7 +18,6 @@ export async function supplierWorkspaceFingerprint(directory){
   for(const row of db.prepare('SELECT id,kind,data FROM records WHERE kind IN (?,?) ORDER BY id').all(importKind,snapshotKind)){
    const value=JSON.parse(row.data);
    if(!/^[a-f0-9]{64}$/.test(value.hash||'')||!/^[a-f0-9]{64}$/.test(value.rowsHash||''))fail('A source record lacks valid integrity hashes.');
-   // No source fields or filenames are written into the checkpoint or console output.
    sources[sha(row.id)]={kindHash:sha(row.kind),sourceHash:value.hash,rowsHash:value.rowsHash,
     filePathHash:sha(sha(String(value.fileKey))),rowsPathHash:sha(sha(String(value.rowsKey))),
     payloadHash:digest({headers:value.headers,metadata:value.metadata,hash:value.hash,rowsHash:value.rowsHash,rowsKey:value.rowsKey,fileKey:value.fileKey}),

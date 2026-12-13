@@ -62,7 +62,6 @@ assert.deepEqual(projectListFilterValues([],4,['Synthetic candidate without task
 const manyRows=Array.from({length:160},(_,index)=>row('synthetic-'+index,[index===159?names.later:names.first]));
 assert.deepEqual(manyRows.filter(item=>matchesProjectListFilters(item,{4:[names.later]})).slice(0,20).map(item=>item.id),['synthetic-159'],'Filtering the complete input precedes any page slice');
 
-// Exercise the real list state and CPTable prop forwarding with synthetic records.
 const stubs={
  react:`export const Fragment='fragment';export const useMemo=fn=>fn();export const useCallback=fn=>fn;export const useEffect=()=>{};export const useRef=value=>({current:value});export function useState(initial){const h=globalThis.__projectListFilterHooks,i=h.index++;if(!(i in h.slots))h.slots[i]=typeof initial==='function'?initial():initial;return [h.slots[i],value=>{h.slots[i]=typeof value==='function'?value(h.slots[i]):value;}];}`,
  'react/jsx-runtime':`export const Fragment='fragment';export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;`,

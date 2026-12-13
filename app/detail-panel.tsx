@@ -4,7 +4,7 @@ import {LedgerEditor} from './ledger-panels';
 import {DrawingCorrectionPanel} from './drawing-correction-panel';
 import {lossBalance} from '@/lib/losses';
 import {departmentColumns} from '@/lib/departments';
-import {warehouse,outstanding,currentStage,colLabels} from '@/lib/ledger';
+import {warehouse,currentStage,colLabels} from '@/lib/ledger';
 import {useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
@@ -15,7 +15,7 @@ import {Checkbox} from '@/components/ui/checkbox';
 import {Paperclip,Save,Plus} from 'lucide-react';
 import {Choice,Field,Input,Grid,dateTime,request,type Act} from './ui';
 import type {Data} from './workspace';
-import {allowedFields,fields,fieldLabels,packed,productTypeOf,progress,stages,type Entity,type Order} from '@/lib/domain';
+import {allowedFields,fields,fieldLabels,productTypeOf,progress,stages,type Entity,type Order} from '@/lib/domain';
 export type OrderDetailTab='follow'|'history'|'production'|'extra'|'ledger';
 export function DetailPanel({order,data,onClose,onSelect,act,busy,initialTab}:{order:Order;data:Data;onClose:()=>void;onSelect:(o:Order)=>void;act:Act;busy:boolean;initialTab?:OrderDetailTab}){const [drawingEditing,setDrawingEditing]=useState(false),[evidenceDirty,setEvidenceDirty]=useState(false);const close=()=>{if(!drawingEditing&&!evidenceDirty&&!busy)onClose();};return <Dialog open onOpenChange={v=>{if(!v)close();}}><DialogContent className="dialog-scroll sm:max-w-[1000px]"><BusinessFollowupProvider module="orders" collection="orders" recordId={order.id} sectionKey="record" identityKey={data.me.id} onDirtyChange={setEvidenceDirty}><Detail key={order.id+':'+order.version} order={order} data={data} onClose={close} onSelect={onSelect} act={act} busy={busy} initialTab={initialTab} drawingEditing={drawingEditing||evidenceDirty} onDrawingEditingChange={setDrawingEditing}/><BusinessFollowupSlot title="本条订单的附件与沟通"/></BusinessFollowupProvider></DialogContent></Dialog>;}
 function Detail({order:o,data,onClose,onSelect,act,busy,initialTab,drawingEditing,onDrawingEditingChange}:any){

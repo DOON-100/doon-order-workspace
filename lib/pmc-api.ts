@@ -1,7 +1,7 @@
 import {assertHandoffProductionGate,requiresProductionGate} from './handoff-production-gate';
 import {processDate} from './process-date';
 import {z} from 'zod';
-import {all,broad,canEditDeliveryMonth,canRead,now,strictDate,type Entity,type Member,type Order,type State} from './domain';
+import {all,broad,canEditDeliveryMonth,canRead,now,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {active,automaticDates,colLabels} from './ledger';
 import {deliveryMonthLabel,deliveryMonthValue,pmcOrderColumnRestriction,pmcSaveColumns,pmcValue,type PmcRound} from './pmc';

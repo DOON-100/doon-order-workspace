@@ -10,7 +10,8 @@ import {personnelTypeOf} from './personnel.mjs';
 
 export const dataDir=path.resolve(process.env.DOON_DATA_DIR||'lan-data');
 mkdirSync(dataDir,{recursive:true});
-export const db=new DatabaseSync(path.join(dataDir,'workspace.sqlite'));
+const databaseFile=path.join(dataDir,'workspace.sqlite');
+export const db=new DatabaseSync(databaseFile);
 db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
 db.exec(`CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS idx_records_kind ON records(kind);
@@ -23,7 +24,6 @@ CREATE TABLE IF NOT EXISTS login_attempts(key TEXT PRIMARY KEY,failures INTEGER 
 CREATE TABLE IF NOT EXISTS local_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);`);
 
 export const context=new AsyncLocalStorage();
-// Identity is established by the local password/session handler, never by request headers.
 export async function getChatGPTUser(){return context.getStore()?.identity||null;}
 class Statement {
  constructor(sql,args=[]){this.sql=sql;this.args=args;}
@@ -34,8 +34,8 @@ class Statement {
 }
 export function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const value=fn();db.exec('COMMIT');return value;}catch(e){db.exec('ROLLBACK');throw e;}}
 export function records(){return db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data));}
-// Yielding readers must not accumulate an unbounded number of full snapshots.
-// Only member-only reads bypass this FIFO so enrollment stays responsive.
+let auditTurn=Promise.resolve();
+function yieldAuditBatch(){return auditTurn=auditTurn.then(()=>yieldTurn());}
 let snapshotReaders=0;
 const snapshotWaiters=[];
 async function acquireSnapshotReader(){
@@ -43,9 +43,6 @@ async function acquireSnapshotReader(){
  await new Promise(resolve=>snapshotWaiters.push(resolve));
 }
 function releaseSnapshotReader(){const next=snapshotWaiters.shift();if(next)next();else snapshotReaders--;}
-// No long-lived cursor/transaction crosses an await. snapshot() checks the
-// workspace revision around all batches and retries a changed read, never a write.
-// One indivisible legacy record may exceed the byte budget; it is preserved whole.
 export async function readSnapshot(kinds,excludeAudit=false){
  if(kinds&&!kinds.length)return [];
  const bulk=!kinds||kinds.some(kind=>kind!=='member');
@@ -53,21 +50,22 @@ export async function readSnapshot(kinds,excludeAudit=false){
  try{return await readSnapshotBatches(kinds,excludeAudit);}finally{if(bulk)releaseSnapshotReader();}
 }
 async function readSnapshotBatches(kinds,excludeAudit){
- const usernames=new Map(db.prepare('SELECT member_id,username FROM local_accounts').all().map(a=>[a.member_id,a.username]));
- const items=[];let cursor;
- const filter=kinds?'kind IN ('+kinds.map(()=>'?').join(',')+')':excludeAudit?"kind!='audit'":null;
- const first=db.prepare('SELECT CAST(rowid AS TEXT) AS cursor,data FROM records'+(filter?' WHERE '+filter:'')+' ORDER BY rowid LIMIT 64');
- const next=db.prepare('SELECT CAST(rowid AS TEXT) AS cursor,data FROM records WHERE '+(filter?filter+' AND ':'')+'rowid>? ORDER BY rowid LIMIT 64');
- while(true){
-  await yieldTurn();let count=0,bytes=0;
-  // String cursors preserve negative, zero and full 64-bit SQLite rowids.
-  for(const row of (cursor===undefined?first:next).iterate(...(kinds||[]),...(cursor===undefined?[]:[cursor]))){
+ const reader=new DatabaseSync(databaseFile,{readOnly:true});
+ try{
+  reader.exec('PRAGMA busy_timeout=5000; BEGIN');
+  const usernames=new Map(reader.prepare('SELECT member_id,username FROM local_accounts').all().map(a=>[a.member_id,a.username]));
+  const filter=kinds?'kind IN ('+kinds.map(()=>'?').join(',')+')':excludeAudit?"kind!='audit'":null;
+  const where=filter?' WHERE rowid IN (SELECT rowid FROM records INDEXED BY idx_records_kind WHERE '+filter+')':'';
+  const rows=reader.prepare('SELECT data FROM records'+where+' ORDER BY rowid');
+  const items=[];let bytes=0;
+  await yieldTurn();
+  for(const row of rows.iterate(...(kinds||[]))){
    const item=JSON.parse(row.data);if(item.kind==='member'&&usernames.has(item.id))item.username=usernames.get(item.id);
-   items.push(item);cursor=row.cursor;count++;bytes+=Buffer.byteLength(row.data);
-   if(bytes>=1024*1024)break;
+   items.push(item);bytes+=Buffer.byteLength(row.data);
+   if(items.length%64===0||bytes>=1024*1024){bytes=0;await yieldTurn();}
   }
-  if(!count)return items;
- }
+  return items;
+ }finally{reader.close();}
 }
 export function saveRecords(items){for(const item of items)db.prepare('INSERT INTO records VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').run(item.id,item.kind,JSON.stringify(item));db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();}
 export function memberFor(account){const row=account&&db.prepare("SELECT data FROM records WHERE id=? AND kind='member'").get(account.member_id);return row?{...JSON.parse(row.data),username:account.username}:null;}
@@ -80,14 +78,19 @@ export function auditLocal(member,action,target){return {id:'audit_'+randomUUID(
 const objectDir=path.join(dataDir,'files');mkdirSync(objectDir,{recursive:true});
 function objectName(key){return createHash('sha256').update(String(key)).digest('hex');}
 function objectPath(key){return path.join(objectDir,objectName(key));}
-// Server-only credentials: never included in the browser build or stored in business records.
 const kingdeeReadonlyEnv=Object.fromEntries(['READONLY_ENABLED','SALES_WRITE_ENABLED','SUPPLIER_SYNC_ENABLED','PENDING_SYNC_ENABLED','CLIENT_ID','CLIENT_SECRET','INSTANCE_ID','ACCOUNT_ID'].map(key=>['DOON_KINGDEE_'+key,process.env['DOON_KINGDEE_'+key]]));
 const mesReadonlyEnv=Object.fromEntries(['READONLY_ENABLED','BASE_URL','ACCESS_KEY_ID','ACCESS_KEY_SECRET','ALLOW_HTTP','WORKORDER_STATUSES','DEPARTMENT_ID','SHIFT_START','SHIFT_END','MEMBER_SCOPES','SYNC_ENABLED','SYNC_INTERVAL_SECONDS','HISTORY_START','PROCEDURE_HISTORY_START','RECENT_RECHECK_DAYS','ERROR_RECHECK_DAYS','HISTORY_BATCH_DAYS'].map(key=>['DOON_MES_'+key,process.env['DOON_MES_'+key]]));
-export const env={...kingdeeReadonlyEnv,...mesReadonlyEnv,IE_MAIL:createIeMailAdapter(),DB:{prepare:sql=>new Statement(sql),drawingRequesters,readSnapshot,batch:async statements=>transaction(()=>statements.map(s=>db.prepare(s.sql).run(...s.args)))},BUCKET:{
+export const env={...kingdeeReadonlyEnv,...mesReadonlyEnv,IE_MAIL:createIeMailAdapter(),DB:{prepare:sql=>new Statement(sql),drawingRequesters,yieldAuditBatch,readSnapshot,batch:async statements=>transaction(()=>statements.map(s=>db.prepare(s.sql).run(...s.args)))},BUCKET:{
  async delete(key){await fs.rm(objectPath(key),{force:true});},
  async put(key,value){const target=objectPath(key),temp=target+'.'+randomUUID()+'.tmp';const bytes=typeof value==='string'?Buffer.from(value):Buffer.from(value);await fs.writeFile(temp,bytes);await fs.rename(temp,target);},
  async get(key){try{const body=await fs.readFile(objectPath(key));return {body,json:async()=>JSON.parse(body.toString()),arrayBuffer:async()=>body.buffer.slice(body.byteOffset,body.byteOffset+body.byteLength)};}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 }};
+if(['DOON_DEEPSEEK_KEY_FILE','DOON_DEEPSEEK_SECRET_FILE','DOON_DEEPSEEK_API_KEY'].some(name=>name in process.env)){
+ try{
+  const {deepseekApiKey}=await import('./deepseek-config.mjs');
+  Object.defineProperty(env,'DOON_DEEPSEEK_API_KEY',{value:deepseekApiKey()});
+ }catch{console.warn('DeepSeek 配置无效，已停用模型请求。');}
+}
 const sha256Pattern=/^[0-9a-f]{64}$/i;
 async function fileDigest(filename){
  const hash=createHash('sha256');
@@ -112,7 +115,6 @@ function addBackupImage(references,key){
 
 function addRecordBackupReferences(record,references,materialBatches){
  if(!record||typeof record!=='object')return;
- // These are persisted object keys. Other business fields named "key" are not objects.
  addBackupReference(references,record.fileKey,record.sha256||record.hash||record.sourceHash);
  addBackupReference(references,record.sourceFileKey,record.sourceSha256||record.sourceHash);
  addBackupReference(references,record.preparedFileKey,record.preparedSha256);
@@ -133,7 +135,6 @@ function addRecordBackupReferences(record,references,materialBatches){
 }
 
 async function readBackupSnapshot(filename){
- // Any journal change is confined to the backup so the snapshot stands on its own.
  const check=new DatabaseSync(filename);
  try{
   check.exec('PRAGMA journal_mode=DELETE');
@@ -167,7 +168,6 @@ async function copyBackupObjects(directory,references,materialBatches){
    await fs.copyFile(source,target);
    original=await fileDigest(source);
   }catch(error){
-   // A concurrent upload may remove a newly written object after its transaction was rolled back.
    if(error.code!=='ENOENT'||references.has(entry.name))throw error;
    await fs.rm(target,{force:true});
    continue;
@@ -199,7 +199,6 @@ export async function makeBackup(){
   const databaseFile=path.join(pending,'workspace.sqlite');
   await backup(db,databaseFile);
   const {count,references,materialBatches}=await readBackupSnapshot(databaseFile);
-  // Copy after the online snapshot so every committed reference should have a stored object.
   const files=await copyBackupObjects(path.join(pending,'files'),references,materialBatches);
   const database=await fileDigest(databaseFile);
   const metadata={at:new Date().toISOString(),folder:target,integrity:'ok',records:count,files:files.length};

@@ -1,4 +1,6 @@
-import {orderPiDay,orderPiDue,orderPiDueInfo} from './ar-order-pi-due';
+import {today as orderPiToday} from './business-date';
+export {orderPiToday};
+import {orderPiDue} from './ar-order-pi-due';
 export {orderPiDay,orderPiDue,orderPiDueInfo} from './ar-order-pi-due';
 import {all,canRead,clean,indexReadState,readStateIndexToken,recordById,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {arModuleAccess,arModuleActor,arModuleAdmin,arModuleCustomerAllowed,arModuleRecordAllowed} from './ar-module-access';
@@ -18,11 +20,10 @@ export const orderPiRules=[
  {id:'fixed',name:'固定付款日（需管理员确认）',trigger:'fixed',days:0},
 ];
 const key=(value:unknown)=>clean(value).toLowerCase();
-export const orderPiToday=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+
 export function orderPiCustomer(s:State,m:Member,id:string){const c=recordById(s,id,'customer_account') as CustomerAccount|undefined;return c&&arModuleCustomerAllowed(s,m,id)&&assignedServiceCustomer(s,arModuleActor(s,m),c)?c:undefined;}
 export function orderPiWritable(s:State,m:Member){const access=arModuleAccess(s,m);return access.allowed&&!access.readOnly&&(access.admin||['sales','clerk','pmc'].includes(arModuleActor(s,m).role));}
 export function orderPiVisible(s:State,m:Member,r:Entity){const a=arModuleAccess(s,m);return a.allowed&&(a.admin||a.teamIds.includes(r.teamId)&&arModuleCustomerAllowed(s,m,r.customerId));}
-/** Only unique exact customer identities are joined. A missing code is never guessed. */
 const sourceCustomerIndexes=new WeakMap<object,Map<string,CustomerAccount[]>>();
 export function orderPiSourceCustomer(s:State,r:Entity){const view=readStateIndexToken(s)?s:indexReadState({...s,records:s.records.slice()}),token=readStateIndexToken(view)!;let index=sourceCustomerIndexes.get(token);if(!index){index=new Map();for(const c of all(view,'customer_account') as CustomerAccount[])for(const value of serviceOrderCustomerKeys(view,c)){const k=key(value);if(!k)continue;const matches=index.get(k)||[];if(!matches.some(a=>a.id===c.id))matches.push(c);index.set(k,matches);}sourceCustomerIndexes.set(token,index);}const matches=index.get(key(r.customer))||[];return matches.length===1?matches[0]:undefined;}
 export function orderPiSource(s:State,m:Member,kind:string,id:string,customerId:string){
@@ -48,7 +49,6 @@ export function orderPiTerm(s:State,code:string){
  return {id:code,name:term.name+' · '+stage.label,trigger:triggers[stage.trigger],days:stage.days,source:'approved',version:term.version,sourceTermId:term.id,sourceStageId:stage.id};
 }
 export function orderPiCovered(s:State,piId:string,excludeId=''){const legacy=orderPiLegacyReservation(s,piId);if(legacy.pending)return Number.MAX_SAFE_INTEGER;return legacy.amountCents+all(s,'ar_order_pi').filter(p=>p.status==='registered'&&p.id!==excludeId).flatMap(p=>p.covers||[]).filter(c=>c.piId===piId).reduce((n,c)=>n+c.amountCents,0);}
-/** Server-side association: a display name or blank order number is never a match. */
 export function orderPiPrepaymentMatch(s:State,m:Member,source:Entity){
  const matches=all(s,'ar_order_pi').filter(p=>p.status==='registered'&&p.piType==='prepayment'&&p.customerId===source.customerId&&orderPiVisible(s,m,p)&&(!source.sourceTeamId||p.teamId===source.sourceTeamId)&&orderPiSameOrder(p,source)&&p.chargeCents-orderPiCovered(s,p.id)>0).sort((a,b)=>(a.issueDate||a.createdAt||'').localeCompare(b.issueDate||b.createdAt||'')||a.id.localeCompare(b.id));
  const distinct=(field:string)=>[...new Set(matches.map(p=>p[field]).filter(v=>v!==undefined&&v!==null&&v!==''))];
@@ -56,7 +56,6 @@ export function orderPiPrepaymentMatch(s:State,m:Member,source:Entity){
  let termCode='';const contracts=[...new Set(matches.map(p=>p.termSnapshot?.sourceTermId).filter(Boolean))];if(contracts.length===1){const term=activePaymentTerm(s,contracts[0]),stages=term?.bulk.filter(t=>['after_shipment','shipment_month_end'].includes(t.trigger))||[];if(stages.length===1)termCode='approved|'+term!.id+'|'+stages[0].id;}
  return {prepaymentPiIds:matches.map(p=>p.id),prepaymentPrefill:consistent?{currency:matches[0].currency,seller:matches[0].seller,receivingEntity:matches[0].receivingEntity,teamId:matches[0].teamId,receivingAccount:distinct('receivingAccount')[0]||'',basis:matches[0].basis||'',piNumbers:matches.map(p=>p.piNo),termCode}:null,prepaymentMatchConflict:matches.length>0&&!consistent};
 }
-/** Cash remains in the existing bank ledger; only explicit final-confirmed allocations reduce a PI. */
 export function orderPiReceived(s:State,piId:string){return piReceived(s,piId);}
 export function orderPiDto(s:State,m:Member,r:Entity):Entity{const c=recordById(s,r.customerId,'customer_account'),team=recordById(s,r.teamId,'customer_project_team'),receivedCents=orderPiReceived(s,r.id),balanceCents=Number.isSafeInteger(r.chargeCents)?r.chargeCents-receivedCents:null,dueDate=orderPiDue(r),today=orderPiToday(),reservation=orderPiLegacyReservation(s,r.id),remainingDepositCents=r.piType==='prepayment'?(reservation.pending||!Number.isSafeInteger(r.chargeCents)?null:Math.max(0,r.chargeCents-orderPiCovered(s,r.id))):0;
  const claims=all(s,piClaimKind).filter(c=>c.piIds.includes(r.id)).map(c=>piClaimState(s,c)),pendingClaims=claims.filter(c=>['submitted','exception'].includes(c.status)).length,paymentStatus=r.status==='draft'?'draft':r.status==='pending_review'?'pending_review':balanceCents===0?'paid':receivedCents>0?'partial':pendingClaims?'reported':claims.some(c=>c.status==='matched')?'bank_confirmed':'unpaid';

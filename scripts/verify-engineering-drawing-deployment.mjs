@@ -1,4 +1,3 @@
-// Read-only deployment preservation gate; no password hashes or sessions are selected.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';

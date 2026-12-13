@@ -1,4 +1,3 @@
-// Synthetic SOP/MES closure regression against a staging build, never production.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -93,7 +92,6 @@ try{
  assert.equal(JSON.stringify(await workspace('sop-data',undefined,engineer)),baseline);
  pass('缺少 MES 凭证、把 SOP 文件充当上传凭证、尚未实际登记即确认均被拒绝，记录保持不变');
 
- // A valid proof attachment still cannot authorize a mismatched SOP version.
  const proofForm=new FormData();proofForm.set('sopId',sop.id);proofForm.set('purpose','mes_evidence');proofForm.set('file',new File([await fs.readFile(evidenceFile)],path.basename(evidenceFile),{type:'application/pdf'}));
  await workspace('sop-attachment',proofForm,engineer);
  state=await workspace('sop-data',undefined,engineer);const proof=state.attachments.find(file=>file.filename===path.basename(evidenceFile));assert(proof);
@@ -141,7 +139,6 @@ try{
  assert.equal((await workspace('sop-data',undefined,admin)).records.find(row=>row.id===next.id).status,'待更新SOP');
  pass('再次改图创建新的 V3 义务；旧版本、原件和上传证据保留，旧确认无法关闭新义务');
 
- // The board uses the same record, rather than a separate unlinked summary.
  await adminPage.getByRole('button',{name:'工程管理看板',exact:true}).click();
  const board=adminPage.getByRole('region',{name:'工程任务看板',exact:true});
  await board.getByLabel('搜索工程任务',{exact:true}).fill('MODEL-SOP');

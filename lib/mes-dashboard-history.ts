@@ -12,7 +12,6 @@ export function mesHistoryPolicy(e:MesSettings){
  const number=(key:string,fallback:number,max:number)=>{const raw=e[key]??String(fallback);if(typeof raw!=='string'||!/^\d+$/.test(raw)||Number(raw)<1||Number(raw)>max)throw Error('MES 重查天数或回补批次超出允许范围。');return Number(raw);};
  return {start:day('DOON_MES_HISTORY_START','2026-06-01'),procedureStart:day('DOON_MES_PROCEDURE_HISTORY_START','2026-01-01'),recentDays:number('DOON_MES_RECENT_RECHECK_DAYS',7,31),errorDays:number('DOON_MES_ERROR_RECHECK_DAYS',14,90),batchDays:number('DOON_MES_HISTORY_BATCH_DAYS',14,31)};
 }
-/** Upsert source facts by stable identity. An empty change-window response never erases history. */
 export function mesMergeRows(previous:MesRow[],incoming:MesRow[],keys:string[]){
  const map=new Map<string,MesRow>();
  for(const row of [...previous,...incoming]){
@@ -22,7 +21,6 @@ export function mesMergeRows(previous:MesRow[],incoming:MesRow[],keys:string[]){
  if(map.size>100000)throw Error('MES 历史缓存超过单来源上限，请缩小回补范围。');
  return [...map.values()];
 }
-/** One bounded source batch per tick; failure does not advance that source's cursor. */
 export async function mesHistoryBatch(previous:MesHistory|undefined,policy:ReturnType<typeof mesHistoryPolicy>,asOf:string,read:(source:MesHistorySource,start:string,end:string)=>Promise<void>):Promise<MesHistory>{
  const sources={...(previous?.order==='recent-first'?previous.sources:{})};
  const next=Number.isSafeInteger(previous?.nextSource)&&previous!.nextSource>=0?previous!.nextSource%historySources.length:0;
@@ -35,8 +33,6 @@ export async function mesHistoryBatch(previous:MesHistory|undefined,policy:Retur
   const index=(next+offset)%historySources.length,source=historySources[index],old=sources[source]!;
   const {start}=old;
   const batchDays=Number.isSafeInteger(old.batchDays)&&(old.batchDays??0)>0?Math.min(old.batchDays!,policy.batchDays):policy.batchDays;
-  // Fill newest history first, then move backwards. Completed sources catch up new days
-  // without discarding their older coverage or restarting the whole scan.
   const catchUp=Boolean(old.through&&old.through<yesterday);
   const end=catchUp?[mesShiftDay(old.through,batchDays),yesterday].sort()[0]:[old.nextDay,yesterday].sort()[0];
   const from=catchUp?mesShiftDay(old.through,1):[mesShiftDay(end,1-batchDays),start].sort().at(-1)!;

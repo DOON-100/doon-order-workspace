@@ -1,4 +1,3 @@
-# Code-only release. No imports, migrations, grants, customer changes or seeding.
 $ErrorActionPreference='Stop'
 $projectRoot=(Resolve-Path -LiteralPath (Split-Path $PSScriptRoot -Parent)).Path
 Set-Location -LiteralPath $projectRoot
@@ -44,7 +43,6 @@ function Test-ReleaseHealth {
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
 $rollback=Join-Path $projectRoot ('test-output\customer-project-code-rollback-'+$stamp)
 $checkpoint=Join-Path $projectRoot ('test-output\customer-project-preservation-'+$stamp+'.json')
-# Every computed copy target is checked to remain within this workspace.
 foreach ($target in @($rollback,$checkpoint)) { if (-not [IO.Path]::GetFullPath($target).StartsWith($projectRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Output escapes workspace.' } }
 New-Item -ItemType Directory -Path $rollback|Out-Null
 Get-ChildItem -LiteralPath $live|ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $rollback -Recurse -Force }
@@ -53,14 +51,12 @@ $codeTouched=$false
 try {
  $maintenance=$true
  Stop-VerifiedService
- # Independent SQLite backup uses a read-only source connection, never runtime initialization.
  $backupPath=Join-Path $projectRoot ('test-output\customer-project-data-backup-'+$stamp)
  $stoppedBackup=& $nodePath 'scripts/backup-customer-project-release.mjs' $backupPath
  if ($LASTEXITCODE -ne 0) { throw 'Stopped-service consistent backup failed.' }
  $before=& $nodePath 'scripts/verify-customer-quote-deployment.mjs' before $checkpoint
  if ($LASTEXITCODE -ne 0) { throw 'Read-only preservation checkpoint failed.' }
  $codeTouched=$true
- # Never copy to lan-data. Keep old hashed assets available for existing tabs.
  Get-ChildItem -LiteralPath $stage|ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $live -Recurse -Force }
  $after=& $nodePath 'scripts/verify-customer-quote-deployment.mjs' after $checkpoint --unchanged
  if ($LASTEXITCODE -ne 0) { throw 'Code replacement changed business records, attachments or accounts.' }
@@ -69,7 +65,6 @@ try {
  $page=Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8787/customer-projects' -TimeoutSec 15
  $expectedHtml=[IO.File]::ReadAllText((Join-Path $stage 'client\index.html'))
  if ($page.StatusCode -ne 200 -or $page.Content -ne $expectedHtml) { throw 'Served page does not match tested release.' }
- # Startup and anonymous verification must not initialize project business data.
  $started=& $nodePath 'scripts/verify-customer-quote-deployment.mjs' after $checkpoint --unchanged
  if ($LASTEXITCODE -ne 0) { throw 'Business preservation differs after startup; investigate concurrent employee activity.' }
  $maintenance=$false

@@ -1,4 +1,3 @@
-/** Decimal arithmetic shared by historical documents, PI and bank metadata. No float rounding. */
 export const arMoneyLimit=100_000_000_000;
 export function arSignedMoney(value:string):number{
  const raw=value.trim();if(!/^-?(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(raw))throw new Error('金额须为整分十进制数，最多两位小数');

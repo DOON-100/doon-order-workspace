@@ -4,8 +4,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Load the independent fixed-fee entry, not the main workspace route. An import
-// cycle here once reached IE schema initialization before its numeric schema.
 const dir=path.resolve('test-output','ie-offline-imports-'+process.pid);await fs.mkdir(dir,{recursive:true});
 const outfile=path.join(dir,'entry.mjs');
 const result=await build({stdin:{contents:"export {fixedToolFeesGet,fixedToolFeesPost} from './lib/fixed-tool-fees';export {businessFollowupScopeIdentity} from './lib/business-followup-scope';",resolveDir:process.cwd(),sourcefile:'synthetic-offline-import-entry.ts'},outfile,bundle:true,platform:'node',format:'esm',packages:'external',metafile:true,alias:{'@':process.cwd()},plugins:[{name:'synthetic-no-environment',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'cloudflare',namespace:'synthetic'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'auth',namespace:'synthetic'}));b.onLoad({filter:/.*/,namespace:'synthetic'},args=>({contents:args.path==='auth'?'export async function getChatGPTUser(){return null}':'export const env={};'}));}}]});

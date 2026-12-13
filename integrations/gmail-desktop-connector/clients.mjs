@@ -27,7 +27,6 @@ export class Bridge{
     let size=0,chunks=[];res.on('data',b=>{size+=b.length;if(size>60*1024*1024){req.destroy();return;}chunks.push(b);});
     res.on('end',()=>{try{const data=JSON.parse(Buffer.concat(chunks));if(res.statusCode<200||res.statusCode>=300){const e=Error('Chatwoot 接口暂时不可用（'+res.statusCode+'）。');e.status=res.statusCode;return reject(e);}resolve(data);}catch{reject(Error('Chatwoot 响应无效。'));}});res.on('error',reject);
    });
-   // Pin the exact certificate before writing ANY credentials or content.
    req.on('socket',socket=>socket.once('secureConnect',()=>{
     const expected=Buffer.from(this.config.fingerprint.toUpperCase()),actual=Buffer.from(socket.getPeerCertificate().fingerprint256||'');
     if(expected.length!==actual.length||!timingSafeEqual(expected,actual)){req.destroy(Error('服务器证书发生变化，请重新核对证书指纹。'));return;}

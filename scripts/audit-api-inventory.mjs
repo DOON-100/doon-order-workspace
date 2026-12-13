@@ -1,9 +1,9 @@
-// Static source inventory only. Never imports application modules or calls an API.
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import ts from 'typescript';
+import {inventoryJson} from './lib/inventory-json.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const entry='app/api/workspace/[action]/route.ts';
@@ -38,6 +38,10 @@ function evaluate(node,file,locals=new Map(),seen=new Set()){
  node=unwrap(node);if(!node)return undefined;
  if(ts.isStringLiteralLike(node))return node.text;
  if(ts.isNumericLiteral(node))return Number(node.text);
+ if(ts.isNewExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==='Set'&&node.arguments?.length===1){
+  const items=evaluate(node.arguments[0],file,locals,seen);
+  return Array.isArray(items)&&items.every(item=>typeof item==='string')?new Set(items):undefined;
+ }
  if(ts.isArrayLiteralExpression(node)){
   const values=node.elements.map(item=>ts.isSpreadElement(item)?evaluate(item.expression,file,locals,seen):evaluate(item,file,locals,seen));
   return values.some(value=>value===undefined)?undefined:values.flat();
@@ -96,7 +100,6 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
  const locals=new Map(),aliases=new Map([[param,prefix]]),nextChain=[...chain,`${file.relative}#${name}`],prefixes=[];
  walk(fn.body,node=>{if(ts.isVariableDeclaration(node)&&ts.isIdentifier(node.name)&&node.initializer)locals.set(node.name.text,node.initializer);});
  walk(fn.body,node=>{if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&node.expression.name.text==='startsWith'&&node.expression.expression.getText()===param){const value=evaluate(node.arguments[0],file,locals);if(typeof value==='string')prefixes.push(value);}});
- // Recognize action suffix dispatch, e.g. name=action.slice('customer-project-'.length).
  for(const [variable,raw] of locals){
   const value=unwrap(raw);
   if(ts.isCallExpression(value)&&ts.isPropertyAccessExpression(value.expression)&&value.expression.name.text==='slice'&&ts.isIdentifier(value.expression.expression)&&aliases.has(value.expression.expression.text)){
@@ -110,12 +113,31 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
   }
  }
  const alias=node=>ts.isIdentifier(unwrap(node))?aliases.get(unwrap(node).text):undefined;
+ function guardedHandler(node){
+  if(!ts.isIfStatement(node.parent)||node.parent.expression!==node)return;
+  const guard=ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)?node.expression.expression:
+   ts.isBinaryExpression(node)&&node.operatorToken.kind===ts.SyntaxKind.EqualsEqualsEqualsToken?node.right:undefined;
+  const origin=guard&&ts.isIdentifier(guard)&&file.imports.get(guard.text);
+  if(!origin)return;
+  const handlers=[];
+  walk(node.parent.thenStatement,child=>{
+   if(!ts.isCallExpression(child)||!ts.isIdentifier(child.expression))return;
+   const name=child.expression.text;
+   if(file.imports.get(name)?.file===origin.file&&name.endsWith(method==='GET'?'Get':'Post'))handlers.push(resolveFunction(file,name));
+  });
+  if(handlers.length===1)return handlers[0];
+ }
  function add(value,node,kind){
+  const handler=guardedHandler(node);
   for(const action of [value].flat()){
    if(typeof action!=='string'||!/^[a-z][a-z0-9-]*$/.test(action)){unresolved.push({file:file.relative,line:line(node),expression:node.getText().slice(0,180)});continue;}
    const id=method+' '+action,row=endpoints.get(id)||{method,action,path:'/api/workspace/'+action,evidence:[]};
    const proof={file:file.relative,line:line(node),handler:name,kind,chain:nextChain};
    if(!row.evidence.some(p=>p.file===proof.file&&p.line===proof.line&&p.kind===kind))row.evidence.push(proof);
+   if(handler&&!row.evidence.some(p=>p.file===handler.file.relative&&p.handler===handler.name)){
+    const target=handler.file.relative;
+    row.evidence.push({file:target,line:line(handler.fn),handler:handler.name,kind:'guarded-handler',chain:[...nextChain,target+'#'+handler.name]});
+   }
    endpoints.set(id,row);
   }
  }
@@ -147,7 +169,8 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
     const pre=alias(node.arguments[0]);
     if(pre!==undefined){
      const values=evaluate(callee.expression,file,locals);
-     if(Array.isArray(values))add(values.map(v=>pre+v),node,'allowlist');
+     if(values instanceof Set&&callee.name.text==='has')add([...values].map(v=>pre+v),node,'allowlist');
+     else if(Array.isArray(values))add(values.map(v=>pre+v),node,'allowlist');
      else unresolved.push({file:file.relative,line:line(node),expression:node.getText().slice(0,180)});
     }
    }
@@ -166,12 +189,9 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
 }
 const main=load(entry);
 scan(main,'GET','GET');scan(main,'POST','POST');
-// workspaceGet obtains action from ctx.params rather than a direct parameter.
 scan(main,'workspaceGet','GET','action','',[`${entry}#GET`,`${entry}#workspaceRead`]);
 const rows=[...endpoints.values()].sort((a,b)=>a.action.localeCompare(b.action)||a.method.localeCompare(b.method));
 
-// References are exact string occurrences (including wrapper calls), not proof
-// that the page renders or that the HTTP method is reachable at runtime.
 function sourceFiles(dir){
  return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(item=>{
   const relative=dir+'/'+item.name;return item.isDirectory()?sourceFiles(relative):/\.(tsx?|mjs)$/.test(item.name)?[relative]:[];
@@ -198,8 +218,6 @@ for(const relative of clientFiles){
 }
 const dynamicClientPrefixes=[...directClientPaths].filter(([action])=>action.endsWith('-')).map(([prefix,references])=>({prefix,references,matchingActions:rows.filter(row=>row.action.startsWith(prefix)).map(row=>row.method+' '+row.action)}));
 const unmatchedClientPaths=[...directClientPaths].filter(([action])=>!action.endsWith('-')&&!rows.some(row=>row.action===action)).map(([action,references])=>({action,references}));
-// Human-reviewed module labels and permission entry points. These descriptions
-// are navigation aids, not a replacement for action/record/field authorization.
 const modules=[
  ['订单总表、导入、附件与成员','app/api/workspace/[action]/route.ts','actor、canRead、allowedFields、requireAdmin/requirePMC；原生 member 新增另有限制'],
  ['订单工序、外发收货与原表','lib/operations.ts','canRead、departmentColumns、mayReceive、canCreateOutsource、PMC 范围及生产闸门'],
@@ -222,6 +240,7 @@ const modules=[
  ['图号更正','lib/drawing-correction-api.ts','canCorrectDrawing；订单范围、版本与历史关联保护'],
  ['工程 SOP','lib/engineering-sop-api.ts','canReadSop、manage、canInstructDrawing；图纸/客户关联'],
  ['客服业务','lib/service-workspace-api.ts','canReadServiceRecord、客户责任、维护/收款及附件权限'],
+ ['销售开单','lib/sales-order-entry-api.ts','业务组、客户授权、服务端签核与版本控制、词库变更和翻译范围'],
  ['客户报价','lib/customer-quote-api.ts','报价授权、客户范围、内部核价字段隔离、版本确认'],
  ['客户报价授权配置','lib/customer-quote-policy-api.ts','管理员配置授权；不能由普通报价查询权限推导'],
  ['报价模板','lib/customer-quote-template-api.ts','报价客户授权、模板归属、确认状态及原件访问'],
@@ -250,6 +269,45 @@ const modules=[
  ['人工沟通草稿','lib/unified-communication-api.ts','活跃业务角色、客户/来源范围；仅人工沟通草稿，不是发送接口'],
  ['固定数据工具','lib/fixed-data-tools-api.ts','assertFixedToolOwner、assertFixedToolJobAccess；客户/任务归属'],
  ['固定报价费用工具','lib/fixed-tool-fees.ts','任务归属、报价授权、预览/决定及来源版本'],
+ ['板料 BOM 与目录','lib/acetate-bom-api.ts','IE 报价可见性、填报权限与目录导入权限'],
+ ['板料资料与原件','lib/acetate-materials-api.ts','canReadAcetateMaterials、原件价格权限、管理员导入'],
+ ['后台成员与配置管理','lib/admin-management-api.ts','按管理类型检查在职身份、管理员及配置角色，限制成员身份变更'],
+ ['应收 CLI 查询与登记预览','lib/ar-cli-api.ts','arAccess、返回字段白名单与登记预览配置权'],
+ ['应收字段选项与原表目录','lib/ar-field-catalog-api.ts','应收模块授权、管理员查阅目录与非只读导入权限'],
+ ['应收历史工作簿','lib/ar-history-maintenance-api.ts','scopedAccess、公司范围应收权限、全部业务组与上传写权限'],
+ ['应收台账与核对','lib/ar-ledger-api.ts','应收范围、台账读写及配置权限'],
+ ['订单 PI 与审批','lib/ar-order-pi-api.ts','应收范围、单据可见性、维护、审批与导出权限'],
+ ['订单 PI 收款认领与分配','lib/ar-order-pi-payments.ts','应收范围、收款与分配记录可见性、维护和确认权限'],
+ ['订单 PI 附件与银行凭证','lib/ar-order-pi-files.ts','所属 PI 可见性与附件类别权限'],
+ ['历史订单 PI 维护','lib/ar-order-pi-legacy.ts','原记录与当前业务组范围、客户和归属调整权限'],
+ ['订单 PI 待办','lib/ar-order-pi-tasks.ts','本人待办资格及关联 PI 可见性'],
+ ['PI 对账单','lib/ar-pi-statements.ts','记录可见性、维护、审核与导出权限'],
+ ['业务跟进与文件','lib/business-followup-api.ts','resolveBusinessFollowupTarget、目标归属及附件关联校验'],
+ ['收款分配与代收','lib/collection-workspace.ts','收款台账读取、维护和确认权限'],
+ ['收款匹配与复核','lib/collection-matching.ts','收款台账读取、匹配登记及复核权限'],
+ ['通讯账号与邮箱历史','lib/communication-cli-api.ts','有效内部身份、账号查询与邮箱历史分别校验角色'],
+ ['IE 材料名称库','lib/ie-material-names-api.ts','canUseIeQuotes 与 canConfigureIeQuotes'],
+ ['IE 报价与核价规则','lib/ie-quote-api.ts','报价可见性、填报、审核、线下确认和规则配置分别校验'],
+ ['IE 报价附件','lib/ie-quote-attachment-api.ts','报价可见性、填报权限和可编辑状态'],
+ ['IE 供应商价格导入','lib/ie-price-import-api.ts','canFillIeQuote、原件与预览归属校验'],
+ ['IE 报价工作簿','lib/ie-quote-workbook-api.ts','报价读取、导出及模板配置权限'],
+ ['IE 报价交接','lib/ie-quote-handoff-api.ts','交接可见性、业务推送和接收范围'],
+ ['IE 报价通知','lib/ie-quote-notification-api.ts','报价可见性、通知目标与推送资格'],
+ ['成员通知邮箱','lib/member-notification-mailboxes.ts','成员邮箱配置权限与管理员角色'],
+ ['IE 供应商依据','lib/ie-supplier-evidence.ts','canReadIeSupplierEvidence 与报价填报权限'],
+ ['金蝶销售订单','lib/kingdee-sales-api.ts','内部角色、客户和业务组范围、备单与上传确认权限'],
+ ['金蝶供应商来源目录','lib/kingdee-supplier-catalog.ts','有效 PMC 或管理员、全部业务范围与账套绑定'],
+ ['金蝶供应商连接检查','lib/kingdee-supplier-diagnostic.ts','有效 PMC 或管理员、全部业务范围'],
+ ['MES 报工看板','lib/mes-dashboard-api.ts','订单与报工可见范围、刷新权限'],
+ ['金属外发与结算','lib/metal-outsourcing-api.ts','metalPermissions、订单范围及操作、价格、结算权限'],
+ ['外发资料目录','lib/outsourcing-catalog-api.ts','目录读取、维护、部门配置与管理员授权'],
+ ['外发原工作簿','lib/outsourcing-workbook-api.ts','在职内部身份、原件可见性与管理员归档授权'],
+ ['收款凭证收件箱','lib/payment-proof-inbox.ts','收款台账读取、凭证访问与上传权限'],
+ ['生产报工与更正','lib/production-workspace-api.ts','在职员工、订单可见性、可编辑字段及审核关联权限'],
+ ['询报价需求','lib/quote-request-api.ts','客户、询价可见性、发起、编辑和转报价权限'],
+ ['收款台账','lib/receipt-ledger.ts','canReadReceiptLedger、登记维护与确认权限'],
+ ['供应商档案导入','lib/supplier-import-api.ts','有效供应商管理角色、全部业务范围与导入来源校验'],
+ ['工作台任务与责任分配','lib/workspace-tools-api.ts','内部身份、订单可见性、可跟进字段与指派权限'],
 ];
 const moduleByFile=new Map(modules.map(([label,file,permission])=>[file,{label,permission}]));
 function actionIndex(row){
@@ -269,7 +327,7 @@ const inventory={
  sourceFiles:[...files.values()].sort((a,b)=>a.relative.localeCompare(b.relative)).map(file=>({path:file.relative,sha256:createHash('sha256').update(file.text).digest('hex')})),
  handlerCount:visited.size,endpointCount:rows.length,unresolved,unmatchedClientPaths,dynamicClientPrefixes,endpoints:rows,
 };
-const output=JSON.stringify(inventory,null,2)+'\n',destination=path.join(root,'docs/api-inventory/workspace-endpoints.json');
+const output=inventoryJson(inventory),destination=path.join(root,'docs/api-inventory/workspace-endpoints.json');
 function save(filename,content){
  if(process.argv.includes('--check')){
   if(!fs.existsSync(filename)||lf(fs.readFileSync(filename,'utf8'))!==content){console.error('API inventory differs: '+slash(path.relative(root,filename)));process.exitCode=1;}
@@ -279,7 +337,7 @@ save(destination,output);
 const link=(file,at,label=file)=>`[${label}](../../${file.replaceAll('[','%5B').replaceAll(']','%5D')}#L${at})`;
 const md=[
  '# 中台工作区接口逐项清单','',
- '由 `node scripts/audit-api-inventory.mjs` 静态生成；不要手改。总体结论、原生认证/调度接口和范围说明见[清点报告](../api-inventory.md)。','',
+ '由 `node scripts/audit-api-inventory.mjs` 静态生成，请勿手改。原生认证、更新和调度接口见[部门分组清单](department-tools.md)。','',
  `按 HTTP 方法 + action 去重，共 **${rows.length} 项**，其中 GET ${rows.filter(r=>r.method==='GET').length}、POST ${rows.filter(r=>r.method==='POST').length}。所有 action 的路径前缀为 \`/api/workspace/\`。`,'',
  '“动作索引”仅帮助检索，不是 CRUD 授权声明；保存可能仅更新或兼有新增，取消/退回/退货不是物理删除。GET 不自动证明零副作用。权限说明为模块入口摘要，完整判定仍需沿处理器及其调用的规则函数核对。页面引用仅证明存在字符串引用，不证明请求方法、页面可见性或执行成功。','',
  '## 模块索引','',

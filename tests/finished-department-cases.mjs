@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Only synthetic identities and orders are inserted into the isolated test DB.
 export async function testFinishedDepartment({ok,call,pass,rawInsert,rawRecords}){
  const businessDate=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),shift=days=>new Date(Date.parse(businessDate+'T00:00:00Z')+days*86400000).toISOString().slice(0,10),yesterday=shift(-1),tomorrow=shift(1),createdAt=new Date().toISOString();
  const identity=(key,role,departments=[],orderScope='all')=>{const user={userId:'finished_department_'+key,username:'department_'+key,email:'finished-department-'+key+'@test.invalid',displayName:'合成完工岗位 '+key};rawInsert({id:'member_'+user.userId,kind:'member',userId:user.userId,username:user.username,email:user.email,name:user.displayName,role,departments,orderScope,customers:[],active:true,createdAt});return user;};

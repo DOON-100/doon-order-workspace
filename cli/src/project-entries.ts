@@ -17,8 +17,6 @@ const quantity:WriteField={type:'number',min:0};
 const scope:WriteField={type:'array',max:1000,items:{type:'object',properties:{itemId:ref,quantity}}};
 const choice=(...values:string[]):WriteField=>({type:'string',enum:values});
 const strings=(names:string):WriteSchema=>Object.fromEntries(names.split(' ').map(name=>[name,text]));
-// The same partial-update contracts as the website's ordinary entry forms.
-// Formal release, submission and review keep their separate server endpoints.
 export const projectEntrySchemas:Record<string,WriteSchema>={
  item:{...strings('model customerModel drawing color lens material requirements'),quantity},
  round:{...strings('title stage sampleGateNote dueDate reason'),type:choice('development','revision','sales_sample','preproduction','bulk'),parentRoundId:ref,scope,requiredDrawingTypes:{type:'array',max:2,items:choice('2d','3d')},requireQuote:{type:'boolean'},requiredSampleIds:ids,sampleGateStage:choice('order','before_production','not_required'),status:choice('open','partial','transferred','cancelled')},

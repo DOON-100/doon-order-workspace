@@ -1,10 +1,12 @@
-import {type Order,type Report,packed,strictDate} from './domain';
+import {today} from './business-date';
+export {today};
+import {type Order,type Report,packed,validApproval,strictDate} from './domain';
 import {isFinishedOutsource} from './manufacturing';
 export const colLabels:Record<string,string>={A:'生产厂',B:'跟单员',C:'客户号',D:'客户等级',E:'质量等级',F:'订单类',G:'订单类型',H:'镜片类型',I:'订单号',J:'图纸编号 / 款号',K:'客款号',L:'色号',M:'订单数量',N:'投产数量',O:'业务下单日期',P:'原表出货欠数',Q:'半成品数',R:'采购收单日期',S:'收单月',T:'客原交货期',U:'PMC排期',V:'交期月',W:'产品类型',X:'圈色',Y:'腿色',Z:'金属色',AA:'其它色',AB:'状态备注',AC:'配件齐日期',AD:'板料齐期',AE:'配套齐料期',AF:'投产日',AG:'焊完成数',AH:'焊完成日',AI:'打磨出电数量',AJ:'打磨出电日期',AK:'焊磨备注',AL:'电回数量',AM:'电回日期',AN:'电镀备注',AO:'钛配套发成品数',AP:'钛齐套日',AQ:'钛配套发成品日',AR:'脾完成数',AS:'脾完成日',AT:'脾出桶数',AU:'脾出桶日',AV:'车房下桶数',AW:'车房下桶日',AX:'车房出桶数',AY:'车房出桶日',AZ:'车房备注',BA:'配套发钉胶数',BB:'胶齐套日',BC:'配套发钉胶日',BD:'钉装完成数',BE:'钉装完成日',BF:'包装入仓数量',BG:'包装入仓日期',BH:'结单日',BI:'成品备注',BJ:'是否准时',BK:'订单周期'};
 export const quantityCols=['N','Q','AG','AI','AL','AO','AR','AT','AV','AX','BA','BD','BF'];
 export const dateCols=['O','R','T','U','AC','AD','AE','AF','AH','AJ','AM','AP','AQ','AS','AU','AW','AY','BB','BC','BE','BG','BH'];
 export const editableCols=[...quantityCols,...dateCols.filter(c=>!['O','T','R'].includes(c)),'AB','AK','AN','AZ','BI'];
-export const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 export function numeric(v:unknown):number|null{if(v===undefined||v===null||String(v).trim()===''||String(v).trim()==='-')return null;const t=String(v).trim().replace(/,/g,'');return /^-?\d+(\.\d+)?$/.test(t)&&Number.isFinite(+t)?+t:null;}
 export function dateValue(v:unknown){const t=String(v??'').trim();if(!t||t==='-')return '';const n=numeric(t);if(n!==null&&n>36525&&n<73416)return new Date(Date.UTC(1899,11,30)+Math.floor(n)*86400000).toISOString().slice(0,10);try{return strictDate(t);}catch{return '';}}
 export function countValue(v:unknown){const n=numeric(v);return n!==null&&Number.isSafeInteger(n)&&n>=0?n:null;}
@@ -12,6 +14,12 @@ export function automaticDates(c:Record<string,string>){const max=(keys:string[]
 export function warehouse(o:Order):number|null{if(!o.ledger)return null;const v=o.ledger.columns.BF;return !v?0:countValue(v);}
 export function outstanding(o:Order){const n=warehouse(o);return n===null?null:o.quantity-n;}
 export function balance(o:Order,reports:Report[]){return o.ledger?outstanding(o):o.quantity-packed(o,reports);}
+export function reportBalances(reports: Report[]) {
+ const reportTotals=new Map<string,number>();
+ for(const r of reports)if(validApproval(r))reportTotals.set(r.lineId,(reportTotals.get(r.lineId)??0)+r.quantity);
+ const remaining=(o:Order)=>o.ledger?outstanding(o):o.quantity-(reportTotals.get(o.id)??0);
+ return {reportTotals,remaining};
+}
 export const ownerLabel=(o:Order)=>{const name=o.ownerUsername||o.ledger?.ownerName||'待分配';return name.trim().toLowerCase()==='candy'?'CANDY':name;};
 export const active=(o:Order)=>o.lifecycle!=='archived'&&o.sourceStatus!=='已取消';
 export const promisedDue=(o:Order)=>o.plannedDate||o.requestedDate;

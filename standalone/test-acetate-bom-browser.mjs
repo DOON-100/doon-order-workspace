@@ -1,4 +1,3 @@
-// Full UI/API acceptance with synthetic records and an isolated random port only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';

@@ -4,8 +4,6 @@ type IdentitySource=Partial<OrderIdentity>;
 type IdentityOptions={ignoreBatch?:boolean};
 const keys=['orderNo','drawing','color','lens','batch'] as const;
 
-// These are server-owned historical identities, not replacement order IDs.
-// Retaining the full key prevents an old workbook from recreating a corrected line.
 export function captureOrderIdentity(order:IdentitySource):OrderIdentity{
  return {orderNo:order.orderNo||'',drawing:order.drawing||'',color:order.color||'',lens:order.lens||'',batch:order.batch||''};
 }

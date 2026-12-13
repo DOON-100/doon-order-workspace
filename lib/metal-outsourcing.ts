@@ -1,4 +1,4 @@
-import {all,canRead,clean,newId,now,personnelTypeOf,strictDate,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,newId,now,personnelTypeOf,strictDate,type Entity,type Member,type Order,type State} from './domain';
 import {active} from './ledger';
 import {isFinishedOutsource} from './manufacturing';
 import {businessTeamData,filterBusinessTeamRows} from './business-team-scope';
@@ -20,7 +20,6 @@ const fits=(a:number,b:number)=>a<=b+0.0000005;
 const unique=(ids:string[])=>[...new Set(ids)];
 function assertUnique(ids:string[],label:string){if(new Set(ids).size!==ids.length)throw new AppError(label+'不可重复。');}
 function ensure(condition:unknown,message:string,status=400):asserts condition{if(!condition)throw new AppError(message,status);}
-/** Decimal arithmetic at six input places; round each charge to cents, never round its price. */
 export function metalAmount(quantity:number,price:number,factor=1){try{return metalChargeAmount(quantity,price,factor);}catch(e){throw new AppError(e instanceof Error?e.message:'加工金额无效。');}}
 export function metalNet(gross:number,taxRate:number){try{return metalNetAmount(gross,taxRate);}catch(e){throw new AppError(e instanceof Error?e.message:'加工税额无效。');}}
 const money=(v:number)=>Math.round((v+Number.EPSILON)*100)/100;
@@ -65,7 +64,7 @@ export function metalSourceGroups(s:State,m:Member,teamId=''):MetalSourceGroup[]
  });
 }
 function sourceGroup(s:State,m:Member,teamId:string,k:string){const g=metalSourceGroups(s,m,teamId).find(g=>g.key===k);ensure(g,'款式全部有效SKU不在当前授权范围或已退出在制。',409);return g;}
-function assertProduction(s:State,m:Member,ids:string[]){for(const id of ids){const o=all(s,'order').find(o=>o.id===id) as Order|undefined;ensure(o&&active(o)&&!isFinishedOutsource(o),'来源已归档、取消或转为成品外发，请核对。',409);if(!hasRecordedProduction(o))assertHandoffProductionGate(s,m,o);}}
+function assertProduction(s:State,m:Member,ids:string[]){for(const id of ids){const o=recordOfKind<Order>(s,'order',id);ensure(o&&active(o)&&!isFinishedOutsource(o),'来源已归档、取消或转为成品外发，请核对。',409);if(!hasRecordedProduction(o))assertHandoffProductionGate(s,m,o);}}
 function process(s:State,id:string,expected?:number):MetalProcess{
  const p=all(s,'outsourcing_catalog_entry').find(p=>p.id===id&&p.category==='process'&&p.active===true);
  ensure(p,'请选择启用的共享外发工序。');if(expected!==undefined)version(p,expected);
@@ -80,7 +79,6 @@ export function metalJobReleased(s:State,jobLineId:string){return sum(metalRows(
 function qcGood(q:MetalQc){return roundQuantity(q.billableGood+q.freeGood);}
 function badUsed(s:State,qcId:string){return sum(deliveryLines(s).filter(l=>l.reworkQcId===qcId&&l.delivery.status!=='cancelled'),l=>l.quantity)+sum(metalRows(s,'metal_disposition').filter(d=>d.qcId===qcId),d=>d.quantity);}
 function qcTotalCost(s:State,q:MetalQc){const adjustments=metalRows(s,'metal_adjustment').filter(a=>a.qcId===q.id&&a.status==='approved');return {gross:money(q.amountIncTax+sum(adjustments,a=>a.amountIncTax)),net:money(q.amountExTax+sum(adjustments,a=>a.amountExTax))};}
-/** Allocation follows actual issues. Unissued goods retain the exact remaining shared cost. */
 export function metalIssueCosts(s:State,q:MetalQc){
  const issues=metalRows<MetalIssue>(s,'metal_issue').filter(i=>i.qcId===q.id).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
  const total=qcTotalCost(s,q),good=qcGood(q);let qty=0,gross=0,net=0;
@@ -116,7 +114,6 @@ export function metalData(s:State,m:Member,teamId=''):MetalData{
 }
 
 export type MetalChange={records:Entity[];item:Entity};
-/** Every mutation is returned as an atomic delta. Only metal_* entities may be changed. */
 export function metalApply<A extends MetalAction>(action:A,input:MetalPostInputs[A],s:State,m:Member,teamId=''):MetalChange {
  requirePermission(m,s,'read');const p=input as any,records:Entity[]=[];let item:Entity;
  const obtain=<T extends Entity>(id:string,kind:string,expected?:number)=>{const r=get<T>(s,m,teamId,id,kind);if(expected!==undefined)version(r,expected);return r;};
@@ -214,7 +211,6 @@ export function metalApply<A extends MetalAction>(action:A,input:MetalPostInputs
    if(l.reworkQcId){const q=qc(l.reworkQcId);ensure(fits(badUsed(s,q.id),q.bad),'返工与处置数量超过不良可处理量。',409);dateOrder(delivery.date,q.date,'返工发出日期');
     if(l.reworkQuote)matchQuote(s,m,teamId,d,l.reworkQuote.id,l.reworkQuote.version,l.quantity,delivery.date);else ensure(clean(l.freeReworkReason),'免费返工缺少依据。');
    }else{const j=obtain<MetalJob>(l.jobId,'metal_job'),jl=j.lines.find(x=>x.id===l.jobLineId);ensure(j.status==='confirmed'&&jl,'加工单已取消或原行不存在。',409);
-    // A tier is the approved job-line quantity, not the size of a subsequent shipment.
     const assigned=sum(deliveryLines(s).filter(x=>x.jobLineId===jl.id&&!x.reworkQcId&&x.delivery.status!=='cancelled'),x=>x.quantity);ensure(fits(assigned,jl.quantity-metalJobReleased(s,jl.id)),'加工单可发余量已变化，请刷新核对。',409);matchQuote(s,m,teamId,d,l.quote.id,l.quote.version,jl.quantity,delivery.date);
     const total=sum(delivery.lines.filter(x=>x.demandId===d.id&&!x.reworkQcId),x=>x.quantity),available=metalDemandBalance(s,d).stockAvailable;ensure(fits(total,available),'实际发出超过已确认出库/转出凭证的可发数量。',409);
     const stock=metalRows<MetalStock>(s,'metal_stock').filter(t=>t.demandId===d.id&&t.status==='confirmed');ensure(fits(total+metalDemandBalance(s,d).dispatched,sum(stock.filter(t=>t.date<=delivery.date),t=>t.quantity)),'发出日期早于可用出库凭证日期。');
@@ -253,7 +249,6 @@ export function metalApply<A extends MetalAction>(action:A,input:MetalPostInputs
  }else if(action==='metal-adjustment-create'){
   requirePermission(m,s,'settle');const q=qc(p.qcId,p.qcVersion);ensure(p.amountIncTax!==0,'扣补金额不可为零。');
   ensure(!metalRows(s,'metal_adjustment').some(a=>a.qcId===q.id&&key(a.reference)===key(p.reference)),'此计费记录的扣补凭据已登记。',409);
-  // A QC may contain two tax rates. A single adjustment cannot silently invent a blended rate.
   ensure(!q.reworkQuote||q.reworkQuote.taxRate===q.quote.taxRate,'此质检包含不同税率费用，须分项处理，不能用一个扣补金额混算税额。');
   item={...base('metal_adjustment',m),...p,supplierId:q.supplierId,currency:q.currency,amountExTax:metalNet(p.amountIncTax,q.quote.taxRate),status:'draft',sourceLineIds:q.sourceLineIds};
  }else if(action==='metal-adjustment-approve'){
@@ -267,7 +262,6 @@ export function metalApply<A extends MetalAction>(action:A,input:MetalPostInputs
   for(const q of quality)ensure(q.amountIncTax>0,'零应付质检保留凭证，无需进入加工费对账。');
   for(const a of adjustments)ensure(a.status==='approved','扣补须先由财务确认。');
   for(const bill of metalRows<MetalSettlement>(s,'metal_settlement').filter(b=>b.status!=='cancelled')){ensure(!bill.qcIds.some(id=>p.qcIds.includes(id))&&!(bill.adjustmentIds||[]).some(id=>(p.adjustmentIds||[]).includes(id)),'计费或扣补明细已被另一有效对账单占用。',409);}
-  // An adjustment may accompany its original charge or follow an already confirmed charge.
   for(const a of adjustments)ensure(p.qcIds.includes(a.qcId)||metalRows<MetalSettlement>(s,'metal_settlement').some(b=>b.status==='confirmed'&&b.qcIds.includes(a.qcId)),'扣补须与原计费一起对账，或引用已确认原对账。');
   const amountIncTax=money(sum(facts,f=>f.amountIncTax)),amountExTax=money(sum(facts,f=>f.amountExTax));ensure(amountIncTax>=0,'负数净对账需要贷项抵扣流程，当前不能当成正数应付入账。');
   const b=base('metal_settlement',m);item={...b,number:newNumber('MC',b.id,p.period+'-01'),supplierId:first.supplierId,supplierName:supplier(s,first.supplierId).name,period:p.period,qcIds:p.qcIds,adjustmentIds:p.adjustmentIds||[],currency:first.currency,amountIncTax,amountExTax,status:'draft',reference:p.reference,sourceLineIds:unique(facts.flatMap(f=>f.sourceLineIds)),note:p.note};
@@ -287,12 +281,10 @@ export function metalApply<A extends MetalAction>(action:A,input:MetalPostInputs
   const t=obtain(p.targetId,target.kind,p.targetVersion);assertCorrectable(s,t);
   const corrected=changed(t,m,{voided:true,voidReason:p.reason});records.push(corrected);item={...base('metal_correction',m),targetId:t.id,targetKind:t.kind,reason:p.reason,reference:p.reference,sourceLineIds:t.sourceLineIds||[]};
  }else throw new AppError('未支持的金属外发操作。',404);
- // Do not persist request-only optimistic guards as business content.
  for(const name of ['token','demandVersion','deliveryVersion','receiptVersion','qcVersion','planVersion','settlementVersion','targetVersion'])delete item[name];
  records.push(item);void state;return {records,item};
 }
 
-/** Reverse downstream facts first. No cascading edit and no deletion of original evidence. */
 function assertCorrectable(s:State,t:Entity){
  const rows=s.records.filter(live),has=(kind:string,fn:(r:Entity)=>boolean)=>rows.some(r=>r.kind===kind&&fn(r));let blocked=false;
  if(t.kind==='metal_stock'){
@@ -308,7 +300,7 @@ function assertCorrectable(s:State,t:Entity){
  else if(t.kind==='metal_qc')blocked=has('metal_issue',r=>r.qcId===t.id)||has('metal_disposition',r=>r.qcId===t.id)||has('metal_adjustment',r=>r.qcId===t.id)||has('metal_delivery',r=>r.status!=='cancelled'&&r.lines.some((l:any)=>l.reworkQcId===t.id))||has('metal_settlement',r=>r.status!=='cancelled'&&r.qcIds.includes(t.id));
  else if(t.kind==='metal_settlement')blocked=has('metal_payment',r=>r.settlementId===t.id)||has('metal_settlement',r=>r.id!==t.id&&r.status!=='cancelled'&&(r.adjustmentIds||[]).some((id:string)=>rows.some(a=>a.id===id&&t.qcIds.includes(a.qcId))));
  else if(t.kind==='metal_adjustment')blocked=has('metal_settlement',r=>r.status!=='cancelled'&&(r.adjustmentIds||[]).includes(t.id));
- else if(t.kind==='metal_issue'||t.kind==='metal_payment'||t.kind==='metal_disposition'){/* Append-only reversal reopens the corresponding available balance. */}
+ else if(t.kind==='metal_issue'||t.kind==='metal_payment'||t.kind==='metal_disposition'){ }
  else throw new AppError('此记录不可作为业务事实冲销；请使用相应草稿取消/资料停用。');
  ensure(!blocked,'已有下游领用、检验、返工、对账或付款事实，须先逐项核对并更正下游，禁止级联改账。',409);
 }

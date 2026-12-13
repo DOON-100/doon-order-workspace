@@ -1,3 +1,4 @@
+import {sha256Json} from './sha256';
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
 
@@ -12,7 +13,6 @@ export function kingdeeConfig():KingdeeConfig|null{
  if(settings.DOON_KINGDEE_READONLY_ENABLED!=='1')return null;
  return kingdeeSalesConfig();
 }
-/** Sales writes have their own opt-in. Procurement read access never enables it. */
 export function kingdeeSalesWriteEnabled(){return (env as unknown as Record<string,unknown>).DOON_KINGDEE_SALES_WRITE_ENABLED==='1';}
 export function kingdeeSalesConfig():KingdeeConfig|null{
  const settings=env as unknown as Record<string,unknown>;
@@ -47,14 +47,12 @@ export function sourceId(value:unknown){
  if(typeof value!=='string'||!value||value.length>100)throw new AppError('金蝶返回标识缺失或不精确，本次查询未完成。',502);
  return value;
 }
-// POST is used solely for obtaining authorization. Business queries use fixed GET endpoints.
 async function gatewayRequest(config:KingdeeConfig,operation:keyof typeof paths,query:Record<string,string>,signal:AbortSignal,auth?:{token:string;domain:string}){
  const method=operation==='authorize'?'POST':'GET',path=paths[operation];
  const signed=await kingdeeSignature(config,method,path,query);
  try{
   const response=await fetch(gateway+path+'?'+signed.actualQuery,{method,headers:{...signed.headers,...(auth?{'app-token':auth.token,'X-GW-Router-Addr':auth.domain}:{})},redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])});
   if(!response.ok)throw new AppError(response.status===429?'金蝶请求限流，请稍后重新查询。':`金蝶连接失败（HTTP ${response.status}），本次查询未完成。`,response.status===429?429:502);
-  // Bound untrusted response bodies before parsing. Never log upstream URLs, headers or bodies.
   const reader=response.body?.getReader();if(!reader)throw new AppError('金蝶未返回数据。',502);
   const chunks:Uint8Array[]=[];let size=0;
   while(true){const chunk=await reader.read();if(chunk.done)break;size+=chunk.value.byteLength;if(size>4*1024*1024){await reader.cancel();throw new AppError('金蝶单次响应过大，请缩小查询日期范围。',502);}chunks.push(chunk.value);}
@@ -72,15 +70,10 @@ async function gatewayRequest(config:KingdeeConfig,operation:keyof typeof paths,
 }
 type Authorization={token:string;domain:string;expiresAt:number};
 type AuthorizationCache={cached?:{key:string;value:Authorization};inFlight?:{key:string;promise:Promise<Authorization>};lastAttempt?:{key:string;at:number}};
-// Standalone bundles the HTTP route and fixed background worker separately.
-// Share only this in-memory cache between those bundles in the same process;
-// its key is a hash of configuration and the token is never persisted.
 const cacheKey=Symbol.for('doon.kingdee.authorization.v1'),globalCache=globalThis as unknown as Record<symbol,AuthorizationCache|undefined>;
 const authCache=globalCache[cacheKey]||(globalCache[cacheKey]={});
 async function authorization(config:KingdeeConfig){
- // Include credential rotation in the fingerprint without retaining plaintext in cache keys.
- const hash=await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(config)));
- const key=Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,'0')).join('');
+ const key=await sha256Json(config);
  if(authCache.cached?.key===key&&authCache.cached.value.expiresAt>Date.now())return authCache.cached.value;
  if(authCache.inFlight?.key===key)return authCache.inFlight.promise;
  if(authCache.lastAttempt?.key===key&&Date.now()-authCache.lastAttempt.at<31000)throw new AppError('金蝶授权刚刚请求过，请稍后重试，避免令牌接口限流。',429);
@@ -99,7 +92,6 @@ async function authorization(config:KingdeeConfig){
  })();authCache.inFlight={key,promise};
  try{return await promise;}finally{if(authCache.inFlight?.promise===promise)authCache.inFlight=undefined;}
 }
-/** Prepare only the cached connection; never fetch or write business records. */
 export async function prepareKingdeeConnection(config:KingdeeConfig){await authorization(config);}
 export async function kingdeeSalesRequest(config:KingdeeConfig,operation:keyof typeof salesPaths,query:Record<string,string>,signal:AbortSignal,body?:Record<string,unknown>){
  if(operation==='salesSave'&&!kingdeeSalesWriteEnabled())throw new AppError('金蝶销售订单写入开关尚未启用。',503);
@@ -120,14 +112,12 @@ export async function kingdeeRead(config:KingdeeConfig,operation:'list'|'detail'
  catch(error){if((operation==='list'||operation==='detail')&&error instanceof AppError&&error.status===502)authCache.cached=undefined;throw error;}
 }
 
-/** Fixed first page only, no caller-controlled filters or sensitive contacts. */
 export async function kingdeeSupplierDiagnostic(config:KingdeeConfig,signal:AbortSignal){
  const auth=await authorization(config);
  try{return object(await gatewayRequest(config,'supplierList',{page:'1',page_size:'10',show_contact_detail:'false'},signal,auth));}
  catch(error){if(error instanceof AppError&&error.status===502)authCache.cached=undefined;throw error;}
 }
 
-/** Fixed supplier list projection. Page and size are server controlled. */
 export async function kingdeeSupplierCatalogPage(config:KingdeeConfig,page:number,signal:AbortSignal,window?:{start:number;end:number}){
  if(!Number.isInteger(page)||page<1||page>100)throw new AppError('金蝶供应商页码无效。');
  if(window&&(!Number.isSafeInteger(window.start)||!Number.isSafeInteger(window.end)||window.start<0||window.end<window.start))throw new AppError('金蝶供应商时间范围无效。');
@@ -136,7 +126,6 @@ export async function kingdeeSupplierCatalogPage(config:KingdeeConfig,page:numbe
  catch(error){if(error instanceof AppError&&error.status===502)authCache.cached=undefined;throw error;}
 }
 
-/** Independent detail GETs, at most three in flight; drain a wave before failing. */
 export async function kingdeeDetails(config:KingdeeConfig,ids:string[],signal:AbortSignal){
  const details:Json[]=[];
  for(let offset=0;offset<ids.length;offset+=3){

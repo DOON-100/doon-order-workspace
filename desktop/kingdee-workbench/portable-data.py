@@ -1,4 +1,3 @@
-"""Build/verify an initialized distribution database, never a working user database."""
 import hashlib
 from contextlib import closing
 import json
@@ -56,7 +55,6 @@ def seal(root):
     dbpath = root / "data/prices.sqlite3"
     database(dbpath, strict_identity=False)
     with closing(sqlite3.connect(dbpath)) as db:
-        # Only a freshly initialized, business-empty staging database reaches here.
         db.execute("UPDATE order_loss_standards SET actor=?", (IDENTITY,))
         db.commit()
         db.execute("PRAGMA temp_store=MEMORY")

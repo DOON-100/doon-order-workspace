@@ -1,4 +1,3 @@
-// Synthetic in-memory API cases. Never opens lan-data or reaches a real ERP.
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import * as XLSX from 'xlsx';
@@ -181,8 +180,6 @@ export async function testKingdeeSales({api,identity,admin,env=globalThis.__test
   pass('业务员不能代替客户专责客服确认；确认绑定人员与期限，独立金蝶写开关默认关闭且只接受明确的1');
   pass('尚未核定现销／赊销API映射时，即使开关为1也明确阻断直接写入，不能静默丢弃模板业务类型');
 
-  // Exercise the dormant executor only in a separate temporary bundle. The
-  // production API above remains closed; all outbound HTTP is still this mock.
   activeApi=await protocolTestApi(env,identity);
 
   const sourceChanged=structuredClone(sourceA);sourceChanged.source.lines[0].quantity=13;sourceChanged.contentFingerprint=digest(sourceChanged.source);rawPut(sourceChanged);

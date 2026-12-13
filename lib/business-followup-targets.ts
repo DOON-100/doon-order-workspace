@@ -1,4 +1,4 @@
-import {all,allowedFields,broad,canRead,clean,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,allowedFields,broad,canRead,clean,type Entity,type Member,type Order,type State} from './domain';
 import {AppError} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,scopeBusinessTeamResponse,ungroupedBusinessTeam} from './business-team-scope';
 import {customerProjectGet} from './customer-project-api';
@@ -74,7 +74,6 @@ function original(s:State,row:Row){const records=s.records.filter(item=>item.id=
 function label(row:Row){return [row.code||row.quoteNo||row.po||row.orderNo||row.number||row.sampleNo||row.drawingNo||row.documentNo,row.title||row.name||row.model||row.itemName||row.drawing||row.customer||row.description||row.reference||row.filename].filter(Boolean).join(' · ').slice(0,500)||String(row.id);}
 export function publicFollowupTarget(target:ResolvedFollowupTarget):FollowupTarget{const {module,collection,recordId,sectionKey,label,sectionLabel,canAppend}=target;return {module,collection,recordId,sectionKey,label,sectionLabel,canAppend};}
 export function followupTargetScope(target:ResolvedFollowupTarget){return {recordKind:target.recordKind,customerId:target.customerId,projectId:target.projectId,orderId:target.orderId,scopeIdentity:target.scopeIdentity};}
-/** The catalog only accepts rows already returned by the original scoped domain API. */
 export async function businessFollowupTargets(req:Request,s:State,m:Member,module:string,projectId='',targetRecordId=''){
  requireMember(s,m);const team=module==='ar-workspace'?(req.headers.get(businessTeamHeader)||'').trim():teamScope(req,s,m);if(team.length>160)throw new AppError('业务小组编号无效。');
  const outsourceScope:OutsourcingScope|undefined=module==='supplier-semifinished'?'titanium':module==='supplier-semifinished-plastic'?'plastic':module==='supplier-plating'?'plating':['supplier-outsourcing','receiving'].includes(module)?'all':undefined;
@@ -86,7 +85,7 @@ export async function businessFollowupTargets(req:Request,s:State,m:Member,modul
  const add=(collection:string,rows:Row[]|undefined,append:(row:Row,raw:Entity)=>boolean,filter?:(row:Row)=>boolean)=>{
   for(const row of filterBusinessTeamRows(s,rows||[],team)){
    if(!row?.id||filter&&!filter(row))continue;const raw=original(s,row);
-   const parent=raw.kind==='customer_project'?raw:raw.projectId?all(s,'customer_project').find(p=>p.id===raw.projectId):undefined;
+   const parent=raw.kind==='customer_project'?raw:raw.projectId?recordOfKind(s,'customer_project',raw.projectId):undefined;
    if(projectId&&raw.id!==projectId&&raw.projectId!==projectId)continue;
    const canAppend=!paymentTermsReadOnly(s,m)&&append(row,raw)&&(!parent||!parent.trashedAt&&parent.status!=='archived');
    targets.push({module:canonicalModule,collection,recordId:row.id,sectionKey:'record',sectionLabel:'本条记录',label:label(row),canAppend,recordKind:raw.kind,customerId:String(raw.customerId||raw.customerAccountId||parent?.customerId||''),projectId:raw.kind==='customer_project'?raw.id:String(raw.projectId||''),orderId:raw.kind==='order'?raw.id:String(raw.orderId||raw.lineId||raw.sourceOrderId||''),scopeIdentity:JSON.stringify(sourceIdentity(s,raw))});
@@ -110,9 +109,9 @@ export async function businessFollowupTargets(req:Request,s:State,m:Member,modul
  }else if(module==='finished-outsourcing'){
   const data=await feed('finished-supplier-data',req,s,m,finishedSupplierGet);for(const collection of ['tasks','shipments','reworks'])add(collection,data[collection],()=>canOperateFinished(m));
  }else if(module==='mes'||module==='losses'){
-  const data=await feed('production-workspace-data',req,s,m,productionWorkspaceGet);for(const collection of module==='mes'?['reports','corrections']:['losses'])add(collection,data[collection],(_row,raw)=>{const order=all(s,'order').find(o=>o.id===raw.lineId) as Order|undefined;return broad(m)||!!order&&allowedFields(m,order).length>0;});
+  const data=await feed('production-workspace-data',req,s,m,productionWorkspaceGet);for(const collection of module==='mes'?['reports','corrections']:['losses'])add(collection,data[collection],(_row,raw)=>{const order=recordOfKind<Order>(s,'order',raw.lineId);return broad(m)||!!order&&allowedFields(m,order).length>0;});
  }else if(outsourceScope){
-  add('outsource',all(s,'outsource').filter(row=>{const order=all(s,'order').find(o=>o.id===row.lineId) as Order|undefined;return !!order&&canRead(m,order)&&matchesOutsourcingScope(row.process,outsourceScope);}),row=>canCreateOutsource(m)&&row.status!=='已取消');
+  add('outsource',all(s,'outsource').filter(row=>{const order=recordOfKind<Order>(s,'order',row.lineId);return !!order&&canRead(m,order)&&matchesOutsourcingScope(row.process,outsourceScope);}),row=>canCreateOutsource(m)&&row.status!=='已取消');
  }else if(serviceModules.has(module)){
   const data=await feed('service-data',req,s,m,serviceWorkspaceGet);add('records',data.records,()=>data.canWrite===true,row=>module!=='shipment-followups'&&module!=='service-receivables'||row.type===(module==='shipment-followups'?'shipment':'receivable'));
  }else if(processModules.has(module)){
@@ -123,8 +122,6 @@ export async function businessFollowupTargets(req:Request,s:State,m:Member,modul
  }else if(module==='engineering-drawings'){
   const data=await feed('drawing-data',req,s,m,engineeringDrawingGet);add('records',data.records,row=>row.canEdit===true||row.canManage===true||row.canApprove===true);
  }else if(pendingModules.has(module)){
-  // Source rows are projections; API targets use stable account, document and line IDs.
-  // Resolve historical file rows through that exact snapshot's original API.
   const historical=targetRecordId.startsWith('kingdee_pending_snapshot_')?targetRecordId.split(':')[0]:'';
   const data=await feed('kingdee-pending-data',req,s,m,kingdeePendingGet,historical?{id:historical}:{}),source=data.snapshot;
   if(source){
@@ -138,7 +135,6 @@ export async function businessFollowupTargets(req:Request,s:State,m:Member,modul
     virtual('supplier-pending','rows',recordId,[column(row,'单据编号'),column(row,'商品名称'),column(row,'供应商'),'源行 '+row.sourceRow].filter(Boolean).join(' · '),{recordKind:'kingdee_pending_row_scope',scopeIdentity:JSON.stringify({identity,authorization,...(api?{}:{values})})},data.canImport===true);
    }
   }
-  // These two pages also display the separately maintained historical purchase ledger.
   if(['supplier-followup','supplier-reconciliation'].includes(module)){
    const ledger=await feed('purchase-data',req,s,m,purchaseGet);const start=targets.length;add('rows',ledger.rows,()=>ledger.canEdit===true);for(const target of targets.slice(start)){target.module='purchase';target.label='历史采购台账 · '+target.label;}
   }
@@ -163,11 +159,7 @@ export async function businessFollowupTargets(req:Request,s:State,m:Member,modul
  }else if(module==='ar-workspace'){
   const data=await feed('ar-workspace-data',req,s,m,arWorkspaceGet),seen=new Set<string>();
   for(const collection of ['receivables','receipts','shipments','pending'])for(const row of data[collection]||[]){
-   // Use only the authorized AR projection. Its source ID grants no access to the
-   // original project, receipt, source document, account or original attachment.
    const identity=JSON.stringify({sourceKind:row.sourceKind,sourceId:row.sourceId,canonicalKey:row.canonicalKey||'',customerId:row.customerId,teamId:row.teamId,duplicateSources:row.duplicateSources||[]});
-   // A cash source may be allocated across several teams. Its authorized row ID
-   // identifies that projection slice; do not collapse slices by sourceId.
    const recordId='ar_'+await sha(JSON.stringify([row.sourceKind,row.sourceId,row.id]));if(seen.has(recordId))continue;seen.add(recordId);
    const append=!data.scope?.readOnly&&(data.scope?.canConfigure===true||projectAccess(s,m,row.customerId).write||canVerifyProjectFinance(s,m,row.customerId));
    virtual('ar-workspace','sources',recordId,[row.customer,row.title,row.currency].filter(Boolean).join(' · '),{recordKind:'ar_projection_scope',customerId:row.customerId,projectId:row.projectId,orderId:row.orderId,scopeIdentity:identity},append);

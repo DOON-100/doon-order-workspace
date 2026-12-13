@@ -1,3 +1,4 @@
+import {sha256Hex} from './sha256';
 import * as XLSX from 'xlsx';
 import {parseSalesOrderSource,type SalesOrderSource} from './sales-order-sources';
 import {KINGDEE_SALES_CATEGORIES} from './kingdee-sales-types';
@@ -45,13 +46,10 @@ function checkZip(bytes:Uint8Array){
  }
  if(!count)fail('工作簿结构无法识别。');
 }
-/** Generates an empty application template. No business example rows are seeded. */
 export function kingdeeSalesSourceImportTemplate():ArrayBuffer{
  const book=XLSX.utils.book_new(),sheet=XLSX.utils.aoa_to_sheet([kingdeeSalesSourceImportHeaders]);
  sheet['!cols']=fields.map(([,zh])=>({wch:Math.max(17,Math.min(36,zh.length*2+4))}));
  sheet['!rows']=[{hpt:36}];
- // Excel must retain identifiers such as 001 when the empty template is filled.
- // Styled empty strings are never treated as source detail by present().
  const identifierFields=new Set<FieldKey>(['orderNo','customer','customerPO','category','drawing','model','sku','color','finish']);
  for(let r=1;r<=kingdeeSalesSourceImportLimits.rows;r++)for(let c=0;c<fields.length;c++)if(identifierFields.has(fields[c][0]))sheet[XLSX.utils.encode_cell({r,c})]={t:'s',v:'',z:'@'};
  sheet['!ref']=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:kingdeeSalesSourceImportLimits.rows,c:fields.length-1}});
@@ -70,7 +68,6 @@ export function kingdeeSalesSourceImportTemplate():ArrayBuffer{
  ]);guide['!cols']=[{wch:115}];XLSX.utils.book_append_sheet(book,guide,'填写说明');
  return XLSX.write(book,{type:'array',bookType:'xlsx',compression:true}) as ArrayBuffer;
 }
-/** Pure preview: never stores files, creates orders, approves or calls ERP. */
 export async function parseKingdeeSalesSourceWorkbook(bytes:Uint8Array,filename:string):Promise<KingdeeSalesSourceImportPreview>{
  if(!filename||filename.length>300||!filename.toLowerCase().endsWith('.xlsx'))fail('请上传名称有效的 .xlsx 文件。');
  checkZip(bytes);
@@ -91,7 +88,7 @@ export async function parseKingdeeSalesSourceWorkbook(bytes:Uint8Array,filename:
   const key=aliases.get(header);if(key){if(mapped.has(key))fail(`“${fields.find(item=>item[0]===key)![1]}”对应多个来源列，请只保留一列。`);mapped.set(key,c);}else unmappedColumns.push(`${XLSX.utils.encode_col(c)}：${raw}`);
  }
  for(const [key,zh,,required] of fields)if(required&&!mapped.has(key))fail(`缺少必填列“${zh}”，请使用下载的模板。`);
- const digest=await crypto.subtle.digest('SHA-256',bytes.slice().buffer),sha256=Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+ const sha256=await sha256Hex(bytes.slice().buffer);
  const lines:SalesOrderSource['lines']=[],warnings:string[]=[],head=new Map<string,string>();
  for(let r=1;r<=range.e.r;r++){
   if(!headers.some((_,c)=>present(sheet[XLSX.utils.encode_cell({r,c})])))continue;

@@ -1,7 +1,7 @@
 import {arModuleAdmin,arModuleCustomerAllowed} from './ar-module-access';
 import {piSourceReserved} from './ar-order-pi-cash';
 import {z} from 'zod';
-import {all,clean,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,strictDate,type Entity,type Member,type State} from './domain';
 import {serviceMoneyCents} from './service-workspace';
 import {paymentTermsReadOnly} from './payment-terms';
 
@@ -19,7 +19,7 @@ export const pfMoney=z.union([z.string(),z.number()]).transform((v,c)=>{try{retu
 export const pfPositive=pfMoney.refine(v=>v>0,'金额须大于零');
 export const pfToken=z.string().uuid();
 export function canReadProjectFinance(s:State,m:Member,customerId:string){
- const c=all(s,'customer_account').find(r=>r.id===customerId);
+ const c=recordOfKind(s,'customer_account',customerId);
  if(!m.active||!c?.active||!arModuleCustomerAllowed(s,m,customerId))return false;
  if(arModuleAdmin(s,m))return true;
  if(['supplier','viewer','programmer','production'].includes(m.role))return false;
@@ -54,7 +54,7 @@ export function projectCreditSourceAvailable(s:State,c:ProjectCharge){
  return Math.max(0,Math.min(projectChargeAmounts(s,c).amountCents,projectChargePaid(s,c.id))-used);
 }
 export function paymentGate(s:State,projectId:string,roundId:string):{allowed:boolean;missing:string[]}{
- const p=all(s,'customer_project').find(r=>r.id===projectId),round=all(s,'customer_project_round').find(r=>r.id===roundId&&r.projectId===projectId),missing:string[]=[];
+ const p=recordOfKind(s,'customer_project',projectId),round=all(s,'customer_project_round').find(r=>r.id===roundId&&r.projectId===projectId),missing:string[]=[];
  if(!p||!round)return {allowed:false,missing:['项目或开发轮次不存在']};
  const requirements=all(s,'project_payment_requirement').filter(r=>r.projectId===projectId&&r.roundId===roundId);
  const requirement=requirements.length===1?requirements[0]:null;
@@ -67,7 +67,7 @@ export function paymentGate(s:State,projectId:string,roundId:string):{allowed:bo
   if(charges.some(c=>c.status!=='confirmed'))missing.push('存在尚未核对确认的收费项');
   if(JSON.stringify([...charges.map(c=>c.id)].sort())!==JSON.stringify([...(requirement.chargeIds||[])].sort()))missing.push('收费范围已变化，请重新确认付款要求');
   for(const c of charges){const totals=projectChargeAmounts(s,c);if(totals.receivedCents<totals.prepayCents)missing.push(`${c.title} 尚需 ${c.currency} ${((totals.prepayCents-totals.receivedCents)/100).toFixed(2)}`);
-   for(const application of all(s,'project_credit_application').filter(a=>a.targetChargeId===c.id)){const source=all(s,'project_charge').find(x=>x.id===application.sourceChargeId) as ProjectCharge|undefined,used=all(s,'project_credit_application').filter(a=>a.sourceChargeId===application.sourceChargeId).reduce((n,a)=>n+a.amountCents,0);if(!source||Math.min(projectChargeAmounts(s,source).amountCents,projectChargePaid(s,source.id))<used)missing.push(`${c.title} 抵扣来源已变更，须重新核对财务处理`);}
+   for(const application of all(s,'project_credit_application').filter(a=>a.targetChargeId===c.id)){const source=recordOfKind<ProjectCharge>(s,'project_charge',application.sourceChargeId),used=all(s,'project_credit_application').filter(a=>a.sourceChargeId===application.sourceChargeId).reduce((n,a)=>n+a.amountCents,0);if(!source||Math.min(projectChargeAmounts(s,source).amountCents,projectChargePaid(s,source.id))<used)missing.push(`${c.title} 抵扣来源已变更，须重新核对财务处理`);}
   }
  }
  return {allowed:missing.length===0,missing};

@@ -1,5 +1,3 @@
-// Fixed-program schedules use a fixed UTC+8 offset, independent of server timezone.
-// dayInterval controls frequency; count and spacingMinutes control runs per day.
 const DAY=86400000, MINUTE=60000, OFFSET=8*60*MINUTE;
 export function dailySchedule({start='07:00',count=1,spacingMinutes=60,dayInterval=1}={}){
  if(typeof start!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(start))throw Error('定时开始时间无效。');
@@ -8,13 +6,10 @@ export function dailySchedule({start='07:00',count=1,spacingMinutes=60,dayInterv
  if(startMinute+(count-1)*spacingMinutes>=1440)throw Error('定时次数超出当天范围。');
  return Object.freeze({kind:'daily',startMinute,count,spacingMinutes,dayInterval});
 }
-// maxRuns limits total attempts for this task binding; null means no limit.
 export function intervalSchedule(seconds,maxRuns=null){
  if(!Number.isInteger(seconds)||seconds<60||seconds>86400||!(maxRuns===null||Number.isSafeInteger(maxRuns)&&maxRuns>=1&&maxRuns<=1000000))throw Error('定时间隔或执行次数无效。');
  return Object.freeze({kind:'interval',intervalMs:seconds*1000,maxRuns});
 }
-// A missed slot is coalesced into one execution. Repeated restarts and failures
-// do not repeat the same slot. Never replay every missed interval as a burst.
 export function scheduleDelay(schedule,now,lastAttempt,registeredAt){
  if(!Number.isFinite(now))throw Error('定时时钟无效。');
  const last=Number.isFinite(lastAttempt)?lastAttempt:null;

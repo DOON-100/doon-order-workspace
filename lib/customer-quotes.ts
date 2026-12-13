@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {canFinalApproveIeSales} from './ie-quote-access';
 import {publicCustomerQuoteIe,type CustomerQuoteIeSource} from './customer-quote-ie';
-import {all,clean,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {assignedCustomerQuoteAccount,canUseCustomerQuotes,canSeeCustomerQuoteInternal,isCustomerQuoteAdministrator,customerServiceQuoteReader,customerQuoteServiceLimited,canMaintainCustomerQuoteAccount} from './customer-quote-access';
 import type {CustomerQuoteTemplate} from './customer-quote-template';
 import type {QuoteTemplateBinding} from './customer-quote-template-api';
@@ -24,7 +24,6 @@ const term=z.object({id:required(100),labelZh:required(200),labelEn:required(200
 const internalCost=z.object({id:required(100),label:required(240),rmb:z.number().finite().min(0).max(1e9),notes:text(4000).default('')}).strict();
 const customerCharge=z.object({id:required(100),labelZh:required(240),labelEn:required(240),amount:z.number().finite().min(0).max(1e9).nullable(),basisZh:text(500),basisEn:text(500),conditional:z.boolean(),needsReview:z.boolean()}).strict();
 
-// Do not coerce strings to numbers: an empty price is not a legitimate zero price.
 export const customerQuoteInput=z.object({
  id:required(100).optional(),version:z.number().int().positive().optional(),
  companyEn:required(240),companyZh:required(240),collectionEn:text(240).default(''),collectionZh:text(240).default(''),
@@ -45,8 +44,6 @@ export type CustomerQuoteFields=Omit<z.infer<typeof customerQuoteInput>,'id'|'ve
 export type CustomerQuoteLine=CustomerQuoteFields['lines'][number];
 export type CustomerQuoteUnit=NonNullable<CustomerQuoteLine['unit']>;
 
-// Legacy frame quotations were priced per pair. New part and price-list rows
-// must explicitly establish their scope; missing fields do not inherit that unit.
 export function customerQuoteLineDetails(line:Pick<CustomerQuoteLine,'model'>&Partial<CustomerQuoteLine>,quote:Pick<CustomerQuoteFields,'quoteMode'|'businessType'>={}){
  const fields=['factoryModel','customerModel','materialNumber','productType','component','side','supplyStage','unit','scopeReviewed','scopeNotesZh','scopeNotesEn'] as const;
  const legacy=quote.quoteMode===undefined&&quote.businessType===undefined&&!fields.some(field=>line[field]!==undefined);
@@ -68,7 +65,6 @@ export type CustomerQuote=Entity & CustomerQuoteFields & {
  kind:'customer_quote';status:'draft'|'confirmed';version:number;createdAt:string;createdBy:string;createdById:string;updatedAt:string;updatedBy:string;updatedById:string;
  confirmedAt?:string;confirmedBy?:string;confirmedById?:string;
  sourceFilename?:string;sourceHash?:string;sourceFileKey?:string;sourceContentType?:string;
- // Immutable template identity, mappings and attachment references are server-maintained.
  templateBinding?:QuoteTemplateBinding;templateMapping?:CustomerQuoteTemplate;templateFileKey?:string;
  mediaIds?:string[];ieSource?:CustomerQuoteIeSource;
 };
@@ -96,7 +92,7 @@ export type CustomerQuoteCompleted=Entity & {
 };
 const key=(v:unknown)=>clean(v).toLowerCase();
 
-export function quoteAccount(s:State,id:string|null){return id?all(s,'customer_account').find(a=>a.id===id) as CustomerAccount|undefined:undefined;}
+export function quoteAccount(s:State,id:string|null){return id?recordOfKind<CustomerAccount>(s,'customer_account',id):undefined;}
 export function assignedCustomerQuote(s:State,m:Member,q:Pick<CustomerQuoteFields,'customerAccountId'|'customerName'|'customerCode'>){
  const a=quoteAccount(s,q.customerAccountId);
  return !!a&&assignedCustomerQuoteAccount(s,m,a);
@@ -113,13 +109,11 @@ export function changedQuoteCustomer(before:CustomerQuote,after:CustomerQuoteFie
 export function mayChangeQuoteCustomer(s:State,m:Member,next:CustomerQuoteFields){const account=quoteAccount(s,next.customerAccountId);return isCustomerQuoteAdministrator(m,s)||!!account&&canMaintainCustomerQuoteAccount(s,m,account);}
 
 export function customerQuoteVersion(s:State,m:Member,quoteId:string,version:number):CustomerQuote|null{
- const current=all(s,'customer_quote').find(q=>q.id===quoteId) as CustomerQuote|undefined;
+ const current=recordOfKind<CustomerQuote>(s,'customer_quote',quoteId);
  if(!current||!canReadCustomerQuote(s,m,current))return null;
  const revisions=(all(s,'customer_quote_revision') as CustomerQuoteRevision[]).filter(r=>r.quoteId===quoteId&&r.version===version);
  const snapshot=current.status==='draft'&&current.version===version?current:revisions.length===1?revisions[0].snapshot:null;
  if(!snapshot||snapshot.id!==quoteId||snapshot.version!==version||!canReadCustomerQuote(s,m,snapshot))return null;
- // Following both customers does not allow an old customer's archive to leak
- // through a quote that was subsequently assigned to another customer.
  if(!isCustomerQuoteAdministrator(m,s)&&changedQuoteCustomer(current,snapshot))return null;
  return snapshot;
 }
@@ -142,7 +136,6 @@ export function customerQuoteSentHistory(s:State,m:Member,q:CustomerQuote){
  });
 }
 
-// Explicit response allowlist. Bucket keys and full historical snapshots remain server-side.
 export function publicCustomerQuote(s:State,m:Member,q:CustomerQuote){
  const account=quoteAccount(s,q.customerAccountId),ieApprover=!!q.ieSource&&canFinalApproveIeSales(s,m),serviceOnly=!ieApprover&&!!account&&customerQuoteServiceLimited(s,m,account);
  const internal=ieApprover||canSeeCustomerQuoteInternal(s,m,account),administrator=isCustomerQuoteAdministrator(m,s);

@@ -1,4 +1,3 @@
-// W4 real native handlers; synthetic sources, local port and isolated employee accounts only.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID,createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';import * as XLSX from 'xlsx';import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {engineeringWriteCommands} from '../../dist/catalog.js';import {main} from '../../dist/program.js';
 export async function verifyEngineeringWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32'}){
  const development=!nativeCommands||process.argv.includes('--development-cli');
@@ -10,7 +9,6 @@ export async function verifyEngineeringWrites({services,dir,origin,env,root,pass
  const raw=async(action,body,username='admin_test')=>{const state=services[username].state,session=await state.session(await state.config()),response=await fetch(origin+'/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{Cookie:session.cookie,...(body===undefined?{}:{Origin:origin}),...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});const data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;};
  try{
   await run(['engineering','drawings','schema']);const refs=await run(['engineering','drawings','references']),engineer=refs.members.find(row=>row.name==='Synthetic Engineer');assert(engineer?.canManage);
-  // New requests use an active internal login; imported history below keeps its original label.
   assert(refs.requesters.includes('sales_a'));
   const create={customerId:'c1',drawingType:'新款',requestedDate:'2026-10-20',requester:'sales_a',requirement:'Synthetic W4 original drawing request',newCount:0,revisionCount:null},createToken=randomUUID();
   await assert.rejects(admin.engineeringWrite().saveDrawing(await input({...create,requester:'Synthetic business'}),'0',randomUUID()),{code:'REQUEST_REJECTED'});

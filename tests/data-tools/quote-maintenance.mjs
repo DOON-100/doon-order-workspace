@@ -1,4 +1,3 @@
-// Full business API, isolated SQLite and synthetic files only; never uses a server port.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -10,7 +9,6 @@ import {build} from 'esbuild';
 import {hash,normalize,fingerprint} from '../../scripts/data-tools/lib/quote-maintenance-core.mjs';
 
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
-// Keep the test build below the repository so its external npm packages resolve.
 await fs.mkdir(path.join(repo,'test-output'),{recursive:true});
 const root=await fs.mkdtemp(path.join(repo,'test-output','data-tools-quote-'));
 const buildDir=path.join(root,'build'),dataDir=path.join(root,'data'),bundle=path.join(root,'private-bundle'),reports=path.join(root,'reports');
@@ -94,12 +92,10 @@ const updatedRows=rows(); assert.equal((await run({input:updatePath,success:fals
 const outOfScope=structuredClone(update); outOfScope.update.payload.lines[0].unitPrice=999;
 await fs.writeFile(alteredPath,JSON.stringify(outOfScope)); assert.equal((await run({input:alteredPath,success:false})).summary.errorCode,'UPDATE_LINE_OUT_OF_SCOPE');
 pass('stale version and non-fee field edits are refused');
-// A second item fails after the first item has written a draft and attachments.
 const rollbackConfig=structuredClone(config); rollbackConfig.quotes[0].payload.quoteNo='TEST-ROLLBACK-NEW'; rollbackConfig.quotes.push(structuredClone(config.quotes[0]));
 await fs.writeFile(alteredPath,JSON.stringify(rollbackConfig));
 const rollbackBefore=rows(),rollbackFiles=await files();
 const failed=await run({input:alteredPath,success:false}); assert.equal(failed.summary.errorCode,'EXISTING_QUOTE_CONFLICT'); assert.equal(failed.stored.transactionRolledBack,true); assert.equal(failed.stored.preserved,true); assert.deepEqual(rows(),rollbackBefore); assert.deepEqual(await files(),rollbackFiles);
-// Check the failed rehearsal copy too; source untouched alone would not prove rollback.
 const rolledDb=new DatabaseSync(path.join(failed.stored.checkpointDir,'workspace.sqlite'),{readOnly:true});
 assert.deepEqual(rolledDb.prepare('SELECT id,kind,data FROM records ORDER BY id').all(),rollbackBefore); rolledDb.close();
 assert.equal((await fs.readdir(path.join(failed.stored.checkpointDir,'files'))).length,Object.keys(rollbackFiles).length);
@@ -108,7 +104,6 @@ const liveRollback=structuredClone(config); liveRollback.quotes[0].payload.quote
 liveRollback.quotes.push(structuredClone(config.quotes[0])); liveRollback.quotes[1].payload.quoteNo='TEST-LIVE-ROLLBACK-SECOND';
 await fs.writeFile(alteredPath,JSON.stringify(liveRollback));
 const livePreflight=await run({input:alteredPath});
-// Simulate a legitimate intervening business addition after rehearsal. It must survive.
 const intervening={...updated,id:'quote_TEST_intervening',quoteNo:'TEST-LIVE-ROLLBACK-SECOND'};
 const changeDb=new DatabaseSync(dbPath); changeDb.prepare('INSERT INTO records VALUES(?,?,?)').run(intervening.id,intervening.kind,JSON.stringify(intervening)); changeDb.close();
 const withIntervening=rows(),withInterveningFiles=await files();

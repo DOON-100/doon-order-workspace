@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
 
 export const drawingStatuses=['待分配','画图中','待审核','已完成','已交接','已取消','历史待核对'] as const;
 export const drawingApprovals=['待审核','通过','退回'] as const;
@@ -35,14 +35,12 @@ export const drawingDefaultFields=():DrawingFields=>drawingFieldsSchema.parse({}
 
 export function canManageDrawings(m:Member){return m.active&&(m.role==='admin'||m.role==='clerk'&&!!m.departments?.includes('engineering'));}
 export function canApproveDrawings(m:Member){return m.active&&(m.role==='admin'||m.role==='clerk'&&!!m.departments?.includes('engineering_review'));}
-/** A shared order scope, role title, or a matching display name never grants engineering access. */
 export function assignedDrawingCustomer(m:Member,c:CustomerAccount){return m.active&&c.active&&['sales','clerk','pmc'].includes(m.role)&&
  (Array.isArray(c.salesMemberIds)&&c.salesMemberIds.includes(m.id)||Array.isArray(c.serviceMemberIds)&&c.serviceMemberIds.includes(m.id));}
 export function drawingCustomers(s:State,m:Member){return (all(s,'customer_account') as CustomerAccount[]).filter(c=>canManageDrawings(m)||canApproveDrawings(m)||assignedDrawingCustomer(m,c));}
-export function canReadDrawing(s:State,m:Member,r:EngineeringDrawing){if(!m.active||r.kind!=='engineering_drawing')return false;if(canManageDrawings(m))return true;const c=all(s,'customer_account').find(c=>c.id===r.customerId) as CustomerAccount|undefined;return !!c&&(canApproveDrawings(m)||assignedDrawingCustomer(m,c));}
-export function canEditDrawingRequest(s:State,m:Member,r:EngineeringDrawing){if(canManageDrawings(m))return true;if(['已完成','已交接','已取消','历史待核对'].includes(r.status))return false;const c=all(s,'customer_account').find(c=>c.id===r.customerId) as CustomerAccount|undefined;return !!c&&assignedDrawingCustomer(m,c);}
+export function canReadDrawing(s:State,m:Member,r:EngineeringDrawing){if(!m.active||r.kind!=='engineering_drawing')return false;if(canManageDrawings(m))return true;const c=recordOfKind<CustomerAccount>(s,'customer_account',r.customerId);return !!c&&(canApproveDrawings(m)||assignedDrawingCustomer(m,c));}
+export function canEditDrawingRequest(s:State,m:Member,r:EngineeringDrawing){if(canManageDrawings(m))return true;if(['已完成','已交接','已取消','历史待核对'].includes(r.status))return false;const c=recordOfKind<CustomerAccount>(s,'customer_account',r.customerId);return !!c&&assignedDrawingCustomer(m,c);}
 export function canCreateDrawings(s:State,m:Member){return canManageDrawings(m)||drawingCustomers(s,m).some(c=>assignedDrawingCustomer(m,c));}
-/** Deletion is granted only by the server's authenticated login identity. */
 export function publicDrawing(s:State,m:Member,r:EngineeringDrawing,canDelete=false){return {...r,canEdit:canEditDrawingRequest(s,m,r),canManage:canManageDrawings(m),canApprove:canApproveDrawings(m),canDelete};}
 export function drawingRevision(record:EngineeringDrawing,actor:{id:string;name:string},action:string):DrawingRevision{return {id:newId('drawing_revision'),kind:'engineering_drawing_revision',recordId:record.id,customerId:record.customerId,version:record.version,action,actorId:actor.id,actor:actor.name,createdAt:record.updatedAt,snapshot:structuredClone(record)};}
 export function createDrawing(fields:DrawingFields,actor:{id:string;name:string},source:DrawingSource={type:'manual'},at=now()):EngineeringDrawing{return {...fields,id:newId('drawing'),kind:'engineering_drawing',version:1,source,legacyNeedsReview:false,approvalNote:'',approvalBy:'',approvalAt:'',createdAt:at,updatedAt:at,updatedBy:actor.name,createdBy:actor.id};}
@@ -51,7 +49,6 @@ const importSourceSchema=z.object({filename:z.string().trim().min(1).max(240),sh
 const importRowSchema=drawingFieldsSchema.partial().extend({sourceRow:z.number().int().min(1).max(1000000),rawColumns:z.record(z.union([z.string().max(30000),z.number().finite()])),qualityIssues:z.array(z.string().max(500)).max(100).optional()}).strict();
 export const drawingImportSchema=z.object({format:z.literal('doon-engineering-drawing-import-v1'),source:importSourceSchema,rows:z.array(importRowSchema).min(1).max(5000)}).strict().superRefine((v,ctx)=>{if(new Set(v.rows.map(r=>r.sourceRow)).size!==v.rows.length)ctx.addIssue({code:z.ZodIssueCode.custom,message:'同一工作表的来源行号不能重复'});});
 export function validateDrawingImport(payload:unknown){return drawingImportSchema.parse(payload);}
-/** Import identities use source hash, sheet and row; identical business rows remain distinct. */
 export function buildImportedDrawings(payload:unknown,actor:{id:string;name:string},at=now()){
  const input=validateDrawingImport(payload),records:EngineeringDrawing[]=[],revisions:DrawingRevision[]=[];
  for(const row of input.rows){const {sourceRow,rawColumns,qualityIssues,...values}=row;

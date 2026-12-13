@@ -1,5 +1,3 @@
-// Exercises the actual API handlers against SQLite, including atomic batch guards.
-// Test identities are injected into this temporary bundle only, never into site code.
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
 import {AsyncLocalStorage} from 'node:async_hooks';

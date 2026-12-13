@@ -1,6 +1,7 @@
+import {sha256Hex as hash} from './sha256';
 import {z} from 'zod';
 import * as XLSX from 'xlsx';
-import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {publishWithNewObjects} from './workspace-object-publication';
 import {arAccess,arAttribution,arExportRowsAllowed,arCurrencies,arDay} from './ar-workspace';
@@ -16,10 +17,10 @@ const manifestSchema=z.object({customerId:id,sourceCutoff:z.string().trim().rege
 const noteSchema=z.object({...edit,note:text(10000)}).strict(),reconcileSchema=z.object({...edit,receivedCents:amount,reason:z.string().trim().min(2).max(10000)}).strict();
 const statementSchema=z.object({customerId:id,currency,asOf:day.refine(Boolean,'请填写对账截止日'),teamId:z.string().trim().max(160).optional(),token}).strict();
 function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.infer<T>{const r=schema.safeParse(value);if(!r.success)throw new AppError(r.error.issues.slice(0,5).map(e=>e.path.join('.')+'：'+e.message).join('；'));return r.data;}
-async function hash(value:string|ArrayBuffer){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof value==='string'?new TextEncoder().encode(value):value))).map(n=>n.toString(16).padStart(2,'0')).join('');}
+
 function requireWriter(s:State,m:Member){if(!arAccess(s,m).canConfigure)throw new AppError('当前仅可由有权管理员维护历史档案；只读取数权限不能导入、补证或核对。',403);}
 function current(row:Entity,version:number){if(row.version!==version)throw new AppError('资料已更新，请刷新后核对当前版本。',409);}
-function customer(s:State,id:string){const c=all(s,'customer_account').find(c=>c.id===id);if(!c?.active)throw new AppError('请选择现有有效客户。');return c;}
+function customer(s:State,id:string){const c=recordOfKind(s,'customer_account',id);if(!c?.active)throw new AppError('请选择现有有效客户。');return c;}
 function replay(s:State,m:Member,action:string,value:string,fp:string){const r=s.records.find(r=>r.id==='ar_invoice_request_'+value);if(!r)return null;if(r.kind!=='ar_invoice_request'||r.actorId!==m.id||r.action!==action||r.fingerprint!==fp)throw new AppError('操作标识已用于其他请求。',409);return json({...r.result,idempotent:true});}
 async function rememberDeduplicated(s:State,m:Member,action:string,value:string,fp:string,customerId:string,result:Record<string,unknown>){
  const response={ok:true,idempotent:true,...result};await commit(s.revision,[{id:'ar_invoice_request_'+value,kind:'ar_invoice_request',actorId:m.id,customerId,action,fingerprint:fp,result:response,createdAt:now()}]);return json(response);
@@ -53,7 +54,6 @@ function legacyStatementHtml(d:Entity){
  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Draft statement ${escape(d.customerCode)}</title><style>body{font:13px/1.6 Arial,sans-serif;max-width:1120px;margin:30px auto;padding:20px;color:#20352f}table{border-collapse:collapse;width:100%;margin:20px 0}td,th{border:1px solid #bbb;padding:8px;text-align:left;vertical-align:top}h1{font-size:24px}.draft{color:#a33;font-weight:bold}@media print{body{margin:0;padding:0}}</style><h1>DOON · STATEMENT</h1><p class="draft">DRAFT · 历史资料核对草稿，含未知项，不是完整正式对账单；净应收不等于 PI 票面金额</p><p>${escape(d.customerCode)} · ${escape(d.customer)} · ${escape(d.currency)} · 截止 ${escape(d.asOf)}</p><p>快照 ${escape(d.id)} · 生成 ${escape(d.createdAt)}</p><h2>已核对部分</h2>${table(d.lines.filter((r:Entity)=>r.confirmedForStatement))}<p>已核对历史净应收 ${money(d.totals.confirmedAmountCents)} · 已核对累计实收 ${money(d.totals.confirmedReceivedCents)} · 已核对历史未收 ${money(d.totals.confirmedBalanceCents)}</p><h2>待核对与版本差异</h2>${table(d.lines.filter((r:Entity)=>!r.confirmedForStatement))}<p>唯一版本且日期已知的历史净应收部分 ${money(d.totals.knownAmountCents)} · 待核对 ${d.totals.pendingCount} 项 · 同号版本冲突 ${d.totals.duplicateCount} 项</p><p>本档案完整实收 ${money(d.totals.receivedCents)} · 本档案完整未收 ${money(d.totals.balanceCents)}</p><ul>${d.issues.map((v:string)=>`<li>${escape(v)}</li>`).join('')}</ul><p>${escape(d.basis)}</p>${arAccountStatementHtml(d)}</html>`;
 }
 function statementHtml(d:Entity,requestOrigin:string){
- // Existing documents retain their previous presentation and never read a live customer profile.
  if(d.presentationVersion!==1||!d.customerProfileSnapshot)return legacyStatementHtml(d);
  const profile=d.customerProfileSnapshot,language=['zh','en','bilingual'].includes(profile.language)?profile.language:'bilingual';
  const t=(zh:string,en:string)=>language==='zh'?zh:language==='en'?en:`${zh} / ${en}`;
@@ -61,7 +61,6 @@ function statementHtml(d:Entity,requestOrigin:string){
  const fields:ArProfileField[]=(Array.isArray(profile.customFields)?profile.customFields:[]).filter((f:Entity)=>f&&/^custom_[a-z][a-z0-9_]{0,39}$/.test(f.key)&&['text','number','date'].includes(f.type));
  const definitions=new Map<string,{key:string;labelZh:string;labelEn:string}>([...arProfileCoreColumns,...arProfileOptionalColumns,...fields].map(c=>[c.key,c]));
  const requested=(Array.isArray(profile.statementColumns)?profile.statementColumns:[]).filter((key:unknown):key is string=>typeof key==='string'&&definitions.has(key));
- // Financial columns are mandatory even if a stored presentation configuration is malformed.
  const columns=[...new Set([...requested,...arProfileCoreColumns.map(c=>c.key)])];
  const amounts=new Set(['amountCents','receivedCents','balanceCents']);
  const formattedMoney=(value:unknown)=>typeof value==='number'?money(value):t('待核对','Unknown');
@@ -155,6 +154,6 @@ export async function arInvoiceLedgerPost(action:string,req:Request,s:State,m:Me
  const input=parse(reconcileSchema,raw),before=arInvoiceRequire(s,m,'ar_invoice',input.id),fp=await hash(JSON.stringify(input)),repeated=replay(s,m,action,input.token,fp);if(repeated)return repeated;current(before,input.version);
  if(before.status==='confirmed')throw new AppError('该版本已有历史累计核对，请保留原核对记录，不重复确认。',409);
  if(!Number.isSafeInteger(before.amountCents)||!arCurrencies.includes(before.currency))throw new AppError('应收金额或币种尚不明确，不能核对累计实收。');if(input.receivedCents>before.amountCents)throw new AppError('历史累计实收不能超过该版应收金额。');const duplicate=arInvoiceDuplicateReason(s,before);if(duplicate)throw new AppError(duplicate,409);
- const at=now(),receipt:Entity={id:newId('ar_invoice_reconciliation'),kind:'ar_invoice_reconciliation',customerId:before.customerId,teamId:before.teamId,invoiceId:before.id,batchId:before.batchId,invoiceNo:before.invoiceNo,invoiceVersion:before.version,currency:before.currency,amountCents:input.receivedCents,reason:input.reason,sourceAsOf:all(s,'ar_invoice_import').find(b=>b.id===before.batchId)?.sourceAsOf||null,createdAt:at,createdById:m.id,version:1,entryType:'historical-cumulative',contributesToCash:false};
+ const at=now(),receipt:Entity={id:newId('ar_invoice_reconciliation'),kind:'ar_invoice_reconciliation',customerId:before.customerId,teamId:before.teamId,invoiceId:before.id,batchId:before.batchId,invoiceNo:before.invoiceNo,invoiceVersion:before.version,currency:before.currency,amountCents:input.receivedCents,reason:input.reason,sourceAsOf:recordOfKind(s,'ar_invoice_import',before.batchId)?.sourceAsOf||null,createdAt:at,createdById:m.id,version:1,entryType:'historical-cumulative',contributesToCash:false};
  const item={...before,status:'confirmed',receivedCents:input.receivedCents,reconciliationId:receipt.id,reconciliationReason:input.reason,confirmedAt:at,confirmedById:m.id,version:before.version+1,updatedAt:at,updatedById:m.id};return save(s,m,action,input.token,fp,[item,receipt],{item:arInvoiceDto(s,item),receipt},before);
 }

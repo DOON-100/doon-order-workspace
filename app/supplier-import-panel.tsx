@@ -15,7 +15,6 @@ type Source={id:string;batchId:string;row:number;code:string;name:string;status:
 type Batch={id:string;filename:string;createdAt:string;completedAt:string};
 type Diagnostic={readOnly:true;rows:unknown[];checkedAt:string};
 
-/** A file is a point-in-time export; it cannot provide live ERP updates. */
 export function SupplierImportPanel(){
  const cache=useQueryClient();
  const [open,setOpen]=useState(false),[showSources,setShowSources]=useState(false),[sourceId,setSourceId]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0),[file,setFile]=useState<File|null>(null),[preview,setPreview]=useState<Preview|null>(null),[result,setResult]=useState<Result|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');

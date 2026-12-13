@@ -1,4 +1,3 @@
-// Isolated acceptance: temporary accounts/data only; source workbook is read-only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

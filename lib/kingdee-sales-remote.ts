@@ -7,8 +7,6 @@ type Json=Record<string,unknown>;
 const enabled=(value:unknown)=>value===true||value===1||value==='1';
 const on=(value:unknown)=>value===true||value===1||value==='1'||value==='true';
 const off=(value:unknown)=>value===false||value===0||value==='0'||value==='false';
-/** GET errors never prove absence. Enumerate every matching page with all bill
- * states included, then compare exact numbers before allowing a create request. */
 export async function assertNoRemoteSalesOrder(config:KingdeeConfig,billNo:string,signal:AbortSignal){
  const query={bill_no:billNo,page_size:'100',bill_status:'',bill_close_state:'',io_status:'',real_io_status:''};
  const read=async(page:number)=>{
@@ -51,7 +49,6 @@ export async function salesRemotePayload(config:KingdeeConfig,draft:KingdeeSales
  return {bill_no:draft.orderNo,bill_date:input.billDate,customer_id:customerId,emp_id:employee.id,currency_id:currency.id,exchange_rate:Number(input.exchangeRate),biz_mode:0,ignore_warn:false,reverse_condition_calculate:false,remark:input.remark,material_entity};
 }
 function numericEqual(actual:unknown,expected:unknown){const canonical=(value:unknown)=>{const text=String(value);if(!/^\d+(?:\.\d+)?$/.test(text))return null;const [whole,fraction='']=text.split('.');return whole.replace(/^0+(?=\d)/,'')+'.'+fraction.replace(/0+$/,'');};const a=canonical(actual),b=canonical(expected);return a!==null&&b!==null&&a===b;}
-/** Read-back is authoritative only when every header and line matches the approved payload. */
 export function verifySalesReadback(detail:Json,payload:Json){
  const id=sourceId(detail.id);
  for(const key of ['bill_no','bill_date','customer_id','emp_id','currency_id','remark'] as const)if(sourceText(detail[key])!==sourceText(payload[key]))throw new AppError('金蝶订单回读的单头字段与确认内容不一致，须人工核查。',409);

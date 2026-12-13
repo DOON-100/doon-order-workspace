@@ -4,7 +4,7 @@ import {businessTeamHeader} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
 import {sha} from './workbooks';
 import {savedKingdeeRows,apiRecords,appendKingdeeView} from './kingdee-sync-records';
-import {KINGDEE_PENDING_QUANTITY_MEANING,orderedKingdeePendingSnapshots,parseKingdeePending,pendingMetadata,visibleKingdeePending,type KingdeePendingImport,type KingdeePendingRow,type KingdeePendingSnapshot} from './kingdee-pending';
+import {KINGDEE_PENDING_QUANTITY_MEANING,orderedKingdeePendingSnapshots,parseKingdeePending,pendingMetadata,visibleKingdeePending,type KingdeePendingImport,type KingdeePendingSnapshot} from './kingdee-pending';
 
 function manage(m:Member){if(!m.active||!broad(m))throw new AppError('仅现有 PMC / 采购和管理员可同步金蝶采购源表。',403);}
 function publicJob(job:KingdeePendingImport){return {id:job.id,status:job.status,hash:job.hash,headers:job.headers,metadata:job.metadata,sample:job.sample,...(job.snapshotId?{snapshotId:job.snapshotId}:{})};}
@@ -50,7 +50,6 @@ export async function kingdeePendingPost(action:string,req:Request,s:State,m:Mem
   const sourceAccount=String(form.get('sourceAccount')||'').trim();if(sourceAccount.length>200)throw new AppError('来源账套不能超过 200 字。');
   const timestamp=now(),filename=file.name.replace(/[\\/\r\n]/g,'_').slice(0,180),id='kingdee_pending_import_'+parsed.hash;
   const metadata={filename,hash:parsed.hash,sourceAsOf,sourceFilter:[parsed.sourceFilter,additionalFilter].filter(Boolean).join('；'),sourceAccount,sourceSheet:parsed.sourceSheet,headerRow:parsed.headerRow,importedAt:timestamp,importedBy:m.name,rowCount:parsed.rowCount,sourceRowCount:parsed.sourceRowCount,orderCount:parsed.orderCount,supplierCount:parsed.supplierCount,quantityMeaning:KINGDEE_PENDING_QUANTITY_MEANING};
-  // Content-addressed blobs are identical across retries; no legacy purchase is touched.
   const rowsKey='kingdee_pending_rows_'+parsed.hash,fileKey='kingdee_pending_file_'+parsed.hash,rowsText=JSON.stringify(parsed.rows),rowsHash=await sha(rowsText);
   const job:KingdeePendingImport={id,kind:'kingdee_pending_import',hash:parsed.hash,headers:parsed.headers,metadata,rowsHash,rowsKey,fileKey,sample:parsed.rows.filter(row=>row.rowType==='data').slice(0,5),status:'待确认',actorId:m.id,createdAt:timestamp};
   await bucket().put(rowsKey,rowsText);await bucket().put(fileKey,bytes);await commit(s.revision,[job]);

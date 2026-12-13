@@ -1,4 +1,3 @@
-/** Independent MES source facts. These records never enter Order/Report quantities. */
 export type MesRow=Record<string,string|number|null>;
 export type MesColumn={key:string;label:string;type?:'number'|'date'};
 export const mesOrderColumns:MesColumn[]=[
@@ -48,6 +47,12 @@ export const mesMachineColumns:MesColumn[]=[
  {key:'mid',label:'MES 设备 ID'},
 ];
 export const mesText=(v:unknown)=>v==null?'':String(v).trim();
+export function mesParentWorkorderNo(workorderNo:unknown,customerNo:unknown){
+ const workorder=mesText(workorderNo),customer=mesText(customerNo).toUpperCase();
+ const encoded=workorder.match(/^\d{4}-([^-\s]+)-(.+)-\d+$/);
+ return customer&&encoded&&customer===encoded[1].toUpperCase()&&encoded[2].split('-').every(part=>part.trim())
+  ? workorder.replace(/-\d+$/,'') : '';
+}
 export function mesNumber(v:unknown):number|null{if(typeof v!=='number'&&(typeof v!=='string'||!v.trim()))return null;const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER?n:null;}
 export function mesValue(v:unknown){return v===null||v===undefined||v===''?'未提供':String(v);}
 export function mesDate(v:unknown){
@@ -121,4 +126,15 @@ export type MesSourceStatus={
  windowStart:string;
  windowEnd:string;
 };
-export type MesDashboardData={configured:boolean;configurationMessage:string;canRefresh:boolean;lastSuccessAt:string;lastAttemptAt:string;lastError:string;sourceLabel:string;windowStart:string;windowEnd:string;reportMessage:string;machineMessage:string;sourceStatus:Record<MesOptionalSource,MesSourceStatus>;history?:import('./mes-dashboard-history').MesHistory;orderResults?:MesRow[];procedureResults?:MesRow[];workorders:MesRow[];procedures:MesRow[];schedules:MesRow[];reports:MesRow[];machines:MesRow[];complishReports?:MesRow[];oeeReports?:MesRow[];errorReports?:MesRow[];andonReports?:MesRow[];craftHours?:MesRow[];materialUses?:MesRow[]};
+export type MesPmcOrderMetrics={
+ key:string;
+ orderNo:string;
+ customerCode:string;
+ lineCount:number;
+ inboundShortage:number|null;
+ inboundTimeliness:'on_time'|'late'|null;
+ kitRecordedLines:number;
+ lineConflict?:true;
+};
+export type MesPmcData={orders:MesPmcOrderMetrics[];links:Record<string,string>};
+export type MesDashboardData={configured:boolean;configurationMessage:string;canRefresh:boolean;lastSuccessAt:string;lastAttemptAt:string;lastError:string;sourceLabel:string;windowStart:string;windowEnd:string;reportMessage:string;machineMessage:string;sourceStatus:Record<MesOptionalSource,MesSourceStatus>;history?:import('./mes-dashboard-history').MesHistory;orderResults?:MesRow[];procedureResults?:MesRow[];workorders:MesRow[];procedures:MesRow[];schedules:MesRow[];reports:MesRow[];machines:MesRow[];complishReports?:MesRow[];oeeReports?:MesRow[];errorReports?:MesRow[];andonReports?:MesRow[];craftHours?:MesRow[];materialUses?:MesRow[];pmc?:MesPmcData};

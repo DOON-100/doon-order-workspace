@@ -8,7 +8,6 @@ import {WorkspaceToolsService} from '../dist/workspace-tools-write.js';
 import {resolveOwnerUsername,ownerUsername} from '../dist/owner-username.js';
 import {store,session} from './helpers.mjs';
 
-// Synthetic members and orders only; no real server or business data.
 const member={id:'synthetic-owner',name:'Synthetic Employee',email:'unrelated@example.test',username:'test_owner',active:true};
 async function fixture(transport){
  const state=await store();await state.setup('https://employee.test');await state.saveSession(session('https://employee.test'));

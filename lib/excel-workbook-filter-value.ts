@@ -3,7 +3,6 @@ import {excelDate,type ExcelFilterValue} from './excel-filters';
 
 type Cell={display:string;type:string;value:unknown;cachedValue:unknown;cacheStatus:string;unknownReason:string|null;numberFormat:string|null};
 
-/** Keep UI labels independent of stored numbers and formula caches. Never recalculates a formula. */
 export function workbookFilterValue(cell:Cell|undefined,date1904=false):ExcelFilterValue {
  const result=(type:ExcelFilterValue['type'],raw:unknown):ExcelFilterValue=>({excelFilterValue:true,display:cell?.display||'',type,raw});
  if(!cell)return result('blank',null);

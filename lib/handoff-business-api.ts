@@ -1,8 +1,9 @@
+import {sha256Hex,sha256Json as digest} from './sha256';
 import {z} from 'zod';
 import {arModuleAccess,arModuleActor,arModuleCustomerAllowed,arModuleRecordAllowed,arPendingMessage} from './ar-module-access';
-import {all,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
-import {businessAccess,businessActionSchema,businessDocumentTypes,businessFields,businessGenerateSchema,businessMoneyCents,businessNames,businessOrder,businessOrigin,businessPublic,businessSaveSchema,businessSourceState,businessTotal,canCheckBusiness,type BusinessRow} from './handoff-business';
+import {businessAccess,businessActionSchema,businessFields,businessGenerateSchema,businessMoneyCents,businessNames,businessOrder,businessOrigin,businessPublic,businessSaveSchema,businessSourceState,businessTotal,canCheckBusiness,type BusinessRow} from './handoff-business';
 import {canReadDrawing,type EngineeringDrawing} from './engineering-drawings';
 import {canReadSop,type EngineeringSop} from './engineering-sop';
 import {canReadServiceRecord,serviceOrderCustomerKeys,publicServiceRecord,type ServiceRecord} from './service-workspace';
@@ -18,7 +19,7 @@ import {assertPaymentRequest,paymentRequestBasis} from './handoff-payment-reques
 
 const prefix='handoff-business-',kinds=['handoff_business_source','handoff_business_document'];
 function parse<T extends z.ZodTypeAny>(schema:T,raw:unknown):z.output<T>{const r=schema.safeParse(raw);if(!r.success)throw new AppError(r.error.issues.slice(0,4).map(i=>`${i.path.join('.')}: ${i.message}`).join('；'));return r.data;}
-async function digest(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(x=>x.toString(16).padStart(2,'0')).join('');}
+
 function access(s:State,m:Member,r:BusinessRow|{customerId:string;projectId:string;orderId:string},write=false){if(!businessAccess(s,m,r,write))throw new AppError('资料不在当前客户、项目或订单权限内。',403);}
 function record(s:State,m:Member,id:string,write=false){const r=s.records.find(r=>r.id===id&&kinds.includes(r.kind)) as BusinessRow|undefined;if(!r)throw new AppError('资料不存在或无权查看。',403);access(s,m,r,write);return r;}
 function current(r:BusinessRow,v:number){if(r.version!==v)throw new AppError('资料已有新版本，请刷新核对；本次没有覆盖。',409);}
@@ -76,7 +77,7 @@ async function replay(s:State,m:Member,action:string,input:{token:string}){
 function createRow(m:Member,values:Pick<BusinessRow,'kind'|'type'|'customerId'|'projectId'|'orderId'|'number'|'fields'|'lines'|'sourceRefs'|'sourceSnapshots'>,before?:BusinessRow):BusinessRow{
  const at=now();return {...values,id:before?.id||newId(values.kind),version:(before?.version||0)+1,status:'draft',attachmentRefs:before?.attachmentRefs||[],createdAt:before?.createdAt||at,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name} as BusinessRow;
 }
-const escape=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+import {escapeHtml as escape} from './markup-escape';
 function printHtml(row:BusinessRow,stale:boolean){
  const f=row.fields,packing=['packing','waybill'].includes(row.type),total=packing?null:businessTotal(row);
  const billing=row.type==='paymentrequest'&&row.billingSummary?`<p>PI total: ${escape(row.billingSummary.currency)} ${(row.billingSummary.totalCents/100).toFixed(2)} · Posted net receipts: ${(row.billingSummary.receivedCents/100).toFixed(2)} · Outstanding balance: ${(row.billingSummary.balanceCents/100).toFixed(2)}</p><p>This is a payment request, not a commercial or tax invoice.</p>`:'';
@@ -128,12 +129,11 @@ export async function handoffBusinessPost(action:string,req:Request,s:State,m:Me
   const input=parse(businessActionSchema,{token:form.get('token'),id:form.get('id'),expectedVersion:Number(form.get('expectedVersion')),note:String(form.get('note')||'')}),before=record(s,m,input.id,true),file=form.get('file');
   if(!(file instanceof File)||!file.size||file.size>10*1024*1024)throw new AppError('请选择一个非空且不超过10 MB的文件');
   const ext=file.name.split('.').at(-1)?.toLowerCase();if(!ext||!['pdf','png','jpg','jpeg','webp','gif','xlsx','xls','docx','txt','eml','step','stp','stl','igs','iges','dxf','dwg','3dm'].includes(ext))throw new AppError('附件类型不支持');
-  const bytes=await file.arrayBuffer(),hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join(''),filename=file.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').slice(0,240),requestInput={...input,hash,filename,size:file.size};
+  const bytes=await file.arrayBuffer(),hash=await sha256Hex(bytes),filename=file.name.replace(/[\\/\u0000-\u001f\u007f]/g,'_').slice(0,240),requestInput={...input,hash,filename,size:file.size};
   const repeated=await replay(s,m,action,requestInput);if(repeated)return repeated;current(before,input.expectedVersion);
   const item={...before,version:before.version+1,status:'draft',updatedAt:now(),updatedBy:m.name} as BusinessRow;
   const attachment={id:newId('handoff_business_attachment'),kind:'handoff_business_attachment',recordId:before.id,customerId:before.customerId,sourceVersion:item.version,filename,size:file.size,hash,note:input.note,fileKey:newId('handoff_business_file'),createdAt:item.updatedAt,actorId:m.id,actor:m.name};
   item.attachmentRefs=[...(before.attachmentRefs||[]),{id:attachment.id,hash}];
-  // Opaque immutable objects are never overwritten or deleted. A failed commit cannot damage an older file.
   await bucket().put(attachment.fileKey,bytes);return persist(s,m,action,requestInput,item,before,[attachment]);
  }
  const raw=await req.text();if(raw.length>250000)throw new AppError('内容过大');let body:unknown;try{body=JSON.parse(raw);}catch{throw new AppError('请求格式无效');}
@@ -145,7 +145,7 @@ export async function handoffBusinessPost(action:string,req:Request,s:State,m:Me
   if(!input.orderId&&['po','production_order','production_shipment','finance_file','finance_request'].includes(input.type))throw new AppError('该业务资料须明确关联现有订单');
   if(['po','production_order','production_shipment'].includes(input.type)&&!input.lines.length)throw new AppError('至少填写一条款号/数量明细');
   validateLines(s,m,input);validateMembers(s,fields);
-  if(fields.recipientId){const recipient=all(s,'member').find(r=>r.id===fields.recipientId) as Member|undefined;if(!recipient||!businessAccess(s,recipient,input))throw new AppError('拟接收财务目前没有此客户、项目或订单资料的读取权限，请先核实授权；资料不会自动派送',403);}
+  if(fields.recipientId){const recipient=recordOfKind(s,'member',fields.recipientId) as Member|undefined;if(!recipient||!businessAccess(s,recipient,input))throw new AppError('拟接收财务目前没有此客户、项目或订单资料的读取权限，请先核实授权；资料不会自动派送',403);}
   if(fields.receivableId){const receivable=all(s,'service_record').find(r=>r.id===fields.receivableId&&r.type==='receivable'&&r.status!=='cancelled');if(!receivable||receivable.customerId!==input.customerId||receivable.orderId!==input.orderId||!canReadServiceRecord(s,m,receivable))throw new AppError('请选择同一客户及明确原订单下当前有权查看的应收账款',403);}
   for(const key of ['linkedDrawingId','engineeringTaskId'])if(fields[key]){const drawing=all(s,'engineering_drawing').find(r=>r.id===fields[key]) as EngineeringDrawing|undefined;if(!drawing||drawing.customerId!==input.customerId||!canReadDrawing(s,m,drawing))throw new AppError('所关联工程任务须属于当前客户并在权限内',403);}
   if(fields.piId){const pi=record(s,m,fields.piId);if(pi.type!=='pi'||pi.customerId!==input.customerId||pi.orderId!==input.orderId||pi.projectId!==input.projectId)throw new AppError('所关联PI须属于同一客户、项目和订单');}

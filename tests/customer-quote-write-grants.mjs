@@ -7,7 +7,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Entirely synthetic and isolated: no local account credentials or production data.
 const output=path.resolve('test-output','customer-quote-write-grants-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');

@@ -17,7 +17,6 @@ export function clientFor(config){
 }
 export function openBrowser(url){
  if(!/^https:\/\/accounts\.google\.com\//.test(url))throw Error('授权网址无效。');
- // The authorization URL contains no refresh token or client secret.
  const child=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command','$u=[Console]::In.ReadToEnd();Start-Process $u'],{windowsHide:true,stdio:['pipe','ignore','ignore']});
  child.stdin.on('error',()=>{});child.stdin.end(url);child.on('error',()=>{});
 }

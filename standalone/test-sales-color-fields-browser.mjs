@@ -1,4 +1,3 @@
-// Isolated browser acceptance. All field names and customer profiles are synthetic.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -54,8 +53,6 @@ try{
  const enrolled=await startupEnrollment;assert.equal(enrolled.status(),200);await enrolled.finished();
  const panel=page.getByTestId('sales-color-fields-panel'),toggle=panel.locator('.sales-color-fields-toggle');
  await toggle.waitFor();assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(reads,0);
- // The existing workspace enrolls once on startup. Verify that exact write and
- // establish the read-only baseline only after enrollment and initial rendering.
  assert.deepEqual(writes,[origin+'/api/workspace/enroll']);
  const before=await api('workspace/data');
  writes.length=0;

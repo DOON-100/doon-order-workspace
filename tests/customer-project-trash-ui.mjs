@@ -1,4 +1,3 @@
-// Exercise the real project panel's recycle-bin navigation and requests using synthetic data.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 

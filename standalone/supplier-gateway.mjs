@@ -11,8 +11,6 @@ export function supplierGatewayConfig(env=process.env){
  const port=Number(env.DOON_PORT||8788);if(!Number.isInteger(port)||port<1||port>65535)fail('供应商入口端口无效。',500);
  return {origin:url.origin,publicHost:url.host.toLowerCase(),host,port};
 }
-// Only an explicitly configured local HTTPS reverse proxy can reach this listener.
-// The proxy must preserve Host and overwrite X-Forwarded-Proto/Host/For.
 export function supplierEndpoint(config,remoteAddress,headers){
  if(!loopbackIP(remoteAddress))fail('供应商网关只接受本机反向代理。');
  const host=String(headers.host||'').toLowerCase(),forwardedHost=headers['x-forwarded-host'];
@@ -22,7 +20,6 @@ export function supplierEndpoint(config,remoteAddress,headers){
  return {origin:config.origin,ip:forwardedIP||String(remoteAddress)};
 }
 
-// Optional entry point. The deployed server imports the helpers without starting a listener.
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  process.env.DOON_SERVER_MODE='supplier';process.env.DOON_HOST='127.0.0.1';process.env.DOON_PORT||='8788';process.env.DOON_NO_AUTO_BACKUP='1';
  supplierGatewayConfig();

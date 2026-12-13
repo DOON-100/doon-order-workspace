@@ -1,4 +1,3 @@
-// Offline file transformation. Private configuration and inputs never become source code.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -71,7 +70,6 @@ export async function splitWorkbook(configPath, outputPath) {
   }
   const book = XLSX.read(source.bytes, {type:'buffer', cellFormula:true, cellNF:true, cellDates:false, sheetStubs:true});
   assert(typeof config.sheet === 'string' && book.SheetNames.includes(config.sheet), 'Requested source sheet missing');
-  // All original sheets remain in the final package; collision checks include unselected sheets.
   assert(book.SheetNames.every(name => !names.has(name.toLowerCase())), 'Output name conflicts with an original sheet');
   const worksheet = book.Sheets[config.sheet];
   assert(worksheet['!ref'], 'Source sheet is empty');
@@ -114,7 +112,6 @@ export async function splitWorkbook(configPath, outputPath) {
     (matches[0] ?? unknown).rows.push({sourceRow:row, identity, customer}); sourceRows.push(row);
   }
   const extra = XLSX.utils.book_new();
-  // Placeholder is omitted by merge_workbooks.py; references then resolve to the untouched original.
   XLSX.utils.book_append_sheet(extra, XLSX.utils.aoa_to_sheet([['Source placeholder']]), config.sheet);
   extra.Workbook = {WBProps:{date1904: !!book.Workbook?.WBProps?.date1904}};
   const headers = Array.from({length:columns}, (_, c) => worksheet[XLSX.utils.encode_cell({r:headerRow-1,c})]?.v ?? '');
@@ -152,7 +149,7 @@ export async function splitWorkbook(configPath, outputPath) {
   assert.equal(digest(await fs.readFile(ownershipInput.filename)), digest(ownershipInput.bytes), 'Ownership changed during processing');
   const report={schemaVersion:1,sourceSha256:digest(source.bytes),ownershipSha256:digest(ownershipInput.bytes),configSha256:digest(rawConfig),sheet:config.sheet,sourceRows,omittedRows,totalRows:sourceRows.length,columnCount:columns,summary,unknownRows:unknown.rows.length,extraSha256:digest(bytes),omitSheet:config.sheet,formulas:'Reference unchanged original cells; preserve existing cached values. No calculation engine is used.'};
   await fs.mkdir(path.dirname(output),{recursive:true});
-  await fs.mkdir(output); // Exclusive directory creation protects concurrent jobs and existing results.
+  await fs.mkdir(output);
   await fs.writeFile(path.join(output,'extra.xlsx'),bytes,{flag:'wx'});
   await fs.writeFile(path.join(output,'classification.json'),JSON.stringify(report,null,2)+'\n',{flag:'wx'});
   return {output,rows:sourceRows.length,groups:groups.length,unassigned:unknown.rows.length,sourceSha256:report.sourceSha256};

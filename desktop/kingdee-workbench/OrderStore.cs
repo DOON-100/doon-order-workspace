@@ -31,7 +31,6 @@ namespace DoonPanelPreview {
   public OrderContext OrderContext(string account="doon",bool addLoss=true){
    bool needsLoss=account=="doon"&&addLoss;
    var ctx=new OrderContext{SourceDirectory=Path.Combine(DirectoryPath,"originals"),Account=AccountFlow.Key(account),Prices=All(),Materials=Materials(),Rules=CodingRules(),Names=Names(),Lenses=LensRules(),RequireLoss=needsLoss,LossStandard=needsLoss?OrderLossStandard():null,SalesTemplate=CurrentTemplate("sales",account),MaterialTemplate=CurrentTemplate("material",account)};
-   // Hash each row independently; the material catalogue can exceed the JSON document limit.
    var fingerprints=ctx.Prices.Cast<object>().Concat(ctx.Materials).Concat(ctx.Rules).Concat(ctx.Names).Concat(ctx.Lenses).Select(o=>PriceParser.Hash(Encoding.UTF8.GetBytes(StableJson.Serialize(o))));
    ctx.Fingerprint=PriceParser.Hash(Encoding.UTF8.GetBytes("order-export-v5\n"+OrderDelivery.Policy+"\n"+OrderMaterial.CodePolicy+"\n"+OrderLoss.Policy+"\n"+(ctx.LossStandard==null?"":ctx.LossStandard.Hash)+"\n"+account+"\n"+string.Join("\n",fingerprints)+"\n"+(ctx.SalesTemplate==null?"":ctx.SalesTemplate.Hash)+"\n"+(ctx.MaterialTemplate==null?"":ctx.MaterialTemplate.Hash)));ctx.MaterialCodes=ctx.Materials.Select(m=>new KeyValuePair<string,MaterialRow>(PriceParser.Key(m.Code),m)).ToList();return ctx;
   }

@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 
-// Synthetic API regressions only. This suite does not read a LAN database,
-// employee files or credentials, and deliberately preserves earlier fixtures.
 export async function testDrawingCorrection({ok,call,state,original,preview,admin,pass,rawRecords,rawPut}){
  const clone=value=>structuredClone(value),priorRecords=clone(rawRecords());
  const identity=o=>Object.fromEntries(['orderNo','drawing','color','lens','batch'].map(key=>[key,o[key]||'']));
@@ -54,8 +52,6 @@ export async function testDrawingCorrection({ok,call,state,original,preview,admi
  await rejected('ledger-edit',{id:originalOrder.id,version:originalOrder.version,patch:{J:'SYN-DRAW-BYPASS'},reason:'不可绕过源字段更正'},403);
  pass('图号长度、空值、控制字符、原因和严格请求字段校验生效，普通编辑及工序入口不能绕过');
 
- // Keep old working and factory files plus their pending previews, as a coworker
- // may have downloaded these before another user corrects the source drawing.
  const exported=await call('export',{type:'working',filters:{q:originalOrder.orderNo}});assert.equal(exported.status,200);
  const workingBook=XLSX.read(await exported.arrayBuffer()),workingRows=XLSX.utils.sheet_to_json(workingBook.Sheets[workingBook.SheetNames[0]]);
  const oldWorking=clone(workingRows.find(row=>row['_明细编号']===originalOrder.id));assert(oldWorking?._导出批次);
@@ -65,8 +61,6 @@ export async function testDrawingCorrection({ok,call,state,original,preview,admi
  const factoryBytes=await factoryExport.arrayBuffer();
  const factoryForm=bytes=>{const form=new FormData();form.set('file',new File([bytes],'synthetic-drawing-factory.xlsx'));form.set('customer',originalOrder.customer);form.set('orderNo',originalOrder.orderNo);return form;};
  const factoryBook=XLSX.read(factoryBytes);
- // AH/AI/AJ carry stable line/order/factory versions. Removing them recreates an
- // ordinary unversioned internal order with the proposed new drawing identity.
  for(const name of factoryBook.SheetNames){const sheet=factoryBook.Sheets[name];sheet.B21={t:'s',v:'SYN-DRAW-NEW'};for(const col of ['AH','AI','AJ'])delete sheet[col+'21'];}
  const pendingFactory=await ok('factory-order-table-preview',factoryForm(XLSX.write(factoryBook,{type:'buffer',bookType:'xlsx'})));
  const mesRow={报工编号:'SYN-DRAW-MES-BEFORE',订单号:originalOrder.orderNo,图纸编号:originalOrder.drawing,圈色:originalOrder.color,镜片类型:originalOrder.lens,良品数:2,报工时间:'2026-10-12 08:00:00',审批状态:'已审批',工单号:'SYN-DRAW-WORKORDER'};
@@ -114,13 +108,9 @@ export async function testDrawingCorrection({ok,call,state,original,preview,admi
  const uniqueOld=await preview([{...mesRow,报工编号:'SYN-DRAW-MES-AFTER',报工时间:'2026-10-12 09:00:00'}],'mes');assert.equal(uniqueOld.rows[0].after.lineId,originalOrder.id);assert.equal(uniqueOld.rows[0].after.drawing,originalOrder.drawing);await ok('commit-import',{id:uniqueOld.id,selected:[2]});
  const ambiguous=fixture('MES-AMBIGUOUS',{orderNo:originalOrder.orderNo,drawing:originalOrder.drawing,color:originalOrder.color,lens:originalOrder.lens,batch:originalOrder.batch});
  const ambiguousMes=await preview([{...mesRow,报工编号:'SYN-DRAW-MES-AMBIGUOUS',报工时间:'2026-10-12 10:00:00'}],'mes');assert.equal(ambiguousMes.rows[0].after.lineId,'');assert.match(ambiguousMes.rows[0].reason,/未匹配/);assert.deepEqual(current(historicReport.id),historicReport);
- // Move only the synthetic ambiguity fixture outside this key for the remaining
- // correction checks; its prior image stays in this test, never in production.
  rawPut({...ambiguous,orderNo:'SYN-DRAW-MES-OTHER'});
  pass('MES 旧图号唯一历史身份仍关联原明细，歧义不猜测关联，既有报工事实不改写');
 
- // Native report IDs and the official composite format must not record the same
- // MES completion twice when the drawing was corrected between the two files.
  const formatOrder=fixture('MES-FORMAT',{drawing:'DNSYNOLD'}),formatNative={...mesRow,报工编号:'SYN-DRAW-MES-FORMAT-NATIVE',订单号:formatOrder.orderNo,图纸编号:formatOrder.drawing,工单号:'SYN-DRAW-MES-FORMAT-WO',报工时间:'2026-10-12 11:00:00'};
  const nativeJob=await preview([formatNative],'mes');assert.equal(nativeJob.rows[0].after.lineId,formatOrder.id);await ok('commit-import',{id:nativeJob.id,selected:[2]});
  await ok('drawing-correction',patch(formatOrder,'DNSYNNEW','合成 MES 跨格式核对'));

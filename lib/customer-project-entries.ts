@@ -1,17 +1,15 @@
 import {z} from 'zod';
-import {all,canRead,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,canRead,newId,now,optionalDay,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {sha} from './workbooks';
 import {projectAccess,projectKey,assertProjectNotTrashed,validateProjectRoundParent,type CustomerProject} from './customer-projects';
 import {serviceOrderCustomerKeys} from './service-workspace';
 import {canReadCustomerQuote,type CustomerQuote} from './customer-quotes';
 
-// Independent entries use the existing project entities. Optional relationships
-// are checked when supplied; saving an entry never releases production or money.
 const text=z.string().trim(),id=text.min(1).max(160),ref=text.max(160),number=z.number().finite().nonnegative(),ids=z.array(id);
 const optionalAmount=z.union([z.string(),z.number()]).transform(value=>typeof value==='string'&&!value.trim()?0:Number(value)).pipe(number);
 const choice=<T extends string>(options:[T,...T[]],fallback:T)=>z.preprocess(value=>value===''?fallback:value,z.enum(options));
-const day=text.refine(value=>{try{return !value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&strictDate(value)===value;}catch{return false;}},'日期须为有效 YYYY-MM-DD');
+const day=text.refine(optionalDay,'日期须为有效 YYYY-MM-DD');
 const scope=z.array(z.object({itemId:ref.default(''),quantity:number.default(0)}).strict());
 const orderLinks=z.array(z.object({itemId:ref.default(''),orderId:ref.default(''),quantity:number.default(0),orderVersion:z.number().int().nonnegative().optional()}).strict());
 const fields={
@@ -46,7 +44,7 @@ const defaults:Record<CustomerProjectEntryType,Record<string,any>>={
  attachment:{filename:'未命名资料',note:'',contentType:'application/octet-stream',size:0,hash:'',fileKey:''},
 };
 export function projectEntryPublic(row:Entity){const {fileKey,requestFingerprint,paymentSnapshot,executionSnapshot,...safe}=row;return row.kind==='customer_project_sample'?((({quoteLinkId,...sample})=>sample)(safe)):safe;}
-function quoteReadable(s:State,m:Member,row:Entity){if(!row.quoteId)return true;const quote=all(s,'customer_quote').find(q=>q.id===row.quoteId) as CustomerQuote|undefined;return !!quote&&canReadCustomerQuote(s,m,quote);}
+function quoteReadable(s:State,m:Member,row:Entity){if(!row.quoteId)return true;const quote=recordOfKind<CustomerQuote>(s,'customer_quote',row.quoteId);return !!quote&&canReadCustomerQuote(s,m,quote);}
 function projectReference(s:State,p:CustomerProject,kind:string,recordId:string){if(!recordId)return;const found=all(s,kind).find(row=>row.id===recordId&&row.projectId===p.id&&row.customerId===p.customerId);if(!found)throw new AppError('关联记录不存在或不属于当前客户项目。');return found;}
 function validateReferences(s:State,m:Member,p:CustomerProject,item:Entity,before?:Entity){
  if(item.kind==='customer_project_attachment'&&item.category==='original-communication'&&item.roundId)throw new AppError('原始沟通文档保存在项目级，不能关联开发轮次。');
@@ -56,8 +54,6 @@ function validateReferences(s:State,m:Member,p:CustomerProject,item:Entity,befor
  for(const attachmentId of item.attachmentIds||[])projectReference(s,p,'customer_project_attachment',attachmentId);
  for(const drawingId of [...(item.drawingIds||[]),item.drawingId||'',item.previousId||'',item.pairedDrawingId||''])projectReference(s,p,'customer_project_drawing',drawingId);
  for(const sampleId of [...(item.requiredSampleIds||[]),item.sampleId||''])projectReference(s,p,'customer_project_sample',sampleId);
- // Missing draft details remain optional. Once both sides specify a scope,
- // their explicit references must agree instead of creating competing views.
  const scopedItemIds=[...(item.itemIds||[]),...(item.scope||[]).map((line:any)=>line.itemId),...(item.lines||[]).map((line:any)=>line.itemId),...(item.orderLinks||[]).map((line:any)=>line.itemId),item.itemId||''].filter(Boolean);
  if(round?.scope?.length&&scopedItemIds.some(itemId=>!round.scope.some((line:any)=>line.itemId===itemId)))throw new AppError('关联款色不属于所选开发轮次。');
  const sample=projectReference(s,p,'customer_project_sample',item.sampleId||'');
@@ -82,20 +78,20 @@ function validateReferences(s:State,m:Member,p:CustomerProject,item:Entity,befor
   if((item.lineIds||[]).some((lineId:string)=>!version.lines.some((line:any)=>line.id===lineId)))throw new AppError('关联报价行不属于选定版本。');
  }else if((item.lineIds||[]).length)throw new AppError('关联报价行须属于已选择的报价。');
  const customer=projectAccess(s,m,p.customerId).customer!,keys=serviceOrderCustomerKeys(s,customer).map(projectKey);
- for(const link of item.orderLinks||[]){projectReference(s,p,'customer_project_item',link.itemId);if(link.orderId){const order=all(s,'order').find(row=>row.id===link.orderId);if(!order||!canRead(m,order as any)||!keys.includes(projectKey(order.customer)))throw new AppError('关联订单不属于当前客户或没有读取权限。',403);}}
+ for(const link of item.orderLinks||[]){projectReference(s,p,'customer_project_item',link.itemId);if(link.orderId){const order=recordOfKind(s,'order',link.orderId);if(!order||!canRead(m,order as any)||!keys.includes(projectKey(order.customer)))throw new AppError('关联订单不属于当前客户或没有读取权限。',403);}}
 }
 
 export async function saveCustomerProjectEntry(req:Request,s:State,m:Member){
  const raw=await req.json(),base=z.object(common).passthrough().safeParse(raw);if(!base.success)throw new AppError(base.error.issues.slice(0,4).map(issue=>issue.path.join('.')+'：'+issue.message).join('；'));
  const entryType=base.data.entryType,schema=z.object({...common,...Object.fromEntries(Object.entries(fields[entryType]).map(([key,value])=>[key,value.optional()]))}).strict(),parsed=schema.safeParse(raw);
  if(!parsed.success)throw new AppError(parsed.error.issues.slice(0,4).map(issue=>issue.path.join('.')+'：'+issue.message).join('；'));
- const input:any=parsed.data,p=all(s,'customer_project').find(row=>row.id===input.projectId) as CustomerProject|undefined;
+ const input:any=parsed.data,p=recordOfKind<CustomerProject>(s,'customer_project',input.projectId);
  if(!p||!projectAccess(s,m,p.customerId).write)throw new AppError('项目不存在或不在你负责的客户范围内。',403);
  assertProjectNotTrashed(p);
  const kind=kindFor[entryType],before=input.id?all(s,kind).find(row=>row.id===input.id):undefined;
  if(input.id&&(!before||before.projectId!==p.id||before.customerId!==p.customerId))throw new AppError('记录不存在或不属于当前客户项目。',403);
  if(before?.kind==='customer_project_quote_link'&&!quoteReadable(s,m,before))throw new AppError('没有当前报价的读取权限。',403);
- const action='customer-project-entry-save',hash=await sha(JSON.stringify({action,input})),requestId='customer_project_request_'+input.token,prior=all(s,'customer_project_request').find(row=>row.id===requestId);
+ const action='customer-project-entry-save',hash=await sha(JSON.stringify({action,input})),requestId='customer_project_request_'+input.token,prior=recordOfKind(s,'customer_project_request',requestId);
  if(prior){if(prior.actorId!==m.id||prior.action!==action||prior.hash!==hash)throw new AppError('请求编号已用于其他内容，请刷新核对。',409);const found=all(s,kind).find(row=>row.id===prior.resultId&&row.projectId===p.id&&row.customerId===p.customerId);if(!found)throw new AppError('原操作结果不存在。',409);if(kind==='customer_project_quote_link'&&!quoteReadable(s,m,found))throw new AppError('当前报价授权已变更。',403);return json({ok:true,item:projectEntryPublic(found),idempotent:true});}
  if(before&&before.version!==input.version)throw new AppError('记录已更新，请刷新后重试；旧版本未覆盖。',409);
  if(!before&&input.version)throw new AppError('新增记录不能带已有版本。');

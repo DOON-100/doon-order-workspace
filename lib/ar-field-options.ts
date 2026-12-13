@@ -1,4 +1,4 @@
-import {all,clean,type Entity,type Member,type State} from './domain';
+import {all,type Member,type State} from './domain';
 import {arModuleAccess,arModuleCustomerAllowed,arModuleRecordAllowed} from './ar-module-access';
 export const arOptionFields=['customerCode','customerName','customerCategory','salesCode','salesName','serviceName','contactPhone','remark','department','currency','account','payer','paymentMethod','paymentTerms','documentType','paymentStatus','poNo','packingListNo','contractRef'] as const;
 export type ArOptionField=typeof arOptionFields[number];
@@ -14,7 +14,6 @@ export function arCanonicalOption(field:ArOptionField,value:string){
  return raw;
 }
 export type ArFieldCandidate={field:ArOptionField;value:string;aliases:string[];count:number;dictionary:boolean;sourceRefs:{hash:string;sheet:string;column:string;rows:number[]}[];customerId?:string;teamId?:string};
-/** Options never include monetary values, rates, dates, quantities or computed formula results. */
 export function arFieldOptionValues(s:State,m:Member,field:ArOptionField,query='',customerId=''){
  const scope=arModuleAccess(s,m);if(!scope.allowed)return [];
  const grouped=new Map<string,ArFieldCandidate>();
@@ -23,7 +22,6 @@ export function arFieldOptionValues(s:State,m:Member,field:ArOptionField,query='
   if(c.field!==field||!scope.admin&&(!c.customerId||!c.teamId||c.customerId!==customerId||!arModuleCustomerAllowed(s,m,c.customerId,c.teamId)))continue;
   if(c.count<2&&!c.dictionary)continue;add(c);
  }
- // Authorized existing facts continue growing the choices after the initial extraction.
  for(const r of [...all(s,'ar_order_pi'),...all(s,'ar_ledger_document')])if((!customerId||r.customerId===customerId)&&arModuleRecordAllowed(s,m,r)){
   const names:Partial<Record<ArOptionField,unknown>>={account:r.receivingAccount||r.account,paymentTerms:r.paymentTermsRaw||r.termSnapshot?.name,paymentMethod:r.paymentMethod,currency:r.currency,poNo:r.poNo||r.sourceSnapshot?.customerPO,packingListNo:r.packingListNo};
   const v=names[field];if(typeof v==='string'&&v.trim())add({field,value:v,aliases:[],count:1,dictionary:false,sourceRefs:[]});

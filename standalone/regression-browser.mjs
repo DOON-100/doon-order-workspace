@@ -1,4 +1,3 @@
-// End-to-end regression on a real HTTP LAN origin, using an isolated database/accounts.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -38,7 +37,6 @@ try{
  await importButton.click();await admin.getByRole('button',{name:'已完成导入',exact:true}).waitFor({timeout:120000});
  let response=await adminContext.request.get(origin+'/api/workspace/data'),data=await response.json();assert.equal(data.orders.length,expectedRows);assert.equal(data.orders.reduce((n,o)=>n+o.quantity,0),expectedQuantity);
  pass('通过普通 Excel 入口上传真实原表，自动识别并分批导入 预期行数与数量');
- // Re-select the same file after completion; the native input was reset.
  await admin.getByLabel('上传工作表',{exact:true}).setInputFiles(original);await admin.getByRole('button',{name:'已完成导入',exact:true}).waitFor({timeout:60000});
  data=await (await adminContext.request.get(origin+'/api/workspace/data')).json();assert.equal(data.orders.length,expectedRows);pass('同一原表再次选择正常响应，已完成批次不产生重复订单');
  async function api(action,body){const r=await adminContext.request.post(origin+'/api/'+action,{data:body,headers:{Origin:origin}});assert.equal(r.status(),200,await r.text());return r.json();}
@@ -60,7 +58,6 @@ try{
  await api('workspace/member',{...member,orderScope:'assigned'});
  await sales.getByRole('button',{name:/动态订单总表/}).click();await sales.getByRole('button',{name:'刷新订单',exact:true}).click();await sales.getByRole('heading',{name:'暂无可查看的在制订单',exact:true}).waitFor();assert.match(await sales.getByText('当前账号按客户或负责人限制查看。',{exact:false}).innerText(),/无需重复上传/);
  await sales.screenshot({path:path.join(root,'03-scoped-empty.png'),fullPage:true});pass('管理员收紧查看范围后立即生效，空表解释权限原因且不引导重复导入');
- // Binding must show the total already assigned, including after a partial batch or a repeated request.
  await api('auth/accounts',{username:'candy_binding',name:'Candy 绑定测试',role:'pmc',password:'Test-Candy-Initial!',customers:[]});
  const assignment={ownerName:'CANDY',username:'candy_binding'};
  const firstBatch=await api('workspace/ledger-assign',assignment);assert.deepEqual(firstBatch,{ok:true,count:30,total:614,bound:30,remaining:584});
@@ -84,7 +81,6 @@ try{
  const candyContext=await browser.newContext(),candyPage=await signed(candyContext,'candy_binding','Test-Candy-Initial!','Test-Candy-Personal!');
  await candyPage.getByRole('button',{name:'我的订单',exact:true}).click();await candyPage.getByText('共 614 条明细',{exact:false}).waitFor();
  pass('员工以独立账号登录后，“我的订单”显示所绑定的 614 条明细');
- // Also test the cryptographic fallback directly without browser-specific mocking of app code.
  await build({entryPoints:['lib/client-id.ts'],outfile:path.join(root,'client-id.mjs'),bundle:true,platform:'node',format:'esm'});
  const {clientId}=await import(pathToFileURL(path.join(root,'client-id.mjs')).href);
  const ids=new Set(Array.from({length:1000},()=>clientId({getRandomValues:globalThis.crypto.getRandomValues.bind(globalThis.crypto)})));assert.equal(ids.size,1000);assert([...ids].every(x=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x)));

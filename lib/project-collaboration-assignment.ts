@@ -4,7 +4,6 @@ import {canAssignProjectCollaboration,eligibleCollaborationOwner} from './projec
 
 export type ProjectCollaborationAssignment={preferredOwnerIds:string[];defaultOwnerId:string;defaultDepartment:'service';unavailableReason:string};
 
-/** Recommendations use existing responsibility records; they neither grant access nor create tasks. */
 export function projectCollaborationAssignment(s:State,m:Member,project:CustomerProject):ProjectCollaborationAssignment{
  const canAssign=canAssignProjectCollaboration(s,m,project);
  let unavailableReason='';

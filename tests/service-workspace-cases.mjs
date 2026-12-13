@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
-// This suite is appended after the existing business suites. Every new identity,
-// customer, order and document here is synthetic; no production files are read.
 export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,rawInsert,rawUpdate}){
  const identity=(id,name)=>({userId:id,username:id,email:id+'@test.invalid',displayName:name,fullName:name});
  const assigned=identity('service_case_assigned','CRM合成负责员');
@@ -59,8 +57,6 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  assert(!quotePolicy?.memberIds?.includes(memberFor(assigned).id));
  pass('客服CRM按启用客户责任姓名完整匹配；未登录和非客服写入被拒绝，全订单及旧客户编码权限不能扩大CRM范围');
 
- // Reuse only an existing synthetic alias from earlier suites, without altering
- // the established authorization policy or another suite's member records.
  const aliasEntry=Object.entries(quotePolicy?.aliasesByMember||{}).find(([id,names])=>names.length&&memberList.some(member=>member.id===id&&member.role==='sales'&&member.active));
  assert(aliasEntry,'A synthetic configured sales alias is required from the preceding quotation suite.');
  const aliasMember=memberList.find(member=>member.id===aliasEntry[0]);
@@ -72,9 +68,6 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  assert(!(await list(assigned)).records.some(record=>record.id===aliasRecord.id));
  pass('管理员配置的客服别名可精确关联客户，新的客服账号不依赖报价名单授权即可跟进本人客户');
 
- // Historical PMC role labels must not block a person who is explicitly the
- // sales/service owner. Alias variation is tested in a cloned state only: the
- // already-configured policy and previous suites' members remain untouched.
  const pmcCustomer=(await ok('customer-save',{customer:'CRM合成PMC兼任客服客户',customerCode:'TEST-CRM-PMC-SERVICE',salesName:'',serviceName:pmc.displayName,pmcName:'',active:true})).item;
  const pmcOnlyCustomer=(await ok('customer-save',{customer:'CRM合成仅PMC跟单客户',customerCode:'TEST-CRM-PMC-ONLY',salesName:'',serviceName:'',pmcName:pmc.displayName,active:true})).item;
  const pmcFollowup=(await save(draftFor(pmcCustomer,{title:'合成PMC兼任客服跟进'}),pmc)).record;
@@ -252,8 +245,6 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  for(const user of [other,broadSales,pmc,otherPmc,...deniedRoles.filter(user=>!user.userId.endsWith('finance'))])assert(!(await ok('data',undefined,user)).audits.some(audit=>serviceTargets.has(audit.targetId)));
  pass('客服附件逐版保存且原字节不变，重复上传幂等；文件、历史、数据列表及通用审计都按客户权限过滤，猜测ID不可读取');
 
- // Removing a responsibility immediately revokes record, receipt, file and
- // history access; only this suite's synthetic customer is intentionally edited.
  const protectedService=clone(rawRecords().filter(row=>row.kind.startsWith('service_')));
  await ok('customer-save',{...account,expectedVersion:(await state()).customerAccounts.find(r=>r.id===account.id).version,serviceName:other.displayName});
  const revoked=await list(assigned);
@@ -277,7 +268,6 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  const activeMember=(await state()).members.find(row=>row.id===memberFor(assigned).id);
  const beforeDisable=clone(rawRecords()),disableResult=await call('member',{...activeMember,active:false});
  assert.equal(disableResult.status,409,await disableResult.text());assert.deepEqual(rawRecords(),beforeDisable);
- // Synthetic historical state: ordinary account writes must respect confirmed handover policy.
  rawUpdate({...activeMember,active:false});
  await deny('service-data',undefined,403);
  await deny('service-file?id='+encodeURIComponent(firstUpload.attachment.id),undefined,403);
@@ -285,7 +275,6 @@ export async function runServiceWorkspaceCases({ok,call,state,pass,rawRecords,ra
  for(const row of protectedService)assert.deepEqual(rawRecords().find(record=>record.id===row.id),row);
  pass('停用客户或账号即时禁止业务和附件访问，管理员仍可查历史，不删除任何客服记录');
 
- // Unknown is distinct from a confirmed zero. New followups need only an authorized customer/type.
  const priorTotals=clone((await list(assigned)).totalsByCurrency);
  const pending=[];
  for(const details of [{},{amount:''},{amount:'   '}]){

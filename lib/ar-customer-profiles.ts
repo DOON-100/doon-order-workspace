@@ -1,4 +1,4 @@
-import {all,canRead,clean,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {arModuleRecordAllowed} from './ar-module-access';
 import {arAccess,arAttribution} from './ar-workspace';
 import {canReadServiceRecord,serviceOrderCustomerKeys} from './service-workspace';
@@ -36,10 +36,9 @@ export function arProfileCustomerReadable(s:State,m:Member,customerId:string){
  return scope.company||all(s,'customer_project_team').some(t=>scope.teamIds.includes(t.id)&&(t.customerIds||[]).includes(customerId))||all(s,'ar_invoice').some(r=>r.customerId===customerId&&arProfileInvoiceReadable(s,m,r));
 }
 function matchingOrder(s:State,m:Member,customerId:string,order:Entity){
- const c=all(s,'customer_account').find(c=>c.id===customerId) as CustomerAccount|undefined;
+ const c=recordOfKind<CustomerAccount>(s,'customer_account',customerId);
  return !!c&&canRead(m,order as Order)&&serviceOrderCustomerKeys(s,c).some(key=>clean(key).toLowerCase()===clean(order.customer).toLowerCase());
 }
-/** Candidate permissions belong to their original modules, independently of the AR display grant. */
 export function arProfileTarget(s:State,m:Member,customerId:string,kind:string,id:string):Entity|null{
  if(!m.active||!arProfileTargetKinds.includes(kind as never))return null;
  const row=s.records.find(r=>r.kind===kind&&r.id===id);if(!row||!arProfileCustomerReadable(s,m,customerId)||!arModuleRecordAllowed(s,m,{...row,customerId}))return null;
@@ -60,7 +59,7 @@ export function arProfileTarget(s:State,m:Member,customerId:string,kind:string,i
 }
 export function arInvoiceExtra(s:State,invoiceId:string):Entity|null{return all(s,'ar_invoice_extra_values').filter(r=>r.invoiceId===invoiceId).sort((a,b)=>b.version-a.version)[0]||null;}
 export function arInvoiceTraceLinks(s:State,m:Member,invoiceId:string):Entity[]{
- const invoice=all(s,'ar_invoice').find(r=>r.id===invoiceId);if(!invoice||!arProfileInvoiceReadable(s,m,invoice))return [];
+ const invoice=recordOfKind(s,'ar_invoice',invoiceId);if(!invoice||!arProfileInvoiceReadable(s,m,invoice))return [];
  return all(s,'ar_invoice_source_link').filter(l=>l.invoiceId===invoiceId&&l.customerId===invoice.customerId).map(l=>{
   const cancelEvents=all(s,'ar_invoice_source_link_cancel').filter(c=>c.linkId===l.id&&c.invoiceId===invoiceId&&c.customerId===invoice.customerId),target=arProfileTarget(s,m,invoice.customerId,l.targetKind,l.targetId);
   return {...l,status:cancelEvents.length?'cancelled':'active',cancelEvents,targetSnapshot:target?structuredClone(l.targetSnapshot):null,targetUnavailable:!target,targetChanged:!!target&&target.version!==l.targetVersion};

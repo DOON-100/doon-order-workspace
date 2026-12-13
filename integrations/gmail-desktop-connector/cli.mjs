@@ -18,7 +18,7 @@ async function proxy(){
   const p=JSON.parse(r.stdout);if(!p.enabled||!p.server)return;
   const address=p.server.includes('=')?p.server.split(';').map(v=>v.split('=')).find(([k])=>k==='https')?.[1]:p.server;
   if(address&&/^(?:https?:\/\/)?[^\s/@]+:\d+$/.test(address))process.env.HTTPS_PROXY=/^https?:/.test(address)?address:'http://'+address;
- }catch{ /* An explicit HTTPS_PROXY remains available when a PAC is used. */ }
+ }catch{  }
 }
 async function lock(store){
  const filename=path.join(store.directory,'run.lock');

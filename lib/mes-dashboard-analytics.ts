@@ -1,8 +1,8 @@
-import {mesDate,mesFinished,mesNumber,mesOrderView,mesText,type MesDashboardData,type MesRow,type MesSourceStatus} from './mes-dashboard';
+import {mesDate,mesFinished,mesNumber,mesOrderView,mesParentWorkorderNo,mesText,type MesDashboardData,type MesRow,type MesSourceStatus} from './mes-dashboard';
 
 export type MesTimeRange = '30d' | '90d' | '180d' | 'all';
 export type MesPlanGranularity = 'month' | 'week' | 'day';
-export type MesTrendGranularity = 'day' | 'week' | 'month';
+export type MesTrendGranularity = MesPlanGranularity;
 export type MesOrderRunState = 'producing' | 'waiting' | 'done';
 export type MesOtdBucket = 'onTimeDone' | 'lateDone' | 'unknownDone' | 'normalWip' | 'soonWip' | 'overdueWip' | 'noDueDate';
 type MesMatchingState = 'done' | 'normal' | 'pending_schedule' | 'lagging' | 'unknown';
@@ -37,7 +37,7 @@ export type EnrichedMesOrder = MesRow & {
   planNum: number | null;
   doneNum: number | null;
   shortageNum: number | null;
-  cycleDays: number;
+  cycleDays: number | null;
   overdueDays: number;
   otdBucket: MesOtdBucket;
   hasRoute: 0 | 1;
@@ -49,7 +49,6 @@ export type EnrichedMesOrder = MesRow & {
   matchingState: MesMatchingState;
 };
 
-/** Production order grouped by explicit source identity and customer. */
 export type MesOrderGroup = QuantityTotals & {
   groupKey: string;
   orderNo: string;
@@ -72,7 +71,7 @@ export type MesOrderGroup = QuantityTotals & {
   latestDueDate: string;
   deliveryDueDate: string;
   createDate: string;
-  cycleDays: number;
+  cycleDays: number | null;
   overdueDays: number;
   runState: MesOrderRunState;
   otdBucket: MesOtdBucket;
@@ -83,54 +82,45 @@ export type MesOrderGroup = QuantityTotals & {
   tier: 'severe' | 'warn' | 'soon' | 'mismatch' | 'normal';
 };
 
-export type DeptPerformanceRow = QuantityTotals & {
-  departmentKey: string;
-  dept: string;
-  workshop: string;
+type TaskTotals = {
   planTasks: number;
   doneTasks: number;
   shortageTasks: number;
+};
+
+type PerformanceTotals = QuantityTotals & TaskTotals & {
+  workshop: string;
   taskRatePct: number;
   qtyRatePct: number | null;
-  activeDays: number;
-  dailyCapacity: number | null;
   avgOee: number | null;
   avgGreenRate: number | null;
   errorCount: number;
   errorMinutes: number;
   scheduledCount: number;
   machineCount: number;
+};
+
+export type DeptPerformanceRow = PerformanceTotals & {
+  departmentKey: string;
+  dept: string;
+  activeDays: number;
+  dailyCapacity: number | null;
 };
 
 export type UnitQuantitySummary = QuantityTotals & {count: number};
 
-export type WorkshopPerformanceCard = QuantityTotals & {
-  workshop: string;
-  machineCount: number;
+export type WorkshopPerformanceCard = PerformanceTotals & {
   onlineMachines: number;
   greenMachines: number;
   redMachines: number;
-  planTasks: number;
-  doneTasks: number;
-  shortageTasks: number;
-  taskRatePct: number;
-  qtyRatePct: number | null;
-  avgOee: number | null;
-  avgGreenRate: number | null;
-  errorCount: number;
-  errorMinutes: number;
-  scheduledCount: number;
   lines: DeptPerformanceRow[];
 };
 
-export type OutputTrendPoint = QuantityTotals & {
+export type OutputTrendPoint = QuantityTotals & TaskTotals & {
   key: string;
   label: string;
   ratePct: number | null;
   records: number;
-  planTasks: number;
-  doneTasks: number;
-  shortageTasks: number;
   taskRatePct: number | null;
 };
 
@@ -146,15 +136,20 @@ export type PlanPeriodRow = QuantityTotals & {
   loadPct: number | null;
 };
 
-function groupQuantitiesByUnit(rows: QuantityTotals[]): UnitQuantitySummary[] {
-  const byUnit = new Map<string, QuantityTotals[]>();
+function groupByKey<T>(rows: T[], keyOf: (row: T) => string) {
+  const groups = new Map<string, T[]>();
   for (const row of rows) {
-    if (!row.unit) continue;
-    const key = row.unit.toUpperCase();
-    const group = byUnit.get(key) || [];
-    group.push(row);
-    byUnit.set(key, group);
+    const key = keyOf(row);
+    if (!key) continue;
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
   }
+  return groups;
+}
+
+function groupQuantitiesByUnit(rows: QuantityTotals[]): UnitQuantitySummary[] {
+  const byUnit = groupByKey(rows, row => row.unit.toUpperCase());
   return [...byUnit.values()].map(group => ({...sumQuantities(group), count: group.length}))
     .sort((a, b) => b.count - a.count || a.unit.localeCompare(b.unit));
 }
@@ -226,21 +221,55 @@ function completionRate(plan: number | null, done: number | null): number | null
   return plan !== null && plan > 0 && done !== null ? Math.round(done / plan * 1000) / 10 : null;
 }
 
+function averageRate<T>(rows: T[], getRate: (row: T) => number | null) {
+  let sum = 0;
+  let count = 0;
+  for (const row of rows) {
+    const rate = getRate(row);
+    if (rate === null) continue;
+    sum += Math.min(rate, 100);
+    count++;
+  }
+  return count ? Math.round(sum / count * 10) / 10 : null;
+}
+
+const averageOee = (rows: MesRow[]) => averageRate(rows, row => mesNumber(row.oeeRate));
+const averageGreen = (rows: MesRow[]) => averageRate(rows, row => mesNumber(row.greenRate));
+
 type Department = {workshop: string; line: string; key: string};
 const department = (workshop: string, line: string): Department => ({workshop, line, key: JSON.stringify([workshop, line])});
 const departmentParts = (value: unknown): string[] => mesText(value).split(/[/／]/).map(part => part.trim()).filter(Boolean);
 const departmentLabel = ({workshop, line}: Department) => workshop === line ? workshop : `${workshop} / ${line}`;
 
 export function deriveOrderNo(row: MesRow): string {
-  return mesText(row.orderNumber) || mesText(row.salesorderNo) || mesText(row.workorderNo) || '未命名工单';
+  return productionOrderReference(row).number || '未命名工单';
 }
 
-function orderGroupKey(row: MesRow, index: number): string {
+function productionOrderReference(row: MesRow) {
+  for (const source of ['orderNumber', 'salesorderNo'] as const) {
+    if (mesText(row[source])) return {number: mesText(row[source]), source};
+  }
+  const workorder = mesText(row.workorderNo);
+  const parent = mesParentWorkorderNo(workorder, row.customerNo);
+  if (parent) return {number: parent, source: 'encodedWorkorder'};
+  if (mesText(row.customerNo) && mesText(row.remark)) return {number: mesText(row.remark), source: 'remark'};
+  return {number: workorder, source: 'workorder'};
+}
+
+function hasOrderIdentity(row: MesRow): boolean {
+  return Boolean(mesText(row.customerNo) && productionOrderReference(row).source !== 'workorder');
+}
+
+function customerOrderReference(row: MesRow) {
+  const source = (['orderNumber', 'salesorderNo', 'remark'] as const).find(key => mesText(row[key]));
+  return {number: source ? mesText(row[source]) : '', source: source || ''};
+}
+
+function orderGroupKey(row: MesRow, index: number, reference: ReturnType<typeof productionOrderReference>): string {
   const customer = mesText(row.customerNo).toUpperCase();
-  const order = mesText(row.orderNumber);
-  const salesOrder = mesText(row.salesorderNo);
-  if (customer && order) return JSON.stringify(['order', customer, order]);
-  if (customer && salesOrder) return JSON.stringify(['salesOrder', customer, salesOrder]);
+  if (customer && reference.source !== 'workorder') return JSON.stringify([
+    reference.source === 'salesorderNo' ? 'salesOrder' : 'order', customer, reference.number,
+  ]);
   const woid = mesText(row.woid);
   if (woid) return JSON.stringify(['workorderId', customer, woid]);
   const workorder = mesText(row.workorderNo);
@@ -257,8 +286,9 @@ function rangeStart(range: MesTimeRange, asOf: string): string {
   return addDays(asOf, 1 - days);
 }
 
-function inTimeRange(day: string, range: MesTimeRange, asOf: string): boolean {
-  return Boolean(day && day <= asOf && day >= rangeStart(range, asOf));
+function periodKey(day: string, granularity: MesPlanGranularity) {
+  if (!day) return '未定交期';
+  return granularity === 'day' ? day : granularity === 'week' ? isoWeekKey(day) : day.slice(0, 7);
 }
 
 function timeCoverage(data: MesDashboardData, range: MesTimeRange, asOf: string, reportAsOf: string): MesTimeCoverage {
@@ -315,14 +345,15 @@ export function buildMesAnalytics(
   const reportAsOf = mesDate(data.windowStart) || asOf;
   const coverage = timeCoverage(data, opts.timeRange, asOf, reportAsOf);
   const soonCutoff = addDays(asOf, 7);
+  const orderStart = rangeStart(opts.timeRange, asOf);
+  const inOrderRange = (day: string) => Boolean(day && day <= asOf && day >= orderStart);
+  const inReportRange = (day: string) => Boolean(day && day <= reportAsOf && day >= coverage.requestedStart);
   const complishAll = data.complishReports || [];
   const oeeAll = data.oeeReports || [];
   const errorAll = data.errorReports || [];
-  const andonAll = data.andonReports || [];
-  const craftAll = data.craftHours || [];
-
   const machines = data.machines || [];
   const schedules = data.schedules || [];
+  const procedures = data.procedures || [];
   const workshopsByLine = new Map<string, Set<string>>();
   const namedWorkshops = new Set<string>();
   const machineDeptMap = new Map<string, Department>();
@@ -341,8 +372,7 @@ export function buildMesAnalytics(
     namedWorkshops.add(workshop);
   }
 
-  const departmentOf = (raw: unknown): Department => {
-    const parts = departmentParts(raw);
+  const departmentOf = (parts: string[]): Department => {
     const name = parts[0];
     if (!name) return department('未分配部门', '未分配产线');
     if (parts.length > 1) return department(name, parts.slice(1).join(' / '));
@@ -354,8 +384,9 @@ export function buildMesAnalytics(
   };
   const matchesDept = (ref: Department) => !opts.dept || ref.workshop === opts.dept || ref.key === opts.dept;
 
-  for (const m of machines) {
-    const ref = departmentOf(m.departmentName);
+  const machineDepartments = machines.map(row => departmentOf(departmentParts(row.departmentName)));
+  for (const [index, m] of machines.entries()) {
+    const ref = machineDepartments[index];
     const {workshop, key} = ref;
     const no = mesText(m.machineNo);
     const previous = machineDeptMap.get(no);
@@ -373,13 +404,13 @@ export function buildMesAnalytics(
   const departmentForRow = (row: MesRow): Department => {
     const no = mesText(row.machineNo);
     const mapped = ambiguousMachines.has(no) ? undefined : machineDeptMap.get(no);
-    const raw = departmentParts(row.departmentName);
-    if (mapped && (raw.length === 0 || raw.length === 1 && (raw[0] === mapped.line || raw[0] === '未分配部门'))) return mapped;
-    return departmentOf(row.departmentName);
+    const parts = departmentParts(row.departmentName);
+    if (mapped && (!parts.length || parts.length === 1 && (parts[0] === mapped.line || parts[0] === '未分配部门'))) return mapped;
+    return departmentOf(parts);
   };
 
   const craftByMat = new Set<string>();
-  for (const c of data.sourceStatus?.craft?.state === 'current' ? craftAll : []) {
+  for (const c of data.sourceStatus?.craft?.state === 'current' ? data.craftHours || [] : []) {
     const no = mesText(c.materialNo);
     if (no && mesText(c.procedureName)) craftByMat.add(no);
   }
@@ -387,31 +418,16 @@ export function buildMesAnalytics(
   const shortageErrorOrders = new Set<string>();
   for (const e of data.sourceStatus?.errors?.state === 'current' ? errorAll : []) {
     const reason = mesText(e.waitReason);
-    if (inTimeRange(mesDate(e.workDate), opts.timeRange, reportAsOf) && /断料|缺料|待料/.test(reason)) {
+    if (inReportRange(mesDate(e.workDate)) && /断料|缺料|待料/.test(reason)) {
       const wo = mesText(e.workorderNo);
       if (wo) shortageErrorOrders.add(wo);
     }
   }
 
-  const procsByWo = new Map<string, MesRow[]>();
-  for (const p of data.procedures || []) {
-    const wo = mesText(p.workorderNo);
-    if (!wo) continue;
-    const list = procsByWo.get(wo) || [];
-    list.push(p);
-    procsByWo.set(wo, list);
-  }
+  const workorderNo = (row: MesRow) => mesText(row.workorderNo);
+  const procsByWo = groupByKey(procedures, workorderNo);
+  const schedsByWo = groupByKey(schedules, workorderNo);
 
-  const schedsByWo = new Map<string, MesRow[]>();
-  for (const s of data.schedules || []) {
-    const wo = mesText(s.workorderNo);
-    if (!wo) continue;
-    const list = schedsByWo.get(wo) || [];
-    list.push(s);
-    schedsByWo.set(wo, list);
-  }
-
-  // Enrich each workorder
   const allWorkorders: EnrichedMesOrder[] = (data.workorders || []).map((raw, index) => {
     const v = mesOrderView(raw, asOf);
     const woNo = mesText(v.workorderNo);
@@ -423,7 +439,8 @@ export function buildMesAnalytics(
     const finished = mesFinished(v);
     const validCompletion = Boolean(completeDate && completeDate <= asOf && (!createDate || completeDate >= createDate));
     const shortageNum = planNum === null || doneNum === null ? null : Math.max(0, planNum - doneNum);
-    const cycleDays = createDate ? Math.max(0, diffDays(createDate, validCompletion ? completeDate : asOf)) : 0;
+    const cycleDays = !createDate || createDate > asOf || (finished && !validCompletion)
+      ? null : diffDays(createDate, finished ? completeDate : asOf);
     const overdueDays = dueDate && !finished ? Math.max(0, diffDays(dueDate, asOf)) : 0;
 
     let otdBucket: EnrichedMesOrder['otdBucket'] = 'noDueDate';
@@ -455,10 +472,15 @@ export function buildMesAnalytics(
       matchingState = 'lagging';
     } else if (arrangedSteps > 0) matchingState = 'normal';
 
+    const production = productionOrderReference(v);
+    const customer = customerOrderReference(v);
     return {
       ...v,
-      derivedOrderNo: deriveOrderNo(v),
-      groupKey: orderGroupKey(v, index),
+      productionOrderNoSource: production.source,
+      customerOrderNo: customer.number,
+      customerOrderNoSource: customer.source,
+      derivedOrderNo: production.number || '未命名工单',
+      groupKey: orderGroupKey(v, index, production),
       dueDate,
       createDate,
       completeDate,
@@ -478,14 +500,8 @@ export function buildMesAnalytics(
     };
   });
 
-  function groupWorkorders(rows: EnrichedMesOrder[], scoped = false): MesOrderGroup[] {
-    const groupMap = new Map<string, EnrichedMesOrder[]>();
-    for (const wo of rows) {
-      const list = groupMap.get(wo.groupKey) || [];
-      list.push(wo);
-      groupMap.set(wo.groupKey, list);
-    }
-
+  function groupWorkorders(rows: EnrichedMesOrder[]): MesOrderGroup[] {
+    const groupMap = groupByKey(rows, row => row.groupKey);
     return [...groupMap.entries()].map(([groupKey, list]): MesOrderGroup => {
       const orderNo = list[0].derivedOrderNo;
       const customerNo = mesText(list.find(w => mesText(w.customerNo))?.customerNo) || '未提供客户';
@@ -504,13 +520,18 @@ export function buildMesAnalytics(
       const createDates = list.map(w => w.createDate).filter(Boolean).sort();
       const earliestDueDate = dueDates[0] || '';
       const latestDueDate = dueDates[dueDates.length - 1] || '';
-      const deliveryDueDate = dueDates.length === list.length ? latestDueDate : '';
+      const deliveryDueDate = dueDates.length === list.length ? earliestDueDate : '';
       const createDate = createDates[0] || '';
-      const cycleDays = Math.max(0, ...list.map(w => w.cycleDays));
+      const cycleDays = createDates.length !== list.length || list.some(w => w.createDate > asOf)
+        ? null : list.every(w => mesFinished(w))
+          ? list.some(w => w.cycleDays === null) ? null
+            : diffDays(createDate, list.map(w => w.completeDate).sort().at(-1)!)
+          : diffDays(createDate, asOf);
       const overdueDays = Math.max(0, ...list.map(w => w.overdueDays));
 
       const allDone = finishedWos === list.length && list.length > 0;
-      const anyProducing = !allDone && list.some(w => !mesFinished(w) && (w.status === 3 || w.arrangedSteps > 0 || (w.doneNum ?? 0) > 0 || Boolean(mesText(w.currentProcedure))));
+      const anyProducing = !allDone && list.some(w => !mesFinished(w) && ((w.doneNum ?? 0) > 0 || Boolean(mesText(w.currentProcedure))
+        || (procsByWo.get(mesText(w.workorderNo)) || []).some(p => (mesNumber(p.completedQty) ?? 0) > 0)));
       const runState: MesOrderRunState = allDone ? 'done' : anyProducing ? 'producing' : 'waiting';
 
       let otdBucket: MesOrderGroup['otdBucket'] = 'noDueDate';
@@ -525,30 +546,24 @@ export function buildMesAnalytics(
         otdBucket = 'normalWip';
       }
 
-      const activeProcedures = [
-        ...new Set(
-          list
-            .map(w => mesText(w.currentProcedure))
-            .filter(Boolean)
-            .concat(
-              list.flatMap(w =>
-                (procsByWo.get(mesText(w.workorderNo)) || [])
-                  .filter(p => (mesNumber(p.arrangedQty) ?? 0) > 0 && (mesNumber(p.completedQty) ?? 0) < (mesNumber(p.planQty) ?? 1))
-                  .map(p => mesText(p.procedureName))
-                  .filter(Boolean),
-              ),
-            ),
-        ),
-      ].slice(0, 4);
-
-      const depts = [
-        ...new Set(
-          list
-            .flatMap(w => (schedsByWo.get(mesText(w.workorderNo)) || []).map(departmentForRow))
-            .filter(ref => ref.workshop !== '未分配部门' && (!scoped || matchesDept(ref)))
-            .map(departmentLabel),
-        ),
-      ];
+      const procedures = new Set(list.map(w => mesText(w.currentProcedure)).filter(Boolean));
+      const departments = new Set<string>();
+      for (const order of list) {
+        const no = workorderNo(order);
+        for (const step of procsByWo.get(no) || []) {
+          if (procedures.size >= 4) break;
+          const name = mesText(step.procedureName);
+          if (name && (mesNumber(step.arrangedQty) ?? 0) > 0 && (mesNumber(step.completedQty) ?? 0) < (mesNumber(step.planQty) ?? 1)) {
+            procedures.add(name);
+          }
+        }
+        for (const schedule of schedsByWo.get(no) || []) {
+          const ref = departmentForRow(schedule);
+          if (ref.workshop !== '未分配部门') departments.add(departmentLabel(ref));
+        }
+      }
+      const activeProcedures = [...procedures].slice(0, 4);
+      const depts = [...departments];
 
       const materialCodes = [...new Set(list.map(w => mesText(w.materialNo)).filter(Boolean))];
       const materialSummary =
@@ -566,18 +581,11 @@ export function buildMesAnalytics(
       else if (list.some(w => w.matchingState === 'pending_schedule')) matchingState = 'pending_schedule';
       else if (list.some(w => w.matchingState === 'unknown')) matchingState = 'unknown';
 
-      const tier: MesOrderGroup['tier'] =
-        allDone
-          ? 'normal'
-          : overdueDays >= 30
-            ? 'severe'
-            : overdueDays > 0
-              ? 'warn'
-              : otdBucket === 'soonWip'
-                ? 'soon'
-                : matchingState === 'lagging'
-                  ? 'mismatch'
-                  : 'normal';
+      let tier: MesOrderGroup['tier'] = 'normal';
+      if (overdueDays >= 30) tier = 'severe';
+      else if (overdueDays > 0) tier = 'warn';
+      else if (otdBucket === 'soonWip') tier = 'soon';
+      else if (matchingState === 'lagging') tier = 'mismatch';
 
       return {
         groupKey,
@@ -618,112 +626,100 @@ export function buildMesAnalytics(
     });
   }
 
-  const complishScoped = complishAll.filter(
-    r => inTimeRange(mesDate(r.workDate), opts.timeRange, reportAsOf) && matchesDept(departmentForRow(r)),
-  );
-  const oeeScoped = oeeAll.filter(
-    r => inTimeRange(mesDate(r.simDate), opts.timeRange, reportAsOf) && matchesDept(departmentForRow(r)),
-  );
-  const errorScoped = errorAll.filter(
-    r => inTimeRange(mesDate(r.workDate), opts.timeRange, reportAsOf) && matchesDept(departmentForRow(r)),
-  );
-  const andonScoped = andonAll.filter(
-    r => inTimeRange(mesDate(r.createDate), opts.timeRange, reportAsOf) && matchesDept(departmentForRow(r)),
-  );
+  const machinesScoped = machines.filter((_, index) => matchesDept(machineDepartments[index]));
   const schedulesScoped = schedules.filter(row => matchesDept(departmentForRow(row)));
-  const machinesScoped = machines.filter(row => matchesDept(departmentOf(row.departmentName)));
 
   const scheduledWorkorders = new Set(schedulesScoped.map(row => mesText(row.workorderNo)));
   const workordersScoped = opts.dept ? allWorkorders.filter(row => scheduledWorkorders.has(mesText(row.workorderNo))) : allWorkorders;
   const procedureKey = (row: MesRow) => JSON.stringify([mesText(row.workorderNo), mesText(row.procedureNo)]);
   const scheduledProcedures = new Set(schedulesScoped.filter(row => mesText(row.procedureNo)).map(procedureKey));
-  const proceduresScoped = (data.procedures || []).filter(row => !opts.dept || scheduledProcedures.has(procedureKey(row)));
+  const proceduresScoped = procedures.filter(row => !opts.dept || scheduledProcedures.has(procedureKey(row)));
   const reportsScoped = (data.reports || []).filter(row => !opts.dept || matchesDept(departmentForRow(row)));
   const allOrderGroups = groupWorkorders(allWorkorders);
-  const ordersForCharts = opts.dept ? groupWorkorders(workordersScoped, true) : allOrderGroups;
+  const deptOrderGroups = opts.dept
+    ? allOrderGroups.filter(order => order.workorders.some(wo => scheduledWorkorders.has(mesText(wo.workorderNo))))
+    : allOrderGroups;
+  const ordersForCharts = deptOrderGroups.filter(
+    order => !order.deliveryDueDate || inOrderRange(order.deliveryDueDate),
+  );
 
-  // 1. Level-2 Production Line Performance Matrix (each tagged with its Level-1 Workshop)
-  const deptMap = new Map<
-    string,
-    {
-      dept: string;
-      workshop: string;
-      departmentKey: string;
-      planTasks: number;
-      doneTasks: number;
-      shortageTasks: number;
-      quantities: QuantityTotals[];
-      days: Set<string>;
-      oeeSum: number;
-      oeeCount: number;
-      greenSum: number;
-      greenCount: number;
-      errorCount: number;
-      errorMinutes: number;
-      scheduledCount: number;
-    }
-  >();
-  const ensureLine = ({workshop, line, key}: Department) => {
-    let cur = deptMap.get(key);
-    if (!cur) {
-      cur = {
-        dept: line,
-        workshop,
-        departmentKey: key,
-        planTasks: 0,
-        doneTasks: 0,
-        shortageTasks: 0,
-        quantities: [],
-        days: new Set(),
-        oeeSum: 0,
-        oeeCount: 0,
-        greenSum: 0,
-        greenCount: 0,
-        errorCount: 0,
-        errorMinutes: 0,
-        scheduledCount: 0,
-      };
-      deptMap.set(key, cur);
-    }
-    return cur;
+  const output = () => ({planTasks: 0, doneTasks: 0, shortageTasks: 0, quantities: [] as QuantityTotals[]});
+  const trendMap = new Map<string, ReturnType<typeof output>>();
+  const selected = output();
+  const taskDays = new Set<string>();
+  const outputDays = new Set<string>();
+  const lineStats = ({workshop, line, key}: Department) => ({
+    ...output(),
+    dept: line,
+    workshop,
+    departmentKey: key,
+    days: new Set<string>(),
+    rates: [] as MesRow[],
+    errorCount: 0,
+    errorMinutes: 0,
+    scheduledCount: 0,
+  });
+  const deptMap = new Map<string, ReturnType<typeof lineStats>>();
+  const ensureLine = (ref: Department) => {
+    const existing = deptMap.get(ref.key);
+    if (existing) return existing;
+    const line = lineStats(ref);
+    deptMap.set(ref.key, line);
+    return line;
   };
 
-  for (const machine of machines) ensureLine(departmentOf(machine.departmentName));
+  for (const ref of machineDepartments) ensureLine(ref);
+  function scopedReports(
+    rows: MesRow[],
+    dateKey: 'workDate' | 'simDate' | 'createDate' | 'useTime',
+    collect?: (row: MesRow, line: ReturnType<typeof lineStats>, day: string, included: boolean) => void,
+  ) {
+    return rows.filter(row => {
+      const day = mesDate(row[dateKey]);
+      if (!inReportRange(day)) return false;
+      const ref = departmentForRow(row);
+      const included = matchesDept(ref);
+      collect?.(row, ensureLine(ref), day, included);
+      return included;
+    });
+  }
 
-  for (const r of complishAll) {
-    const d = mesDate(r.workDate);
-    if (!inTimeRange(d, opts.timeRange, reportAsOf)) continue;
-    const cur = ensureLine(departmentForRow(r));
-    if (mesText(r.dimension) === '任务维度') {
-      cur.planTasks += mesNumber(r.taskCount) ?? 0;
-      cur.doneTasks += mesNumber(r.completedTaskCount) ?? 0;
-      cur.shortageTasks += mesNumber(r.unCompletedTaskCount) ?? 0;
+  const complishScoped = scopedReports(complishAll, 'workDate', (row, line, day, included) => {
+    const targets: ReturnType<typeof output>[] = [line];
+    const isTask = mesText(row.dimension) === '任务维度';
+    if (included) {
+      const key = periodKey(day, opts.trendGranularity);
+      const period = trendMap.get(key) || output();
+      trendMap.set(key, period);
+      targets.push(period, selected);
+      (isTask ? taskDays : outputDays).add(day);
+    }
+    if (isTask) {
+      const plan = mesNumber(row.taskCount) ?? 0;
+      const done = mesNumber(row.completedTaskCount) ?? 0;
+      const shortage = mesNumber(row.unCompletedTaskCount) ?? 0;
+      for (const target of targets) {
+        target.planTasks += plan;
+        target.doneTasks += done;
+        target.shortageTasks += shortage;
+      }
     } else {
-      cur.quantities.push(reportQuantity(r));
-      if (d) cur.days.add(d);
+      line.days.add(day);
+      const quantity = reportQuantity(row);
+      for (const target of targets) target.quantities.push(quantity);
     }
-  }
-  for (const r of oeeAll) {
-    if (!inTimeRange(mesDate(r.simDate), opts.timeRange, reportAsOf)) continue;
-    const cur = ensureLine(departmentForRow(r));
-    const oee = mesNumber(r.oeeRate);
-    const green = mesNumber(r.greenRate);
-    if (oee !== null) {
-      cur.oeeSum += Math.min(oee, 100);
-      cur.oeeCount += 1;
-    }
-    if (green !== null) {
-      cur.greenSum += Math.min(green, 100);
-      cur.greenCount += 1;
-    }
-  }
-  for (const r of errorAll) {
-    if (!inTimeRange(mesDate(r.workDate), opts.timeRange, reportAsOf)) continue;
-    const cur = ensureLine(departmentForRow(r));
-    cur.errorCount += 1;
-    cur.errorMinutes += mesNumber(r.duration) ?? 0;
-  }
-  for (const s of schedules) ensureLine(departmentForRow(s)).scheduledCount += 1;
+  });
+  const ratedLines: ReturnType<typeof lineStats>[] = [];
+  const oeeScoped = scopedReports(oeeAll, 'simDate', (row, line, _, included) => {
+    if (included && !line.rates.length) ratedLines.push(line);
+    line.rates.push(row);
+  });
+  const errorScoped = scopedReports(errorAll, 'workDate', (row, line) => {
+    line.errorCount++;
+    line.errorMinutes += mesNumber(row.duration) ?? 0;
+  });
+  const andonScoped = scopedReports(data.andonReports || [], 'createDate');
+  for (const s of schedules) ensureLine(departmentForRow(s)).scheduledCount++;
 
   const deptMatrix: DeptPerformanceRow[] = [...deptMap.values()]
     .map(d => {
@@ -735,13 +731,13 @@ export function buildMesAnalytics(
         planTasks: d.planTasks,
         doneTasks: d.doneTasks,
         shortageTasks: d.shortageTasks,
-        taskRatePct: d.planTasks > 0 ? Math.round((d.doneTasks / d.planTasks) * 1000) / 10 : 0,
+        taskRatePct: completionRate(d.planTasks, d.doneTasks) ?? 0,
         ...quantities,
         qtyRatePct: completionRate(quantities.planQty, quantities.doneQty),
         activeDays: d.days.size,
         dailyCapacity: d.days.size > 0 && quantities.doneQty !== null ? Math.round(quantities.doneQty / d.days.size) : null,
-        avgOee: d.oeeCount > 0 ? Math.round((d.oeeSum / d.oeeCount) * 10) / 10 : null,
-        avgGreenRate: d.greenCount > 0 ? Math.round((d.greenSum / d.greenCount) * 10) / 10 : null,
+        avgOee: averageOee(d.rates),
+        avgGreenRate: averageGreen(d.rates),
         errorCount: d.errorCount,
         errorMinutes: Math.round(d.errorMinutes),
         scheduledCount: d.scheduledCount,
@@ -754,10 +750,8 @@ export function buildMesAnalytics(
     .filter(workshop => workshop !== '未分配部门').sort((a, b) => a.localeCompare(b, 'zh-CN'));
   const deptMatrixScoped = deptMatrix.filter(row => !opts.dept || row.workshop === opts.dept || row.departmentKey === opts.dept);
 
-  // Level-1 Workshop Performance Cards (strictly separated from level-2 lines)
-  const workshopCards: WorkshopPerformanceCard[] = [...new Set(deptMatrixScoped.map(row => row.workshop))]
-    .map(workshop => {
-      const lines = deptMatrixScoped.filter(l => l.workshop === workshop);
+  const workshopCards: WorkshopPerformanceCard[] = [...groupByKey(deptMatrixScoped, line => line.workshop)]
+    .map(([workshop, lines]) => {
       const mStat = workshopMachineStats.get(workshop) || {total: 0, online: 0, green: 0, red: 0};
       const planTasks = lines.reduce((s, l) => s + l.planTasks, 0);
       const doneTasks = lines.reduce((s, l) => s + l.doneTasks, 0);
@@ -766,8 +760,6 @@ export function buildMesAnalytics(
       const errorCount = lines.reduce((s, l) => s + l.errorCount, 0);
       const errorMinutes = lines.reduce((s, l) => s + l.errorMinutes, 0);
       const scheduledCount = lines.reduce((s, l) => s + l.scheduledCount, 0);
-      const oeeLines = lines.filter(l => l.avgOee !== null);
-      const greenLines = lines.filter(l => l.avgGreenRate !== null);
       return {
         workshop,
         machineCount: mStat.total,
@@ -780,8 +772,8 @@ export function buildMesAnalytics(
         ...quantities,
         taskRatePct: completionRate(planTasks, doneTasks) ?? 0,
         qtyRatePct: completionRate(quantities.planQty, quantities.doneQty),
-        avgOee: oeeLines.length ? Math.round((oeeLines.reduce((s, l) => s + (l.avgOee || 0), 0) / oeeLines.length) * 10) / 10 : null,
-        avgGreenRate: greenLines.length ? Math.round((greenLines.reduce((s, l) => s + (l.avgGreenRate || 0), 0) / greenLines.length) * 10) / 10 : null,
+        avgOee: averageRate(lines, line => line.avgOee),
+        avgGreenRate: averageRate(lines, line => line.avgGreenRate),
         errorCount,
         errorMinutes,
         scheduledCount,
@@ -790,31 +782,14 @@ export function buildMesAnalytics(
     })
     .sort((a, b) => b.shortageTasks - a.shortageTasks || b.machineCount - a.machineCount);
 
-  // 2. Output Trend (strictly keeps quantity dimension & task dimension separated)
-  const trendMap = new Map<string, {label: string; quantities: QuantityTotals[]; planTasks: number; doneTasks: number; shortageTasks: number}>();
-  for (const r of complishScoped) {
-    const d = mesDate(r.workDate);
-    if (!d) continue;
-    const key = opts.trendGranularity === 'day' ? d : opts.trendGranularity === 'week' ? isoWeekKey(d) : d.slice(0, 7);
-    const label = opts.trendGranularity === 'day' ? d.slice(5) : key;
-    const cur = trendMap.get(key) || {label, quantities: [], planTasks: 0, doneTasks: 0, shortageTasks: 0};
-    if (mesText(r.dimension) === '任务维度') {
-      cur.planTasks += mesNumber(r.taskCount) ?? 0;
-      cur.doneTasks += mesNumber(r.completedTaskCount) ?? 0;
-      cur.shortageTasks += mesNumber(r.unCompletedTaskCount) ?? 0;
-    } else {
-      cur.quantities.push(reportQuantity(r));
-    }
-    trendMap.set(key, cur);
-  }
   const outputTrend: OutputTrendPoint[] = [...trendMap.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
     .slice(opts.trendGranularity === 'day' ? -14 : -12)
-    .map(([key, {label, quantities, planTasks, doneTasks, shortageTasks}]) => {
+    .map(([key, {quantities, planTasks, doneTasks, shortageTasks}]) => {
       const totals = sumQuantities(quantities);
       return {
         key,
-        label,
+        label: opts.trendGranularity === 'day' ? key.slice(5) : key,
         ...totals,
         ratePct: completionRate(totals.planQty, totals.doneQty),
         records: quantities.length || (planTasks > 0 ? 1 : 0),
@@ -825,62 +800,63 @@ export function buildMesAnalytics(
       };
     });
 
-  // 3. Order-centric KPIs
   const producingOrders = ordersForCharts.filter(o => o.runState === 'producing');
   const waitingOrders = ordersForCharts.filter(o => o.runState === 'waiting');
   const doneOrders = ordersForCharts.filter(o => o.runState === 'done');
   const wipOrders = ordersForCharts.filter(o => o.runState !== 'done');
-  const overdueOrders = ordersForCharts.filter(o => o.otdBucket === 'overdueWip');
-  const soonOrders = ordersForCharts.filter(o => o.otdBucket === 'soonWip');
-  const otdSample = ordersForCharts.filter(order => inTimeRange(order.deliveryDueDate, opts.timeRange, asOf)
-    && (order.otdBucket === 'onTimeDone' || order.otdBucket === 'lateDone' || order.otdBucket === 'overdueWip'));
-  const onTimeCount = otdSample.filter(order => order.otdBucket === 'onTimeDone').length;
-  const otdRatePct = completionRate(otdSample.length, onTimeCount);
+  const otdCounts: Partial<Record<MesOtdBucket, number>> = {};
+  const matchingCounts: Record<MesMatchingState, number> = {done: 0, normal: 0, pending_schedule: 0, lagging: 0, unknown: 0};
+  for (const order of ordersForCharts) {
+    otdCounts[order.otdBucket] = (otdCounts[order.otdBucket] || 0) + 1;
+    matchingCounts[order.matchingState]++;
+  }
+  const overdueOrderCount = otdCounts.overdueWip || 0;
+  const onTimeCount = otdCounts.onTimeDone || 0;
+  const unknownOtdCount = otdCounts.unknownDone || 0;
+  const unidentifiedOrderCount = ordersForCharts.filter(order => !order.workorders.every(hasOrderIdentity)).length;
+  const customerOrderWorkorders = workordersScoped.filter(row => mesText(row.customerNo) && mesText(row.customerOrderNo));
+  const knownCustomerOrderCount = new Set(customerOrderWorkorders.map(row => JSON.stringify([
+    mesText(row.customerNo).toUpperCase(), mesText(row.customerOrderNo),
+  ]))).size;
+  const unlinkedWorkorderCount = workordersScoped.length - customerOrderWorkorders.length;
+  const otdRatePct = unknownOtdCount ? null : completionRate(doneOrders.length, onTimeCount);
 
   const wipWorkorderQuantities = workordersScoped.filter(row => !mesFinished(row)).map(workorderQuantity);
   const wipQuantities = sumQuantities(wipWorkorderQuantities);
   const wipUnitBreakdown = groupQuantitiesByUnit(wipWorkorderQuantities);
-  const knownCycleOrders = wipOrders.filter(o => o.createDate && o.createDate <= asOf);
-  const avgCycleDays = knownCycleOrders.length
+  const knownCycleOrders = wipOrders.filter((o): o is MesOrderGroup & {cycleDays: number} => o.cycleDays !== null);
+  const avgCycleDays = knownCycleOrders.length && knownCycleOrders.length === wipOrders.length
     ? Math.round((knownCycleOrders.reduce((s, o) => s + o.cycleDays, 0) / knownCycleOrders.length) * 10) / 10
-    : 0;
+    : null;
 
-  const qtyComplish = complishScoped.filter(r => mesText(r.dimension) !== '任务维度');
-  const taskComplish = complishScoped.filter(r => mesText(r.dimension) === '任务维度');
-  const deptQuantities = sumQuantities(qtyComplish.map(reportQuantity));
-  const uniqueOutputDays = new Set(qtyComplish.map(r => mesDate(r.workDate)).filter(Boolean)).size;
-  const uniqueTaskDays = new Set(taskComplish.map(r => mesDate(r.workDate)).filter(Boolean)).size;
-  const deptPlanTasks = taskComplish.reduce((s, r) => s + (mesNumber(r.taskCount) ?? 0), 0);
-  const deptDoneTasks = taskComplish.reduce((s, r) => s + (mesNumber(r.completedTaskCount) ?? 0), 0);
-  const deptShortageTasks = taskComplish.reduce((s, r) => s + (mesNumber(r.unCompletedTaskCount) ?? 0), 0);
-  const avgDailyTasks = uniqueTaskDays > 0 ? Math.round((deptDoneTasks / uniqueTaskDays) * 10) / 10 : null;
-  const avgDailyOutput = uniqueOutputDays > 0 && deptQuantities.doneQty !== null ? Math.round(deptQuantities.doneQty / uniqueOutputDays) : null;
-
-  const validOee = oeeScoped.map(r => mesNumber(r.oeeRate)).filter((n): n is number => n !== null);
-  const validGreen = oeeScoped.map(r => mesNumber(r.greenRate)).filter((n): n is number => n !== null);
-  const avgOee = validOee.length ? Math.round((validOee.reduce((s, n) => s + Math.min(n, 100), 0) / validOee.length) * 10) / 10 : null;
-  const avgGreenRate = validGreen.length ? Math.round((validGreen.reduce((s, n) => s + Math.min(n, 100), 0) / validGreen.length) * 10) / 10 : null;
+  const deptQuantities = sumQuantities(selected.quantities);
+  const {planTasks: deptPlanTasks, doneTasks: deptDoneTasks, shortageTasks: deptShortageTasks} = selected;
+  const avgDailyTasks = taskDays.size ? Math.round(deptDoneTasks / taskDays.size * 10) / 10 : null;
+  const avgDailyOutput = outputDays.size && deptQuantities.doneQty !== null ? Math.round(deptQuantities.doneQty / outputDays.size) : null;
+  const avgOee = averageOee(oeeScoped);
+  const avgGreenRate = averageGreen(oeeScoped);
   const totalErrorMinutes = Math.round(errorScoped.reduce((s, r) => s + (mesNumber(r.duration) ?? 0), 0));
 
-  // 4. Order-level OTD & Cycle
-  const otdBuckets = ([
-    {key: 'onTimeDone', label: '按期完工', color: 'var(--pmc-chart-safe)', count: ordersForCharts.filter(o => o.otdBucket === 'onTimeDone').length},
-    {key: 'lateDone', label: '逾期完工', color: 'var(--pmc-chart-late)', count: ordersForCharts.filter(o => o.otdBucket === 'lateDone').length},
-    {key: 'unknownDone', label: '完工时效待核实', color: 'var(--pmc-chart-muted)', count: ordersForCharts.filter(o => o.otdBucket === 'unknownDone').length},
-    {key: 'normalWip', label: '正常在制', color: 'var(--pmc-chart-main)', count: ordersForCharts.filter(o => o.otdBucket === 'normalWip').length},
-    {key: 'soonWip', label: '7天内到期', color: 'var(--pmc-chart-warn)', count: soonOrders.length},
-    {key: 'overdueWip', label: '已逾期', color: 'var(--pmc-chart-late)', count: overdueOrders.length},
-    {key: 'noDueDate', label: '交期未提供', color: 'var(--pmc-chart-muted)', count: ordersForCharts.filter(o => o.otdBucket === 'noDueDate').length},
-  ] satisfies {key: MesOtdBucket; label: string; color: string; count: number}[]).filter(b => b.count > 0);
+  const otdBucket = (key: MesOtdBucket, label: string, color: string) => ({
+    key, label, color: `var(--pmc-chart-${color})`, count: otdCounts[key] || 0,
+  });
+  const otdBuckets = [
+    otdBucket('onTimeDone', '按期完工', 'safe'),
+    otdBucket('lateDone', '逾期完工', 'late'),
+    otdBucket('unknownDone', '完工时效待核实', 'muted'),
+    otdBucket('normalWip', '正常在制', 'main'),
+    otdBucket('soonWip', '7天内到期', 'warn'),
+    otdBucket('overdueWip', '已逾期', 'late'),
+    otdBucket('noDueDate', '交期未提供', 'muted'),
+  ].filter(bucket => bucket.count > 0);
 
   const cycleBuckets = [
     {label: '0~7天（快流）', count: knownCycleOrders.filter(o => o.cycleDays <= 7).length, tone: 'ok'},
     {label: '8~15天（正常）', count: knownCycleOrders.filter(o => o.cycleDays >= 8 && o.cycleDays <= 15).length, tone: 'ok'},
     {label: '16~30天（偏长）', count: knownCycleOrders.filter(o => o.cycleDays >= 16 && o.cycleDays <= 30).length, tone: 'warn'},
     {label: '30天以上（滞留）', count: knownCycleOrders.filter(o => o.cycleDays > 30).length, tone: 'late'},
-  ];
+  ].map(b => ({...b, count: knownCycleOrders.length !== wipOrders.length ? null : b.count}));
 
-  // 5. Efficiency
   const reasonMap = new Map<string, {label: string; count: number; minutes: number}>();
   for (const e of errorScoped) {
     const label = mesText(e.waitReason) || '未分类';
@@ -898,76 +874,48 @@ export function buildMesAnalytics(
     materialWait: andonScoped.filter(a => /待料|缺料/.test(mesText(a.andonTitle))).length,
   };
 
-  const oeeLineMap = new Map<string, {dept: string; n: number; oee: number; g: number; y: number; r: number; c: number}>();
-  for (const row of oeeScoped) {
-    const ref = departmentForRow(row);
-    const cur = oeeLineMap.get(ref.key) || {dept: departmentLabel(ref), n: 0, oee: 0, g: 0, y: 0, r: 0, c: 0};
-    cur.n += 1;
-    cur.oee += Math.min(100, mesNumber(row.oeeRate) ?? 0);
-    cur.g += Math.min(100, mesNumber(row.greenRate) ?? 0);
-    cur.y += Math.min(100, mesNumber(row.yellowRate) ?? 0);
-    cur.r += Math.min(100, mesNumber(row.redRate) ?? 0);
-    cur.c += Math.min(100, mesNumber(row.closeRate) ?? 0);
-    oeeLineMap.set(ref.key, cur);
-  }
-  const oeeDeptBars = [...oeeLineMap.values()]
-    .map(v => {
-      const g = Math.round((v.g / v.n) * 10) / 10;
-      const y = Math.round((v.y / v.n) * 10) / 10;
-      const r = Math.round((v.r / v.n) * 10) / 10;
-      const c = Math.round((v.c / v.n) * 10) / 10;
-      const sum = g + y + r + c || 100;
+  const oeeDeptBars = ratedLines
+    .map(({workshop, dept, departmentKey, rates}) => {
+      const sampleRate = (key: string) => averageRate(rates, row => mesNumber(row[key]) ?? 0)!;
+      const green = sampleRate('greenRate');
+      const yellow = sampleRate('yellowRate');
+      const red = sampleRate('redRate');
+      const closed = sampleRate('closeRate');
+      const sum = green + yellow + red + closed || 100;
+      const share = (rate: number) => Math.round(rate / sum * 1000) / 10;
       return {
-        dept: v.dept,
-        samples: v.n,
-        oee: Math.round((v.oee / v.n) * 10) / 10,
-        greenPct: Math.round((g / sum) * 1000) / 10,
-        yellowPct: Math.round((y / sum) * 1000) / 10,
-        redPct: Math.round((r / sum) * 1000) / 10,
-        closePct: Math.round((c / sum) * 1000) / 10,
-        rawGreen: g,
+        dept: departmentLabel({workshop, line: dept, key: departmentKey}),
+        samples: rates.length,
+        oee: sampleRate('oeeRate'),
+        greenPct: share(green),
+        yellowPct: share(yellow),
+        redPct: share(red),
+        closePct: share(closed),
+        rawGreen: green,
       };
     })
     .sort((a, b) => b.oee - a.oee || b.samples - a.samples);
 
-  // 6. Bottlenecks
-  const procRankMap = new Map<string, {label: string; total: number; late: number}>();
-  for (const p of proceduresScoped) {
-    const pending = mesNumber(p.pendingQty) ?? 0;
-    const plan = mesNumber(p.planQty) ?? 0;
-    const done = mesNumber(p.completedQty) ?? 0;
-    if (Math.max(0, plan - done) <= 0) continue;
-    const label = mesText(p.procedureName) || '未标注工序';
-    const cur = procRankMap.get(label) || {label, total: 0, late: 0};
-    cur.total += 1;
-    if (pending > 0) cur.late += 1;
-    procRankMap.set(label, cur);
+  function rankByLabel<T>(rows: T[], name: (row: T) => string, late: (row: T) => boolean) {
+    return [...groupByKey(rows, name)]
+      .map(([label, group]) => ({label, total: group.length, late: group.filter(late).length}))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 8);
   }
-  const procedureRank = [...procRankMap.values()].sort((a, b) => b.total - a.total).slice(0, 8);
+  const procedureRank = rankByLabel(
+    proceduresScoped.filter(row => (mesNumber(row.planQty) ?? 0) > (mesNumber(row.completedQty) ?? 0)),
+    row => mesText(row.procedureName) || '未标注工序',
+    row => (mesNumber(row.pendingQty) ?? 0) > 0,
+  );
+  const customerShortageRank = rankByLabel(wipOrders, order => order.customerNo, order => order.otdBucket === 'overdueWip')
+    .map(row => ({...row, orders: row.total}));
 
-  const custRankMap = new Map<string, {label: string; total: number; late: number; orders: number}>();
-  for (const o of wipOrders) {
-    const label = o.customerNo;
-    const cur = custRankMap.get(label) || {label, total: 0, late: 0, orders: 0};
-    cur.total += 1;
-    cur.orders += 1;
-    if (o.otdBucket === 'overdueWip') cur.late += 1;
-    custRankMap.set(label, cur);
-  }
-  const customerShortageRank = [...custRankMap.values()].sort((a, b) => b.total - a.total).slice(0, 8);
-
-  // Keep current demand even when its due period falls outside the historical selection.
   const planMap = new Map<
     string,
     {key: string; orders: Set<string>; quantities: QuantityTotals[]; scheduleCount: number; overdue: Set<string>; depts: Set<string>}
   >();
-  const periodKey = (day: string) => {
-    if (!day) return '未定交期';
-    if (opts.planGranularity === 'day') return day;
-    return opts.planGranularity === 'week' ? isoWeekKey(day) : day.slice(0, 7);
-  };
   const ensurePlan = (day: string) => {
-    const key = periodKey(day);
+    const key = periodKey(day, opts.planGranularity);
     let cur = planMap.get(key);
     if (!cur) {
       cur = {key, orders: new Set(), quantities: [], scheduleCount: 0, overdue: new Set(), depts: new Set()};
@@ -982,7 +930,7 @@ export function buildMesAnalytics(
   };
 
   for (const wo of workordersScoped) {
-    if (mesFinished(wo) && !inTimeRange(wo.dueDate, opts.timeRange, asOf)) continue;
+    if (mesFinished(wo) && !inOrderRange(wo.dueDate)) continue;
     const period = ensurePlan(wo.dueDate);
     period.orders.add(wo.groupKey);
     period.quantities.push(workorderQuantity(wo));
@@ -991,7 +939,7 @@ export function buildMesAnalytics(
   }
   for (const schedule of schedulesScoped) {
     const day = mesDate(schedule.workDate);
-    if (!day || (day <= reportAsOf && !inTimeRange(day, opts.timeRange, reportAsOf))) continue;
+    if (!day || day < coverage.requestedStart) continue;
     const period = ensurePlan(day);
     period.scheduleCount += 1;
     addPlanDepartment(period, departmentForRow(schedule));
@@ -1008,47 +956,41 @@ export function buildMesAnalytics(
       ...sumQuantities(period.quantities),
       overdueCount: period.overdue.size,
       depts: [...period.depts],
-      // Historical report throughput can include multiple operations per unit of output.
-      // A like-for-like capacity plan needs the resource calendar and standard work times.
       capacityRef: null,
       loadPct: null,
     }));
 
-  // 8. Order-level Kit Readiness & Process Matching
   const totalO = ordersForCharts.length || 1;
   const confirmedCount = ordersForCharts.filter(o => o.isConfirmed).length;
   const routeReadyCount = ordersForCharts.filter(o => o.hasRoute).length;
   const shortageAlertCount = ordersForCharts.filter(o => o.hasShortageAlert).length;
   const arrangedOrderCount = ordersForCharts.filter(o => o.workorders.every(wo => scheduledWorkorders.has(mesText(wo.workorderNo)))).length;
 
+  const orderPercent = (count: number) => Math.round(count / totalO * 100);
+  const kitMetric = (key: string, label: string, ready: number, missing = ordersForCharts.length - ready) =>
+    ({key, label, ready, missing, pct: orderPercent(ready)});
   const launchKitMetrics = [
-    {key: 'confirmed', label: '订单已确认投产率', ready: confirmedCount, missing: ordersForCharts.length - confirmedCount, pct: Math.round((confirmedCount / totalO) * 100)},
+    kitMetric('confirmed', '订单已确认投产率', confirmedCount),
     {key: 'material', label: '物料齐套待核实', ready: 0, missing: shortageAlertCount, unknown: ordersForCharts.length - shortageAlertCount, pct: null},
-    {key: 'route', label: '已提供工艺路线订单率', ready: routeReadyCount, missing: ordersForCharts.length - routeReadyCount, pct: Math.round((routeReadyCount / totalO) * 100)},
-    {key: 'arranged', label: '有排产记录的订单率', ready: arrangedOrderCount, missing: ordersForCharts.length - arrangedOrderCount, pct: Math.round((arrangedOrderCount / totalO) * 100)},
+    kitMetric('route', '已提供工艺路线订单率', routeReadyCount),
+    kitMetric('arranged', '有排产记录的订单率', arrangedOrderCount),
   ];
-
-  const matchingCounts = {
-    done: doneOrders.length,
-    normal: ordersForCharts.filter(o => o.matchingState === 'normal').length,
-    pendingSchedule: ordersForCharts.filter(o => o.matchingState === 'pending_schedule').length,
-    lagging: ordersForCharts.filter(o => o.matchingState === 'lagging').length,
-    unknown: ordersForCharts.filter(o => o.matchingState === 'unknown').length,
-  };
   const processKitMetrics = [
-    {key: 'done', label: '已完工订单', ready: matchingCounts.done, missing: ordersForCharts.length - matchingCounts.done, pct: Math.round((matchingCounts.done / totalO) * 100)},
-    {key: 'normal', label: '已见工序进展订单', ready: matchingCounts.normal, missing: ordersForCharts.length - matchingCounts.normal, pct: Math.round((matchingCounts.normal / totalO) * 100)},
-    {key: 'pending', label: '待排产下发订单', ready: matchingCounts.pendingSchedule, missing: 0, pct: Math.round((matchingCounts.pendingSchedule / totalO) * 100)},
-    {key: 'lagging', label: '工序滞后订单', ready: matchingCounts.lagging, missing: 0, pct: Math.round((matchingCounts.lagging / totalO) * 100)},
-    {key: 'unknown', label: '工序进度待核实', ready: matchingCounts.unknown, missing: 0, pct: Math.round((matchingCounts.unknown / totalO) * 100)},
+    kitMetric('done', '已完工订单', doneOrders.length),
+    kitMetric('normal', '已见工序进展订单', matchingCounts.normal),
+    kitMetric('pending', '待排产下发订单', matchingCounts.pending_schedule, 0),
+    kitMetric('lagging', '工序滞后订单', matchingCounts.lagging, 0),
+    kitMetric('unknown', '工序进度待核实', matchingCounts.unknown, 0),
   ];
 
+  const step = (key: string, step: string, label: string, count: number, sub: string, tone: 'brand' | 'ok' | 'warn' | 'late') =>
+    ({key, step, label, count, pct: orderPercent(count), sub, tone});
   const pipelineSteps = [
-    {key: 'total', step: '01', label: '订单下达', count: ordersForCharts.length, pct: ordersForCharts.length ? 100 : 0, sub: `含 ${workordersScoped.length} 张子工单`, tone: 'brand' as const},
-    {key: 'confirmed', step: '02', label: '确认投产', count: confirmedCount, pct: Math.round((confirmedCount / totalO) * 100), sub: `待投产 ${waitingOrders.length} 订单`, tone: (confirmedCount / totalO >= 0.7 ? 'ok' : 'warn') as 'ok' | 'warn'},
-    {key: 'producing', step: '03', label: '正在生产', count: producingOrders.length, pct: Math.round((producingOrders.length / totalO) * 100), sub: `已提供工艺 ${routeReadyCount} 订单`, tone: 'brand' as const},
-    {key: 'arranged', step: '04', label: '排产协同', count: arrangedOrderCount, pct: Math.round((arrangedOrderCount / totalO) * 100), sub: `滞后预警 ${matchingCounts.lagging} 订单`, tone: (matchingCounts.lagging > 0 ? 'late' : 'ok') as 'ok' | 'late'},
-    {key: 'done', step: '05', label: '已完工', count: doneOrders.length, pct: Math.round((doneOrders.length / totalO) * 100), sub: `逾期在制 ${overdueOrders.length} 订单`, tone: (overdueOrders.length > 0 ? 'warn' : 'ok') as 'ok' | 'warn'},
+    step('total', '01', '订单下达', ordersForCharts.length, `含 ${workordersScoped.length} 张子工单`, 'brand'),
+    step('confirmed', '02', '确认投产', confirmedCount, `待投产 ${waitingOrders.length} 订单`, confirmedCount / totalO >= 0.7 ? 'ok' : 'warn'),
+    step('producing', '03', '正在生产', producingOrders.length, `已提供工艺 ${routeReadyCount} 订单`, 'brand'),
+    step('arranged', '04', '排产协同', arrangedOrderCount, `滞后预警 ${matchingCounts.lagging} 订单`, matchingCounts.lagging > 0 ? 'late' : 'ok'),
+    step('done', '05', '已完工', doneOrders.length, `逾期在制 ${overdueOrderCount} 订单`, overdueOrderCount > 0 ? 'warn' : 'ok'),
   ];
 
   const alertOrderGroups = wipOrders.filter(o => o.tier !== 'normal');
@@ -1097,9 +1039,7 @@ export function buildMesAnalytics(
 
   const materialState = data.sourceStatus?.materialUses?.state;
   const materialAvailable = materialState === 'current' || materialState === 'stale';
-  const materialUsesScoped = materialAvailable ? (data.materialUses || []).filter(row =>
-    inTimeRange(mesDate(row.useTime), opts.timeRange, reportAsOf) && matchesDept(departmentForRow(row)),
-  ) : [];
+  const materialUsesScoped = materialAvailable ? scopedReports(data.materialUses || [], 'useTime') : [];
   const fedWorkorderNos = new Set<string>();
   const matCountMap = new Map<string, {code: string; name: string; unit: string; qty: number | null; count: number}>();
   for (const row of materialUsesScoped) {
@@ -1142,7 +1082,14 @@ export function buildMesAnalytics(
     machinesScoped,
     outputTrend,
     kpis: {
+      orderCountBasis: 'mes-parent-order-with-source-fallback' as const,
       totalOrders: ordersForCharts.length,
+      identifiedOrderCount: ordersForCharts.length - unidentifiedOrderCount,
+      unidentifiedOrderCount,
+      customerOrderLinkedWorkorderCount: customerOrderWorkorders.length,
+      customerOrderUnlinkedWorkorderCount: unlinkedWorkorderCount,
+      knownCustomerOrderCount,
+      salesOrderCount: unlinkedWorkorderCount ? null : knownCustomerOrderCount,
       totalWorkorders: workordersScoped.length,
       producingCount: producingOrders.length,
       waitingCount: waitingOrders.length,
@@ -1152,10 +1099,13 @@ export function buildMesAnalytics(
       wipUnit: wipQuantities.unit,
       wipUnitBreakdown,
       otdRatePct,
-      otdSampleCount: otdSample.length,
-      overdueOrderCount: overdueOrders.length,
-      soonOrderCount: soonOrders.length,
+      otdSampleCount: doneOrders.length,
+      unknownOtdCount,
+      overdueOrderCount,
+      soonOrderCount: otdCounts.soonWip || 0,
       avgCycleDays,
+      cycleSampleCount: knownCycleOrders.length,
+      unknownCycleCount: wipOrders.length - knownCycleOrders.length,
       totalDeptPlanQty: deptQuantities.planQty,
       totalDeptDoneQty: deptQuantities.doneQty,
       totalDeptShortageQty: deptQuantities.shortageQty,

@@ -14,8 +14,6 @@ export function EngineeringDepartmentPanel({data,onDirtyChange,initialContext={}
  const drawingQuery=useQuery(engineeringDataQuery<DrawingData>(data.me.id,'drawing-data'));
  const sopQuery=useQuery(engineeringDataQuery<SopData>(data.me.id,'sop-data'));
  const refetch=()=>Promise.all([drawingQuery.refetch(),sopQuery.refetch()]);
- // Recheck authorization without remounting a dirty editor. Each tab only waits
- // for the feeds it uses; a slow SOP read must not block the drawing workspace.
  const lastRevision=useRef(data.revision);
  useEffect(()=>{if(lastRevision.current!==data.revision){lastRevision.current=data.revision;void refetch();}},[data.me.id,data.revision]);
  const drawingData=drawingQuery.isError?undefined:drawingQuery.data,sopData=sopQuery.isError?undefined:sopQuery.data;

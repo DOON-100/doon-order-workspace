@@ -1,4 +1,3 @@
-// Only synthetic workbooks, isolated state and in-memory objects are used.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -19,7 +18,6 @@ const customer={id:'customer',kind:'customer_account',customer:'Synthetic <scrip
 globalThis.__invoiceState={revision:1,records:[admin,reader,sales,outsider,customer,{id:'other',kind:'customer_account',customer:'Other synthetic',customerCode:'SYN-OTHER',active:true},{id:'readonly',kind:'ar_access_grant',memberId:reader.id,active:true,scopeType:'company',readOnly:true,capabilities:['read']},{id:'team',kind:'customer_project_team',name:'Synthetic team',active:true,customerIds:['customer'],salesMemberIds:[sales.id],leaderIds:[],serviceMemberIds:[]}]};globalThis.__invoiceFiles=new Map();
 const state=()=>structuredClone(globalThis.__invoiceState),token=()=>crypto.randomUUID();
 const workbook=(suffix='')=>{const b=XLSX.utils.book_new();for(const name of ['Invoice 003','Invoice 003 V2','Invoice 079','Statement'])XLSX.utils.book_append_sheet(b,XLSX.utils.aoa_to_sheet([['Synthetic '+suffix],[100]]),name);return XLSX.write(b,{type:'array',bookType:'xlsx'});};
-// ZIP metadata can contain generation times: retries must reuse the original bytes.
 const originalWorkbookBytes=workbook();
 const inv=(invoiceNo,sourceSheet,amountCents=10000)=>({invoiceNo,sourceSheet,amountCents,documentType:'INVOICE',invoiceDate:'2026-09-01',currency:'USD',sourceCells:['A1'],remarks:'Synthetic evidence',issues:['Original formula requires verification']});
 const manifest=()=>({customerId:'customer',sourceCutoff:'079',sourceAsOf:'2026-09-30',invoices:[inv('DOON-INV0003','Invoice 003'),inv('DOON-INV0003','Invoice 003 V2'),inv('DOON-INV0079','Invoice 079',null)],statementRows:[{sourceRow:5,invoiceNo:'',date:'',chargeCents:null,receiptCents:5000,balanceCents:null,remark:'Payment has no invoice allocation'},{sourceRow:6,invoiceNo:'',date:'',chargeCents:null,receiptCents:null,balanceCents:-4685,remark:'Synthetic negative segment cumulative balance; high precision charge remains raw 123.4567'}],issues:['Segment cumulative formula omits final invoice']});

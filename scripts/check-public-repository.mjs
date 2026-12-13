@@ -1,7 +1,5 @@
 import {execFileSync} from 'node:child_process';
 
-// Inspect Git paths only. Never open working-tree files or ignored private data.
-// This guard is not a content, credential or personal-information scanner.
 const privateDirectories = new Set([
   'lan-data', 'lan-dist', 'private-data-tools', 'test-output', 'node_modules',
   '.codex', '.agents', '.sites-runtime', '.workbuddy', '.wrangler', '.next',

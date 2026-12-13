@@ -1,4 +1,3 @@
-// Generic code-only release checks. Never import the application runtime or read credentials.
 import {DatabaseSync, backup} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -30,13 +29,11 @@ export async function verifyStage(stage,expectedHash,releaseSourceRoot){
  const staging=await plainDirectory(path.join(projectRoot,'test-output'));
  const relative=path.relative(staging,stage);
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative))throw Error('Stage must be an existing directory below this project test-output.');
- await hashes(stage); // Reject junctions before the existing build verifier walks the tree.
+ await hashes(stage);
  const sourceRoot=await plainDirectory(releaseSourceRoot||projectRoot);
  const sourceRelative=path.relative(staging,sourceRoot);
  if(sourceRoot!==projectRoot&&(!sourceRelative||sourceRelative.startsWith('..')||path.isAbsolute(sourceRelative)))throw Error('Release source must be this project or an existing directory below its test-output.');
  if(releaseSourceRoot){
-  // Only inspect the source paths used by the existing manifest. Dependencies,
-  // private data and other checkout contents are not part of release evidence.
   for(const folder of ['app','lib','components','build','public','scripts','standalone'])await hashes(await plainDirectory(path.join(sourceRoot,folder)));
   for(const name of ['package.json','tsconfig.json','postcss.config.mjs']){
    const stat=await fs.lstat(path.join(sourceRoot,name));
@@ -44,7 +41,6 @@ export async function verifyStage(stage,expectedHash,releaseSourceRoot){
   }
  }
  const original=process.cwd();let result;
- // Always use this project's imported verifier; never execute a source snapshot's scripts.
  try{process.chdir(sourceRoot);result=await verifyCustomerPriceBuildEvidence(stage);}finally{process.chdir(original);}
  if(expectedHash&&result.manifestSha256!==expectedHash)throw Error('Stage does not match the explicitly selected build manifest.');
  for(const file of ['workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','client/index.html'])if(!(await fs.stat(path.join(stage,file))).isFile())throw Error('Required build artifact missing.');
@@ -68,14 +64,12 @@ export async function capturePreservation(dataDirectory){
   database.exec('BEGIN');
   integrity=Object.values(database.prepare('PRAGMA integrity_check').get())[0];
   rows=database.prepare('SELECT id,kind,data FROM records ORDER BY id').all();
-  // Deliberately exclude passwords, tokens and sessions, even from hash-only output.
   accountMeta=database.prepare('SELECT id,username,member_id,must_change,created_at FROM local_accounts ORDER BY id').all();
   revision=database.prepare('SELECT id,revision FROM workspace_revision ORDER BY id').all();
   database.exec('COMMIT');
  }finally{database.close();}
  if(integrity!=='ok')throw Error('Database integrity check failed.');
  const files=await hashes(await plainDirectory(path.join(data,'files')));
- // No record IDs, account names or attachment names are written to the checkpoint.
  const recordEntries=rows.map(row=>[sha(row.id),{kind:row.kind,hash:sha(row.data)}]).sort(([a],[b])=>a.localeCompare(b));
  const fileEntries=Object.entries(files).map(([name,hash])=>[sha(name),hash]).sort(([a],[b])=>a.localeCompare(b));
  return {format:'doon-code-preservation-v1',dataDirectory:data,integrity,records:Object.fromEntries(recordEntries),files:Object.fromEntries(fileEntries),accountsHash:sha(JSON.stringify(accountMeta)),accountCount:accountMeta.length,revisionHash:sha(JSON.stringify(revision))};

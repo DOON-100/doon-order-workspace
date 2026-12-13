@@ -1,6 +1,4 @@
-// Exercise the real project list and table using synthetic, permission-scoped data.
 import assert from 'node:assert/strict';
-import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 
 const react=`
@@ -31,7 +29,7 @@ const stubs={
  'project-collaboration-panel':`export function ProjectStepCollaboration(){}`,
  css:''
 };
-const labels=['筛选项目客户','筛选项目名称或编号','创建开始日期','创建结束日期','筛选项目业务','筛选项目客服','筛选项目状态','筛选开发轮次数','筛选款色数量','筛选下一行动','筛选行动负责人','筛选行动期限','搜索下一行动'];
+const headers=['客户','项目','最新记录 / 日期与进展','下一步事项','事项跟进人','截止日期','所属组','开发阶段','业务负责人','客服负责人','操作'];
 const members=[
  {id:'admin-filter',name:'Synthetic admin',active:true},
  {id:'sales-a',name:'Synthetic sales A',active:true},
@@ -74,8 +72,7 @@ const fixture={
   {id:'item-g1',projectId:'project-G'},{id:'item-g2',projectId:'project-G'},
   {id:'item-h',projectId:'project-H'}
  ],
- communications:[{id:'communication-b',projectId:'project-B',content:'Synthetic communication keyword'}],
- // Deliberately unsorted; completed/cancelled tasks and later actions must not win.
+ communications:[{id:'communication-b',projectId:'project-B',content:'Synthetic communication keyword',occurredAt:'2026-10-13T15:59:59Z'}],
  tasks:[
   {id:'task-a-undated',projectId:'project-A',title:'Unscheduled later keyword',status:'open',ownerId:'owner-b'},
   {id:'task-a-done',projectId:'project-A',title:'Completed hidden keyword',status:'done',dueDate:'2026-10-01',ownerId:'owner-b'},
@@ -93,14 +90,13 @@ const fixture={
 
 function nodes(node,result=[]){if(Array.isArray(node))node.forEach(child=>nodes(child,result));else if(node&&typeof node==='object'&&node.type){result.push(node);for(const key of ['children','rows','actions','filters'])nodes(node.props?.[key],result);}return result;}
 function text(node){return node==null||typeof node==='boolean'?'':Array.isArray(node)?node.map(text).join(''):typeof node==='object'?text(node.props?.children):String(node);}
-const tableFor=model=>{const section=nodes(model.tree).find(node=>node.type?.name==='CPSection'&&node.props.title==='客户项目清单');const table=nodes(section).find(node=>node.type?.name==='CPTable');assert.ok(table,'Customer project table is present');return table;};
+const tableFor=model=>{const table=nodes(model.list?.tree).find(node=>node.type?.name==='CPTable');assert.ok(table,'Customer project table is present');return table;};
 const control=(model,label)=>{const matches=nodes(model.tree).filter(node=>node.props?.['aria-label']===label);assert.equal(matches.length,1,'Exactly one control: '+label);return matches[0];};
 const button=(model,label)=>{const found=nodes(model.tree).find(node=>node.type==='button'&&text(node)===label);assert.ok(found,'Button is present: '+label);return found;};
 const testId=(model,id)=>{const found=nodes(model.tree).find(node=>node.props?.['data-testid']===id);assert.ok(found,'Test target is present: '+id);return found;};
-const codes=model=>tableFor(model).props.rows.map(row=>text(row[0]).match(/FLT-[A-Z]+/)?.[0]);
+const codes=model=>tableFor(model).props.rows.map(row=>text(row[1]).match(/FLT-[A-Z]+/)?.[0]);
 const expectCodes=(model,letters,message)=>assert.deepEqual(codes(model),letters.map(letter=>'FLT-'+letter),message);
-const optionValues=(model,label)=>nodes(control(model,label)).filter(node=>node.type==='option').map(node=>String(node.props.value));
-const unmount=model=>{for(const slot of model.slots)slot?.cleanup?.();};
+const unmount=model=>{if(model.list)unmount(model.list);for(const slot of model.slots)slot?.cleanup?.();};
 
 export async function runCustomerProjectListFiltersUiTests(){
  const bundled=await build({entryPoints:['app/customer-project-panel.tsx'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'synthetic-project-list-filters',setup(b){b.onResolve({filter:/.*/},a=>{const key=a.path.endsWith('.css')?'css':a.path.endsWith('/button')?'button':Object.hasOwn(stubs,a.path)?a.path:a.path.split('/').at(-1);return Object.hasOwn(stubs,key)?{path:key,namespace:'synthetic-filter'}:undefined;});b.onLoad({filter:/.*/,namespace:'synthetic-filter'},a=>({contents:stubs[a.path]}));}}]});
@@ -114,11 +110,32 @@ export async function runCustomerProjectListFiltersUiTests(){
  globalThis.requestAnimationFrame=fn=>{fn();return 0;};
  let source,model,requests=[],checks=[],dirtyReports=[],confirmCalls=0;
  const pass=description=>{checks.push(description);console.log('PASS '+description);};
- const render=model=>{for(let i=0;i<20;i++){globalThis.__projectFilterFrame=model;model.index=0;model.changed=false;model.tree=CustomerProjectPanel(model.props);for(const effect of model.effects.splice(0))effect();if(!model.changed)return model;}throw Error('Synthetic filter render did not settle');};
+ const draw=(frame,component,props)=>{
+  for(let i=0;i<20;i++){
+   globalThis.__projectFilterFrame=frame;frame.index=0;frame.changed=false;
+   frame.tree=component(props);
+   for(const effect of frame.effects.splice(0))effect();
+   if(!frame.changed)return;
+  }
+  throw Error('Synthetic filter render did not settle');
+ };
+ const render=model=>{
+  draw(model,CustomerProjectPanel,model.props);
+  const list=nodes(model.tree).find(node=>node.type?.name==='SimpleCustomerProjects');
+  if(list)draw(model.list??={slots:[],effects:[]},list.type,list.props);
+  else if(model.list){unmount(model.list);model.list=null;}
+  globalThis.__projectFilterFrame=model;
+  return model;
+ };
  const settle=async model=>{for(let i=0;i<12;i++){await Promise.resolve();render(model);}return model;};
- const change=(label,value)=>{control(model,label).props.onChange({target:{value}});render(model);};
- const clear=()=>{button(model,'清空筛选').props.onClick();render(model);};
- const metric=label=>{const found=nodes(model.tree).find(node=>node.type==='button'&&text(node).startsWith(label));assert.ok(found,'Queue button: '+label);found.props.onClick();render(model);};
+ const filters=()=>tableFor(model).props.filterModel;
+ const change=(column,value)=>{filters().setFilter(column,value);render(model);};
+ const clear=()=>{filters().clearFilters();render(model);assert.deepEqual(filters().filters,{});};
+ const contains=value=>({kind:'text',operator:'contains',value});
+ const rowA=()=>tableFor(model).props.rows.find(row=>text(row[1]).includes('FLT-A'));
+ const openTasks=()=>{button({tree:rowA()},'查看待办').props.onClick();render(model);};
+ const project='customer-project-data',finance='project-finance-data';
+ const reads=(...actions)=>{assert.deepEqual(requests.map(r=>r.action),actions);assert(requests.every(r=>r.values===undefined));};
  globalThis.__projectFilterRequest=async(action,values)=>{
   requests.push({action,values});
   if(action==='customer-project-data')return structuredClone(source);
@@ -132,98 +149,78 @@ export async function runCustomerProjectListFiltersUiTests(){
   await settle(model);
  };
  try{
-  await mount();
-  for(const listener of listeners.get('focus')||[])listener();await settle(model);
-  for(const name of ['项目财务','客户项目清单','跟进与审核','客户项目清单','业务客服组','客户项目清单','回收站 1','客户项目清单']){button(model,name).props.onClick();await settle(model);}
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Focus and local view changes retain the initially loaded snapshot');
+  await mount();reads(project);
+  for(const listener of listeners.get('focus')||[])listener();await settle(model);reads(project);
+  const navigate=async name=>{button(model,name).props.onClick();await settle(model);};
+  for(const name of ['项目财务','客户项目清单','跟进与审核','客户项目清单','业务客服组','客户项目清单','回收站 1','客户项目清单'])await navigate(name);
+  reads(project,finance);
   source.projects[0].title='Synthetic manually refreshed project';
-  button(model,'刷新').props.onClick();await settle(model);
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data','customer-project-data','project-finance-data']);
-  assert(text(tableFor(model).props.rows).includes('Synthetic manually refreshed project'),'Manual refresh displays the latest result');
-  pass('项目首次进入加载一次，窗口焦点和栏目切换不重读，刷新按钮更新项目及财务资料');
+  await navigate('刷新');reads(project,finance,project);
+  assert(text(rowA()[1]).includes('Synthetic manually refreshed project'));
+  await navigate('项目财务');reads(project,finance,project,finance);
+  await navigate('刷新');reads(project,finance,project,finance,project,finance);
+  await navigate('客户项目清单');assert(!codes(model).includes('FLT-FINANCE'));
+  pass('list loads and refreshes only project data, finance is requested only while open');
+
   await mount();
-  expectCodes(model,['A','B','C','D','E','F','G','H']);
-  assert.equal(button(model,'清空筛选').props.disabled,true);
-  const table=tableFor(model);
-  assert.equal(table.props.filters.length,table.props.headers.length);
-  const renderedTable=table.type(table.props),thead=nodes(renderedTable).find(node=>node.type==='thead');
-  assert.equal(nodes(thead).filter(node=>node.type==='tr').length,2,'Filters occupy the second table-header row');
-  for(const label of labels)assert.equal(nodes(thead).filter(node=>node.props?.['aria-label']===label).length,1,label+' is in the header');
-  const plainTable=table.type({...table.props,filters:undefined});
-  assert.equal(nodes(nodes(plainTable).find(node=>node.type==='thead')).filter(node=>node.type==='tr').length,1,'Tables without filters retain one header row');
-  pass('project list exposes every data-column filter in a second header row without changing ordinary tables');
+  const all=['A','B','C','D','E','F','G','H'];
+  expectCodes(model,all);
+  const table=tableFor(model),rendered=table.type(table.props);
+  assert.deepEqual(table.props.headers,headers);
+  const native=nodes(rendered).find(node=>node.type==='table');
+  assert.equal(native.props.filterModel,filters());
+  const head=nodes(native).find(node=>node.type==='thead');
+  assert.equal(nodes(head).filter(node=>node.type==='tr').length,1);
+  assert.equal(nodes(head).filter(node=>node.type==='th').length,headers.length);
+  for(let column=0;column<headers.length-1;column++)assert(filters().values(column).length>0,headers[column]);
+  assert.equal(filters().total,8);
+  pass('current list binds every visible business column to the shared Excel controls');
 
-  change('筛选项目客户','customer-a');change('筛选项目名称或编号','  aMbEr  ');change('筛选项目业务','sales-a');change('筛选项目客服','service-b');change('筛选项目状态','前期跟进中');change('筛选开发轮次数','1');change('筛选款色数量','2');change('筛选下一行动','has');change('筛选行动负责人','owner-a');change('筛选行动期限','overdue');change('搜索下一行动','  AMBER  ');
+  change(0,contains('SYNCA'));change(1,contains('  AMBER  '));change(3,contains('amber'));
+  change(4,['Synthetic action owner A']);change(5,{kind:'date',operator:'before',value:'2026-10-13'});
+  change(6,['Synthetic team A']);change(7,['前期跟进中']);change(8,['Synthetic sales A']);change(9,['Synthetic service B']);
   expectCodes(model,['A'],'All column filters combine with AND');
-  change('筛选项目客服','historical-member');expectCodes(model,[],'A contradictory column cannot be ignored');
-  assert.ok(optionValues(model,'筛选项目客服').includes('service-b'),'Filter choices stay stable with no matching rows');
-  clear();change('筛选项目名称或编号','  flt-b  ');expectCodes(model,['B']);
-  change('筛选项目名称或编号','SYNCA');expectCodes(model,[],'Project-column text does not search customer fields');
-  clear();change('搜索客户项目','  syncb  ');expectCodes(model,['C','D','F'],'Global search includes customer codes');
-  change('搜索客户项目','syn-model-search');expectCodes(model,['A'],'Existing item search is preserved');
-  change('搜索客户项目','communication keyword');expectCodes(model,['B'],'Existing communication search is preserved');
-  clear();pass('column filters combine, choices stay stable, and project text stays distinct from broad customer/item/communication search');
+  change(9,['Synthetic former member']);expectCodes(model,[],'Contradictory filters must not be ignored');
+  assert(filters().values(9).includes('Synthetic service B'));
+  assert(!filters().values(9).some(name=>name.includes('、')));
+  assert.equal(filters().total,8);clear();expectCodes(model,all);
+  change(1,contains('  flt-b  '));expectCodes(model,['B']);
+  change(1,contains('SYNCA'));expectCodes(model,[],'Project text must not search customer fields');
+  clear();change(0,contains('syncb'));expectCodes(model,['C','D','F']);
+  clear();change(2,contains('communication keyword'));expectCodes(model,['B']);
+  assert(text(tableFor(model).props.rows[0][2]).includes('2026-10-13 23:59'));
+  clear();pass('combined filters, stable options, title, code, customer and Shanghai progress timestamp');
 
-  change('创建开始日期','2026-10-13');change('创建结束日期','2026-10-13');
-  expectCodes(model,['A','B','G','H'],'Shanghai midnight and end-of-day are both included');
-  change('创建开始日期','');expectCodes(model,['A','B','C','G','H'],'End-only range includes earlier dates but excludes missing/invalid dates');
-  change('创建开始日期','2026-10-13');change('创建结束日期','');expectCodes(model,['A','B','D','G','H'],'Start-only range excludes missing/invalid dates');
-  change('创建开始日期','2026-10-14');change('创建结束日期','2026-10-13');expectCodes(model,[],'Reversed range never silently swaps its endpoints');
-  assert.ok(nodes(model.tree).some(node=>['alert','status'].includes(node.props?.role)&&/开始|起始/.test(text(node))&&/结束|截止/.test(text(node))),'Reversed range has an accessible explanatory message');
-  clear();expectCodes(model,['A','B','C','D','E','F','G','H'],'Missing and invalid dates return when the date range is cleared');
-  pass('creation-date ranges use inclusive Shanghai dates, handle one-sided ranges and explain reversed ranges');
-
-  change('筛选项目客服','service-b');expectCodes(model,['A','B','G'],'Secondary service members and legacy serviceMemberId are searchable');
-  change('筛选项目客服','__unassigned__');expectCodes(model,['C','E','H'],'Explicit empty serviceMemberIds overrides the legacy scalar');
-  clear();change('筛选项目业务','__unassigned__');expectCodes(model,['E','H']);
-  clear();assert.ok(optionValues(model,'筛选项目业务').includes('historical-member'));assert.ok(optionValues(model,'筛选项目客服').includes('historical-member'));
-  change('筛选项目业务','historical-member');change('筛选项目客服','historical-member');expectCodes(model,['F'],'Inactive assigned members remain selectable');
-  clear();pass('assignment filters support multiple and historical members, legacy service assignment and precise unassigned values');
-
-  for(const [status,expected] of [['待建立开发轮次',['C','H']],['前期跟进中',['A','G']],['本轮前期完成 · 已转内部',['B']],['已暂停',['D']],['已取消',['E']],['已归档',['F']]]){change('筛选项目状态',status);expectCodes(model,expected,'Displayed status: '+status);}
-  clear();change('筛选开发轮次数','0');expectCodes(model,['C','E','H']);
-  change('筛选款色数量','0');expectCodes(model,['C','E'],'Zero is a real count filter, distinct from all values');
-  change('筛选开发轮次数','');expectCodes(model,['C','E','F']);
-  change('筛选开发轮次数','2');change('筛选款色数量','2');expectCodes(model,['G']);
-  clear();pass('status filters match the displayed lifecycle, while round/item counts distinguish zero from no filter');
-
-  const actionCell=tableFor(model).props.rows.find(row=>text(row[0]).includes('FLT-A'))[5];
-  assert.ok(text(actionCell).includes('Review amber drawing'));assert.ok(!text(actionCell).includes('Later customer reminder'));
-  change('搜索下一行动','review AMBER');expectCodes(model,['A']);
-  change('搜索下一行动','2026-10-12');expectCodes(model,['A']);
-  change('搜索下一行动','  synthetic action owner a  ');expectCodes(model,['A','D']);
-  change('搜索下一行动','未设日期');expectCodes(model,['E'],'The displayed undated-action placeholder is searchable');
-  change('搜索下一行动','暂无待办');expectCodes(model,['C','F','H'],'The displayed no-action placeholder is searchable');
-  for(const hidden of ['Completed hidden','Cancelled hidden','Later customer reminder','Unscheduled later','Finished only action']){change('搜索下一行动',hidden);expectCodes(model,[],'Only the displayed next action is searched: '+hidden);}
-  clear();change('筛选下一行动','none');expectCodes(model,['C','F','H'],'Only completed actions means no pending action');
-  change('筛选下一行动','has');expectCodes(model,['A','B','D','E','G']);
-  clear();change('筛选行动负责人','__unassigned__');expectCodes(model,['E'],'Unassigned action requires an actual pending action');
-  clear();for(const [due,expected] of [['overdue',['A']],['today',['B']],['upcoming',['D','G']],['undated',['E']]]){change('筛选行动期限',due);expectCodes(model,expected,'Next-action deadline: '+due);}
-  clear();metric('等待客户');expectCodes(model,['A']);change('筛选行动期限','today');expectCodes(model,[],'Queue can see any pending task but deadline describes the displayed next action');
-  clear();pass('next-action filters use the earliest unfinished action, including its title/date/owner and explicit deadline buckets');
-
-  change('搜索客户项目','SYNCA');change('筛选业务客服组','team-a');change('筛选项目客户','customer-a');
-  change('筛选项目名称或编号','FLT-A');change('创建开始日期','2026-10-13');change('创建结束日期','2026-10-13');change('筛选项目业务','sales-a');change('筛选项目客服','service-b');change('筛选项目状态','前期跟进中');change('筛选开发轮次数','1');change('筛选款色数量','2');change('筛选下一行动','has');change('筛选行动负责人','owner-a');change('筛选行动期限','overdue');change('搜索下一行动','amber');metric('今日 / 逾期行动');
-  expectCodes(model,['A']);clear();expectCodes(model,['A','B','C','D','E','F','G','H']);
-  for(const label of [...labels,'搜索客户项目','筛选业务客服组'])assert.equal(control(model,label).props.value,'','Clear resets '+label);
-  assert.equal(button(model,'清空筛选').props.disabled,true);
-  const allQueue=nodes(model.tree).find(node=>node.type==='button'&&text(node).startsWith('全部新项目'));assert.equal(allQueue.props.className,'active');
-  change('筛选项目业务','sales-b');change('筛选项目名称或编号','missing');testId(model,'customer-project-list-nav').props.onClick();render(model);expectCodes(model,['A','B','C','D','E','F','G','H'],'Returning to the main list clears new filters too');
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Filtering and clearing do not request or mutate data');
-  pass('one clear resets every column, global search, local team and queue; list navigation also clears filters without sending writes');
+  for(const [column,value,expected] of [
+   [8,'Synthetic sales A',['A','B','G']],[8,'Synthetic former member',['F']],[8,'未配置业务',['E','H']],
+   [9,'Synthetic service B',['A','B','G']],[9,'Synthetic service A',['A','D']],[9,'未配置客服',['C','E','H']],
+   [7,'待建立开发轮次',['C','H']],[7,'前期跟进中',['A','G']],[7,'本轮前期完成 · 已转内部',['B']],
+   [7,'已暂停',['D']],[7,'已取消',['E']],[7,'已归档',['F']],
+   [3,'尚未安排下一步',['C','F','H']],[4,'待指派',['E']],[4,'Synthetic action owner B',['A','B','G']],
+   [5,'未设日期',['E']],[5,'—',['C','F','H']],[6,'Synthetic team B',['C','D','F']]
+  ]){
+   change(column,[value]);expectCodes(model,expected,'Filtering '+headers[column]+' by '+value);clear();
+  }
+  assert.equal(rowA()[3],'Review amber drawing');assert.equal(rowA()[5],'2026-10-12');
+  assert(!filters().values(3).some(value=>/Unscheduled|Completed|Cancelled|Finished only/.test(value)));
+  for(const [operator,expected] of [['before',['A']],['equals',['B']],['after',['D','G']]]){
+   change(5,{kind:'date',operator,value:'2026-10-13'});expectCodes(model,expected);
+  }
+  clear();expectCodes(model,all);reads(project);
+  pass('legacy and multi-service owners, inactive members, development rounds and earliest open tasks retain distinct filters');
 
   const scoped=structuredClone(fixture);scoped.projects=scoped.projects.filter(p=>p.teamId==='team-a');scoped.teams=scoped.teams.filter(t=>t.id==='team-a');scoped.customers=scoped.customers.filter(c=>c.id==='customer-a');
   const scopedIds=new Set(scoped.projects.map(p=>p.id));for(const key of ['rounds','items','tasks','communications'])scoped[key]=scoped[key].filter(row=>scopedIds.has(row.projectId));
   const scope={teamId:'team-a'};await mount(scoped,scope);
-  assert.equal(nodes(model.tree).some(node=>node.props?.['aria-label']==='筛选业务客服组'),false,'Unified team context hides the local team selector');
-  assert.equal(optionValues(model,'筛选项目业务').includes('sales-b'),false,'Filter choices cannot introduce out-of-scope assignees');
-  change('筛选项目名称或编号','missing');metric('已转内部');expectCodes(model,[]);clear();
-  expectCodes(model,['A','B','E','G','H'],'Clear preserves the authoritative scoped dataset');
+  assert.equal(nodes(model.tree).some(node=>node.props?.['aria-label']==='筛选业务客服组'),false);
+  assert.deepEqual(filters().values(6),['Synthetic team A']);
+  assert(!filters().values(8).includes('Synthetic sales B'));
+  change(1,contains('missing'));change(7,['已归档']);expectCodes(model,[]);clear();
+  expectCodes(model,['A','B','E','G','H']);
   assert.equal(globalThis.__projectFilterBusinessTeam,scope);
-  assert.equal(codes(model).some(code=>['FLT-TRASH','FLT-FINANCE','FLT-C','FLT-D','FLT-F'].includes(code)),false);
-  for(const label of labels)assert.equal(control(model,label).props.value,'');
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data']);
-  pass('clearing within a unified team preserves its scope and never pulls recycle-bin or finance-only records into the project list');
+  assert(!codes(model).some(code=>['FLT-TRASH','FLT-FINANCE','FLT-C','FLT-D','FLT-F'].includes(code)));
+  reads(project);
+  pass('clearing inside a unified team preserves scope and excludes recycled, finance-only and out-of-group records');
 
   const collaborationFixture=structuredClone(fixture);
   collaborationFixture.collaborationTasks=[
@@ -231,62 +228,78 @@ export async function runCustomerProjectListFiltersUiTests(){
    {id:'collaboration-done',projectId:'project-A',title:'Synthetic completed collaboration hidden',ownerId:'owner-b',status:'done',dueDate:'2026-10-07'},
    {id:'collaboration-cancelled',projectId:'project-A',title:'Synthetic cancelled collaboration hidden',ownerId:'owner-b',status:'cancelled',dueDate:'2026-10-06'}
   ];
-  const nextAction=()=>text(tableFor(model).props.rows.find(row=>text(row[0]).includes('FLT-A'))[5]);
+  const nextAction=()=>text(rowA().slice(3,6));
   await mount(collaborationFixture);
   assert.match(nextAction(),/Synthetic engineering collaboration next/);assert.match(nextAction(),/2026-10-09/);assert.match(nextAction(),/Synthetic action owner B/);
   assert(!/Review amber drawing|completed collaboration hidden|cancelled collaboration hidden/.test(nextAction()));
-  change('搜索下一行动','engineering collaboration');expectCodes(model,['A']);clear();
+  change(3,contains('engineering collaboration'));expectCodes(model,['A']);clear();
   const completedCollaboration=structuredClone(collaborationFixture);completedCollaboration.collaborationTasks[0].status='done';
   await mount(completedCollaboration);
   assert.match(nextAction(),/Review amber drawing/);assert.match(nextAction(),/2026-10-12/);assert(!nextAction().includes('collaboration'));
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Completion is represented only by the next scoped fixture; no task mutation is invoked');
+  reads(project);
   pass('project-list next action includes the earliest unfinished cross-department task and falls back to the legacy task once collaboration is complete');
 
   const integration=structuredClone(collaborationFixture);
   integration.rounds.find(row=>row.id==='round-a').title='Synthetic first round';
   integration.rounds.push({id:'round-a2',projectId:'project-A',status:'open',title:'Synthetic second round',type:'revision',scope:[]});
   await mount(integration);
-  const projectRow=tableFor(model).props.rows.find(row=>text(row[0]).includes('FLT-A'));
-  nodes(projectRow).find(node=>node.type==='button'&&text(node)==='打开项目').props.onClick();render(model);
   const component=name=>{const found=nodes(model.tree).filter(node=>node.type?.name===name);assert.equal(found.length,1,'Exactly one mounted component: '+name);return found[0];};
   const collaboration=()=>component('ProjectStepCollaboration');
-  const projectTab=label=>{const nav=nodes(model.tree).find(node=>node.props?.['aria-label']==='项目功能'),found=nodes(nav).find(node=>node.type==='button'&&text(node)===label);assert(found,'Project tab: '+label);return found;};
-  const switchTab=label=>{projectTab(label).props.onClick();render(model);};
-  const roundSelect=()=>{const bar=nodes(model.tree).find(node=>node.props?.className==='cp-round-bar'),select=nodes(bar).find(node=>node.type==='select');assert(select,'Project round selector');return select;};
-  const assertContext=(stepKey,roundId='round-a2')=>{const {props}=collaboration();assert.equal(props.projectId,'project-A');assert.equal(props.stepKey,stepKey);assert.equal(props.roundId,roundId);assert.equal(roundSelect().props.value,roundId);};
-  const tabs=[['directory','项目资料目录'],['overview','需求与款色'],['communication','沟通与待办'],['drawings','图纸与客批'],['quotes','报价版本'],['samples','样办与寄样'],['finance','费用与收款'],['documents','PI / CI 单据'],['orders','大货交接'],['after-sales','售后与额外费用']];
-  for(const [stepKey,label] of tabs){switchTab(label);assertContext(stepKey);}
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Changing project tabs passes context without issuing a mutation');
-  pass('all ten real project tabs mount collaboration with the exact project, active round and step key');
+  const section=title=>nodes(model.tree).find(node=>node.type?.name==='CPSection'&&node.props.title===title);
+  const tab=()=>control(model,'更多项目资料');
+  const switchTab=value=>{tab().props.onChange({target:{value}});render(model);};
+  const roundSelect=()=>control(model,'新待办所属');
+  const chooseRound=value=>{roundSelect().props.onChange({target:{value}});render(model);};
+  const assertContext=(roundId='')=>{
+   assert.equal(tab().props.value,'directory');
+   const {props}=collaboration();
+   assert.equal(props.projectId,'project-A');assert.equal(props.stepKey,'directory');
+   assert.equal(props.roundId,roundId);assert.equal(roundSelect().props.value,roundId);
+  };
+  openTasks();assertContext();
+  const tabs=['progress','directory','overview','communication','drawings','quotes','samples','finance','documents','orders','after-sales'];
+  assert.deepEqual(nodes(tab()).filter(n=>n.type==='option').map(n=>n.props.value),tabs);
+  for(const key of tabs){
+   switchTab(key);await settle(model);
+   assert.equal(tab().props.value,key);assert.equal(model.tree.props.recordId,'project-A');
+   assert.equal(model.tree.props.sectionKey,'tab:'+(key==='progress'?'directory':key));
+   if(key==='directory')assertContext();
+   else assert(!nodes(model.tree).some(n=>n.type?.name==='ProjectStepCollaboration'));
+   if(['finance','documents','after-sales'].includes(key)){
+    const panel=component('CustomerProjectFinancePanel').props;
+    assert.equal(panel.project.id,'project-A');assert.equal(panel.view,key);
+   }
+   if(key==='drawings')assert(section('项目资料与原件'));
+   if(key==='overview')assert(text(nodes(section('项目款色子项')).find(n=>n.type?.name==='CPTable').props.rows).includes('SYN-MODEL-SEARCH'));
+  }
+  reads(project,finance,finance);
+  pass('all project views preserve project and step context, collaboration lives in the task directory, and only visible finance views read finance');
 
-  switchTab('项目资料目录');button(model,'维护项目').props.onClick();render(model);
+  switchTab('directory');chooseRound('round-a2');assertContext('round-a2');
+  button(model,'修改项目').props.onClick();render(model);
   component('CPFormDialog').props.onDirtyChange(true);render(model);
   collaboration().props.onDirtyChange(true);render(model);assert.equal(dirtyReports.at(-1),true);
   component('CPFormDialog').props.onDirtyChange(false);render(model);
-  component('CustomerEarlyDevelopment').props.onDirtyChange(false);render(model);
+  model.tree.props.onDirtyChange(false);render(model);
   assert.equal(dirtyReports.at(-1),true,'Unrelated pristine forms cannot clear collaboration dirty state');
   const dirtyStart=dirtyReports.length,confirmStart=confirmCalls;
-  switchTab('图纸与客批');assertContext('directory');
-  roundSelect().props.onChange({target:{value:'round-a'}});render(model);assertContext('directory');
-  testId(model,'customer-project-list-nav').props.onClick();render(model);assertContext('directory');
+  switchTab('drawings');assertContext('round-a2');
+  chooseRound('round-a');assertContext('round-a2');
+  testId(model,'customer-project-list-nav').props.onClick();render(model);assertContext('round-a2');
   assert.equal(dirtyReports.slice(dirtyStart).includes(false),false,'Blocked navigation never reports clean to the workspace');
-  assert.equal(confirmCalls,confirmStart,'Collaboration blocks leaving; it never offers to discard with confirm');
-  assert(nodes(model.tree).some(node=>text(node).includes('跨部门待办还有未保存内容')),'Blocked navigation shows the save-or-cancel explanation');
+  assert.equal(confirmCalls,confirmStart,'Collaboration blocks leaving without a discard prompt');
+  assert(nodes(model.tree).some(node=>text(node).includes('跨部门待办还有未保存内容')));
   collaboration().props.onDirtyChange(false);render(model);assert.equal(dirtyReports.at(-1),false);
   component('CPFormDialog').props.onClose();render(model);
-  switchTab('需求与款色');assertContext('overview');
-  collaboration().props.onDirtyChange(true);render(model);
-  const historySection=nodes(model.tree).find(node=>node.type?.name==='CPSection'&&node.props.title==='开发轮次历史');
-  const historyTable=nodes(historySection).find(node=>node.type?.name==='CPTable'),firstRound=historyTable.props.rows.find(row=>text(row[0])==='Synthetic first round');
-  const viewRound=nodes(firstRound).find(node=>node.type==='button'&&text(node)==='查看本轮');assert(viewRound);
-  viewRound.props.onClick();render(model);assertContext('overview','round-a2');
-  collaboration().props.onDirtyChange(false);render(model);
-  roundSelect().props.onChange({target:{value:'round-a'}});render(model);assertContext('overview','round-a');
-  switchTab('图纸与客批');assertContext('drawings','round-a');
-  testId(model,'customer-project-list-nav').props.onClick();render(model);expectCodes(model,['A','B','C','D','E','F','G','H']);
-  assert.equal(nodes(model.tree).some(node=>node.type?.name==='ProjectStepCollaboration'),false);assert.equal(dirtyReports.at(-1),false);
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Dirty-guard checks never save, complete or otherwise mutate a task');
-  pass('collaboration dirty state independently blocks tab, round selector, historical-round and list navigation; unrelated form cleanup cannot clear it, and clearing collaboration restores navigation');
+  switchTab('overview');
+  const historyTable=nodes(section('开发轮次历史')).find(node=>node.type?.name==='CPTable');
+  const firstRound=historyTable.props.rows.find(row=>text(row[0])==='Synthetic first round');
+  button({tree:firstRound},'查看本轮').props.onClick();render(model);
+  switchTab('drawings');switchTab('directory');assertContext('round-a');
+  testId(model,'customer-project-list-nav').props.onClick();render(model);
+  assert(!nodes(model.tree).some(n=>n.type?.name==='ProjectStepCollaboration'));
+  expectCodes(model,all);reads(project,finance,finance);
+  pass('dirty collaboration blocks project, round and tab navigation, while clean historical selection restores the same round');
 
   const linkedFixture=structuredClone(integration);
   linkedFixture.collaborationTasks.push(
@@ -296,17 +309,16 @@ export async function runCustomerProjectListFiltersUiTests(){
    {id:'collaboration-invalid-round',projectId:'project-A',roundId:'round-b',stepKey:'drawings',title:'Synthetic invalid linked round',ownerId:'owner-a',status:'open'}
   );
   const linkedContext=recordId=>({initialContext:{projectId:'project-A',customerId:'customer-a',recordId,tab:'drawings'}});
-  await mount(linkedFixture,null,linkedContext('collaboration-old-round'));assertContext('drawings','round-a');
-  await mount(linkedFixture,null,linkedContext('collaboration-project-level'));assertContext('drawings','');
-  assert(nodes(roundSelect()).some(node=>node.type==='option'&&node.props.value===''&&text(node).includes('项目级')),'Project-level selection is explicit rather than a placeholder for the latest round');
-  roundSelect().props.onChange({target:{value:'round-a2'}});render(model);assertContext('drawings','round-a2');
-  roundSelect().props.onChange({target:{value:''}});render(model);assertContext('drawings','');
-  await mount(linkedFixture,null,linkedContext('collaboration-other-project'));assertContext('drawings','round-a2');
-  await mount(linkedFixture,null,linkedContext('nonexistent-collaboration'));assertContext('drawings','round-a2');
-  await mount(linkedFixture,null,linkedContext('collaboration-invalid-round'));
-  assertContext('drawings','');assert.notEqual(roundSelect().props.value,'round-b','A task cannot select a round from another project or silently use the latest round');
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data'],'Deep links resolve against the provided authorized project feed only');
-  pass('task deep links restore the exact older round or explicit project-level scope; unknown or cross-project task IDs cannot select another project or round');
+  for(const [id,expected] of [['collaboration-old-round','round-a'],['collaboration-project-level',''],['collaboration-other-project','round-a2'],['nonexistent-collaboration','round-a2'],['collaboration-invalid-round','']]){
+   await mount(linkedFixture,null,linkedContext(id));
+   assert.equal(tab().props.value,'drawings');
+   switchTab('directory');assertContext(expected);reads(project);
+   assert.notEqual(roundSelect().props.value,'round-b');
+  }
+  assert(nodes(roundSelect()).some(n=>n.type==='option'&&n.props.value===''&&text(n)==='项目整体'));
+  chooseRound('round-a2');assertContext('round-a2');chooseRound('');assertContext();
+  pass('deep links restore historical or project-wide scope while rejecting round IDs from another project');
+
   const followupFixture=structuredClone(fixture);
   followupFixture.followups=[
    {id:'linked-followup',projectId:'project-A',title:'Synthetic client followup',nextAction:'Confirm linked client feedback',followUpDate:'2026-10-10',ownerId:'owner-b',status:'waiting_customer'},
@@ -314,23 +326,23 @@ export async function runCustomerProjectListFiltersUiTests(){
    {id:'unlinked-followup',projectId:'',title:'Unlinked action',followUpDate:'2026-10-01',status:'pending'}
   ];
   await mount(followupFixture);
-  let linkedAction=tableFor(model).props.rows.find(row=>text(row[0]).includes('FLT-A'))[5];
-  assert(text(linkedAction).includes('Confirm linked client feedback'));
-  assert(text(linkedAction).includes('客户跟进'));
-  assert(!text(tableFor(model)).includes('Closed client action'));
-  change('筛选行动负责人','owner-b');change('搜索下一行动','linked client');expectCodes(model,['A']);clear();
-  nodes(linkedAction).find(node=>node.type==='button'&&text(node)==='查看客户跟进').props.onClick();render(model);
-  const followupPanel=nodes(model.tree).find(node=>node.type?.name==='CustomerProjectFollowupPanel');
+  assert(nextAction().includes('Confirm linked client feedback'));
+  assert(nextAction().includes('2026-10-10'));assert(nextAction().includes('Synthetic action owner B'));
+  assert(!text(tableFor(model).props.rows).includes('Closed client action'));
+  change(4,['Synthetic action owner B']);change(3,contains('linked client'));expectCodes(model,['A']);clear();
+  openTasks();
+  const linkedTable=nodes(section('关联客户跟进')).find(n=>n.type?.name==='CPTable');
+  assert.deepEqual(linkedTable.props.recordTargets,[{collection:'followups',recordId:'linked-followup'}]);
+  button({tree:linkedTable},'查看 / 更新跟进').props.onClick();render(model);
+  const followupPanel=component('CustomerProjectFollowupPanel');
   assert.equal(followupPanel.props.initialFollowupId,'linked-followup');
   source.followups[0].nextAction='Updated linked client feedback';source.followups[0].followUpDate='2026-10-09';
   followupPanel.props.onDataChanged();await settle(model);
   testId(model,'customer-project-list-nav').props.onClick();await settle(model);
-  linkedAction=tableFor(model).props.rows.find(row=>text(row[0]).includes('FLT-A'))[5];
-  assert(text(linkedAction).includes('Updated linked client feedback'));
-  assert(text(linkedAction).includes('2026-10-09'));
-  assert.deepEqual(requests.map(row=>row.action),['customer-project-data','project-finance-data','customer-project-data'],'Followup changes re-read projects once without re-reading unrelated finance data');
-  metric('前期跟进中');expectCodes(model,['A','C','G','H'],'Paused/cancelled/archived projects are not counted as active development');
-  pass('linked client followups share next-action date/owner with project lists; source links select the same followup and saves refresh the parent without inventing tasks');
+  assert(nextAction().includes('Updated linked client feedback'));
+  assert(nextAction().includes('2026-10-09'));reads(project,project);
+  change(7,['前期跟进中','待建立开发轮次']);expectCodes(model,['A','C','G','H']);
+  pass('linked followups share date and owner, open the same source record, and refresh the parent without fetching finance');
   const sharedCustomerFixture=structuredClone(fixture);
   sharedCustomerFixture.teams=[
    {id:'team-a',name:'Synthetic custom development',active:true,customerIds:['customer-a'],salesMemberIds:['sales-a'],leaderIds:[],serviceMemberIds:['service-a']},
@@ -342,12 +354,24 @@ export async function runCustomerProjectListFiltersUiTests(){
   let values={...sharedForm.initial,customerId:'customer-a',teamId:'team-a',salesMemberId:'sales-a',serviceMemberIds:['service-a'],serviceReviewerId:'service-a',salesReviewerId:'sales-a'};
   const choices=key=>sharedForm.fields.find(field=>field.key===key).optionsFor(values).map(option=>option.value);
   assert.deepEqual(choices('teamId'),['team-a','team-b']);assert.deepEqual(choices('salesMemberId'),['sales-a']);assert.deepEqual(choices('serviceMemberIds'),['service-a']);
-  assert.deepEqual(choices('serviceReviewerId'),['sales-a','service-a']);assert.deepEqual(choices('salesReviewerId'),['sales-a']);
+  assert(!sharedForm.fields.some(field=>['serviceReviewerId','salesReviewerId'].includes(field.key)));
   values=sharedForm.onFieldChange('teamId',{...values,teamId:'team-b'});
   assert.equal(values.salesMemberId,'');assert.deepEqual(values.serviceMemberIds,[]);assert.equal(values.serviceReviewerId,'');assert.equal(values.salesReviewerId,'');
   assert.deepEqual(choices('salesMemberId'),['sales-b']);assert.deepEqual(choices('serviceMemberIds'),['service-b']);
   values=sharedForm.onFieldChange('customerId',{...values,customerId:'customer-b'});assert.equal(values.teamId,'');assert.deepEqual(choices('teamId'),['team-unrelated']);
-  pass('one customer can select either authorized project team; salesperson/service/reviewer choices follow that team and switching clears incompatible assignments');
+  Object.assign(sharedCustomerFixture.projects[0],{taskServiceReviewerMemberIds:['sales-a','service-a'],taskSalesReviewerMemberIds:['sales-a']});
+  await mount(sharedCustomerFixture);openTasks();
+  const tasks=component('CustomerProjectTaskTable').props;
+  tasks.onEdit(tasks.tasks.find(row=>row.id==='task-a-next'));render(model);
+  const taskForm=component('CPFormDialog').props.form;
+  const reviewers=(key,ownerId)=>taskForm.fields.find(field=>field.key===key).optionsFor({...taskForm.initial,ownerId}).map(option=>option.value);
+  assert.equal(taskForm.initial.projectId,'project-A');
+  assert.deepEqual(reviewers('serviceReviewerId','owner-a'),['sales-a','service-a']);
+  assert.deepEqual(reviewers('salesReviewerId','owner-a'),['sales-a']);
+  assert.deepEqual(reviewers('serviceReviewerId','service-a'),['sales-a']);
+  assert.deepEqual(reviewers('salesReviewerId','sales-a'),[]);
+  reads(project);
+  pass('teams constrain the project owners, team changes clear incompatible roles, and task-level reviewer lists exclude the assignee');
   const navigations=[];
   await mount(sharedCustomerFixture,{teamId:'team-a',changeTeam(){}},{onOpenProjectInTeam:(id,teamId)=>navigations.push({id,teamId})});
   const realRequest=globalThis.__projectFilterRequest;
@@ -366,4 +390,4 @@ export async function runCustomerProjectListFiltersUiTests(){
  }
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await runCustomerProjectListFiltersUiTests();
+await runCustomerProjectListFiltersUiTests();

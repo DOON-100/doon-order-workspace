@@ -1,9 +1,7 @@
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordById,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 
-// Login email remains on Member. Notification addresses are separate records
-// resolved by stable member ID; the legacy IE record uses this same resolver.
 export type MemberNotificationMailbox=Entity & {kind:'member_notification_mailbox'|'ie_quote_notification_mailbox';memberId:string;email:string;version:number;confirmed:boolean;updatedAt:string;updatedBy:string};
 const mailboxKinds=new Set(['member_notification_mailbox','ie_quote_notification_mailbox']);
 export const memberNotificationMailboxRecords=(s:State)=>s.records.filter(r=>mailboxKinds.has(r.kind)) as MemberNotificationMailbox[];
@@ -20,7 +18,7 @@ export async function memberNotificationMailboxPost(action:string,req:Request,s:
  if(!['member-notification-mailbox','ie-quote-notification-mailbox'].includes(action))return null;administrator(m);
  const parsed=mailboxInput.safeParse(await req.json());if(!parsed.success)throw new AppError('请明确成员、通知邮箱及当前版本后保存，不能附带账号或权限字段。');
  const input=parsed.data,email=input.email.toLowerCase();
- const requestId=input.token?'member_notification_mailbox_request_'+input.token:'',fingerprint=JSON.stringify({...input,email}),prior=requestId?s.records.find(r=>r.id===requestId):undefined;
+ const requestId=input.token?'member_notification_mailbox_request_'+input.token:'',fingerprint=JSON.stringify({...input,email}),prior=requestId?recordById(s,requestId):undefined;
  if(email&&(!z.string().email().safeParse(email).success||!validMemberNotificationEmail(email)))throw new AppError('请填写真实通知邮箱，不能使用 .local / .invalid / localhost 等占位地址。');
  if(!all(s,'member').some(v=>v.id===input.memberId&&v.role!=='supplier'))throw new AppError('只能为已存在的内部成员维护通知邮箱。');
  if(prior){if(prior.kind!=='member_notification_mailbox_request'||prior.actorId!==m.id||prior.action!==action||prior.fingerprint!==fingerprint)throw new AppError('通知邮箱请求编号已用于不同内容。',409);return json({ok:true,mailbox:prior.result,idempotent:true});}

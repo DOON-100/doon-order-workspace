@@ -7,7 +7,6 @@ import {FoundationService} from '../dist/service.js';
 import {main} from '../dist/program.js';
 import {store,session} from './helpers.mjs';
 
-// 测试环境，不含正式业务数据。 No network or production paths are used.
 async function fixture(transport){
  const state=await store();await state.setup('https://synthetic.example.test',false);await state.saveSession(session('https://synthetic.example.test'));
  return {state,foundation:new FoundationService(state,transport),async input(value){const file=path.join(state.directory,'input.json');await fs.writeFile(file,JSON.stringify(value));return file;}};

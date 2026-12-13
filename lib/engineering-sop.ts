@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,clean,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,strictDate,type Entity,type Member,type State} from './domain';
 import {assignedDrawingCustomer,canManageDrawings,canApproveDrawings,canReadDrawing,type EngineeringDrawing} from './engineering-drawings';
 
 export const sopStatuses=['待更新SOP','待上传MES','待确认','已确认','已取消'] as const;
@@ -17,14 +17,13 @@ export const sopDay=z.string().trim().superRefine((value,ctx)=>{try{if(!/^\d{4}-
 export const sopCreateSchema=z.object({drawingRecordId:sopId,modelNo:z.string().trim().min(1).max(3000),targetVersion:sopText(120),requirement:z.string().trim().min(1).max(12000),token:z.string().trim().min(8).max(160)}).strict();
 export const sopActionSchema=z.object({id:sopId,version:z.number().int().positive()});
 export function canCreateSopChange(s:State,m:Member){return m.active&&(m.role==='admin'||all(s,'customer_account').some(c=>assignedDrawingCustomer(m,c as any)));}
-export function canInstructDrawing(s:State,m:Member,r:EngineeringDrawing){const c=all(s,'customer_account').find(c=>c.id===r.customerId);return !!c&&c.active&&(m.role==='admin'||assignedDrawingCustomer(m,c as any));}
+export function canInstructDrawing(s:State,m:Member,r:EngineeringDrawing){const c=recordOfKind(s,'customer_account',r.customerId);return !!c&&c.active&&(m.role==='admin'||assignedDrawingCustomer(m,c as any));}
 export function canReadSop(s:State,m:Member,r:EngineeringSop){const source=s.records.find(d=>d.id===r.drawingRecordId&&['engineering_drawing','engineering_drawing_deleted'].includes(d.kind));const drawing=source?{...source,kind:'engineering_drawing'} as EngineeringDrawing:undefined;return !!drawing&&drawing.customerId===r.customerId&&canReadDrawing(s,m,drawing);}
-export function publicSop(s:State,m:Member,r:EngineeringSop){const d=all(s,'engineering_drawing').find(d=>d.id===r.drawingRecordId) as EngineeringDrawing|undefined;return {...r,canManage:canManageDrawings(m),canApprove:canApproveDrawings(m),canInstruct:!!d&&canInstructDrawing(s,m,d)};}
+export function publicSop(s:State,m:Member,r:EngineeringSop){const d=recordOfKind<EngineeringDrawing>(s,'engineering_drawing',r.drawingRecordId);return {...r,canManage:canManageDrawings(m),canApprove:canApproveDrawings(m),canInstruct:!!d&&canInstructDrawing(s,m,d)};}
 export function publicSopAttachment(a:SopAttachment){const {fileKey,...value}=a;return value;}
 export function sopRevision(r:EngineeringSop,m:{id:string;name:string},action:string):Entity{return {id:newId('sop_revision'),kind:'engineering_sop_revision',sopId:r.id,customerId:r.customerId,version:r.version,action,actorId:m.id,actor:m.name,createdAt:r.updatedAt,snapshot:structuredClone(r)};}
 export function advanceSop(r:EngineeringSop,m:{id:string;name:string}):EngineeringSop{return {...r,version:r.version+1,updatedAt:now(),updatedBy:m.name};}
 
-/** Each instruction creates a separate obligation. Existing files, confirmations and versions stay attached to the old obligation. */
 export function planSopObligation(s:State,m:{id:string;name:string},drawing:EngineeringDrawing,input:{modelNo:string;targetVersion:string;requirement:string},mode:'change_instruction'|'mes_upload',sourceEventId=''){
  const matches=(all(s,'engineering_sop') as EngineeringSop[]).filter(r=>r.drawingRecordId===drawing.id&&clean(r.modelNo)===clean(input.modelNo));
  const prior=matches.find(r=>r.isCurrent),confirmed=matches.filter(r=>r.status==='已确认').sort((a,b)=>b.confirmedAt.localeCompare(a.confirmedAt))[0];

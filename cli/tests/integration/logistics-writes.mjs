@@ -1,4 +1,3 @@
-// W7 legacy stock/lifecycle and logistics documents: isolated synthetic fixtures, no carrier requests.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID} from 'node:crypto';import {execFileSync} from 'node:child_process';
 import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {main} from '../../dist/program.js';import {testCodec} from '../helpers.mjs';
 export async function verifyLogisticsWrites({services,dir,origin,env,root,pass,runtime,nativeCommands=process.platform==='win32'}){

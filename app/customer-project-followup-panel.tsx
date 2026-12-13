@@ -9,7 +9,7 @@ import {clientId} from '@/lib/client-id';
 import {dateTime,request} from './ui';
 import {CPBadge,CPEmpty,CPSection,CPTable,cpToday} from './customer-project-ui';
 import {customerProjectActionSources,customerProjectActionStatuses} from './customer-project-linked-actions';
-import './customer-project-followup.css';
+import './styles/customer-project-followup.css';
 
 type ChecklistItem={id:string;text:string;checked:boolean};
 type Followup={id:string;version:number;ownerId:string;customerId:string;projectId:string;title:string;category:string;stars:number;status:string;followUpDate:string;notes:string;nextAction:string;checklist:ChecklistItem[];sourceKey?:string;sourceId?:string;sourceTitle?:string;source?:Record<string,unknown>;canWrite?:boolean;canPromote?:boolean};

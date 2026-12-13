@@ -6,7 +6,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Isolated, synthetic route regression: no production DB, files or account credentials.
 const output=path.resolve('test-output','customer-identity-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');

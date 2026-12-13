@@ -1,16 +1,15 @@
-// Synthetic accounts/data only. The temporary server never uses 8797 or live files.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
-
+import {testHttpPort} from './test-http-port.mjs';
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/ar-phase1-build');
 const dir=await fs.mkdtemp(path.resolve('test-output/ar-auth-browser-'));
 const shots=path.resolve('test-output/ar-group-screenshots');await fs.mkdir(shots,{recursive:true});
-const origin='http://127.0.0.1:18797';
-const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(key))),DOON_DATA_DIR:dir,DOON_HOST:'127.0.0.1',DOON_PORT:'18797',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SALES_WRITE_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_STUDIO_SCHEDULES_ENABLED:'0'};
+const port=await testHttpPort(),origin='http://127.0.0.1:'+port;
+const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(key))),DOON_DATA_DIR:dir,DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SALES_WRITE_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_STUDIO_SCHEDULES_ENABLED:'0'};
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
 const initial=(await fs.readFile(path.join(dir,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1];
 const server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});
@@ -32,7 +31,7 @@ try{
  const customer=(id,name,owner)=>({id,kind:'customer_account',customer:name,customerCode:id,active:true,version:1,salesMemberIds:[users.admin.member.id],serviceMemberIds:[owner.id]});
  const team=(id,name,customerId,memberId)=>({id,kind:'customer_project_team',name,active:true,version:1,customerIds:[customerId],leaderIds:[],salesMemberIds:[],serviceMemberIds:[memberId]});
  const groupA=team('syn-team-a','合成一组','SYN-AR-A',users.ar_team_a.member.id),groupB=team('syn-team-b','合成二组','SYN-AR-B',users.ar_team_b.member.id);
- const receivable=(id,customerId,teamId,title,amountCents)=>({id,kind:'service_record',type:'receivable',customerId,teamId,title,orderId:'',ownerId:'',status:'open',version:1,dueDate:'2026-12-31',details:{invoiceNo:id,currency:'USD',amountCents,terms:'合成条款'},createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z'});
+ const receivable=(id,customerId,teamId,title,amountCents)=>({id,kind:'service_record',type:'receivable',customerId,teamId,title,orderId:'',ownerId:'',status:'open',version:1,dueDate:'2026-12-01',details:{invoiceNo:id,currency:'USD',amountCents,terms:'合成条款'},createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z'});
  const original={id:'syn-preserved',kind:'ar_legacy_pending',title:'合成原始资料',amountCents:700,sourceCells:{A1:'SYNTHETIC'},version:1};
  mutate(db=>{for(const r of [customer('SYN-AR-A','合成客户甲',users.ar_team_a.member),customer('SYN-AR-B','合成客户乙',users.ar_team_b.member),groupA,groupB,receivable('SYN-PI-A','SYN-AR-A',groupA.id,'合成一组预收款 PI',300000),receivable('SYN-PI-B','SYN-AR-B',groupB.id,'合成二组出货应收 PI',700000),original,{id:'syn-old-grant',kind:'ar_access_grant',memberId:users.ar_pending.member.id,scopeType:'company',capabilities:['read','export'],readOnly:true,active:true}])put(db,r);});
  await ok('workspace/project-receipt-verify',users.ivy.cookie,{token:crypto.randomUUID(),customerId:'SYN-AR-A',amount:'100.00',currency:'USD',date:'2026-12-01',reference:'SYNTHETIC-IVY-BANK',account:'SYNTHETIC-ACCOUNT',payer:'合成付款人',note:'合成到账，仅验证权限',noticeIds:[]});
@@ -74,12 +73,39 @@ try{
  browser=await pw.chromium.launch({headless:true,...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:'chrome'}),args:['--no-proxy-server']});
  const errors=[];
  async function pageFor(who){const c=await browser.newContext({viewport:{width:1536,height:1050}}),cookie=users[who].cookie,split=cookie.indexOf('=');await c.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true,sameSite:'Strict'}]);const p=await c.newPage();p.on('pageerror',e=>errors.push(e.message));return p;}
- const pendingPage=await pageFor('ar_pending');await pendingPage.goto(origin+'/ar-workspace');await pendingPage.getByRole('heading',{name:'待授权',exact:true}).waitFor();assert.equal(await pendingPage.getByRole('tab',{name:'应收总表',exact:true}).count(),0);assert.equal(await pendingPage.getByRole('button',{name:'上传附件',exact:true}).count(),0);await pendingPage.waitForLoadState('networkidle');await pendingPage.screenshot({path:path.join(shots,'pending.png'),fullPage:true});
- const teamPage=await pageFor('ar_team_a');await teamPage.goto(origin+'/ar-workspace?tab=receivables');await teamPage.getByText('合成一组预收款 PI',{exact:true}).waitFor();assert.equal(await teamPage.getByText('合成二组出货应收 PI',{exact:true}).count(),0);await teamPage.getByRole('combobox',{name:'应收资料类型',exact:true}).selectOption('overview');await teamPage.getByText('合成一组预收款 PI',{exact:true}).waitFor();await teamPage.waitForLoadState('networkidle');await teamPage.screenshot({path:path.join(shots,'team.png'),fullPage:true});
- const ivyPage=await pageFor('ivy');await ivyPage.goto(origin+'/ar-workspace?tab=receivables');await ivyPage.getByText('合成一组预收款 PI',{exact:true}).waitFor();await ivyPage.getByText('合成二组出货应收 PI',{exact:true}).waitFor();await ivyPage.getByRole('combobox',{name:'应收资料类型',exact:true}).selectOption('overview');await ivyPage.getByText('合成二组出货应收 PI',{exact:true}).waitFor();await ivyPage.waitForLoadState('networkidle');await ivyPage.screenshot({path:path.join(shots,'ivy.png'),fullPage:true});
+ const pendingPage=await pageFor('ar_pending');await pendingPage.goto(origin+'/ar-workspace');await pendingPage.getByRole('heading',{name:'待授权',exact:true}).waitFor();assert.equal(await pendingPage.getByRole('button',{name:'客户对账与核销',exact:true}).count(),0);assert.equal(await pendingPage.getByRole('button',{name:'PI 台账与开单',exact:true}).count(),0);assert.equal(await pendingPage.getByRole('button',{name:'上传附件',exact:true}).count(),0);await pendingPage.waitForLoadState('networkidle');await pendingPage.screenshot({path:path.join(shots,'pending.png'),fullPage:true});
+ async function checkReceivables(who,company,screenshot){
+  const page=await pageFor(who);
+  const feed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workspace/ar-workspace-data');
+  await page.goto(origin+'/ar-workspace');
+  await page.getByRole('button',{name:'客户对账与核销',exact:true}).click();
+  const balances=page.getByRole('region',{name:'统一余额与历史凭据',exact:true});
+  const view=customer=>balances.getByRole('row').filter({hasText:customer});
+  await view('合成客户甲').first().waitFor();
+  if(company)await view('合成客户乙').first().waitFor();
+  else assert.equal(await view('合成客户乙').count(),0);
+  const rows=(await (await feed).json()).receivables.filter(row=>row.sourceKind==='service_record');
+  const expected=[['合成客户甲','SYN-PI-A','合成一组预收款 PI','合成一组']];
+  if(company)expected.push(['合成客户乙','SYN-PI-B','合成二组出货应收 PI','合成二组']);
+  assert.deepEqual(rows.map(r=>r.title).sort(),expected.map(r=>r[2]).sort());
+  for(const [customer,id,,team] of expected){
+   await view(customer).filter({hasText:team}).getByRole('button',{name:customer,exact:true}).click();
+   const detail=page.getByRole('dialog',{name:'客户余额详情',exact:true});
+   await detail.getByText('service_record · '+id,{exact:false}).waitFor();
+   await detail.getByRole('button',{name:id+' · 查看详情',exact:true}).click();
+   await detail.getByText(id,{exact:true}).waitFor();
+   await detail.getByRole('button',{name:'关闭项目窗口',exact:true}).click();
+   await detail.waitFor({state:'hidden'});
+  }
+  await page.waitForLoadState('networkidle');
+  await page.screenshot({path:path.join(shots,screenshot),fullPage:true});
+  return page;
+ }
+ const teamPage=await checkReceivables('ar_team_a',false,'team.png');
+ await checkReceivables('ivy',true,'ivy.png');
  pass('browser clicks verify pending, group-only and Ivy company views; three screenshots captured');
  mutate(db=>put(db,{...groupA,salesMemberIds:[],serviceMemberIds:[]}));
- await teamPage.getByRole('button',{name:'刷新共享资料',exact:true}).click();await teamPage.getByRole('heading',{name:'待授权',exact:true}).waitFor();assert.equal(await teamPage.getByText('合成一组预收款 PI',{exact:true}).count(),0);assert.equal((await request('workspace/ar-workspace-data',users.ar_team_a.cookie)).status,403);pass('removing roster membership revokes UI and API access without changing historical ownership');
+ await teamPage.getByRole('button',{name:'刷新共享资料',exact:true}).click();await teamPage.getByRole('heading',{name:'待授权',exact:true}).waitFor();assert.equal(await teamPage.getByText('合成一组预收款 PI',{exact:true}).count(),0);assert.equal(await teamPage.getByRole('region',{name:'统一余额与历史凭据',exact:true}).count(),0);assert.equal((await request('workspace/ar-workspace-data',users.ar_team_a.cookie)).status,403);pass('removing roster membership revokes UI and API access without changing historical ownership');
  assert.deepEqual(errors,[]);const preserved=snapshot().find(r=>r.id===original.id);assert.deepEqual(JSON.parse(preserved.data),original);
  await fs.writeFile(path.join(shots,'result.json'),JSON.stringify({passed:checks.length,checks,scope:'synthetic isolated server; no live credentials or business data',screenshots:['pending.png','team.png','ivy.png']},null,2));
  console.log(JSON.stringify({passed:checks.length,screenshots:shots}));

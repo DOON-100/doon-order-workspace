@@ -1,6 +1,6 @@
 import {arModuleAccess,arModuleActor,arModuleAdmin} from './ar-module-access';
 import {z} from 'zod';
-import {all,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,type Entity,type Member,type State} from './domain';
 
 export const paymentTermKind='payment_term';
 export const paymentTermAuthorityId='payment_term_authority_company';
@@ -15,9 +15,8 @@ export type PaymentTerm=Entity&PaymentTermContent&{kind:'payment_term';familyId:
 export type PaymentTermAuthority=Entity&{kind:'payment_term_authority';authorizerMemberIds:string[];version:number;updatedAt:string;updatedById:string;reason:string};
 export type PaymentTermsFeed={terms:PaymentTerm[];capabilities:{create:boolean;authorize:boolean;configure:boolean;readOnly:boolean};authorizerMemberIds:string[];authorityVersion:number;members:{id:string;name:string;role:string}[]};
 
-/** Explicit account-ID restriction takes priority even over administrator roles. */
 export function paymentTermsReadOnly(s:State,m:Member){return all(s,'ar_access_grant').some(r=>r.active===true&&r.memberId===m.id&&r.readOnly===true);}
-export function paymentTermAuthority(s:State){return all(s,'payment_term_authority').find(r=>r.id===paymentTermAuthorityId) as PaymentTermAuthority|undefined;}
+export function paymentTermAuthority(s:State){return recordOfKind<PaymentTermAuthority>(s,'payment_term_authority',paymentTermAuthorityId);}
 export function paymentTermsCapabilities(s:State,m:Member){const readOnly=paymentTermsReadOnly(s,m),internal=arModuleAccess(s,m).allowed,write=internal&&!readOnly;return {readOnly,create:write&&(arModuleAdmin(s,m)||['sales','clerk'].includes(arModuleActor(s,m).role)),authorize:write&&(arModuleAdmin(s,m)||eligiblePaymentTermAuthorizer(s,m)&&!!paymentTermAuthority(s)?.authorizerMemberIds.includes(m.id)),configure:write&&arModuleAdmin(s,m)};}
 export function eligiblePaymentTermAuthorizer(s:State,m:Member){return arModuleAccess(s,m).allowed&&(arModuleAdmin(s,m)||arModuleActor(s,m).role==='sales')&&!paymentTermsReadOnly(s,m);}
 export function paymentTermById(s:State,id:string){return all(s,paymentTermKind).find(t=>t.id===id) as PaymentTerm|undefined;}

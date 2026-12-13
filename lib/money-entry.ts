@@ -1,4 +1,3 @@
-/** Presentation never converts decimals through binary floating point. */
 export function moneyEntry(value:string,places=2,signed=false){
  let raw=value.trim(),error='';
  if(raw.includes(',')){if(!/^-?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(raw))error='千分位格式不正确';else raw=raw.replaceAll(',','');}

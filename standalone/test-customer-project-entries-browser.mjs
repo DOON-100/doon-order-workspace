@@ -1,4 +1,3 @@
-// All accounts and records are synthetic; this test uses a temporary database and port 18809.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -104,7 +103,6 @@ try{
   pass(scenario.key+'无需前置记录可新增、回显并独立修改');
  }
 
- // Test all downstream sections before adding the first item or development round.
  for(const scenario of [
   {key:'沟通',tab:'沟通与待办',section:'逐条沟通时间线',add:'登记沟通',field:'原始沟通内容 / 结论',collection:'communications',property:'content',rowSelector:'.cp-timeline article',values:[['下一步行动','仅说明下一步，不自动建立行动']]},
   {key:'行动',tab:'沟通与待办',section:'行动项',add:'新增行动',field:'行动标题',collection:'tasks',property:'title',clearSelects:['客服跟进人'],selects:[['行动状态','done']]},

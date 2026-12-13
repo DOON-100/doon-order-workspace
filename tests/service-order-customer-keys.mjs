@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 
-// Pure synthetic identity lookups; never imports the standalone database runtime.
 const root=fileURLToPath(new URL('..',import.meta.url)),out=path.join(root,'test-output/service-order-customer-keys-bundle.mjs');
 await fs.mkdir(path.dirname(out),{recursive:true});
 await build({stdin:{contents:`export {serviceOrderCustomerKeys} from './lib/service-workspace';export {all,clean,indexReadState,readStateIndexToken} from './lib/domain';export {historicalCustomerIdentities} from './lib/customer-identities';`,resolveDir:root},outfile:out,bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':root},plugins:[{name:'identity-test-only-bindings',setup(b){
@@ -16,8 +15,6 @@ const state=records=>({revision:1,records}),customer=(id,customer,customerCode,a
 const profile=(id,customerId,code)=>({id,kind:'service_record',type:'customer_profile',customerId,source:{confirmedCustomerCode:code}});
 const history=(id,customerId,name,code,extra={})=>({id,kind:'customer_workflow_identity',origin:'customer-master-edit',customerVersion:1,customerId,name,code,...extra});
 
-// Previous exhaustive ambiguity rule is an independent oracle for authorization
-// equivalence, including malformed/duplicate historical profile claims.
 function previousKeys(s,account){
  const nameKey=value=>clean(value).toLowerCase(),accounts=all(s,'customer_account'),profiles=all(s,'service_record').filter(row=>row.type==='customer_profile');
  const claims=id=>profiles.filter(row=>row.customerId===id).map(row=>row.source?.confirmedCustomerCode).filter(value=>typeof value==='string'&&clean(value).length>0&&clean(value).length<=160).map(clean);
@@ -47,8 +44,6 @@ for(const indexed of [false,true]){
 }
 console.log('PASS identity ambiguity, duplicate profile claims, historical evidence, Unicode and result isolation preserve the original rules');
 
-// Writes may update an existing State and its existing rows in place. Those
-// callers have no GET token and must observe every update, even at equal length.
 const mutable=state([customer('a','Alpha','A'),customer('b','Beta','B'),profile('p','a','Reviewed'),history('h','a','Old','OLD')]),a=mutable.records[0],b=mutable.records[1];
 assert.equal(readStateIndexToken(mutable),undefined);assert(keys(mutable,a).includes('Reviewed'));assert(keys(mutable,a).includes('OLD'));
 mutable.records[2].source.confirmedCustomerCode='Changed';mutable.records[3].code='NEW-OLD';
@@ -59,7 +54,6 @@ mutable.records[3]={...mutable.records[3],origin:'unconfirmed'};assert(!keys(mut
 mutable.records.push(profile('duplicate','a','Other'));assert(!keys(mutable,a).includes('Changed'));mutable.records.pop();assert(keys(mutable,a).includes('Changed'));
 console.log('PASS mutable/write states observe changed master, source, history and duplicate-profile records without stale caches');
 
-// A new read snapshot or a rebuilt GET index cannot reuse the previous lookup.
 const get=indexReadState(state([customer('a','Alpha','A'),customer('b','Beta','B'),history('get-history','a','Past','GET-OLD')])),getA=get.records[0];
 const token=readStateIndexToken(get);assert(token);assert(keys(get,getA).includes('A'));assert(keys(get,getA).includes('GET-OLD'));
 const next=indexReadState(state(structuredClone(get.records)));next.records[1].customerCode='A';next.records[2].code='NEXT-HISTORY';
@@ -70,7 +64,6 @@ get.records=[customer('a','Alpha','A'),customer('b','Beta','B')];assert.equal(re
 indexReadState(get);get.records.push(customer('c','Other','A'));assert.equal(readStateIndexToken(get),undefined);assert(!keys(get,get.records[0]).includes('A'));
 console.log('PASS new/reindexed GET snapshots and changed record arrays cannot reuse an old identity cache');
 
-// Deterministic varied collision fixtures compare against the exhaustive rule.
 for(let seed=0;seed<20;seed++){
  const rows=[];
  for(let i=0;i<12;i++){
@@ -84,8 +77,6 @@ for(let seed=0;seed<20;seed++){
 }
 console.log('PASS varied synthetic customer/profile/history collisions match exhaustive authorization semantics');
 
-// The real-size lookup pattern used by finance tasks is order × customer. Each
-// source field should be read only while building one request-local index.
 let masterReads=0,profileReads=0;
 const customers=Array.from({length:209},(_,i)=>({id:'scale-c'+i,kind:'customer_account',active:true,get customer(){masterReads++;return 'Synthetic '+i;},get customerCode(){masterReads++;return 'SYN-'+i;}}));
 const profiles=customers.map((c,i)=>({id:'scale-p'+i,kind:'service_record',type:'customer_profile',customerId:c.id,source:{get confirmedCustomerCode(){profileReads++;return 'LEGACY-'+i;}}}));

@@ -4,8 +4,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 namespace DoonPanelPreview {
- // Object member and dictionary enumeration order are not a business change.
- // Normalize them before comparing persisted rules or stamping export reviews.
  public static class StableJson {
   public static string Serialize(object value){return Text(PriceParser.Json.Serialize(value));}
   public static string Text(string json){return Value(PriceParser.Json.DeserializeObject(json));}

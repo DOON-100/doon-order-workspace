@@ -1,4 +1,3 @@
-// Isolated Windows orchestration tests. No production paths, services, tasks or HTTP requests.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -97,7 +96,6 @@ for(const scenario of scenarios){
  let baselineHash,stageHash;
  try{
   const sources=await captureCustomerPriceSourceHashes();await writeCustomerPriceBuildEvidence(live,sources);baselineHash=sha(await fs.readFile(path.join(live,'customer-price-build-evidence.json')));
-  // Reproduce a historical live build that retained an older asset outside its manifest.
   await put(path.join(live,'client/assets/index-LEGACY99.js'),'untracked-legacy-asset');
   await writeCustomerPriceBuildEvidence(stage,sources);stageHash=sha(await fs.readFile(path.join(stage,'customer-price-build-evidence.json')));
  }finally{process.chdir(previous);}

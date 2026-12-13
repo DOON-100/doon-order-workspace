@@ -9,12 +9,13 @@ import {ExcelTable} from './excel-table';
 import {useBusinessTeamScope} from './business-team-context';
 import {request} from './ui';
 import {notify} from './ui-feedback';
+import {today as todayIso} from '@/lib/business-date';
 import {clientId} from '@/lib/client-id';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import {ArLedgerPanel} from './ar-ledger-panel';
 import {ArLegacyPiFields} from './ar-legacy-pi-fields';
-import {ArPiStatementsPanel} from './ar-pi-statements-panel';
-import {ArDashboardBoard} from './ar-dashboard-board';
+import {ArPiStatementsPanel, fmtMoney} from './ar-pi-statements-panel';
+import {ArDashboardBoard, ENTITY_MAP, agingOf, type ArAgingKey as AgingKey} from './ar-dashboard-board';
 import {Checkbox} from '@/components/ui/checkbox';
 import {ArOrderPiPaymentsPanel} from './ar-order-pi-payments-panel';
 import {arPaymentMethodLabels} from '@/lib/ar-ledger-money';
@@ -23,20 +24,19 @@ import {ExchangeRateInput} from './exchange-rate-input';
 import {ArSuggestInput} from './ar-suggest-input';
 import {ServiceSearchSelect} from './service-search-select';
 import {downloadCustomerStatementPdf} from './ar-statement-pdf-export';
-import {LocalFilePickedCard,RemoteArFilePreviewDialog,renameFileToDocNumber,type RemoteArAttachmentRef} from './ar-file-preview';
+import {AttachmentPicker,clipboardFile,useArFileUrl,piFileTypes,uploadBankProof,uploadPiAttachment,RemoteArFilePreviewDialog,renameFileToDocNumber,type RemoteArAttachmentRef} from './ar-file-preview';
 
 type Row = Record<string, any>;
-type ArTab = 'board' | 'pi' | 'ivy' | 'recon' | 'history-maintenance';
-type AgingKey = 'all' | 'pending_start' | 'due_soon' | 'late_1_7' | 'late_8_30' | 'late_31';
+const arTabs = [
+  ['board', '应收看板与催收'],
+  ['pi', 'PI 台账与开单'],
+  ['ivy', '收款查账与核销'],
+  ['recon', '客户对账与核销'],
+  ['history-maintenance', '历史应收维护'],
+] as const;
+type ArTab = typeof arTabs[number][0];
 const ArInvoiceLedgerPanel = lazy(() => import('./ar-invoice-ledger-panel').then(module => ({default:module.ArInvoiceLedgerPanel})));
 const ArHistoryMaintenancePanel = lazy(() => import('./ar-history-maintenance-panel').then(module => ({default:module.ArHistoryMaintenancePanel})));
-
-const ENTITY_MAP: Record<string, string> = {
-  doon_cn: '深圳度昂',
-  moni_cn: '魔你',
-  doon_hk: '香港度昂',
-  doon_jp: '日本公司',
-};
 
 const DEFAULT_ENTITY_ACCOUNTS: Record<string, string[]> = {
   doon_cn: ['深圳度昂 · 招商银行（CNY）', '深圳度昂 · 招商银行离岸（USD）'],
@@ -45,25 +45,10 @@ const DEFAULT_ENTITY_ACCOUNTS: Record<string, string[]> = {
   doon_jp: ['日本公司 · 三菱日联 MUFG（JPY）'],
 };
 
-function fmtFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function extractPastedFile(cd: DataTransfer | null | undefined, prefix: string): File | null {
-  if (!cd) return null;
-  let raw: File | null = cd.files && cd.files.length > 0 ? cd.files[0] : null;
-  if (!raw && cd.items) {
-    for (const item of Array.from(cd.items)) {
-      if (item.kind === 'file') {
-        const f = item.getAsFile();
-        if (f) { raw = f; break; }
-      }
-    }
-  }
+function extractPastedFile(cd: DataTransfer | null, prefix: string): File | null {
+  const raw = clipboardFile(cd);
   if (!raw) return null;
-  const orig = (raw.name || '').trim();
+  const orig = raw.name.trim();
   if (!orig || orig === 'image.png' || orig === 'blob') {
     const ext = raw.type === 'application/pdf' ? 'pdf' : raw.type === 'image/jpeg' ? 'jpg' : raw.type === 'image/webp' ? 'webp' : 'png';
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
@@ -72,45 +57,28 @@ function extractPastedFile(cd: DataTransfer | null | undefined, prefix: string):
   return raw;
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  USD: '$',
-  CNY: '¥',
-  RMB: '¥',
-  HKD: '$',
-  EUR: '€',
-  GBP: '£',
-  JPY: '¥',
-  AUD: '$',
-  CAD: '$',
-};
+const defaultBasis = '按客户确认 PI 及双方约定付款条件执行';
+const piEventDates = [
+  ['sentDate', '发送日期'],
+  ['shipmentDate', '本批实际出货日'],
+  ['completedDate', '全部出齐日'],
+  ['plannedShipmentDate', '计划出货日'],
+  ['fixedDueDate', '固定到期日'],
+] as const;
 
-function fmtMoney(cents: unknown, currency = ''): string {
-  if (typeof cents !== 'number' || !Number.isFinite(cents)) return '—';
-  const num = (cents / 100).toLocaleString('zh-CN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-  if (!currency) return num;
-  const code = currency.toUpperCase();
-  const sym = CURRENCY_SYMBOLS[code] || '';
-  return sym ? `${code} ${sym}${num}` : `${code} ${num}`;
+function eventDates(pi: Row) {
+  return Object.fromEntries(piEventDates.map(([key]) => [key, pi[key] || '']));
 }
 
-function todayIso(): string {
-  return new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+function slipFields(values: Record<string, React.ReactNode>) {
+  return Object.entries(values).map(([name, value]) => (
+    <div key={name} className="ar-slip-kv"><span>{name}</span><b>{value}</b></div>
+  ));
 }
 
-function overdueDaysOf(dueDate: string, today: string): number {
-  if (!dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) return 0;
-  return Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${dueDate}T12:00:00Z`)) / 86400000);
-}
-
-function agingOf(r: Row, today: string): AgingKey | 'not_due' | 'settled' {
-  if (r.balanceCents <= 0) return 'settled';
-  if (!r.dueDate) return 'pending_start';
-  const days = overdueDaysOf(r.dueDate, today);
-  if (days >= 31) return 'late_31';
-  if (days >= 8) return 'late_8_30';
-  if (days >= 1) return 'late_1_7';
-  if (days >= -7) return 'due_soon';
-  return 'not_due';
+function outstanding(label: string, cents: number, currency: string) {
+  const color = cents > 0 ? 'var(--pmc-chart-late)' : 'var(--pmc-chart-safe)';
+  return <div className="ar-slip-kv"><span>{label}</span><b style={{color}}>{fmtMoney(cents, currency)}</b></div>;
 }
 
 export function ArRedesignPreviewPanel({
@@ -127,17 +95,21 @@ export function ArRedesignPreviewPanel({
   const today = useMemo(() => todayIso(), []);
   const isAdmin = Boolean(data.arModuleAccess?.admin);
 
+  const teamParam = teamId ? 'teamId=' + encodeURIComponent(teamId) : '';
+  const scopeKey = JSON.stringify([data.me?.id, data.arModuleAccess?.scopeKey, teamId]);
+  const queryScope = [scopeKey, data.revision];
+  const teamSearch = teamParam ? '?' + teamParam : '';
   const piQuery = useQuery({
-    queryKey: ['ar-order-pi-workspace', data.me?.id, teamId, data.revision],
-    queryFn: () => request('ar-order-pi-data' + (teamId ? '?teamId=' + encodeURIComponent(teamId) : '')),
+    queryKey: ['ar-order-pi-workspace', ...queryScope],
+    queryFn: ({signal}) => request('ar-order-pi-data' + teamSearch, undefined, {signal}),
   });
   const payQuery = useQuery({
-    queryKey: ['ar-order-pi-payments-workspace', data.me?.id, teamId, data.revision],
-    queryFn: () => request('ar-order-pi-payments-data' + (teamId ? '?teamId=' + encodeURIComponent(teamId) : '')),
+    queryKey: ['ar-order-pi-payments-workspace', ...queryScope],
+    queryFn: ({signal}) => request('ar-order-pi-payments-data' + teamSearch, undefined, {signal}),
   });
   const statementsQuery = useQuery({
-    queryKey: ['ar-pi-statements', data.me?.id, teamId, data.revision],
-    queryFn: () => request('ar-pi-statements' + (teamId ? '?teamId=' + encodeURIComponent(teamId) : '')),
+    queryKey: ['ar-pi-statements', ...queryScope],
+    queryFn: ({signal}) => request('ar-pi-statements' + teamSearch, undefined, {signal}),
     retry: false,
   });
 
@@ -155,9 +127,9 @@ export function ArRedesignPreviewPanel({
   const [aging, setAging] = useState<AgingKey>('all');
   const [search, setSearch] = useState('');
   const [statementPiIds,setStatementPiIds]=useState<string[]>([]);
-  const [statementCreateTick,setStatementCreateTick]=useState(0);
   const piTableRef=useRef<HTMLTableElement|null>(null);
-  const [piFilterTick,setPiFilterTick]=useState(0);
+  const [,setPiFilterTick]=useState(0);
+  const selectedPiIds = useMemo(() => new Set(statementPiIds), [statementPiIds]);
   useEffect(()=>setStatementPiIds([]),[data.me?.id,data.arModuleAccess?.scopeKey,teamId]);
   useEffect(()=>{
     const tbl=piTableRef.current;
@@ -173,7 +145,6 @@ export function ArRedesignPreviewPanel({
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
 
-  // Create / Edit Draft PI state
   const [showCreate, setShowCreate] = useState(false);
   const [editingDraft, setEditingDraft] = useState<{id: string; version: number; rejectReason?: string} | null>(null);
   const [draftType, setDraftType] = useState<'receivable' | 'prepayment'>('receivable');
@@ -190,32 +161,28 @@ export function ArRedesignPreviewPanel({
   const [ivyRate,setIvyRate]=useState(''),[ivyMethod,setIvyMethod]=useState(''),[ivyGross,setIvyGross]=useState(''),[ivyFee,setIvyFee]=useState(''),[ivyBearer,setIvyBearer]=useState('unknown');
   const [draftSeller, setDraftSeller] = useState<'doon_cn' | 'moni_cn' | 'doon_hk' | 'doon_jp'>('doon_hk');
   const [draftAccount, setDraftAccount] = useState('');
-  const [draftBasis, setDraftBasis] = useState('按客户确认 PI 及双方约定付款条件执行');
+  const [draftBasis, setDraftBasis] = useState(defaultBasis);
   const [draftNote, setDraftNote] = useState('');
   const [draftShowAuto, setDraftShowAuto] = useState(false);
   const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState('');
-  const [sheetPreview, setSheetPreview] = useState<{name: string; rows: string[][]} | null>(null);
+  const sheetFile = pdfFile && /\.xlsx?$/i.test(pdfFile.name) ? pdfFile : null;
+  const pdfPreviewUrl = useArFileUrl(sheetFile ? null : pdfFile);
+  const [sheetPreview, setSheetPreview] = useState<{file: File; name: string; rows: string[][]} | null>(null);
 
-  // PI Detail & Registered Event Edit modal state
+  const [detailReader, setDetailReader] = useState<AbortController>();
   const [detailPi, setDetailPi] = useState<Row | null>(null);
+  useEffect(() => () => detailReader?.abort(), [detailReader, scopeKey]);
   const [detailFeed, setDetailFeed] = useState<Row | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [evSent, setEvSent] = useState('');
-  const [evShip, setEvShip] = useState('');
-  const [evComplete, setEvComplete] = useState('');
-  const [evPlanned, setEvPlanned] = useState('');
-  const [evFixed, setEvFixed] = useState('');
+  const [dates, setDates] = useState<Record<string, string>>({});
   const [evNote, setEvNote] = useState('');
   const [evReason, setEvReason] = useState('');
   const [suppFile, setSuppFile] = useState<File | null>(null);
   const [suppNote, setSuppNote] = useState('');
-  const [suppDragOver, setSuppDragOver] = useState(false);
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectReasonText, setRejectReasonText] = useState('');
   const [showHistory, setShowHistory] = useState(false);
 
-  // Report customer remittance (客服提交客户水单)
   const [reportPi, setReportPi] = useState<Row | null>(null);
   const [claimAmount, setClaimAmount] = useState('');
   const [claimPayer, setClaimPayer] = useState('');
@@ -225,7 +192,6 @@ export function ArRedesignPreviewPanel({
   const [claimNote, setClaimNote] = useState('');
   const [claimFile, setClaimFile] = useState<File | null>(null);
 
-  // Ivy dual-slip confirmation state
   const [ivyMode, setIvyMode] = useState<'statement' | 'claim'>('statement');
   const [ivyQueueFilter, setIvyQueueFilter] = useState<'all' | 'pending' | 'waiting' | 'done'>('all');
   const [selectedStatementId, setSelectedStatementId] = useState('');
@@ -235,23 +201,34 @@ export function ArRedesignPreviewPanel({
   const [showBankReceipts,setShowBankReceipts]=useState(false);
   const [remotePreview, setRemotePreview] = useState<RemoteArAttachmentRef | null>(null);
   const [downloadingStmtId, setDownloadingStmtId] = useState('');
-  const scopeKey = JSON.stringify([data.me?.id, data.arModuleAccess?.scopeKey, teamId]);
-  useEffect(()=>{setAllocationReceiptId('');setShowBankReceipts(false);setRemotePreview(null);},[scopeKey]);
+  useEffect(()=>{setAllocationReceiptId('');setShowBankReceipts(false);setRemotePreview(null);setDetailPi(null);},[scopeKey]);
   const [ivyDate, setIvyDate] = useState(today);
   const [ivyNetAmount, setIvyNetAmount] = useState('');
   const [ivyBankRef, setIvyBankRef] = useState('');
   const [ivyAccount, setIvyAccount] = useState('');
-  const [ivyCustomAccount, setIvyCustomAccount] = useState(false);
   const [ivyDiffReason, setIvyDiffReason] = useState('');
   const [ivyBankFile, setIvyBankFile] = useState<File | null>(null);
   const [showPiAllocDetail, setShowPiAllocDetail] = useState(false);
   const [openStatementReq, setOpenStatementReq] = useState<{id: string; tick: number; focusUpload?: boolean; editMode?: boolean} | null>(null);
-  const [ivyDragOver, setIvyDragOver] = useState(false);
-  const [claimDragOver, setClaimDragOver] = useState(false);
   const [ivyExceptionReason, setIvyExceptionReason] = useState('');
   const [showExceptionBox, setShowExceptionBox] = useState(false);
 
-  useEffect(() => () => { if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl); }, [pdfPreviewUrl]);
+  useEffect(() => {
+    setSheetPreview(null);
+    if (!sheetFile) return;
+    let current = true;
+    void Promise.all([import('xlsx'), sheetFile.arrayBuffer()]).then(([XLSX, bytes]) => {
+      if (!current) return;
+      const book = XLSX.read(bytes, {type: 'array'});
+      const name = book.SheetNames[0] || 'Sheet1';
+      const cells = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets[name], {header: 1, raw: false});
+      const rows = cells.slice(0, 40).map(row => row.slice(0, 10).map(cell => String(cell ?? '')));
+      setSheetPreview({file: sheetFile, name, rows});
+    }).catch(() => {
+      if (current) setSheetPreview({file: sheetFile, name: sheetFile.name, rows: [['表格文件已选中，保存时将保留完整原件上传']]});
+    });
+    return () => { current = false; };
+  }, [sheetFile]);
 
   const items: Row[] = piQuery.data?.items || [];
   const orders: Row[] = piQuery.data?.orders || [];
@@ -265,16 +242,10 @@ export function ArRedesignPreviewPanel({
   const statements: Row[] = statementsQuery.data?.items || [];
   const canConfirm = Boolean(payQuery.data?.canConfirm);
 
-  const customerProofMap = useMemo(() => {
-    const map = new Map<string, Row>();
-    for (const p of customerProofs) {
-      if (p?.id) map.set(p.id, p);
-    }
-    return map;
-  }, [customerProofs]);
+  const customerProofMap = useMemo(() => new Map(customerProofs.filter(p => p?.id).map(p => [p.id, p])), [customerProofs]);
+  const piMap = useMemo(() => new Map(items.map(p => [p.id, p])), [items]);
 
   const statementCards: Row[] = useMemo(() => {
-    const piMap = new Map(items.map(p => [p.id, p]));
     return statements
       .filter(st => st.status !== 'cancelled')
       .map(st => {
@@ -300,9 +271,8 @@ export function ArRedesignPreviewPanel({
         const rank = (x: Row) => (x.isSettled ? 3 : x.status === 'pending_review' ? 0 : x.status === 'approved' ? 1 : 2);
         return rank(a) - rank(b);
       });
-  }, [statements, items]);
+  }, [statements, piMap]);
 
-  const openStatements = useMemo(() => statementCards.filter(s => !s.isSettled), [statementCards]);
   const pendingStatementCount = useMemo(() => statementCards.filter(s => s.status === 'pending_review' && !s.isSettled).length, [statementCards]);
 
   const visibleClaims = useMemo(() => claims.filter(c => c.status !== 'withdrawn'), [claims]);
@@ -360,19 +330,15 @@ export function ArRedesignPreviewPanel({
     [ivyQueueItems, ivyQueueFilter],
   );
 
-  const activeStatement = statementCards.find(s => s.id === selectedStatementId) || openStatements[0] || statementCards[0] || null;
+  const activeStatement = statementCards.find(s => s.id === selectedStatementId) || statementCards[0] || null;
   const activeClaim = visibleClaims.find(c => c.id === selectedClaimId) || pendingClaims[0] || visibleClaims[0] || null;
   const activeReceipt=receipts.find(r=>r.id===activeClaim?.receiptId);
   const activeAllocations:Row[]=(payQuery.data?.allocations||[]).filter((a:Row)=>a.receiptId===activeReceipt?.id&&a.remainingCents>0);
 
-  // Auto-select first available queue entry if current mode has no matching item
   useEffect(() => {
     if (!filteredIvyQueue.length) return;
-    const currentExists =
-      ivyMode === 'statement'
-        ? Boolean(activeStatement && filteredIvyQueue.some(q => q.kind === 'statement' && q.item.id === activeStatement.id))
-        : Boolean(activeClaim && filteredIvyQueue.some(q => q.kind === 'claim' && q.item.id === activeClaim.id));
-    if (!currentExists) {
+    const active = ivyMode === 'statement' ? activeStatement : activeClaim;
+    if (!filteredIvyQueue.some(q => q.kind === ivyMode && q.item.id === active?.id)) {
       const first = filteredIvyQueue[0];
       setIvyMode(first.kind);
       if (first.kind === 'statement') setSelectedStatementId(first.item.id);
@@ -383,20 +349,22 @@ export function ArRedesignPreviewPanel({
   const ivyAccountOptions = useMemo(() => {
     const entity = activeClaim?.receivingEntity || '';
     const set = new Set<string>();
-    for (const acc of activeClaim?.bankPrefill?.accounts || activeClaim?.bankAccountPrefill?.accounts || []) if (acc) set.add(String(acc).trim());
+    for (const acc of activeClaim?.bankPrefill?.accounts || []) if (acc) set.add(String(acc).trim());
     for (const r of receipts) if ((!entity || r.receivingEntity === entity) && r.account) set.add(String(r.account).trim());
     for (const p of items) if ((!entity || p.receivingEntity === entity) && p.receivingAccount) set.add(String(p.receivingAccount).trim());
     for (const acc of DEFAULT_ENTITY_ACCOUNTS[entity] || []) set.add(acc);
     return [...set];
   }, [activeClaim, receipts, items]);
 
-  const draftAccountOptions = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of receipts) if (r.receivingEntity === draftSeller && r.account) set.add(String(r.account).trim());
-    for (const p of items) if (p.receivingEntity === draftSeller && p.receivingAccount) set.add(String(p.receivingAccount).trim());
-    for (const acc of DEFAULT_ENTITY_ACCOUNTS[draftSeller] || []) set.add(acc);
-    return [...set];
-  }, [draftSeller, receipts, items]);
+  function resetBankDetails() {
+    setIvyDiffReason('');
+    setIvyBankFile(null);
+    setIvyRate('');
+    setIvyMethod('');
+    setIvyGross('');
+    setIvyFee('');
+    setIvyBearer('unknown');
+  }
 
   useEffect(() => {
     if (ivyMode !== 'claim' || !activeClaim) return;
@@ -405,25 +373,20 @@ export function ArRedesignPreviewPanel({
     const preferred =
       activeClaim.bankPrefill?.account ||
       activeClaim.bankPrefill?.accounts?.[0] ||
-      activeClaim.bankAccountPrefill?.account ||
-      activeClaim.bankAccountPrefill?.accounts?.[0] ||
       activeClaim.receivingAccount ||
       ivyAccountOptions[0] ||
       '';
     setIvyAccount(preferred);
-    setIvyCustomAccount(false);
-    setIvyDiffReason('');
+    resetBankDetails();
     setShowExceptionBox(false);
     setIvyExceptionReason('');
-    setIvyBankFile(null);
-    setIvyRate('');setIvyMethod('');setIvyGross('');setIvyFee('');setIvyBearer('unknown');
   }, [ivyMode, activeClaim?.id, ivyAccountOptions]);
 
   useEffect(() => {
     if (ivyMode !== 'statement' || !activeStatement) return;
     const nextAlloc: Record<string, string> = {};
     let defaultNet = 0;
-    for (const l of activeStatement.liveLines || []) {
+    for (const l of activeStatement.liveLines) {
       const cap = Math.min(Number(l.requestedCents) || 0, Math.max(0, Number(l.liveBalanceCents) || 0));
       if (l.liveStatus === 'registered' && cap > 0) {
         nextAlloc[l.piId] = (cap / 100).toFixed(2);
@@ -438,9 +401,7 @@ export function ArRedesignPreviewPanel({
     setIvyBankRef('');
     const bankHint = activeStatement.bank?.accountNumber || activeStatement.bank?.bankName || '';
     setIvyAccount(bankHint);
-    setIvyDiffReason('');
-    setIvyBankFile(null);
-    setIvyRate('');setIvyMethod('');setIvyGross('');setIvyFee('');setIvyBearer('unknown');
+    resetBankDetails();
   }, [ivyMode, activeStatement?.id]);
 
   async function refreshAll() {
@@ -452,58 +413,34 @@ export function ArRedesignPreviewPanel({
     ]);
   }
 
-  // Aggregate totals by currency (SOP 08)
-  const currencySummary = useMemo(() => {
-    const map = new Map<string, {currency: string; receivable: number; received: number; balance: number; overdue: number}>();
-    for (const r of items) {
-      if (r.status !== 'registered') continue;
-      const cur = r.currency || 'USD';
-      const entry = map.get(cur) || {currency: cur, receivable: 0, received: 0, balance: 0, overdue: 0};
-      entry.receivable += r.chargeCents || 0;
-      entry.received += r.receivedCents || 0;
-      entry.balance += r.balanceCents || 0;
-      if (r.balanceCents > 0 && r.dueDate && r.dueDate < today) entry.overdue += r.balanceCents;
-      map.set(cur, entry);
-    }
-    return [...map.values()].sort((a, b) => b.balance - a.balance);
-  }, [items, today]);
-
   const openItems = useMemo(() => items.filter(r => r.status === 'registered' && r.balanceCents > 0), [items]);
   const agingCounts = useMemo(() => {
     const c = {all: openItems.length, pending_start: 0, due_soon: 0, late_1_7: 0, late_8_30: 0, late_31: 0};
     for (const r of openItems) {
-      const k = agingOf(r, today);
+      const k = agingOf(r, today, true);
       if (k in c) c[k as AgingKey]++;
     }
     return c;
   }, [openItems, today]);
 
-  const boardRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return openItems.filter(r => {
-      if (aging !== 'all' && agingOf(r, today) !== aging) return false;
-      if (!q) return true;
-      return [r.piNo, r.customer, r.customerCode, r.kingdeeOrderNo, r.teamName].join(' ').toLowerCase().includes(q);
-    });
-  }, [openItems, aging, search, today]);
-
   const piRows = useMemo(() => {
+    if (tab !== 'pi') return [];
     const q = search.trim().toLowerCase();
     return items.filter(r => {
       if (piTypeFilter !== 'all' && r.piType !== piTypeFilter) return false;
       if (aging !== 'all') {
         if (r.status === 'cancelled' || !(r.balanceCents > 0)) return false;
-        if (agingOf(r, today) !== aging) return false;
+        if (agingOf(r, today, true) !== aging) return false;
       }
       if (!q) return true;
       return [r.piNo, r.customer, r.customerCode, r.kingdeeOrderNo, r.poNo, r.teamName].join(' ').toLowerCase().includes(q);
     });
-  }, [items, piTypeFilter, aging, search, today]);
+  }, [items, piTypeFilter, aging, search, today, tab]);
 
   const piStatementMap = useMemo(() => {
     const map = new Map<string, Row>();
     for (const st of statementCards) {
-      for (const l of st.liveLines || []) {
+      for (const l of st.liveLines) {
         if (l.piId && !map.has(l.piId)) map.set(l.piId, st);
       }
     }
@@ -537,54 +474,6 @@ export function ArRedesignPreviewPanel({
     return ordered;
   }, [piRows, piStatementMap, statementCards]);
 
-  const boardTopCustomers = useMemo(() => {
-    const map = new Map<string, {key: string; code: string; name: string; currency: string; balanceCents: number; overdueCents: number; count: number; overdueCount: number}>();
-    for (const r of openItems) {
-      const key = `${r.customerId || r.customer}|${r.currency}`;
-      const row = map.get(key) || {
-        key,
-        code: r.customerCode || '',
-        name: r.customer || '未标注客户',
-        currency: r.currency || 'USD',
-        balanceCents: 0,
-        overdueCents: 0,
-        count: 0,
-        overdueCount: 0,
-      };
-      row.balanceCents += r.balanceCents || 0;
-      row.count += 1;
-      if (overdueDaysOf(r.dueDate, today) > 0) {
-        row.overdueCents += r.balanceCents || 0;
-        row.overdueCount += 1;
-      }
-      map.set(key, row);
-    }
-    return [...map.values()].sort((a, b) => b.balanceCents - a.balanceCents).slice(0, 8);
-  }, [openItems, today]);
-
-  const agingBuckets = useMemo(() => {
-    const defs: Array<{key: AgingKey; label: string; color: string}> = [
-      {key: 'late_31', label: '逾期 31 天+', color: '#D70015'},
-      {key: 'late_8_30', label: '逾期 8–30 天', color: '#E85D04'},
-      {key: 'late_1_7', label: '逾期 1–7 天', color: '#D97706'},
-      {key: 'due_soon', label: '7 天内安全期', color: '#16A34A'},
-      {key: 'pending_start', label: '待起算 / 补出货日', color: '#86868B'},
-    ];
-    return defs.map(d => {
-      const matched = openItems.filter(r => agingOf(r, today) === d.key);
-      const primaryCurrency = currencySummary[0]?.currency || 'USD';
-      const primaryCents = matched.filter(r => r.currency === primaryCurrency).reduce((s, r) => s + (r.balanceCents || 0), 0);
-      return {...d, count: matched.length, primaryCents, primaryCurrency};
-    });
-  }, [openItems, today, currencySummary]);
-
-  const statementBoardStats = useMemo(() => {
-    const draft = statementCards.filter(s => !s.isSettled && s.status === 'draft');
-    const pending = statementCards.filter(s => !s.isSettled && s.status === 'pending_review');
-    const settled = statementCards.filter(s => s.isSettled || s.status === 'approved');
-    return {draft, pending, settled};
-  }, [statementCards]);
-
   function drillToPiLedger(opts: {agingKey?: AgingKey; query?: string}) {
     if (opts.agingKey !== undefined) setAging(opts.agingKey);
     if (opts.query !== undefined) setSearch(opts.query);
@@ -592,6 +481,7 @@ export function ArRedesignPreviewPanel({
   }
 
   const reconRows = useMemo(() => {
+    if (tab !== 'recon') return [];
     const map = new Map<string, {customer: string; entity: string; currency: string; receivable: number; received: number; balance: number; pendingClaims: number; count: number}>();
     for (const r of items) {
       if (r.status !== 'registered') continue;
@@ -614,12 +504,11 @@ export function ArRedesignPreviewPanel({
       map.set(key, row);
     }
     return [...map.values()].sort((a, b) => b.balance - a.balance);
-  }, [items]);
+  }, [items, tab]);
 
-  // Create PI auto-filled context
   const selectedOrder = useMemo(() => orders.find(o => `${o.kind}:${o.id}` === draftOrderId) || orders[0] || null, [orders, draftOrderId]);
   const selectedCustomer = useMemo(() => customers.find(c => c.id === selectedOrder?.customerId) || null, [customers, selectedOrder]);
-  const selectedPrepayment=items.find(r=>r.id===draftPrepayId&&selectedOrder?.prepaymentPiIds?.includes(r.id));
+  const selectedPrepayment = selectedOrder?.prepaymentPiIds?.includes(draftPrepayId) ? piMap.get(draftPrepayId) : undefined;
   const selectedTeam = useMemo(() => teams.find(t=>t.id===(selectedOrder?.sourceTeamId||selectedPrepayment?.teamId||selectedOrder?.prepaymentPrefill?.teamId)&&t.customerIds?.includes(selectedCustomer?.id))||teams.find(t => t.customerIds?.includes(selectedCustomer?.id)) || teams[0] || null, [teams, selectedCustomer,selectedOrder,selectedPrepayment]);
   const selectedTermObj = useMemo(() => terms.find(t => t.id === draftTerm) || terms[0] || null, [terms, draftTerm]);
   const matchingDeposits = useMemo(() => {
@@ -635,63 +524,66 @@ export function ArRedesignPreviewPanel({
 
   const ivyDiff = activeClaim ? Math.round((Number(ivyNetAmount || 0) * 100) - (activeClaim.amountCents || 0)) : 0;
 
-  function openNewPi() {
-    setDraftPrepayId('');setDraftAccount('');setDraftSeller('doon_hk');
-    setDraftCurrency(selectedOrder?.currency||'USD');
-    setEditingDraft(null);
-    setDraftType('receivable');
-    setDraftPiNo('');
-    setDraftFace('');
-    setDraftIssueDate(today);
-    setDraftSentDate(today);
-    setDraftNote('');
-    setDraftRate('');setDraftMethod('bank_transfer');
+  function openDraft(r?: Row) {
+    setEditingDraft(r ? {id: r.id, version: r.version, rejectReason: r.rejectReason || ''} : null);
+    setDraftType(r?.piType === 'prepayment' ? 'prepayment' : 'receivable');
+    setDraftPrepayId(r?.covers?.length === 1 ? r.covers[0].piId : '');
+    setDraftCurrency((r ? r.currency : selectedOrder?.currency) || 'USD');
+    setDraftSeller(r?.receivingEntity || r?.seller || 'doon_hk');
+    setDraftAccount(r?.receivingAccount || '');
+    setDraftPiNo(r?.piNo || '');
+    setDraftFace(r?.faceAmountCents ? (r.faceAmountCents / 100).toFixed(2) : '');
+    setDraftIssueDate(r?.issueDate || today);
+    setDraftSentDate(r ? r.sentDate || '' : today);
+    setDraftNote(r?.note || '');
+    setDraftRate(r?.exchangeRate || '');
+    setDraftMethod(r ? r.paymentMethod || '' : 'bank_transfer');
+    if (r) {
+      setDraftOrderId(`${r.sourceKind}:${r.sourceId}`);
+      setDraftTerm(r.termCode || 'cash');
+      setDraftBasis(r.basis || defaultBasis);
+    }
     setPdfFile(null);
-    setSheetPreview(null);
-    if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
     setActionError('');
     setTab('pi');
     setShowCreate(true);
   }
 
-  function openEditDraft(r: Row) {
-    setDraftPrepayId(r.covers?.length===1?r.covers[0].piId:'');
-    setDraftCurrency(r.currency||'USD');
-    setEditingDraft({id: r.id, version: r.version, rejectReason: r.rejectReason || ''});
-    setDraftType(r.piType === 'prepayment' ? 'prepayment' : 'receivable');
-    setDraftOrderId(`${r.sourceKind}:${r.sourceId}`);
-    setDraftPiNo(r.piNo || '');
-    setDraftFace(r.faceAmountCents ? (r.faceAmountCents / 100).toFixed(2) : '');
-    setDraftIssueDate(r.issueDate || today);
-    setDraftSentDate(r.sentDate || '');
-    setDraftTerm(r.termCode || 'cash');
-    setDraftSeller((r.receivingEntity || r.seller || 'doon_hk') as any);
-    setDraftAccount(r.receivingAccount || '');
-    setDraftBasis(r.basis || '按客户确认 PI 及双方约定付款条件执行');
-    setDraftMethod(r.paymentMethod||'');setDraftRate(r.exchangeRate||'');
-    setDraftNote(r.note || '');
-    setPdfFile(null);
-    setSheetPreview(null);
-    if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
-    setActionError('');
-    setTab('pi');
-    setShowCreate(true);
+  function closePiDetail() {
+    detailReader?.abort();
+    setDetailPi(null);
+  }
+
+  async function readPiDetail(id: string, signal = detailReader?.signal) {
+    if (!signal || signal.aborted) return;
+    const path = 'ar-order-pi-detail?id=' + encodeURIComponent(id) + (teamParam ? '&' + teamParam : '');
+    try {
+      const feed = await request(path, undefined, {signal});
+      if (signal.aborted) return;
+      setDetailFeed(feed);
+      return feed?.item;
+    } catch (e) {
+      if (!signal.aborted) throw e;
+    }
+  }
+
+  function loadDetailFields(r: Row) {
+    setDetailPi(r);
+    setDates(eventDates(r));
+    setEvNote(r.note || '');
   }
 
   async function openPiDetail(r: Row) {
     if (r.status === 'draft' && canWrite && r.sourceKind !== 'legacy_workbook') {
-      openEditDraft(r);
+      openDraft(r);
       return;
     }
-    setDetailPi(r);
+    detailReader?.abort();
+    const reader = new AbortController();
+    setDetailReader(reader);
+    loadDetailFields(r);
     setDetailFeed(null);
     setDetailLoading(true);
-    setEvSent(r.sentDate || '');
-    setEvShip(r.shipmentDate || '');
-    setEvComplete(r.completedDate || '');
-    setEvPlanned(r.plannedShipmentDate || '');
-    setEvFixed(r.fixedDueDate || '');
-    setEvNote(r.note || '');
     setEvReason('');
     setSuppFile(null);
     setSuppNote('');
@@ -700,63 +592,50 @@ export function ArRedesignPreviewPanel({
     setShowHistory(false);
     setActionError('');
     try {
-      const res = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
-      setDetailFeed(res);
-      if (res?.item) {
-        setDetailPi(res.item);
-        setEvSent(res.item.sentDate || '');
-        setEvShip(res.item.shipmentDate || '');
-        setEvComplete(res.item.completedDate || '');
-        setEvPlanned(res.item.plannedShipmentDate || '');
-        setEvFixed(res.item.fixedDueDate || '');
-        setEvNote(res.item.note || '');
-      }
+      const item = await readPiDetail(r.id, reader.signal);
+      if (item && !reader.signal.aborted) loadDetailFields(item);
     } catch (e) {
-      setActionError((e as Error).message || '读取 PI 详情失败');
+      if (!reader.signal.aborted) setActionError((e as Error).message || '读取 PI 详情失败');
     } finally {
-      setDetailLoading(false);
+      if (!reader.signal.aborted) setDetailLoading(false);
+    }
+  }
+
+  async function runAction(failureMessage: string, action: () => Promise<void>) {
+    setBusy(true);
+    setActionError('');
+    try {
+      await action();
+    } catch (e) {
+      setActionError((e as Error).message || failureMessage);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function savePiEvents() {
     if (!detailPi) return;
-    const datesChanged =
-      evSent !== (detailPi.sentDate || '') ||
-      evShip !== (detailPi.shipmentDate || '') ||
-      evComplete !== (detailPi.completedDate || '') ||
-      evPlanned !== (detailPi.plannedShipmentDate || '') ||
-      evFixed !== (detailPi.fixedDueDate || '');
+    const datesChanged = piEventDates.some(([key]) => dates[key] !== (detailPi[key] || ''));
     const effectiveReason = evReason.trim() || (!datesChanged ? '补充备注说明' : '');
     if (effectiveReason.length < 2) {
       setActionError('修改起算日期时请填写原因（至少 2 个字）。');
       return;
     }
-    setBusy(true);
-    setActionError('');
-    try {
+    return runAction('更新失败', async () => {
       const res = await request('ar-order-pi-events', {
         token: clientId(),
         id: detailPi.id,
         version: detailPi.version,
-        sentDate: evSent,
-        shipmentDate: evShip,
-        completedDate: evComplete,
-        plannedShipmentDate: evPlanned,
-        fixedDueDate: evFixed,
+        ...dates,
         note: evNote,
         reason: effectiveReason,
       });
       await refreshAll();
-      if (res?.item) setDetailPi(res.item);
-      const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(detailPi.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
-      if (refreshed) setDetailFeed(refreshed);
-      setEvReason('');
+      if (!detailReader?.signal.aborted && res?.item) setDetailPi(res.item);
+      await readPiDetail(detailPi.id);
+      if (!detailReader?.signal.aborted) setEvReason('');
       notify.success(datesChanged ? '备注与起算日期已更新，到期日已自动重算' : 'PI 备注已保存');
-    } catch (e) {
-      setActionError((e as Error).message || '更新失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function uploadSupplementaryDoc() {
@@ -764,100 +643,54 @@ export function ArRedesignPreviewPanel({
       setActionError('请先选择需要补充上传的资料文件。');
       return;
     }
-    setBusy(true);
-    setActionError('');
-    try {
-      const form = new FormData();
-      form.append('token', clientId());
-      form.append('piId', detailPi.id);
-      form.append('piVersion', String(detailPi.version || 1));
-      form.append('category', 'support');
-      form.append('note', suppNote.trim() || '审核后补充资料');
-      form.append('file', suppFile);
-      await request('ar-order-pi-attachment', form);
-      const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(detailPi.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
-      setDetailFeed(refreshed);
-      if (refreshed?.item) setDetailPi(refreshed.item);
-      setSuppFile(null);
-      setSuppNote('');
+    return runAction('上传补充资料失败', async () => {
+      await uploadPiAttachment(detailPi, suppFile, 'support', suppNote.trim() || '审核后补充资料');
+      const item = await readPiDetail(detailPi.id);
+      if (!detailReader?.signal.aborted) {
+        if (item) setDetailPi(item);
+        setSuppFile(null);
+        setSuppNote('');
+      }
       notify.success('补充资料已归档上传');
-    } catch (e) {
-      setActionError((e as Error).message || '上传补充资料失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function submitDraftForReview(r: Row) {
-    setBusy(true);
-    setActionError('');
-    try {
-      await request('ar-order-pi-submit', {token: clientId(), id: r.id, version: r.version});
-      await refreshAll();
-      notify.success(`PI ${r.piNo} 已提交审核（审核前已锁定，如需修改请先撤回）`);
-    } catch (e) {
-      setActionError((e as Error).message || '提交审核失败');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function withdrawPi(r: Row, openEditorAfter = false) {
-    setBusy(true);
-    setActionError('');
-    try {
-      const res = await request('ar-order-pi-withdraw', {token: clientId(), id: r.id, version: r.version});
-      await refreshAll();
-      setDetailPi(null);
-      if (openEditorAfter && res?.item) {
-        openEditDraft(res.item);
-      }
-      notify.info(`PI ${r.piNo} 已撤回为草稿，可修改后重新提交审核`);
-    } catch (e) {
-      setActionError((e as Error).message || '撤回提交失败');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function approvePi(r: Row) {
-    setBusy(true);
-    setActionError('');
-    try {
-      const res = await request('ar-order-pi-approve', {token: clientId(), id: r.id, version: r.version});
-      await refreshAll();
-      if (detailPi?.id === r.id) {
-        if (res?.item) setDetailPi(res.item);
-        const refreshed = await request('ar-order-pi-detail?id=' + encodeURIComponent(r.id) + (teamId ? '&teamId=' + encodeURIComponent(teamId) : ''));
-        if (refreshed) setDetailFeed(refreshed);
-      }
-      notify.success(`PI ${r.piNo} 已审核通过并正式生效入账`);
-    } catch (e) {
-      setActionError((e as Error).message || '审核通过失败');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function rejectPi(r: Row) {
-    if (rejectReasonText.trim().length < 2) {
+  function reviewPi(pi: Row, action: 'submit' | 'withdraw' | 'approve' | 'reject') {
+    const reason = rejectReasonText.trim();
+    if (action === 'reject' && reason.length < 2) {
       setActionError('请填写驳回原因（至少 2 个字）。');
       return;
     }
-    setBusy(true);
-    setActionError('');
-    try {
-      await request('ar-order-pi-reject', {token: clientId(), id: r.id, version: r.version, reason: rejectReasonText.trim()});
+    const [endpoint, failure] = {
+      submit: ['ar-order-pi-submit', '提交审核失败'],
+      withdraw: ['ar-order-pi-withdraw', '撤回提交失败'],
+      approve: ['ar-order-pi-approve', '审核通过失败'],
+      reject: ['ar-order-pi-reject', '驳回失败'],
+    }[action];
+    return runAction(failure, async () => {
+      const payload = {token: clientId(), id: pi.id, version: pi.version};
+      const res = await request(endpoint, action === 'reject' ? {...payload, reason} : payload);
       await refreshAll();
-      setDetailPi(null);
-      setShowRejectBox(false);
-      setRejectReasonText('');
-      notify.info(`PI ${r.piNo} 已驳回退回草稿`);
-    } catch (e) {
-      setActionError((e as Error).message || '驳回失败');
-    } finally {
-      setBusy(false);
-    }
+      if (action === 'submit') {
+        notify.success(`PI ${pi.piNo} 已提交审核（审核前已锁定，如需修改请先撤回）`);
+      } else if (action === 'approve') {
+        if (detailPi?.id === pi.id && !detailReader?.signal.aborted) {
+          if (res?.item) setDetailPi(res.item);
+          await readPiDetail(pi.id);
+        }
+        notify.success(`PI ${pi.piNo} 已审核通过并正式生效入账`);
+      } else {
+        if (detailPi?.id === pi.id && !detailReader?.signal.aborted) closePiDetail();
+        if (action === 'withdraw') {
+          if (res?.item) openDraft(res.item);
+          notify.info(`PI ${pi.piNo} 已撤回为草稿，可修改后重新提交审核`);
+        } else {
+          setShowRejectBox(false);
+          setRejectReasonText('');
+          notify.info(`PI ${pi.piNo} 已驳回退回草稿`);
+        }
+      }
+    });
   }
 
   async function submitPi(submitForReview: boolean) {
@@ -867,9 +700,7 @@ export function ArRedesignPreviewPanel({
     }
     if (!draftPiNo.trim()) { setActionError('请填写 PI 编号。'); return; }
     if (!Number(draftFace) || Number(draftFace) <= 0) { setActionError('请填写大于 0 的 PI 票面金额。'); return; }
-    setBusy(true);
-    setActionError('');
-    try {
+    return runAction('保存 PI 失败', async () => {
       const currency = draftCurrency;
       const saved = await request('ar-order-pi-save', {
         token: clientId(),
@@ -904,16 +735,7 @@ export function ArRedesignPreviewPanel({
           : [],
       });
       const created = saved.item;
-      if (pdfFile && created?.id) {
-        const form = new FormData();
-        form.append('token', clientId());
-        form.append('piId', created.id);
-        form.append('piVersion', String(created.version || 1));
-        form.append('category', 'support');
-        form.append('note', 'PI 原件');
-        form.append('file', pdfFile);
-        await request('ar-order-pi-attachment', form);
-      }
+      if (pdfFile && created?.id) await uploadPiAttachment(created, pdfFile, 'support', 'PI 原件');
       if (submitForReview && created?.id) {
         await request('ar-order-pi-submit', {token: clientId(), id: created.id, version: created.version});
       }
@@ -923,13 +745,8 @@ export function ArRedesignPreviewPanel({
       setDraftPiNo('');
       setDraftFace('');
       setPdfFile(null);
-      if (pdfPreviewUrl) { URL.revokeObjectURL(pdfPreviewUrl); setPdfPreviewUrl(''); }
       notify.success(submitForReview ? 'PI 已提交审核（审核前锁定不可修改）' : 'PI 草稿已保存（未提交前可随时修改）');
-    } catch (e) {
-      setActionError((e as Error).message || '保存 PI 失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function quickDownloadStatement(st: Row) {
@@ -946,18 +763,16 @@ export function ArRedesignPreviewPanel({
     }
   }
 
-  function jumpToIvyForStatement(statementId: string) {
-    setIvyMode('statement');
-    setSelectedStatementId(statementId);
-    setShowPiAllocDetail(false);
-    setShowBankReceipts(false);
-    setIvyQueueFilter('all');
-    setTab('ivy');
+  function selectIvyItem(kind: 'statement' | 'claim', id: string) {
+    setIvyMode(kind);
+    if (kind === 'statement') {
+      setSelectedStatementId(id);
+      setShowPiAllocDetail(false);
+    } else setSelectedClaimId(id);
   }
 
-  function jumpToIvyForClaim(claimId: string) {
-    setIvyMode('claim');
-    setSelectedClaimId(claimId);
+  function jumpToIvy(kind: 'statement' | 'claim', id: string) {
+    selectIvyItem(kind, id);
     setShowBankReceipts(false);
     setIvyQueueFilter('all');
     setTab('ivy');
@@ -980,19 +795,10 @@ export function ArRedesignPreviewPanel({
     if (!Number(claimAmount) || Number(claimAmount) <= 0) { setActionError('请填写大于 0 的报汇金额。'); return; }
     if (!claimPayer.trim()) { setActionError('请填写付款人名称。'); return; }
     if (!claimFile && !claimMissingReason.trim()) { setActionError('请上传客户水单；如暂缺请填写待补原因。'); return; }
-    setBusy(true);
-    setActionError('');
-    try {
+    return runAction('提交水单失败', async () => {
       const proofIds: string[] = [];
       if (claimFile) {
-        const form = new FormData();
-        form.append('token', clientId());
-        form.append('piId', reportPi.id);
-        form.append('piVersion', String(reportPi.version || 1));
-        form.append('category', 'customer_proof');
-        form.append('note', '客户汇款水单');
-        form.append('file', claimFile);
-        const uploaded = await request('ar-order-pi-attachment', form);
+        const uploaded = await uploadPiAttachment(reportPi, claimFile, 'customer_proof', '客户汇款水单');
         if (uploaded?.item?.id) proofIds.push(uploaded.item.id);
       }
       await request('ar-order-pi-claim-submit', {
@@ -1011,187 +817,145 @@ export function ArRedesignPreviewPanel({
       await refreshAll();
       setReportPi(null);
       notify.success('客户水单已提交，待 Ivy 核对银行确认');
-    } catch (e) {
-      setActionError((e as Error).message || '提交水单失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
-  async function ivyConfirmStatement(allocateNow: boolean) {
-    if (!activeStatement) return;
-    if (!ivyAccount.trim()) { setActionError('请填写收款银行账户。'); return; }
-    if (!ivyBankRef.trim()) { setActionError('请填写银行流水号。'); return; }
-    const netCents = Math.round((Number(ivyNetAmount) || 0) * 100);
-    if (!Number.isSafeInteger(netCents) || netCents <= 0) { setActionError('请填写大于 0 的实际净入账金额。'); return; }
-    if (!ivyBankFile) { setActionError('请上传度昂银行收款水单原件（PDF 或图片）。'); return; }
+  type AllocationLine = {piId: string; piVersion: number; expectedBalanceCents: number; amount: string};
 
-    const allocLines: Array<{piId: string; piVersion: number; expectedBalanceCents: number; amount: string}> = [];
-    let allocSumCents = 0;
-    if (allocateNow) {
-      for (const l of activeStatement.liveLines || []) {
-        const raw = (stmtAllocDraft[l.piId] || '').trim();
-        if (!raw) continue;
-        const cents = Math.round(Number(raw) * 100);
-        if (!Number.isSafeInteger(cents) || cents <= 0) { setActionError(`PI ${l.piNo} 的核销金额无效，请填写大于 0 的数字或留空。`); return; }
-        if (!l.livePi || l.liveStatus !== 'registered') { setActionError(`PI ${l.piNo} 尚未审核生效，不能直接核销；请先审核该 PI，或留空后仅确认银行到账。`); return; }
-        if (cents > l.liveBalanceCents) { setActionError(`PI ${l.piNo} 本次核销金额超过当前待收余额（${fmtMoney(l.liveBalanceCents, activeStatement.currency)}）。`); return; }
-        allocSumCents += cents;
-        allocLines.push({
-          piId: l.piId,
-          piVersion: l.liveVersion,
-          expectedBalanceCents: l.liveBalanceCents,
-          amount: (cents / 100).toFixed(2),
+  async function recordBankReceipt(source: Row, file: File, details: {
+    payer: string;
+    amount: string;
+    claimVersions: Record<string, number>;
+    note: string;
+  }) {
+    const {item: proof} = await uploadBankProof(file, {receivingEntity: source.receivingEntity});
+    const confirmed = await request('ar-order-pi-receipt-confirm', {
+      token: clientId(),
+      customerId: source.customerId || '',
+      receivingEntity: source.receivingEntity,
+      account: ivyAccount.trim(),
+      reference: ivyBankRef.trim(),
+      date: ivyDate,
+      currency: source.currency,
+      exchangeRate: ivyRate.trim(),
+      paymentMethod: ivyMethod,
+      grossAmount: ivyGross.trim(),
+      feeAmount: ivyFee.trim(),
+      feeBearer: ivyBearer,
+      proofKind: 'ar_order_pi_bank_proof',
+      proofId: proof.id,
+      proofHash: proof.hash,
+      sourceKind: 'manual',
+      sourceId: '',
+      sourceVersion: 0,
+      sourceLineIndex: 0,
+      differenceReason: ivyDiffReason.trim(),
+      bankChecked: true,
+      ...details,
+    });
+    return confirmed.item;
+  }
+
+  function allocateReceipt(receipt: Row, lines: AllocationLine[], reason: string) {
+    return request('ar-order-pi-allocate', {
+      token: clientId(),
+      receiptId: receipt.id,
+      receiptVersion: receipt.version,
+      expectedAvailableCents: receipt.amountCents,
+      lines,
+      reason,
+    });
+  }
+
+  function statementAllocations(statement: Row, netCents: number) {
+    const lines: AllocationLine[] = [];
+    let total = 0;
+    for (const item of statement.liveLines) {
+      const raw = stmtAllocDraft[item.piId]?.trim();
+      if (!raw) continue;
+      const cents = Math.round(Number(raw) * 100);
+      if (!Number.isSafeInteger(cents) || cents <= 0) return `PI ${item.piNo} 的核销金额无效，请填写大于 0 的数字或留空。`;
+      if (!item.livePi || item.liveStatus !== 'registered') return `PI ${item.piNo} 尚未审核生效，不能直接核销；请先审核该 PI，或留空后仅确认银行到账。`;
+      if (cents > item.liveBalanceCents) return `PI ${item.piNo} 本次核销金额超过当前待收余额（${fmtMoney(item.liveBalanceCents, statement.currency)}）。`;
+      total += cents;
+      lines.push({
+        piId: item.piId,
+        piVersion: item.liveVersion,
+        expectedBalanceCents: item.liveBalanceCents,
+        amount: (cents / 100).toFixed(2),
+      });
+    }
+    if (!lines.length) return '请至少为一张已生效 PI 填写本次核销金额，或点击「仅确认银行到账」。';
+    if (total > netCents) return `本次分摊合计（${fmtMoney(total, statement.currency)}）不能超过银行实际净入账（${fmtMoney(netCents, statement.currency)}）。`;
+    return lines;
+  }
+
+  function confirmReceipt(statement: boolean, allocateNow: boolean) {
+    const source = statement ? activeStatement : activeClaim;
+    if (!source) return;
+    if (!ivyAccount.trim()) return setActionError('请填写收款银行账户。');
+    if (!ivyBankRef.trim()) return setActionError('请填写银行流水号。');
+    const netCents = Math.round(Number(ivyNetAmount) * 100);
+    if (statement && (!Number.isSafeInteger(netCents) || netCents <= 0)) return setActionError('请填写大于 0 的实际净入账金额。');
+    if (!(Number(ivyNetAmount) > 0)) return setActionError('请填写实际净入账金额。');
+    if (!ivyBankFile) return setActionError('请上传度昂银行收款水单原件（PDF 或图片）。');
+    const lines = statement && allocateNow ? statementAllocations(source, netCents) : [];
+    if (typeof lines === 'string') return setActionError(lines);
+
+    return runAction('确认到账失败', async () => {
+      const receipt = await recordBankReceipt(source, ivyBankFile, statement ? {
+        payer: source.customerName || '客户',
+        amount: (netCents / 100).toFixed(2),
+        claimVersions: {},
+        note: `按 Statement ${source.number} 确认银行到账`,
+      } : {
+        payer: source.payer || source.customer || '待核对付款人',
+        amount: ivyNetAmount.trim(),
+        claimVersions: {[source.id]: source.version},
+        note: '双水单查账台确认到账',
+      });
+      if (allocateNow && receipt?.id && !statement && source.piIds?.length === 1) {
+        const pi = piMap.get(source.piIds[0]);
+        if (pi && pi.balanceCents > 0) lines.push({
+          piId: pi.id,
+          piVersion: pi.version,
+          expectedBalanceCents: pi.balanceCents,
+          amount: (Math.min(receipt.amountCents, pi.balanceCents) / 100).toFixed(2),
         });
       }
-      if (!allocLines.length) { setActionError('请至少为一张已生效 PI 填写本次核销金额，或点击「仅确认银行到账」。'); return; }
-      if (allocSumCents > netCents) { setActionError(`本次分摊合计（${fmtMoney(allocSumCents, activeStatement.currency)}）不能超过银行实际净入账（${fmtMoney(netCents, activeStatement.currency)}）。`); return; }
-    }
-
-    setBusy(true);
-    setActionError('');
-    let savedReceipt: Row | null = null;
-    try {
-      const form = new FormData();
-      form.append('token', clientId());
-      form.append('receivingEntity', activeStatement.receivingEntity);
-      form.append('file', ivyBankFile);
-      const proofRes = await request('ar-order-pi-bank-proof', form);
-      const proof = proofRes.item;
-      const confirmed = await request('ar-order-pi-receipt-confirm', {
-        token: clientId(),
-        customerId: activeStatement.customerId || '',
-        receivingEntity: activeStatement.receivingEntity,
-        account: ivyAccount.trim(),
-        reference: ivyBankRef.trim(),
-        payer: activeStatement.customerName || '客户',
-        date: ivyDate,
-        currency: activeStatement.currency,
-        amount: (netCents / 100).toFixed(2),
-        exchangeRate: ivyRate.trim(),
-        paymentMethod: ivyMethod,
-        grossAmount: ivyGross.trim(),
-        feeAmount: ivyFee.trim(),
-        feeBearer: ivyBearer,
-        proofKind: 'ar_order_pi_bank_proof',
-        proofId: proof.id,
-        proofHash: proof.hash,
-        sourceKind: 'manual',
-        sourceId: '',
-        sourceVersion: 0,
-        sourceLineIndex: 0,
-        claimVersions: {},
-        differenceReason: ivyDiffReason.trim(),
-        note: `按 Statement ${activeStatement.number} 确认银行到账`,
-        bankChecked: true,
-      });
-      const receipt = confirmed.item;
-      savedReceipt = receipt;
-      if (allocateNow && receipt?.id && allocLines.length > 0) {
-        await request('ar-order-pi-allocate', {
-          token: clientId(),
-          receiptId: receipt.id,
-          receiptVersion: receipt.version,
-          expectedAvailableCents: receipt.amountCents,
-          lines: allocLines,
-          reason: `按 Statement ${activeStatement.number} 合并核销 ${allocLines.length} 张 PI${ivyDiffReason.trim() ? '（' + ivyDiffReason.trim() + '）' : ''}`,
-        });
+      if (receipt?.id && lines.length) {
+        const diff = ivyDiffReason.trim();
+        const reason = statement
+          ? `按 Statement ${source.number} 合并核销 ${lines.length} 张 PI${diff ? '（' + diff + '）' : ''}`
+          : '确认到账后直接分配至对应 PI';
+        try {
+          await allocateReceipt(receipt, lines, reason);
+        } catch (e) {
+          setIvyBankFile(null);
+          await refreshAll().catch(() => {});
+          setAllocationReceiptId(receipt.id);
+          const message = (e as Error).message;
+          return setActionError(statement
+            ? `银行已确认到账，但 PI 分摊未完成：${message}。无需再次确认到账，可直接在「银行到账／待分配」继续分配。`
+            : `银行已确认到账，请核对 PI 分配结果：${message}。无需再次确认到账。`);
+        }
       }
       await refreshAll().catch(() => notify.warning('到账结果已保存，列表刷新失败，请刷新资料，无需重复确认。'));
       setIvyBankFile(null);
-      setIvyBankRef('');
-      notify.success(allocateNow ? `已确认银行到账并按 ${activeStatement.number} 完成 ${allocLines.length} 张 PI 核销` : `已按 ${activeStatement.number} 确认银行到账`);
-    } catch (e) {
-      if (savedReceipt) {
-        setIvyBankFile(null);
-        await refreshAll().catch(() => {});
-        setAllocationReceiptId(savedReceipt.id);
-        setActionError('银行已确认到账，但 PI 分摊未完成：' + (e as Error).message + '。无需再次确认到账，可直接在「银行到账／待分配」继续分配。');
+      if (statement) {
+        setIvyBankRef('');
+        notify.success(allocateNow ? `已确认银行到账并按 ${source.number} 完成 ${lines.length} 张 PI 核销` : `已按 ${source.number} 确认银行到账`);
       } else {
-        setActionError((e as Error).message || '确认到账失败');
+        if (allocateNow && !lines.length && receipt?.id) setAllocationReceiptId(receipt.id);
+        notify.success(lines.length ? '已确认到账并完成 PI 分配' : allocateNow ? '已确认到账，请核对 PI 分配' : '已确认银行到账');
       }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function ivyConfirm(allocateNow: boolean) {
-    if (!activeClaim) return;
-    if (!ivyAccount.trim()) { setActionError('请填写收款银行账户。'); return; }
-    if (!ivyBankRef.trim()) { setActionError('请填写银行流水号。'); return; }
-    if (!Number(ivyNetAmount) || Number(ivyNetAmount) <= 0) { setActionError('请填写实际净入账金额。'); return; }
-    if (!ivyBankFile) { setActionError('请上传度昂银行收款水单原件（PDF 或图片）。'); return; }
-    setBusy(true);
-    setActionError('');
-    let savedReceipt:Row|null=null,allocationDone=false;
-    try {
-      const form = new FormData();
-      form.append('token', clientId());
-      form.append('receivingEntity', activeClaim.receivingEntity);
-      form.append('file', ivyBankFile);
-      const proofRes = await request('ar-order-pi-bank-proof', form);
-      const proof = proofRes.item;
-      const confirmed = await request('ar-order-pi-receipt-confirm', {
-        token: clientId(),
-        customerId: activeClaim.customerId || '',
-        receivingEntity: activeClaim.receivingEntity,
-        account: ivyAccount.trim(),
-        reference: ivyBankRef.trim(),
-        payer: activeClaim.payer || activeClaim.customer || '待核对付款人',
-        date: ivyDate,
-        currency: activeClaim.currency,
-        amount: ivyNetAmount.trim(),
-        exchangeRate:ivyRate.trim(),paymentMethod:ivyMethod,grossAmount:ivyGross.trim(),feeAmount:ivyFee.trim(),feeBearer:ivyBearer,
-        proofKind: 'ar_order_pi_bank_proof',
-        proofId: proof.id,
-        proofHash: proof.hash,
-        sourceKind: 'manual',
-        sourceId: '',
-        sourceVersion: 0,
-        sourceLineIndex: 0,
-        claimVersions: {[activeClaim.id]: activeClaim.version},
-        differenceReason: ivyDiffReason.trim(),
-        note: '双水单查账台确认到账',
-        bankChecked: true,
-      });
-      const receipt = confirmed.item;savedReceipt=receipt;
-      if (allocateNow && receipt?.id && activeClaim.piIds?.length === 1) {
-        const targetPi = items.find(p => p.id === activeClaim.piIds[0]);
-        if (targetPi && targetPi.balanceCents > 0) {
-          const allocCents = Math.min(receipt.amountCents, targetPi.balanceCents);
-          await request('ar-order-pi-allocate', {
-            token: clientId(),
-            receiptId: receipt.id,
-            receiptVersion: receipt.version,
-            expectedAvailableCents: receipt.amountCents,
-            lines: [{
-              piId: targetPi.id,
-              piVersion: targetPi.version,
-              expectedBalanceCents: targetPi.balanceCents,
-              amount: (allocCents / 100).toFixed(2),
-            }],
-            reason: '确认到账后直接分配至对应 PI',
-          });
-          allocationDone=true;
-        }
-      }
-      await refreshAll().catch(()=>notify.warning('到账结果已保存，列表刷新失败，请刷新资料，无需重复确认。'));
-      setIvyBankFile(null);
-      if(allocateNow&&!allocationDone&&receipt?.id)setAllocationReceiptId(receipt.id);
-      notify.success(allocationDone?'已确认到账并完成 PI 分配':allocateNow?'已确认到账，请核对 PI 分配':'已确认银行到账');
-    } catch (e) {
-      if(savedReceipt){setIvyBankFile(null);await refreshAll().catch(()=>{});setAllocationReceiptId(savedReceipt.id);setActionError('银行已确认到账，请核对 PI 分配结果：'+(e as Error).message+'。无需再次确认到账。');}else setActionError((e as Error).message || '确认到账失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   async function ivyMarkException() {
     if (!activeClaim) return;
     if (!ivyExceptionReason.trim()) { setActionError('请填写异常或退回原因。'); return; }
-    setBusy(true);
-    setActionError('');
-    try {
+    return runAction('标记异常失败', async () => {
       await request('ar-order-pi-claim-event', {
         token: clientId(),
         id: activeClaim.id,
@@ -1203,11 +967,7 @@ export function ArRedesignPreviewPanel({
       setShowExceptionBox(false);
       setIvyExceptionReason('');
       notify.info('已标记查账异常并退回客服');
-    } catch (e) {
-      setActionError((e as Error).message || '标记异常失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   useEffect(() => {
@@ -1253,12 +1013,114 @@ export function ArRedesignPreviewPanel({
       } else if (reportPi) {
         setReportPi(null);
       } else if (detailPi) {
-        setDetailPi(null);
+        closePiDetail();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actionError, reportPi, detailPi]);
+  }, [actionError, reportPi, detailPi, detailReader]);
+
+  function renderCustomerProofs(proofs: Row[] | undefined, label: string) {
+    if (!proofs?.length) return null;
+    return (
+      <div className="ar-slip-kv">
+        <span>客户水单</span>
+        <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
+          {proofs.map(pf => (
+            <button
+              key={pf.id}
+              type="button"
+              className="text-link"
+              style={{fontWeight: 600, padding: 0}}
+              title="点击放大预览客户汇款水单"
+              onClick={() => setRemotePreview({id: pf.id, filename: pf.filename, label: `${label} 客户水单`})}
+            >
+              {pf.filename}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function renderBankSlip(source: Row, docNumber: string) {
+    return (
+      <div className="ar-slip-box is-bank">
+        <h4><span>度昂银行收款水单</span><span className="ar-badge is-safe">{ENTITY_MAP[source.receivingEntity] || source.receivingEntity}</span></h4>
+        <div className="ar-form-grid-2">
+          <label><span>实际到账日期</span><input type="date" value={ivyDate} onChange={e => setIvyDate(e.target.value)} /></label>
+          <label><span>实际净入账（{source.currency}）</span><MoneyInput aria-label="银行净到账金额" currency={source.currency} value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
+        </div>
+        <div className="ar-form-grid-2" style={{marginTop: 8}}>
+          <label><span>收款方式</span><select aria-label="银行收款方式" value={ivyMethod} onChange={e=>setIvyMethod(e.target.value)}><option value="">未知／待核对</option>{Object.entries(arPaymentMethodLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+          <label><span>到账汇率（原币折 CNY）</span><ExchangeRateInput aria-label="银行到账汇率" value={ivyRate} onChange={e=>setIvyRate(e.target.value)}/></label>
+        </div>
+        <div className="ar-form-grid-3" style={{marginTop: 8}}>
+          <label><span>付款总额（可空）</span><MoneyInput currency={source.currency} aria-label="银行付款总额" value={ivyGross} onChange={e=>setIvyGross(e.target.value)}/></label>
+          <label><span>银行手续费（可空）</span><MoneyInput currency={source.currency} aria-label="银行手续费" value={ivyFee} onChange={e=>setIvyFee(e.target.value)}/></label>
+          <label><span>手续费承担方</span><select aria-label="手续费承担方" value={ivyBearer} onChange={e=>setIvyBearer(e.target.value)}><option value="unknown">待核对</option><option value="customer">客户</option><option value="company">公司</option></select></label>
+        </div>
+        <div className="ar-form-grid-2" style={{marginTop: 8}}>
+          <label>
+            <span>收款账户</span>
+            <ArSuggestInput field="account" scopeKey={JSON.stringify([data.me.id,data.arModuleAccess?.scopeKey])} customerId={source.customerId||''} label="银行收款账户" value={ivyAccount} onChange={e=>setIvyAccount(e.target.value)}/>
+          </label>
+          <label><span>银行流水号</span><input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} placeholder="用于自动去重" /></label>
+        </div>
+        <div style={{marginTop: 10}}>
+          <div className="ar-upload-label">度昂银行收款水单原件（必传）</div>
+          <AttachmentPicker kind="bank" file={ivyBankFile} docNumber={docNumber} onChange={setIvyBankFile} />
+        </div>
+      </div>
+    );
+  }
+
+  function renderReceiptActions(kind: 'statement' | 'claim', allocationBlocked = false) {
+    const statement = kind === 'statement';
+    const confirm = (allocate: boolean) => confirmReceipt(statement, allocate);
+    return (
+      <div style={{display: 'inline-flex', alignItems: 'stretch'}}>
+        <Button
+          size="sm"
+          disabled={busy || allocationBlocked}
+          title={statement
+            ? '一步到位：登记银行实收流水、归档水单原件，并立刻按本 Statement 的分摊金额冲减对应 PI 的待收余额'
+            : '一步到位：登记银行实收流水、归档水单原件，并立刻核销该单张 PI 的待收余额'}
+          onClick={() => void confirm(true)}
+          style={{borderTopRightRadius: 0, borderBottomRightRadius: 0, paddingRight: 12}}
+        >
+          {busy ? '处理中…' : statement ? '确认到账并按 Statement 核销' : '确认到账并核销该 PI'}
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              title="更多到账确认选项（如仅登记银行到账、暂不核销 PI）"
+              aria-label="更多到账确认选项"
+              style={{borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeft: '1px solid rgba(255,255,255,.28)', paddingInline: 9}}
+            >
+              <ChevronDown size={14} />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" style={{width: 280}}>
+            <DropdownMenuItem
+              disabled={busy}
+              title={statement ? '只登记银行实收流水和归档水单，暂不冲减任何 PI 的待收余额，款项先挂在「待分配」' : '只登记银行实收流水和归档水单，暂不冲减 PI 余额'}
+              onSelect={() => void confirm(false)}
+              style={{display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '8px 10px', cursor: 'pointer'}}
+            >
+              <span style={{fontWeight: 600, fontSize: 13}}>仅确认银行到账（暂不核销 PI）</span>
+              <span style={{fontSize: 11, color: 'var(--text-3)', lineHeight: 1.45, whiteSpace: 'normal'}}>
+                {statement ? '先登记实收流水挂在待分配，适合少付/多付或稍后手动分摊。' : '先登记实收流水挂在待分配，适合多付或需跨多张 PI 手动分配时使用。'}
+              </span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+  }
 
   if (tab !== 'history-maintenance' && piQuery.isPending && !piQuery.data) {
     return <div className="workspace-loading-state" role="status" aria-label="正在加载"><span className="workspace-spinner" /></div>;
@@ -1268,21 +1130,14 @@ export function ArRedesignPreviewPanel({
     <div className="ar-preview-shell">
       <div className="ar-preview-nav">
         <div className="ar-preview-tabs" role="tablist">
-          <button type="button" className={`ar-preview-tab${tab === 'board' ? ' is-active' : ''}`} onClick={() => setTab('board')}>
-            应收看板与催收
-          </button>
-          <button type="button" className={`ar-preview-tab${tab === 'pi' ? ' is-active' : ''}`} onClick={() => setTab('pi')}>
-            PI 台账与开单
-          </button>
-          <button type="button" className={`ar-preview-tab${tab === 'ivy' ? ' is-active' : ''}`} onClick={() => setTab('ivy')}>
-            收款查账与核销 <em className={pendingVerifyCount ? 'is-hot' : ''}>{pendingVerifyCount}</em>
-          </button>
-          <button type="button" className={`ar-preview-tab${tab === 'recon' ? ' is-active' : ''}`} onClick={() => setTab('recon')}>
-            客户对账与核销
-          </button>
-          <button type="button" className={`ar-preview-tab${tab === 'history-maintenance' ? ' is-active' : ''}`} aria-pressed={tab === 'history-maintenance'} aria-controls="ar-history-maintenance" onClick={() => setTab('history-maintenance')}>
-            历史应收维护
-          </button>
+          {arTabs.map(([key, label]) => (
+            <button key={key} type="button" className={`ar-preview-tab${tab === key ? ' is-active' : ''}`}
+              aria-pressed={key === 'history-maintenance' ? tab === key : undefined}
+              aria-controls={key === 'history-maintenance' ? 'ar-history-maintenance' : undefined}
+              onClick={() => setTab(key)}>
+              {label}{key === 'ivy' && <> <em className={pendingVerifyCount ? 'is-hot' : ''}>{pendingVerifyCount}</em></>}
+            </button>
+          ))}
         </div>
 
         {tab !== 'history-maintenance' && <div className="ar-preview-nav-right">
@@ -1299,7 +1154,7 @@ export function ArRedesignPreviewPanel({
         </div>}
       </div>
 
-      {/* TAB: 应收看板与催收（全站统一 PMC 可拖拽/可调大小看板风格） */}
+
       {tab === 'board' && (
         <ArDashboardBoard
           userId={data.me?.id || ''}
@@ -1313,7 +1168,7 @@ export function ArRedesignPreviewPanel({
         />
       )}
 
-      {/* TAB: PI 台账与开单 */}
+
       {tab === 'pi' && (
         <div className="ar-preview-stack">
           {showCreate && canWrite && (
@@ -1336,37 +1191,18 @@ export function ArRedesignPreviewPanel({
                       <Upload size={13} />选择文件
                       <input
                         type="file"
-                        accept=".pdf,.xlsx,.xls,image/*"
+                        accept={piFileTypes}
                         style={{display: 'none'}}
-                        onChange={async e => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          if (pdfPreviewUrl) URL.revokeObjectURL(pdfPreviewUrl);
-                          setPdfFile(f);
-                          setSheetPreview(null);
-                          const ext = f.name.split('.').at(-1)?.toLowerCase() || '';
-                          if (ext === 'xlsx' || ext === 'xls') {
-                            setPdfPreviewUrl('');
-                            try {
-                              const XLSX = await import('xlsx');
-                              const wb = XLSX.read(await f.arrayBuffer(), {type: 'array'});
-                              const sheetName = wb.SheetNames[0] || 'Sheet1';
-                              const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], {header: 1, raw: false}) as unknown[][];
-                              const rows = aoa.slice(0, 40).map(r => (Array.isArray(r) ? r.slice(0, 10).map(v => String(v ?? '')) : []));
-                              setSheetPreview({name: sheetName, rows});
-                            } catch {
-                              setSheetPreview({name: f.name, rows: [['表格文件已选中，保存时将保留完整原件上传']]});
-                            }
-                          } else {
-                            setPdfPreviewUrl(URL.createObjectURL(f));
-                          }
+                        onChange={e => {
+                          const file = e.target.files?.[0];
+                          if (file) setPdfFile(file);
                         }}
                       />
                     </label>
                   </div>
-                  {sheetPreview && pdfFile ? (
+                  {sheetFile && sheetPreview?.file === sheetFile ? (
                     <div className="ar-pdf-live">
-                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选表格：{pdfFile.name}（{sheetPreview.name} · 单击单元格自动复制，也可划选复制）</div>
+                      <div className="ar-preview-muted" style={{marginBottom: 6}}>已选表格：{sheetFile.name}（{sheetPreview.name} · 单击单元格自动复制，也可划选复制）</div>
                       <div style={{maxHeight: 410, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, background: '#fff'}}>
                         <table style={{width: '100%', borderCollapse: 'collapse', fontSize: 11.5}}>
                           <tbody>
@@ -1438,7 +1274,7 @@ export function ArRedesignPreviewPanel({
                         </ServiceSearchSelect>
                       </label>
                     </div>
-                    {selectedOrder?.prepaymentMatchConflict&&draftType==='receivable'&&<label><span>关联预收PI（资料不同，请选择）</span><ServiceSearchSelect aria-label="关联预收PI" value={draftPrepayId} onChange={e=>{setDraftPrepayId(e.target.value);const p=items.find(r=>r.id===e.target.value);if(p){setDraftCurrency(p.currency);setDraftSeller(p.receivingEntity);setDraftAccount(p.receivingAccount||'');setDraftRate(p.currency==='CNY'?'1':'');}}}><option value="">请选择预收PI</option>{items.filter(r=>selectedOrder.prepaymentPiIds.includes(r.id)).map(p=><option key={p.id} value={p.id}>{p.piNo} · {p.currency} · {ENTITY_MAP[p.receivingEntity]} · {p.receivingAccount||'账户待补'}</option>)}</ServiceSearchSelect></label>}<div className="ar-auto-strip">
+                    {selectedOrder?.prepaymentMatchConflict&&draftType==='receivable'&&<label><span>关联预收PI（资料不同，请选择）</span><ServiceSearchSelect aria-label="关联预收PI" value={draftPrepayId} onChange={e=>{setDraftPrepayId(e.target.value);const p=piMap.get(e.target.value);if(p){setDraftCurrency(p.currency);setDraftSeller(p.receivingEntity);setDraftAccount(p.receivingAccount||'');setDraftRate(p.currency==='CNY'?'1':'');}}}><option value="">请选择预收PI</option>{items.filter(r=>selectedOrder.prepaymentPiIds.includes(r.id)).map(p=><option key={p.id} value={p.id}>{p.piNo} · {p.currency} · {ENTITY_MAP[p.receivingEntity]} · {p.receivingAccount||'账户待补'}</option>)}</ServiceSearchSelect></label>}<div className="ar-auto-strip">
                       <b>已自动带入：</b>
                       <span>客户：{selectedCustomer ? `${selectedCustomer.customerCode || ''} ${selectedCustomer.customer}` : '待匹配'}</span>
                       <span>业务组：{selectedTeam?.name || '待匹配'}</span>
@@ -1528,11 +1364,11 @@ export function ArRedesignPreviewPanel({
             selectedIds={statementPiIds}
             onClear={()=>setStatementPiIds([])}
             onDirtyChange={onDirtyChange}
-            autoCreateTick={statementCreateTick}
-            hideList
+            statements={statementsQuery}
+            piMap={piMap}
             openStatementRequest={openStatementReq}
-            onGoToIvy={canConfirm ? jumpToIvyForStatement : undefined}
-            extraActions={canWrite ? <Button variant="outline" onClick={openNewPi}><Plus size={14} />登记 PI</Button> : null}
+            onGoToIvy={canConfirm ? id => jumpToIvy('statement', id) : undefined}
+            extraActions={canWrite ? <Button variant="outline" onClick={() => openDraft()}><Plus size={14} />登记 PI</Button> : null}
           />
           <section className="ar-preview-card">
             <div className="ar-preview-card-head">
@@ -1565,7 +1401,6 @@ export function ArRedesignPreviewPanel({
                   <tr>
                     <th data-excel-no-filter="true" style={{width: 44, textAlign: 'center'}}>
                       {(() => {
-                        void piFilterTick;
                         const getVisibleSelectableIds = () => {
                           const tbl = piTableRef.current;
                           if (!tbl) {
@@ -1583,7 +1418,7 @@ export function ArRedesignPreviewPanel({
                             .filter(Boolean);
                         };
                         const selectableIds = getVisibleSelectableIds();
-                        const allChecked = selectableIds.length > 0 && selectableIds.every(id => statementPiIds.includes(id));
+                        const allChecked = selectableIds.length > 0 && selectableIds.every(id => selectedPiIds.has(id));
                         return (
                           <Checkbox
                             aria-label="全选当前筛选可见的可勾选 PI"
@@ -1591,8 +1426,8 @@ export function ArRedesignPreviewPanel({
                             checked={allChecked}
                             disabled={!selectableIds.length}
                             onCheckedChange={checked => {
-                              const currentVisible = getVisibleSelectableIds();
-                              setStatementPiIds(ids => checked ? [...new Set([...ids, ...currentVisible])] : ids.filter(id => !currentVisible.includes(id)));
+                              const currentVisible = new Set(getVisibleSelectableIds());
+                              setStatementPiIds(ids => checked ? [...new Set([...ids, ...currentVisible])] : ids.filter(id => !currentVisible.has(id)));
                             }}
                           />
                         );
@@ -1640,54 +1475,34 @@ export function ArRedesignPreviewPanel({
                                 ? '该 PI 已结清'
                                 : '勾选至少 2 张同客户未结清 PI 合并生成 Statement';
                     const isCenterRow = groupIndex === Math.floor((groupSize - 1) / 2);
-                    const mergedCheckStyle = st
-                      ? {
-                          textAlign: 'center' as const,
-                          verticalAlign: 'middle' as const,
-                          ...(isLast ? {} : {borderBottomColor: 'transparent'}),
-                        }
-                      : {textAlign: 'center' as const, verticalAlign: 'middle' as const};
-                    const mergedCellStyle = st
-                      ? {
-                          background: 'rgba(0, 113, 227, 0.035)',
-                          borderLeft: '3px solid var(--brand)',
-                          ...(isLast ? {} : {borderBottomColor: 'transparent'}),
-                          verticalAlign: 'middle' as const,
-                          textAlign: 'center' as const,
-                          position: 'relative' as const,
-                          ...(groupSize > 1 ? {height: 46, padding: '0 10px'} : {}),
-                        }
-                      : {color: 'var(--text-3)', verticalAlign: 'middle' as const, textAlign: 'center' as const};
-                    const stmtBlock = st ? (
-                      <div
-                        style={
-                          groupSize > 1
-                            ? {
-                                position: 'absolute',
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                height: `calc(100% * ${groupSize})`,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 5,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textAlign: 'center',
-                                padding: '6px 10px',
-                                zIndex: 1,
-                                boxSizing: 'border-box',
-                              }
-                            : {
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 5,
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textAlign: 'center',
-                              }
-                        }
-                      >
+                    const mergedCheckStyle = {
+                      textAlign: 'center' as const,
+                      verticalAlign: 'middle' as const,
+                      ...(!isLast ? {borderBottomColor: 'transparent'} : {}),
+                    };
+                    const mergedCellStyle = st ? {
+                      ...mergedCheckStyle,
+                      background: 'rgba(0, 113, 227, 0.035)',
+                      borderLeft: '3px solid var(--brand)',
+                      position: 'relative' as const,
+                      ...(groupSize > 1 ? {height: 46, padding: '0 10px'} : {}),
+                    } : {...mergedCheckStyle, color: 'var(--text-3)'};
+                    const stmtBlock = st && isFirst ? (
+                      <div style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 5,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        ...(groupSize > 1 ? {
+                          position: 'absolute', top: 0, left: 0, right: 0,
+                          height: `calc(100% * ${groupSize})`,
+                          padding: '6px 10px',
+                          zIndex: 1,
+                          boxSizing: 'border-box',
+                        } : {}),
+                      }}>
                         <button
                           type="button"
                           className="text-link"
@@ -1734,7 +1549,7 @@ export function ArRedesignPreviewPanel({
                               type="button"
                               size="sm"
                               title="前往收款查账与核销台核对度昂银行水单"
-                              onClick={() => jumpToIvyForStatement(st.id)}
+                              onClick={() => jumpToIvy('statement', st.id)}
                               style={{height: 24, paddingInline: 8, fontSize: 11.5}}
                             >
                               去查账
@@ -1749,7 +1564,7 @@ export function ArRedesignPreviewPanel({
                         {canPick ? (
                           <Checkbox
                             aria-label={'选择 Statement PI ' + r.piNo}
-                            checked={statementPiIds.includes(r.id)}
+                            checked={selectedPiIds.has(r.id)}
                             onCheckedChange={checked => setStatementPiIds(ids => (checked ? [...new Set([...ids, r.id])] : ids.filter(id => id !== r.id)))}
                           />
                         ) : !st || isCenterRow ? (
@@ -1757,7 +1572,7 @@ export function ArRedesignPreviewPanel({
                         ) : null}
                       </td>
                       <td data-filter-value={st ? st.number : '—'} data-excel-merged={st ? '1' : undefined} style={mergedCellStyle}>
-                        {st ? (isFirst ? stmtBlock : null) : '—'}
+                        {st ? stmtBlock : '—'}
                       </td>
                       <td><button type="button" className="text-link" style={{fontWeight: 700, padding: 0}} title="点击查看 PI 详情、原件与补充资料" onClick={() => void openPiDetail(r)}>{r.piNo}</button></td>
                       <td><span className={`ar-badge ${r.piType === 'prepayment' ? 'is-safe' : 'is-blue'}`}>{r.piType === 'prepayment' ? '预收订金' : r.piType==='receivable'?'出货应收':r.piType==='mixed'?'混合阶段':'待分类'}</span></td>
@@ -1786,17 +1601,17 @@ export function ArRedesignPreviewPanel({
                         <div style={{display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center'}}>
                           {r.status === 'draft' && canWrite && r.sourceKind !== 'legacy_workbook' && (
                             <>
-                              <Button size="sm" variant="outline" onClick={() => openEditDraft(r)}>修改</Button>
-                              <Button size="sm" disabled={busy} onClick={() => void submitDraftForReview(r)}>提交审核</Button>
+                              <Button size="sm" variant="outline" onClick={() => openDraft(r)}>修改</Button>
+                              <Button size="sm" disabled={busy} onClick={() => void reviewPi(r, 'submit')}>提交审核</Button>
                             </>
                           )}
                           {r.status === 'pending_review' && (
                             <>
                               {canWrite && (
-                                <Button size="sm" variant="outline" disabled={busy} onClick={() => void withdrawPi(r, true)}>撤回修改</Button>
+                                <Button size="sm" variant="outline" disabled={busy} onClick={() => void reviewPi(r, 'withdraw')}>撤回修改</Button>
                               )}
                               {isAdmin && (
-                                <Button size="sm" disabled={busy} onClick={() => void approvePi(r)}>审核通过</Button>
+                                <Button size="sm" disabled={busy} onClick={() => void reviewPi(r, 'approve')}>审核通过</Button>
                               )}
                               {!canWrite && !isAdmin && <span className="ar-preview-muted">—</span>}
                             </>
@@ -1805,7 +1620,7 @@ export function ArRedesignPreviewPanel({
                             !boundActiveStmt && r.balanceCents > 0 ? (
                               pendingClaim ? (
                                 canConfirm ? (
-                                  <Button size="sm" title="该单张 PI 已上传客户水单，点击前往查账核销" onClick={() => jumpToIvyForClaim(pendingClaim.id)}>去查账</Button>
+                                  <Button size="sm" title="该单张 PI 已上传客户水单，点击前往查账核销" onClick={() => jumpToIvy('claim', pendingClaim.id)}>去查账</Button>
                                 ) : pendingClaim.status === 'exception' && canWrite ? (
                                   <Button size="sm" variant="outline" title={pendingClaim.reason || 'Ivy 标记异常，请核对后补传水单'} onClick={() => openReportDialog(r)}>补传水单</Button>
                                 ) : (
@@ -1840,7 +1655,7 @@ export function ArRedesignPreviewPanel({
         </div>
       )}
 
-      {/* TAB: 收款查账与核销（单张 PI + 合并 Statement 统一收口） */}
+
       {tab === 'ivy' && (
         <section className="ar-preview-card">
           <div className="ar-preview-card-head">
@@ -1862,7 +1677,7 @@ export function ArRedesignPreviewPanel({
           </div>
 
           {showBankReceipts && canConfirm ? (
-            <ArOrderPiPaymentsPanel data={data} initialTab="receipts" onDirtyChange={onDirtyChange} />
+            <ArOrderPiPaymentsPanel data={data} onDirtyChange={onDirtyChange} />
           ) : (
             ivyQueueItems.length ? (
               <div className="ar-ivy-split">
@@ -1892,55 +1707,27 @@ export function ArRedesignPreviewPanel({
                   </div>
 
                   <div className="ar-ivy-list-scroll">
-                  {filteredIvyQueue.length ? filteredIvyQueue.map(entry => {
-                    if (entry.kind === 'statement') {
-                      const st = entry.item;
-                      const isActive = ivyMode === 'statement' && activeStatement?.id === st.id;
-                      return (
-                        <button
-                          key={entry.key}
-                          type="button"
-                          className={`ar-ivy-item${isActive ? ' is-active' : ''}`}
-                          title={`${st.number} · ${st.customerName || '—'} · ${fmtMoney(st.totalCents, st.currency)}`}
-                          onClick={() => {
-                            setIvyMode('statement');
-                            setSelectedStatementId(st.id);
-                            setShowPiAllocDetail(false);
-                          }}
-                        >
-                          <div className="ar-ivy-item-top">
-                            <b>{st.number}</b>
-                            <span className={`ar-badge ${st.isSettled ? 'is-safe' : st.status === 'pending_review' ? 'is-warn' : 'is-gray'}`}>
-                              {st.isSettled ? '已结清' : st.status === 'pending_review' ? '待查账' : '待打款'}
-                            </span>
-                          </div>
-                          <div className="ar-ivy-item-amt">{fmtMoney(st.totalCents, st.currency)}</div>
-                          <div className="ar-preview-muted">Statement · {st.liveLines.length} 单 · {st.customerName || '—'}</div>
-                        </button>
-                      );
-                    }
-                    const c = entry.item;
-                    const isActive = ivyMode === 'claim' && activeClaim?.id === c.id;
-                    const piTitle = (c.piNumbers || []).join('、') || c.reference || '单张 PI';
+                  {filteredIvyQueue.length ? filteredIvyQueue.map(({kind, item, key}) => {
+                    const statement = kind === 'statement';
+                    const active = statement ? activeStatement : activeClaim;
+                    const title = statement ? item.number : item.piNumbers?.join('、') || item.reference || '单张 PI';
+                    const customer = (statement ? item.customerName : item.customer || item.payer) || '—';
+                    const amount = fmtMoney(statement ? item.totalCents : item.amountCents, item.currency);
+                    const [tone, status] = statement
+                      ? item.isSettled ? ['safe', '已结清'] : item.status === 'pending_review' ? ['warn', '待查账'] : ['gray', '待打款']
+                      : item.status === 'matched' ? ['safe', '已确认'] : item.status === 'exception' ? ['danger', '查账异常'] : ['warn', '待查账'];
                     return (
-                      <button
-                        key={entry.key}
-                        type="button"
-                        className={`ar-ivy-item${isActive ? ' is-active' : ''}`}
-                        title={`${piTitle} · ${c.customer || c.payer || '—'} · ${fmtMoney(c.amountCents, c.currency)}`}
-                        onClick={() => {
-                          setIvyMode('claim');
-                          setSelectedClaimId(c.id);
-                        }}
-                      >
+                      <button key={key} type="button" onClick={() => selectIvyItem(kind, item.id)}
+                        className={`ar-ivy-item${ivyMode === kind && active?.id === item.id ? ' is-active' : ''}`}
+                        title={`${title} · ${customer} · ${amount}`}>
                         <div className="ar-ivy-item-top">
-                          <b>{piTitle}</b>
-                          <span className={`ar-badge ${c.status === 'matched' ? 'is-safe' : c.status === 'exception' ? 'is-danger' : 'is-warn'}`}>
-                            {c.status === 'matched' ? '已确认' : c.status === 'exception' ? '查账异常' : '待查账'}
-                          </span>
+                          <b>{title}</b>
+                          <span className={`ar-badge is-${tone}`}>{status}</span>
                         </div>
-                        <div className="ar-ivy-item-amt">{fmtMoney(c.amountCents, c.currency)}</div>
-                        <div className="ar-preview-muted">单张 PI · {c.customer || c.payer || '—'} · {c.date || '—'}</div>
+                        <div className="ar-ivy-item-amt">{amount}</div>
+                        <div className="ar-preview-muted">
+                          {statement ? `Statement · ${item.liveLines.length} 单 · ${customer}` : `单张 PI · ${customer} · ${item.date || '—'}`}
+                        </div>
                       </button>
                     );
                   }) : (
@@ -1951,7 +1738,7 @@ export function ArRedesignPreviewPanel({
 
                 {ivyMode === 'statement' && activeStatement && (() => {
                   const netCents = Math.round((Number(ivyNetAmount) || 0) * 100);
-                  const allocSumCents = (activeStatement.liveLines || []).reduce((sum: number, l: Row) => {
+                  const allocSumCents = activeStatement.liveLines.reduce((sum: number, l: Row) => {
                     const v = Math.round((Number((stmtAllocDraft[l.piId] || '').trim()) || 0) * 100);
                     return sum + (v > 0 ? v : 0);
                   }, 0);
@@ -1980,36 +1767,17 @@ export function ArRedesignPreviewPanel({
                               </span>
                             </div>
                           </h4>
-                          <div className="ar-slip-kv"><span>对账单号</span><b>{activeStatement.number}</b></div>
-                          <div className="ar-slip-kv"><span>客户名称</span><b>{activeStatement.customerName || '—'}</b></div>
-                          <div className="ar-slip-kv"><span>收款主体</span><b>{ENTITY_MAP[activeStatement.receivingEntity] || activeStatement.receivingEntity} · {activeStatement.currency}</b></div>
-                          <div className="ar-slip-kv"><span>出单日期</span><b>{activeStatement.date || '—'}</b></div>
-                          <div className="ar-slip-kv"><span>对账单请款</span><b>{fmtMoney(activeStatement.totalCents, activeStatement.currency)}</b></div>
-                          {activeStatement.openBalanceCents !== activeStatement.totalCents && (
-                            <div className="ar-slip-kv"><span>当前未收</span><b style={{color: activeStatement.openBalanceCents > 0 ? 'var(--pmc-chart-late)' : 'var(--pmc-chart-safe)'}}>{fmtMoney(activeStatement.openBalanceCents, activeStatement.currency)}</b></div>
-                          )}
-                          {activeStatement.remittanceNote && (
-                            <div className="ar-slip-kv"><span>打款反馈</span><b>{activeStatement.remittanceNote}</b></div>
-                          )}
-                          {(activeStatement.remittanceProofs?.length || 0) > 0 && (
-                            <div className="ar-slip-kv">
-                              <span>客户水单</span>
-                              <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
-                                {activeStatement.remittanceProofs.map((pf: Row) => (
-                                  <button
-                                    key={pf.id}
-                                    type="button"
-                                    className="text-link"
-                                    style={{fontWeight: 600, padding: 0}}
-                                    title="点击放大预览客户汇款水单"
-                                    onClick={() => setRemotePreview({id: pf.id, filename: pf.filename, label: `${activeStatement.number} 客户水单`})}
-                                  >
-                                    {pf.filename}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                          {slipFields({
+                            对账单号: activeStatement.number,
+                            客户名称: activeStatement.customerName || '—',
+                            收款主体: `${ENTITY_MAP[activeStatement.receivingEntity] || activeStatement.receivingEntity} · ${activeStatement.currency}`,
+                            出单日期: activeStatement.date || '—',
+                            对账单请款: fmtMoney(activeStatement.totalCents, activeStatement.currency),
+                          })}
+                          {activeStatement.openBalanceCents !== activeStatement.totalCents &&
+                            outstanding('当前未收', activeStatement.openBalanceCents, activeStatement.currency)}
+                          {activeStatement.remittanceNote && slipFields({打款反馈: activeStatement.remittanceNote})}
+                          {renderCustomerProofs(activeStatement.remittanceProofs, activeStatement.number)}
                           {activeStatement.liveLines.length > 0 && (
                             <div style={{marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border)', minWidth: 0, overflow: 'hidden', flex: 1}}>
                               <div className="ar-preview-muted" style={{fontSize: 11, fontWeight: 600, marginBottom: 6}}>
@@ -2033,59 +1801,7 @@ export function ArRedesignPreviewPanel({
                         </div>
 
                         {canConfirm && !activeStatement.isSettled ? (
-                          <div className="ar-slip-box is-bank">
-                            <h4><span>度昂银行收款水单</span><span className="ar-badge is-safe">{ENTITY_MAP[activeStatement.receivingEntity] || activeStatement.receivingEntity}</span></h4>
-                            <div className="ar-form-grid-2">
-                              <label><span>实际到账日期</span><input type="date" value={ivyDate} onChange={e => setIvyDate(e.target.value)} /></label>
-                              <label><span>实际净入账（{activeStatement.currency}）</span><MoneyInput aria-label="银行净到账金额" currency={activeStatement.currency} value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
-                            </div>
-                            <div className="ar-form-grid-2" style={{marginTop: 8}}>
-                              <label><span>收款方式</span><select aria-label="银行收款方式" value={ivyMethod} onChange={e=>setIvyMethod(e.target.value)}><option value="">未知／待核对</option>{Object.entries(arPaymentMethodLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-                              <label><span>到账汇率（原币折 CNY）</span><ExchangeRateInput aria-label="银行到账汇率" value={ivyRate} onChange={e=>setIvyRate(e.target.value)}/></label>
-                            </div>
-                            <div className="ar-form-grid-3" style={{marginTop: 8}}>
-                              <label><span>付款总额（可空）</span><MoneyInput currency={activeStatement.currency} aria-label="银行付款总额" value={ivyGross} onChange={e=>setIvyGross(e.target.value)}/></label>
-                              <label><span>银行手续费（可空）</span><MoneyInput currency={activeStatement.currency} aria-label="银行手续费" value={ivyFee} onChange={e=>setIvyFee(e.target.value)}/></label>
-                              <label><span>手续费承担方</span><select aria-label="手续费承担方" value={ivyBearer} onChange={e=>setIvyBearer(e.target.value)}><option value="unknown">待核对</option><option value="customer">客户</option><option value="company">公司</option></select></label>
-                            </div>
-                            <div className="ar-form-grid-2" style={{marginTop: 8}}>
-                              <label>
-                                <span>收款账户</span>
-                                <ArSuggestInput field="account" scopeKey={JSON.stringify([data.me.id,data.arModuleAccess?.scopeKey])} customerId={activeStatement.customerId||''} label="银行收款账户" value={ivyAccount} onChange={e=>setIvyAccount(e.target.value)}/>
-                              </label>
-                              <label><span>银行流水号</span><input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} placeholder="用于自动去重" /></label>
-                            </div>
-                            <div style={{marginTop: 10}}>
-                              <div className="ar-upload-label">度昂银行收款水单原件（必传）</div>
-                              {ivyBankFile ? (
-                                <LocalFilePickedCard
-                                  file={ivyBankFile}
-                                  clearLabel="移除水单"
-                                  onReplace={f => setIvyBankFile(renameFileToDocNumber(f, activeStatement?.number))}
-                                  onClear={() => setIvyBankFile(null)}
-                                />
-                              ) : (
-                                <label
-                                  className={`ar-upload-dropzone${ivyDragOver ? ' is-drag-over' : ''}`}
-                                  onDragOver={e => { e.preventDefault(); setIvyDragOver(true); }}
-                                  onDragLeave={() => setIvyDragOver(false)}
-                                  onDrop={e => {
-                                    e.preventDefault();
-                                    setIvyDragOver(false);
-                                    const f = e.dataTransfer.files?.[0];
-                                    if (f) setIvyBankFile(renameFileToDocNumber(f, activeStatement?.number));
-                                  }}
-                                >
-                                  <Upload size={18} />
-                                  <div>
-                                    <b>点击、拖拽或 Ctrl+V 粘贴银行水单</b>
-                                    <span>PDF / PNG / JPG，10 MB 以内（自动按单号命名）</span>
-                                  </div>
-                                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,image/png,image/jpeg,application/pdf" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setIvyBankFile(renameFileToDocNumber(f, activeStatement?.number)); }} />
-                                </label>
-                              )}
-                            </div>
-                          </div>
+                          renderBankSlip(activeStatement, activeStatement.number)
                         ) : (
                           <div className="ar-slip-box">
                             <h4><span>银行查账状态</span><span className="ar-badge is-safe">{activeStatement.isSettled ? '已全部核销结清' : '等待财务查账'}</span></h4>
@@ -2153,44 +1869,7 @@ export function ArRedesignPreviewPanel({
                           )}
 
                           <div style={{display: 'flex', justifyContent: 'flex-end', alignItems: 'center', marginTop: 12}}>
-                            <div style={{display: 'inline-flex', alignItems: 'stretch'}}>
-                              <Button
-                                size="sm"
-                                disabled={busy || unallocatedCents < 0 || allocSumCents <= 0}
-                                title="一步到位：登记银行实收流水、归档水单原件，并立刻按本 Statement 的分摊金额冲减对应 PI 的待收余额"
-                                onClick={() => void ivyConfirmStatement(true)}
-                                style={{borderTopRightRadius: 0, borderBottomRightRadius: 0, paddingRight: 12}}
-                              >
-                                {busy ? '处理中…' : '确认到账并按 Statement 核销'}
-                              </Button>
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={busy}
-                                    title="更多到账确认选项（如仅登记银行到账、暂不核销 PI）"
-                                    aria-label="更多到账确认选项"
-                                    style={{borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeft: '1px solid rgba(255,255,255,.28)', paddingInline: 9}}
-                                  >
-                                    <ChevronDown size={14} />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" style={{width: 280}}>
-                                  <DropdownMenuItem
-                                    disabled={busy}
-                                    title="只登记银行实收流水和归档水单，暂不冲减任何 PI 的待收余额，款项先挂在「待分配」"
-                                    onSelect={() => void ivyConfirmStatement(false)}
-                                    style={{display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '8px 10px', cursor: 'pointer'}}
-                                  >
-                                    <span style={{fontWeight: 600, fontSize: 13}}>仅确认银行到账（暂不核销 PI）</span>
-                                    <span style={{fontSize: 11, color: 'var(--text-3)', lineHeight: 1.45, whiteSpace: 'normal'}}>
-                                      先登记实收流水挂在待分配，适合少付/多付或稍后手动分摊。
-                                    </span>
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
+                            {renderReceiptActions('statement', unallocatedCents < 0 || allocSumCents <= 0)}
                           </div>
                         </div>
                       )}
@@ -2199,7 +1878,7 @@ export function ArRedesignPreviewPanel({
                 })()}
 
                 {ivyMode === 'claim' && activeClaim && (() => {
-                  const claimPi = items.find(p => p.id === activeClaim.piIds?.[0]) || null;
+                  const claimPi = piMap.get(activeClaim.piIds?.[0]) || null;
                   const claimProofs = (activeClaim.proofIds || []).map((pid: string) => customerProofMap.get(pid)).filter(Boolean);
                   const piLabel = (activeClaim.piNumbers || []).join('、') || claimPi?.piNo || '单张 PI';
                   const docTag = activeClaim.piNumbers?.[0] || claimPi?.piNo || activeClaim.reference || 'PI';
@@ -2223,106 +1902,35 @@ export function ArRedesignPreviewPanel({
                               ) : piLabel}
                             </b>
                           </div>
-                          <div className="ar-slip-kv"><span>客户名称</span><b>{activeClaim.customer || '—'}</b></div>
-                          <div className="ar-slip-kv"><span>付款人</span><b>{activeClaim.payer || '—'}</b></div>
-                          <div className="ar-slip-kv"><span>收款主体</span><b>{ENTITY_MAP[activeClaim.receivingEntity] || activeClaim.receivingEntity} · {activeClaim.currency}</b></div>
-                          <div className="ar-slip-kv"><span>汇出日期</span><b>{activeClaim.date || '—'}</b></div>
-                          <div className="ar-slip-kv"><span>客户报汇</span><b>{fmtMoney(activeClaim.amountCents, activeClaim.currency)}</b></div>
-                          {claimPi && claimPi.balanceCents !== activeClaim.amountCents && (
-                            <div className="ar-slip-kv"><span>PI 当前待收</span><b style={{color: claimPi.balanceCents > 0 ? 'var(--pmc-chart-late)' : 'var(--pmc-chart-safe)'}}>{fmtMoney(claimPi.balanceCents, activeClaim.currency)}</b></div>
-                          )}
-                          {activeClaim.reference && <div className="ar-slip-kv"><span>汇款参考号</span><b>{activeClaim.reference}</b></div>}
-                          {activeClaim.missingProofReason && <div className="ar-slip-kv"><span>暂缺说明</span><b>{activeClaim.missingProofReason}</b></div>}
-                          {activeClaim.note && <div className="ar-slip-kv"><span>备注</span><b>{activeClaim.note}</b></div>}
-                          {claimProofs.length > 0 && (
-                            <div className="ar-slip-kv">
-                              <span>客户水单</span>
-                              <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
-                                {claimProofs.map((pf: Row) => (
-                                  <button
-                                    key={pf.id}
-                                    type="button"
-                                    className="text-link"
-                                    style={{fontWeight: 600, padding: 0}}
-                                    title="点击放大预览客户汇款水单"
-                                    onClick={() => setRemotePreview({id: pf.id, filename: pf.filename, label: `${piLabel} 客户水单`})}
-                                  >
-                                    {pf.filename}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
+                          {slipFields({
+                            客户名称: activeClaim.customer || '—',
+                            付款人: activeClaim.payer || '—',
+                            收款主体: `${ENTITY_MAP[activeClaim.receivingEntity] || activeClaim.receivingEntity} · ${activeClaim.currency}`,
+                            汇出日期: activeClaim.date || '—',
+                            客户报汇: fmtMoney(activeClaim.amountCents, activeClaim.currency),
+                          })}
+                          {claimPi && claimPi.balanceCents !== activeClaim.amountCents &&
+                            outstanding('PI 当前待收', claimPi.balanceCents, activeClaim.currency)}
+                          {activeClaim.reference && slipFields({汇款参考号: activeClaim.reference})}
+                          {activeClaim.missingProofReason && slipFields({暂缺说明: activeClaim.missingProofReason})}
+                          {activeClaim.note && slipFields({备注: activeClaim.note})}
+                          {renderCustomerProofs(claimProofs, piLabel)}
                           {activeClaim.status === 'exception' && activeClaim.reason && (
                             <div className="ar-slip-kv"><span>异常原因</span><b style={{color: 'var(--pmc-chart-late)'}}>{activeClaim.reason}</b></div>
                           )}
                         </div>
 
                         {canConfirm && activeClaim.status !== 'matched' ? (
-                          <div className="ar-slip-box is-bank">
-                            <h4><span>度昂银行收款水单</span><span className="ar-badge is-safe">{ENTITY_MAP[activeClaim.receivingEntity] || activeClaim.receivingEntity}</span></h4>
-                            <div className="ar-form-grid-2">
-                              <label><span>实际到账日期</span><input type="date" value={ivyDate} onChange={e => setIvyDate(e.target.value)} /></label>
-                              <label><span>实际净入账（{activeClaim.currency}）</span><MoneyInput aria-label="银行净到账金额" currency={activeClaim.currency} value={ivyNetAmount} onChange={e => setIvyNetAmount(e.target.value)} /></label>
-                            </div>
-                            <div className="ar-form-grid-2" style={{marginTop: 8}}>
-                              <label><span>收款方式</span><select aria-label="银行收款方式" value={ivyMethod} onChange={e=>setIvyMethod(e.target.value)}><option value="">未知／待核对</option>{Object.entries(arPaymentMethodLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
-                              <label><span>到账汇率（原币折 CNY）</span><ExchangeRateInput aria-label="银行到账汇率" value={ivyRate} onChange={e=>setIvyRate(e.target.value)}/></label>
-                            </div>
-                            <div className="ar-form-grid-3" style={{marginTop: 8}}>
-                              <label><span>付款总额（可空）</span><MoneyInput currency={activeClaim.currency} aria-label="银行付款总额" value={ivyGross} onChange={e=>setIvyGross(e.target.value)}/></label>
-                              <label><span>银行手续费（可空）</span><MoneyInput currency={activeClaim.currency} aria-label="银行手续费" value={ivyFee} onChange={e=>setIvyFee(e.target.value)}/></label>
-                              <label><span>手续费承担方</span><select aria-label="手续费承担方" value={ivyBearer} onChange={e=>setIvyBearer(e.target.value)}><option value="unknown">待核对</option><option value="customer">客户</option><option value="company">公司</option></select></label>
-                            </div>
-                            <div className="ar-form-grid-2" style={{marginTop: 8}}>
-                              <label>
-                                <span>收款账户</span>
-                                <ArSuggestInput field="account" scopeKey={JSON.stringify([data.me.id,data.arModuleAccess?.scopeKey])} customerId={activeClaim.customerId||''} label="银行收款账户" value={ivyAccount} onChange={e=>setIvyAccount(e.target.value)}/>
-                              </label>
-                              <label><span>银行流水号</span><input value={ivyBankRef} onChange={e => setIvyBankRef(e.target.value)} placeholder="用于自动去重" /></label>
-                            </div>
-                            <div style={{marginTop: 10}}>
-                              <div className="ar-upload-label">度昂银行收款水单原件（必传）</div>
-                              {ivyBankFile ? (
-                                <LocalFilePickedCard
-                                  file={ivyBankFile}
-                                  clearLabel="移除水单"
-                                  onReplace={f => setIvyBankFile(renameFileToDocNumber(f, docTag))}
-                                  onClear={() => setIvyBankFile(null)}
-                                />
-                              ) : (
-                                <label
-                                  className={`ar-upload-dropzone${ivyDragOver ? ' is-drag-over' : ''}`}
-                                  onDragOver={e => { e.preventDefault(); setIvyDragOver(true); }}
-                                  onDragLeave={() => setIvyDragOver(false)}
-                                  onDrop={e => {
-                                    e.preventDefault();
-                                    setIvyDragOver(false);
-                                    const f = e.dataTransfer.files?.[0];
-                                    if (f) setIvyBankFile(renameFileToDocNumber(f, docTag));
-                                  }}
-                                >
-                                  <Upload size={18} />
-                                  <div>
-                                    <b>点击、拖拽或 Ctrl+V 粘贴银行水单</b>
-                                    <span>PDF / PNG / JPG，10 MB 以内（自动按单号命名）</span>
-                                  </div>
-                                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,image/png,image/jpeg,application/pdf" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setIvyBankFile(renameFileToDocNumber(f, docTag)); }} />
-                                </label>
-                              )}
-                            </div>
-                          </div>
+                          renderBankSlip(activeClaim, docTag)
                         ) : (
                           <div className="ar-slip-box">
                             <h4><span>银行查账状态</span><span className="ar-badge is-safe">{activeClaim.status === 'matched' ? '已确认到账' : '等待财务查账'}</span></h4>
-                            {activeReceipt && (
-                              <>
-                                <div className="ar-slip-kv"><span>实收金额</span><b>{fmtMoney(activeReceipt.amountCents, activeReceipt.currency)}</b></div>
-                                <div className="ar-slip-kv"><span>到账日期</span><b>{activeReceipt.date || '—'}</b></div>
-                                <div className="ar-slip-kv"><span>银行流水号</span><b>{activeReceipt.reference || '—'}</b></div>
-                                <div className="ar-slip-kv"><span>已分配笔数</span><b>{activeAllocations.length} 笔</b></div>
-                              </>
-                            )}
+                            {activeReceipt && slipFields({
+                              实收金额: fmtMoney(activeReceipt.amountCents, activeReceipt.currency),
+                              到账日期: activeReceipt.date || '—',
+                              银行流水号: activeReceipt.reference || '—',
+                              已分配笔数: `${activeAllocations.length} 笔`,
+                            })}
                             {!activeReceipt && (
                               <p className="ar-preview-muted" style={{marginTop: 8}}>仅 Ivy 及应收管理员可确认度昂银行水单入账。</p>
                             )}
@@ -2375,44 +1983,7 @@ export function ArRedesignPreviewPanel({
                               )}
                             </div>
 
-                            <div style={{display: 'inline-flex', alignItems: 'stretch'}}>
-                              <Button
-                                size="sm"
-                                disabled={busy}
-                                title="一步到位：登记银行实收流水、归档水单原件，并立刻核销该单张 PI 的待收余额"
-                                onClick={() => void ivyConfirm(true)}
-                                style={{borderTopRightRadius: 0, borderBottomRightRadius: 0, paddingRight: 12}}
-                              >
-                                {busy ? '处理中…' : '确认到账并核销该 PI'}
-                              </Button>
-                              <DropdownMenu>
-                                <DropdownMenuTrigger asChild>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={busy}
-                                    title="更多到账确认选项（如仅登记银行到账、暂不核销 PI）"
-                                    aria-label="更多到账确认选项"
-                                    style={{borderTopLeftRadius: 0, borderBottomLeftRadius: 0, borderLeft: '1px solid rgba(255,255,255,.28)', paddingInline: 9}}
-                                  >
-                                    <ChevronDown size={14} />
-                                  </Button>
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" style={{width: 280}}>
-                                  <DropdownMenuItem
-                                    disabled={busy}
-                                    title="只登记银行实收流水和归档水单，暂不冲减 PI 余额"
-                                    onSelect={() => void ivyConfirm(false)}
-                                    style={{display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '8px 10px', cursor: 'pointer'}}
-                                  >
-                                    <span style={{fontWeight: 600, fontSize: 13}}>仅确认银行到账（暂不核销 PI）</span>
-                                    <span style={{fontSize: 11, color: 'var(--text-3)', lineHeight: 1.45, whiteSpace: 'normal'}}>
-                                      先登记实收流水挂在待分配，适合多付或需跨多张 PI 手动分配时使用。
-                                    </span>
-                                  </DropdownMenuItem>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </div>
+                            {renderReceiptActions('claim')}
                           </div>
                         </div>
                       )}
@@ -2429,7 +2000,7 @@ export function ArRedesignPreviewPanel({
         </section>
       )}
 
-      {/* TAB: 客户对账与核销 */}
+
       {tab === 'recon' && (
         <>
         <section className="ar-preview-card">
@@ -2491,9 +2062,9 @@ export function ArRedesignPreviewPanel({
         </Suspense>
       )}
 
-      {/* PI Detail Modal (Pending Review Lock / Approved Supplementary Docs & Notes) */}
+
       {detailPi && (
-        <div className="doon-modal-backdrop" onClick={() => setDetailPi(null)}>
+        <div className="doon-modal-backdrop" onClick={closePiDetail}>
           <section role="dialog" aria-modal="true" aria-label="PI 详情" className="doon-modal" style={{width: 'min(720px, 100%)'}} onClick={e => e.stopPropagation()}>
             <div className="doon-modal-head">
               <div className="doon-modal-title-group">
@@ -2506,7 +2077,7 @@ export function ArRedesignPreviewPanel({
                   <span className="ar-badge is-gray">草稿</span>
                 )}
               </div>
-              <button type="button" className="doon-modal-close" aria-label="关闭弹窗" onClick={() => setDetailPi(null)}>
+              <button type="button" className="doon-modal-close" aria-label="关闭弹窗" onClick={closePiDetail}>
                 <X size={16} />
               </button>
             </div>
@@ -2526,7 +2097,18 @@ export function ArRedesignPreviewPanel({
               <div className="workspace-loading-state" style={{minHeight: 120}}><span className="workspace-spinner" /></div>
             ) : (
               <>
-                {detailPi.sourceKind==='legacy_workbook'&&<ArLegacyPiFields item={detailPi} payments={detailFeed?.payments||{}} customers={customers} teams={teams} scopeKey={JSON.stringify([data.me.id,data.arModuleAccess?.scopeKey,teamId])} canWrite={canWrite} onSaved={async r=>{setDetailPi(r);setEvNote(r.note||'');setEvFixed(r.fixedDueDate||'');await refreshAll();const feed=await request('ar-order-pi-detail?id='+encodeURIComponent(r.id)+(teamId?'&teamId='+encodeURIComponent(teamId):''));setDetailFeed(feed);}}/>}
+                {detailPi.sourceKind === 'legacy_workbook' && (
+                  <ArLegacyPiFields item={detailPi} payments={detailFeed?.payments || {}} customers={customers} teams={teams}
+                    scopeKey={scopeKey} canWrite={canWrite} onSaved={async r => {
+                      if (!detailReader?.signal.aborted) {
+                        setDetailPi(r);
+                        setEvNote(r.note || '');
+                        setDates(current => ({...current, fixedDueDate: r.fixedDueDate || ''}));
+                      }
+                      await refreshAll();
+                      await readPiDetail(r.id);
+                    }} />
+                )}
                 {detailFeed && (detailFeed.attachments?.length || 0) > 0 && (
                   <div style={{marginBottom: 12}}>
                     <div className="ar-upload-label">已归档原件与补充资料（{detailFeed.attachments.length} 份）</div>
@@ -2569,16 +2151,16 @@ export function ArRedesignPreviewPanel({
                     )}
                     <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap'}}>
                       {canWrite && (
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void withdrawPi(detailPi, true)}>撤回并修改</Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void reviewPi(detailPi, 'withdraw')}>撤回并修改</Button>
                       )}
                       {isAdmin && !showRejectBox && (
                         <Button size="sm" variant="outline" disabled={busy} onClick={() => setShowRejectBox(true)}>驳回退回草稿</Button>
                       )}
                       {isAdmin && showRejectBox && (
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void rejectPi(detailPi)}>确认驳回</Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => void reviewPi(detailPi, 'reject')}>确认驳回</Button>
                       )}
                       {isAdmin && (
-                        <Button size="sm" disabled={busy} onClick={() => void approvePi(detailPi)}>{busy ? '处理中…' : '审核通过并生效'}</Button>
+                        <Button size="sm" disabled={busy} onClick={() => void reviewPi(detailPi, 'approve')}>{busy ? '处理中…' : '审核通过并生效'}</Button>
                       )}
                     </div>
                   </div>
@@ -2588,32 +2170,7 @@ export function ArRedesignPreviewPanel({
                   <>
                     <div className="ar-step-card" style={{marginTop: 4}}>
                       <div className="ar-step-title">补充资料附件（已审核内容不可修改，可追加归档原件）</div>
-                      {suppFile ? (
-                        <LocalFilePickedCard
-                          file={suppFile}
-                          clearLabel="移除文件"
-                          onClear={() => setSuppFile(null)}
-                        />
-                      ) : (
-                        <label
-                          className={`ar-upload-dropzone${suppDragOver ? ' is-drag-over' : ''}`}
-                          onDragOver={e => { e.preventDefault(); setSuppDragOver(true); }}
-                          onDragLeave={() => setSuppDragOver(false)}
-                          onDrop={e => {
-                            e.preventDefault();
-                            setSuppDragOver(false);
-                            const f = e.dataTransfer.files?.[0];
-                            if (f) setSuppFile(f);
-                          }}
-                        >
-                          <Upload size={18} />
-                          <div>
-                            <b>点击或拖拽上传补充资料</b>
-                            <span>支持 PDF、Excel（XLSX/XLS）、PNG、JPG，10 MB 以内；追加归档不覆盖原件</span>
-                          </div>
-                          <input type="file" accept=".pdf,.xlsx,.xls,image/*" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; if (f) setSuppFile(f); }} />
-                        </label>
-                      )}
+                      <AttachmentPicker kind="supplement" file={suppFile} onChange={setSuppFile} />
                       {suppFile && (
                         <div style={{display: 'flex', gap: 8, marginTop: 8, alignItems: 'center'}}>
                           <input
@@ -2634,15 +2191,20 @@ export function ArRedesignPreviewPanel({
                         <input readOnly={!!detailPi.historicalBankConfirmed} value={evNote} onChange={e => setEvNote(e.target.value)} placeholder="补充沟通记录、付款承诺或财务说明" />
                       </label>
                       <div className="ar-form-grid-3">
-                        <label><span>发送日期</span><input type="date" disabled={Boolean(detailPi.sentDate)&&(!isAdmin||detailPi.historicalBankConfirmed)} value={evSent} onChange={e => setEvSent(e.target.value)} /></label>
-                        <label><span>本批实际出货日</span><input type="date" disabled={Boolean(detailPi.shipmentDate)&&(!isAdmin||detailPi.historicalBankConfirmed)} value={evShip} onChange={e => setEvShip(e.target.value)} /></label>
-                        <label><span>全部出齐日</span><input type="date" disabled={Boolean(detailPi.completedDate)&&(!isAdmin||detailPi.historicalBankConfirmed)} value={evComplete} onChange={e => setEvComplete(e.target.value)} /></label>
-                        <label><span>计划出货日</span><input type="date" disabled={Boolean(detailPi.plannedShipmentDate) && !isAdmin} readOnly={!!detailPi.historicalBankConfirmed&&!!detailPi.plannedShipmentDate} value={evPlanned} onChange={e => setEvPlanned(e.target.value)} /></label>
-                        <label><span>固定到期日</span><input type="date" disabled={!isAdmin||!!detailPi.historicalBankConfirmed&&!!detailPi.fixedDueDate} value={evFixed} onChange={e => setEvFixed(e.target.value)} /></label>
+                        {piEventDates.map(([key, label]) => {
+                          const locked = !!detailPi[key] && !!detailPi.historicalBankConfirmed;
+                          const planned = key === 'plannedShipmentDate';
+                          const disabled = (!isAdmin && (key === 'fixedDueDate' || !!detailPi[key])) || (locked && !planned);
+                          return <label key={key}>
+                            <span>{label}</span>
+                            <input type="date" disabled={disabled} readOnly={planned && locked} value={dates[key]}
+                              onChange={e => setDates({...dates, [key]: e.target.value})} />
+                          </label>;
+                        })}
                         <label><span>说明/原因</span><input value={evReason} onChange={e => setEvReason(e.target.value)} placeholder="仅改备注可留空，改日期必填" /></label>
                       </div>
                       <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12}}>
-                        <Button size="sm" variant="outline" disabled={busy} onClick={() => setDetailPi(null)}>关闭</Button>
+                        <Button size="sm" variant="outline" disabled={busy} onClick={closePiDetail}>关闭</Button>
                         <Button size="sm" disabled={busy} onClick={() => void savePiEvents()}>{busy ? '保存中…' : '保存备注与补充日期'}</Button>
                       </div>
                     </div>
@@ -2703,7 +2265,7 @@ export function ArRedesignPreviewPanel({
         </div>
       )}
 
-      {/* Customer Payment Claim Modal (客服提交水单) */}
+
       {reportPi && (
         <div className="doon-modal-backdrop" onClick={() => !busy && setReportPi(null)}>
           <section role="dialog" aria-modal="true" aria-label="提交客户水单报汇" className="doon-modal" style={{width: 'min(580px, 100%)'}} onClick={e => e.stopPropagation()}>
@@ -2725,33 +2287,7 @@ export function ArRedesignPreviewPanel({
             </div>
             <div style={{marginTop: 10}}>
               <div className="ar-upload-label">客户银行水单（PDF / 图片）</div>
-              {claimFile ? (
-                <LocalFilePickedCard
-                  file={claimFile}
-                  clearLabel="移除水单"
-                  onReplace={f => setClaimFile(renameFileToDocNumber(f, `${reportPi.piNo}-客水单`))}
-                  onClear={() => setClaimFile(null)}
-                />
-              ) : (
-                <label
-                  className={`ar-upload-dropzone${claimDragOver ? ' is-drag-over' : ''}`}
-                  onDragOver={e => { e.preventDefault(); setClaimDragOver(true); }}
-                  onDragLeave={() => setClaimDragOver(false)}
-                  onDrop={e => {
-                    e.preventDefault();
-                    setClaimDragOver(false);
-                    const f = e.dataTransfer.files?.[0];
-                    if (f) setClaimFile(renameFileToDocNumber(f, `${reportPi.piNo}-客水单`));
-                  }}
-                >
-                  <Upload size={18} />
-                  <div>
-                    <b>点击、拖拽或 Ctrl+V 粘贴客户汇款水单</b>
-                    <span>PDF / PNG / JPG，10 MB 以内；暂缺可在下方填说明</span>
-                  </div>
-                  <input type="file" accept=".pdf,.png,.jpg,.jpeg,image/png,image/jpeg,application/pdf" style={{display: 'none'}} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) setClaimFile(renameFileToDocNumber(f, `${reportPi.piNo}-客水单`)); }} />
-                </label>
-              )}
+              <AttachmentPicker kind="customer" file={claimFile} docNumber={`${reportPi.piNo}-客水单`} onChange={setClaimFile} />
             </div>
             {!claimFile && (
               <label style={{display: 'grid', gap: 4, marginTop: 8, fontSize: 12, fontWeight: 600, color: 'var(--text-2)'}}>
@@ -2772,11 +2308,11 @@ export function ArRedesignPreviewPanel({
         </div>
       )}
 
-      {allocationReceiptId&&canConfirm&&<ArOrderPiPaymentsPanel key={allocationReceiptId} data={data} initialReceiptId={allocationReceiptId} initialAction="allocate" dialogOnly onDirtyChange={onDirtyChange} onDialogClose={()=>{setAllocationReceiptId('');void refreshAll();}}/>}
+      {allocationReceiptId&&canConfirm&&<ArOrderPiPaymentsPanel key={allocationReceiptId} data={data} initialReceiptId={allocationReceiptId} onDirtyChange={onDirtyChange} onDialogClose={()=>{setAllocationReceiptId('');void refreshAll();}}/>}
 
       <RemoteArFilePreviewDialog target={remotePreview} scopeKey={scopeKey} onClose={() => setRemotePreview(null)} />
 
-      {/* Error Alert Modal (Centered & Dismissible) */}
+
       {actionError && (
         <div className="doon-modal-backdrop is-alert" onClick={() => setActionError('')}>
           <section role="alertdialog" aria-modal="true" aria-label="操作提示" className="doon-modal doon-alert-modal" onClick={e => e.stopPropagation()}>

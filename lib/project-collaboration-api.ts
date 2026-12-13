@@ -1,6 +1,6 @@
 import {orderPiPendingTasks} from './ar-order-pi-tasks';
 import {z} from 'zod';
-import {all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,optionalDay,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {sha} from './workbooks';
 import {projectAccess,type CustomerProject} from './customer-projects';
@@ -9,7 +9,7 @@ import {projectCollaborationAssignment} from './project-collaboration-assignment
 import {collaborationTaskKind,collaborationStepKeys,collaborationDepartments,collaborationTaskOpen,eligibleCollaborationOwner,collaborationTaskProject,collaborationProjectWritable,canAssignProjectCollaboration,canReadProjectCollaboration,projectCollaborationTaskDto,type ProjectCollaborationTask,type ProjectCollaborationEvent,type ProjectCollaborationFeed} from './project-collaboration';
 
 const id=z.string().trim().min(1).max(160),text=(max:number)=>z.string().trim().max(max).default(''),token=z.string().uuid(),version=z.number().int().nonnegative();
-const day=text(10).refine(value=>{try{return !value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&strictDate(value)===value;}catch{return false;}},'日期须为有效的YYYY-MM-DD');
+const day=text(10).refine(optionalDay,'日期须为有效的YYYY-MM-DD');
 const comment=z.string().trim().min(1,'请填写跟进说明或完成结果').max(12000),existing={token,id,version:z.number().int().positive()};
 const schemas={
  save:z.object({token,id:id.optional(),version,projectId:id,roundId:text(160),stepKey:z.enum(collaborationStepKeys),department:z.enum(collaborationDepartments),ownerId:id,title:z.string().trim().min(1,'请填写任务名称').max(300),description:text(12000),dueDate:day,reason:text(3000)}).strict(),
@@ -22,12 +22,10 @@ type Action=keyof typeof schemas;
 const requestKind='customer_project_collaboration_request';
 function requireInternal(member:Member){if(!eligibleCollaborationOwner(member))throw new AppError('当前账号没有内部协作任务权限。',403);}
 function findTask(s:State,id:string){return all(s,collaborationTaskKind).find(t=>t.id===id) as ProjectCollaborationTask|undefined;}
-function requireProject(s:State,id:string){const project=all(s,'customer_project').find(p=>p.id===id) as CustomerProject|undefined;if(!project)throw new AppError('项目不存在或当前没有权限。',403);return project;}
+function requireProject(s:State,id:string){const project=recordOfKind(s,'customer_project',id) as CustomerProject|undefined;if(!project)throw new AppError('项目不存在或当前没有权限。',403);return project;}
 function writable(s:State,project:CustomerProject){if(!collaborationProjectWritable(s,project))throw new AppError('项目已暂停、取消、归档、移入回收站或客户已停用，当前只可查看任务历史。',409);}
 function assertActionAccess(s:State,m:Member,project:CustomerProject,task:ProjectCollaborationTask|undefined,action:Action,input:any){
  const manager=canAssignProjectCollaboration(s,m,project),owner=!!task&&task.ownerId===m.id;
- // Authorize before request-token lookup. State transitions are checked after replay,
- // so an unchanged actor may safely retry a successful completion without writing again.
  if(action==='save'||action==='cancel'||action==='acknowledge'){
   if(!manager)throw new AppError('仅当前客户授权内的项目业务负责人、项目客服或管理员可管理此协作任务。',403);
  }else if(action==='complete'){
@@ -80,9 +78,8 @@ export async function projectCollaborationPost(action:string,req:Request,s:State
  if(name==='save'){
   if(before&&!collaborationTaskOpen(before))throw new AppError('已完成或已取消的任务不能改写，请另建任务。',409);
   if(before&&!input.reason)throw new AppError('修改或重新指派任务须填写原因。');
-  const owner=all(s,'member').find(member=>member.id===input.ownerId) as Member|undefined;if(!eligibleCollaborationOwner(owner))throw new AppError('请选择在职内部成员，不能指派已停用或供应商账号。',403);
+  const owner=recordOfKind(s,'member',input.ownerId) as Member|undefined;if(!eligibleCollaborationOwner(owner))throw new AppError('请选择在职内部成员，不能指派已停用或供应商账号。',403);
   if(input.roundId&&!all(s,'customer_project_round').some(round=>round.id===input.roundId&&round.projectId===project.id&&round.customerId===project.customerId))throw new AppError('开发轮次不属于当前项目。');
-  // A different executor starts pending; previous progress stays in the history.
   const fields={roundId:input.roundId,stepKey:input.stepKey,department:input.department,ownerId:input.ownerId,title:input.title,description:input.description,dueDate:input.dueDate,status:before&&before.ownerId===input.ownerId?before.status:'open' as const};
   entry=event(m,before?(before.ownerId!==input.ownerId?'assign':'save'):'create',input.reason,at);
   if(before)entry.changes=Object.entries(fields).filter(([key,value])=>before[key]!==value).map(([field,value])=>({field,before:String(before[field]??''),after:String(value)}));

@@ -1,4 +1,3 @@
-// W5 synthetic employees, original-handler API and isolated package processes only.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID,createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {supplierWriteCommands} from '../../dist/supplier-write-catalog.js';import {main} from '../../dist/program.js';
 export async function verifySupplierWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32'}){
  const development=!nativeCommands||process.argv.includes('--development-cli'),admin=services.admin_test.foundation,denied=services.unassigned.foundation,states=new Map(),tested=new Set(),inputFile=path.join(dir,'w5-supplier-input.json'),input=async value=>{await fs.writeFile(inputFile,JSON.stringify(value));return inputFile;};

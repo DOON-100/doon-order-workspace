@@ -6,13 +6,16 @@ import {ArrowDownUp,ChevronRight,Download,RefreshCw,Search,X} from 'lucide-react
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {Input} from './ui';
-import {metricDefinitions,metricRows,metricValue,filterMetricRows,sortMetricRows,metricSummary,detailColumns,summaryColumns,type MetricFilters,type MetricKey,type MetricRow} from '@/lib/metric-details';
+import {metricDefinitions,metricCardValues,metricRows,metricValue,filterMetricRows,sortMetricRows,metricSummary,detailColumns,summaryColumns,type MetricFilters,type MetricKey,type MetricRow} from '@/lib/metric-details';
 import type {Data} from './workspace';
 import type {Order} from '@/lib/domain';
-import './metric-details.css';
+import './styles/metric-details.css';
 
 export function MetricCards({data,onOpen}:{data:Data;onOpen:(kind:MetricKey)=>void}){
- const metrics=useMemo(()=>(Object.keys(metricDefinitions) as MetricKey[]).map(kind=>({kind,...metricDefinitions[kind],value:metricValue(kind,metricRows(kind,data))})),[data]);
+ const metrics=useMemo(()=>{
+  const values=metricCardValues(data);
+  return (Object.keys(metricDefinitions) as MetricKey[]).map(kind=>({kind,...metricDefinitions[kind],value:values[kind]}));
+ },[data]);
  return <div className="metrics">{metrics.map(m=><div className="metric" key={m.kind}><span>{m.title}</span><strong>{m.value.toLocaleString()}<small>{m.unit}</small></strong><p>{m.description}</p><Button className="metric-open" variant="outline" size="sm" aria-label={`查看${m.title}${m.title.endsWith('明细')?'':'明细'}`} onClick={()=>onOpen(m.kind)}>查看明细 <ChevronRight size={14}/></Button></div>)}</div>;
 }
 const initialColumns=['订单号','事项类型','原表行号','产品类型','图纸编号','色号','镜片','跟单员','订单数量','包装入仓数量 BF','出货欠数','当前工序','PMC排期','核对原因','处理状态','待跟进事项','跟进期限'];

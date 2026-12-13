@@ -1,6 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Archive,[Parameter(Mandatory=$true)][string]$ExpectedHash,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$ExpectedCommit)
 $ErrorActionPreference='Stop'
-# Agent hosts may inherit PowerShell 7 modules that Windows PowerShell cannot load.
 $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
 if($ExpectedHash -notmatch '^[a-f0-9]{64}$' -or $ExpectedVersion -notmatch '^\d+\.\d+\.\d+$' -or $ExpectedCommit -notmatch '^[a-f0-9]{40}$'){throw 'Invalid release metadata.'}
 $PackageRoot=[IO.Path]::GetFullPath($PSScriptRoot)

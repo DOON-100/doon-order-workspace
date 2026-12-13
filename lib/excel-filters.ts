@@ -1,4 +1,3 @@
-/** Serializable read-only filters. Callers supply the complete authorized list before paging. */
 export type ExcelCondition=
   | {kind:'text';operator:'contains'|'notContains'|'equals'|'notEquals'|'startsWith'|'endsWith';value:string}
   | {kind:'number';operator:'equals'|'notEquals'|'gt'|'gte'|'lt'|'lte'|'between';value:string;to?:string}
@@ -15,7 +14,6 @@ export function normalizeExcelValue(value:unknown):string {
   return String(value??'').replace(/\s+/gu,' ').trim();
 }
 
-/** Reject labels, partial numeric strings and blank values instead of coercing them to zero. */
 export function excelNumber(value:unknown):number|null {
   if(typed(value))return value.type==='number'&&typeof value.raw==='number'&&Number.isFinite(value.raw)?value.raw:null;
   if(typeof value==='number')return Number.isFinite(value)?value:null;
@@ -25,7 +23,6 @@ export function excelNumber(value:unknown):number|null {
   return Number.isFinite(number)?number:null;
 }
 
-/** Compare the displayed business date, not the browser's local timezone conversion. */
 export function excelDate(value:unknown):number|null {
   if(typed(value))return value.type==='date'?excelDate(value.raw):null;
   const text=normalizeExcelValue(value),match=/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:$|[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$)/.exec(text);
@@ -82,6 +79,13 @@ export function matchesExcelColumn(value:unknown,filter:ExcelColumnFilter):boole
 
 export function matchesExcelFilters(values:unknown[],filters:ExcelFilters):boolean {
   return Object.entries(filters).every(([column,filter])=>matchesExcelColumn(values[Number(column)],filter));
+}
+
+export function compileExcelFilters(filters:ExcelFilters) {
+  const entries=Object.entries(filters).map(([key,filter])=>[Number(key),Array.isArray(filter)?new Set(filter):filter] as const);
+  return (values:unknown[])=>entries.every(([column,filter])=>filter instanceof Set
+    ?filter.has(normalizeExcelValue(values[column]))
+    :matchesExcelColumn(values[column],filter));
 }
 
 export function describeExcelFilter(filter:ExcelColumnFilter):string {

@@ -1,6 +1,3 @@
-// Source contract for the service workspace fixes: a cheap progress read, an
-// in-app discard prompt, and a customer field that shows a hint instead of a
-// selectable "请选择客户" row.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
@@ -22,8 +19,6 @@ assert.match(panel, /placeholder="请选择客户"/, '客户字段使用占位�
 assert.match(picker, /placeholder\?options\.filter\(option=>option\.value!==''\):options/, '有占位提示时排除空值选项');
 assert.match(picker, /items=\{selectable\}/, '列表与匹配只使用真实可选项');
 
-// A business team carries the people list and the visibility scope, so every
-// active team is listed but only the customer's own teams stay selectable.
 assert.match(panel, /const customerTeamIds=draft\?\.customerId\?new Set/, '按客户计算所属业务组');
 assert.match(panel, /disabled=\{!owns\}/, '非所属业务组灰显不可选');
 assert.match(panel, /该客户未归入此组/, '灰显选项说明不可选原因');

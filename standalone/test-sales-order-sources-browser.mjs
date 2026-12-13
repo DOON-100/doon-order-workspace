@@ -1,4 +1,3 @@
-// Isolated UI acceptance: temporary database, generated credentials, synthetic sources only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

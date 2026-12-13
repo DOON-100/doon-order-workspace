@@ -10,8 +10,6 @@ const financialCache=(key:readonly unknown[])=>/^(ar-|payment-|receipt-|collecti
 export function ArAuthorizationBoundary({access,children,enabled=true}:{access?:ArModuleAccess;children:ReactNode;enabled?:boolean}){
  const client=useQueryClient(),scopeKey=access?.scopeKey||'pending';
  const [prepared,setPrepared]=useState('');
- // Keep the shared refresh/mutation client, but hide children until old financial
- // caches and in-flight reads are removed on identity/roster changes.
  useEffect(()=>{
   if(!enabled)return;
   if(preparedScopes.get(client)!==scopeKey){

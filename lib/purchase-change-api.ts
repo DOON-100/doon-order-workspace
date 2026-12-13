@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,broad,strictDate,type State,type Member} from './domain';
+import {broad,strictDate,type State,type Member} from './domain';
 import {AppError} from './store';
 import {buildPurchaseWrite} from './purchase-api';
 import {visiblePurchases,remaining,full,roundQty,sourceClosed,followFields,type Purchase} from './purchases';
@@ -33,7 +33,6 @@ function build(req:Request,s:State,m:Member,input:Record<string,any>,requestId?:
  const plan=buildPurchaseWrite(action,body,s,m);
  const record=plan.updates.find(row=>row.kind==='purchase'&&row.id===p.id) as Purchase|undefined;
  if(!record||plan.idempotent)throw new AppError('发现已处理请求，请核查原结果。',409);
- // Only derived values relevant to this action enter the review. Raw import is preserved.
  return {payload:p,before,record,updates:plan.updates,idempotent:plan.idempotent,effects:{before:effects(before),after:effects(record)}};
 }
 const api=createConfirmedChangeApi({

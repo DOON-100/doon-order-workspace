@@ -1,4 +1,4 @@
-import {all,broad,canRead,productTypeOf,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,broad,canRead,productTypeOf,type Entity,type Member,type Order,type State} from './domain';
 import {countValue} from './ledger';
 
 export type FinishedStage={id:string;label:string;baseline:number|null;completed:number|null};
@@ -21,7 +21,7 @@ export const finishedReworks=(s:State,id:string)=>(all(s,'finished_supplier_rewo
 export function canReadFinished(s:State,m:Member,t:FinishedTask){
  if(!m.active)return false;
  if(isSupplierMember(m))return !!supplierMemberId(m)&&t.supplierId===supplierMemberId(m)&&all(s,'supplier').some(x=>x.id===t.supplierId&&x.active!==false);
- const o=all(s,'order').find(x=>x.id===t.lineId) as Order|undefined;return !!o&&canRead(m,o);
+ const o=recordOfKind<Order>(s,'order',t.lineId);return !!o&&canRead(m,o);
 }
 export const reworkComplete=(r:FinishedRework)=>r.stocked+r.transferred>=r.quantity;
 export const pendingFinishedBaseline=(t:FinishedTask)=>t.baselineStatus==='pending'||t.baselineStock===null;
@@ -37,7 +37,7 @@ export function finishedStatus(s:State,t:FinishedTask){
  if(b.openRework>0)return '返工待处理';if(b.pendingInspection>0)return '到货待检';if(b.pendingStock>0)return '合格待入仓';if(b.inTransit>0)return '在途／部分交货';if(b.stocked>0)return '部分入仓';return '生产中';
 }
 export function publicFinishedTask(s:State,t:FinishedTask,supplier=false){
- const b=finishedBalance(s,t),o=all(s,'order').find(x=>x.id===t.lineId) as Order|undefined;
+ const b=finishedBalance(s,t),o=recordOfKind<Order>(s,'order',t.lineId);
  return {id:t.id,...(!supplier?{lineId:t.lineId,orderVersion:o?.version}:{}),supplierId:t.supplierId,supplierName:t.supplierName,orderNo:t.orderNo,drawing:t.drawing,color:t.color,lens:t.lens,productType:t.productType,quantity:t.quantity,unit:t.unit||'副',businessType:t.businessType||'finished_full_outsource',baselineStatus:pendingFinishedBaseline(t)?'pending':'confirmed',template:t.template,stages:t.stages.map(x=>({...x})),dueDate:t.dueDate,promisedDate:t.promisedDate,baselineStock:t.baselineStock,baselineStockReturned:t.baselineStockReturned,baseline:{cutoffDate:t.baseline.cutoffDate,...(!supplier?{note:t.baseline.note}:{})},acceptedAt:t.acceptedAt,acceptedDate:t.acceptedDate,closedAt:t.closedAt,version:t.version,createdAt:t.createdAt,updatedAt:t.updatedAt,lastException:t.lastException,status:finishedStatus(s,t),...b};
 }
 export function publicFinishedShipment(x:FinishedShipment){return {id:x.id,taskId:x.taskId,reference:x.reference,quantity:x.quantity,date:x.date,expectedDate:x.expectedDate,note:x.note,reworkId:x.reworkId,source:x.source,received:x.received,accepted:x.accepted,rejected:x.rejected,stocked:x.stocked,returned:x.returned,attachmentIds:x.attachmentIds,createdAt:x.createdAt,updatedAt:x.updatedAt,status:x.stocked+x.rejected===x.quantity?'已处理':x.accepted+x.rejected===x.received&&x.received===x.quantity?'验收完成':x.received>0?'已到货／待处理':'在途'};}

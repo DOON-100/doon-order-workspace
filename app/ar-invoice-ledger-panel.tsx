@@ -10,7 +10,7 @@ import { clientId } from '@/lib/client-id';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ExcelTable, useExcelColumnFilters } from './excel-table';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, CheckCircle2, Download, FileText, Paperclip, RefreshCw, Upload, X } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, Download, FileText, Paperclip, RefreshCw, Upload } from 'lucide-react';
 import type { ExcelFilterValue } from '@/lib/excel-filters';
 import type { WorkspaceNavigate } from '@/lib/handoff-navigation';
 import { request, dateTime } from './ui';

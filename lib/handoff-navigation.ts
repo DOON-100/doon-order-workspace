@@ -1,7 +1,6 @@
 import type {Member} from './domain';
 import {canUseFixedDataTools} from './fixed-data-tools-access';
 
-/** Final visible navigation from the handoff's installed overrides. Stable intranet routes remain valid. */
 export const handoffNavigation = [
  {id:'workbench',label:'工作台',group:'工作区',icon:'home'},
  {id:'mail',label:'邮箱',group:'工作区',icon:'mail'},
@@ -19,13 +18,13 @@ export const handoffNavigation = [
  {id:'business-rules',label:'知识与规则',group:'规则与管理',icon:'book'},
  {id:'settings',label:'系统设置',group:'规则与管理',icon:'settings'},
 ] as const;
-/** Original workspace names stay one click away alongside the new department pages. */
 export const directWorkspaceNavigation = [
  {id:'acetate-materials',label:'板料清单',icon:'book'},
  {id:'personal-tasks',label:'我的待办',icon:'production'},
  {id:'customer-projects',label:'客户项目开发',icon:'business'},
  {id:'sales',label:'业务工作台',icon:'business'},
  {id:'customer-quotes',label:'客户报价',icon:'chart'},
+ {id:'sales-order-entry',label:'销售开单',icon:'document'},
  {id:'customer-price-archive',label:'历史报价档案',icon:'text'},
  {id:'service-workspace',label:'客服工作台',icon:'support'},
  {id:'engineering-drawings',label:'工程画图部门',icon:'production'},
@@ -58,7 +57,6 @@ export const workspaceNavigation=[
  ...directWorkspaceNavigation.map(item=>({...item,group:'工作空间'})),
  ...handoffNavigation.filter(item=>item.id!=='workbench'&&!directWorkspaceIds.has(item.id)),
 ];
-/** Keep finished clerks' daily entry points above the long shared workspace list. */
 export function memberWorkspaceNavigation(member?:Member){
  if(canUseFixedDataTools(member))return [...workspaceNavigation,{id:'business-tools',label:'业务工具',group:'规则与管理',icon:'sliders'} as const];
  if(!member?.active||member.role!=='clerk'||!member.departments?.includes('finished'))return workspaceNavigation;
@@ -70,7 +68,6 @@ export type HandoffDocumentView = typeof handoffDocumentViews[number];
 export function isHandoffDocumentView(view:string):view is HandoffDocumentView{return (handoffDocumentViews as readonly string[]).includes(view);}
 export type WorkspaceNavigationContext={recordId?:string;customerId?:string;projectId?:string;orderId?:string;tab?:string};
 export type WorkspaceNavigate=(view:string,context?:WorkspaceNavigationContext)=>void;
-/** A new department stage keeps business scope, never another form's record/tab. */
 export function departmentNavigationContext(context:WorkspaceNavigationContext):WorkspaceNavigationContext{const {recordId:_recordId,tab:_tab,...scope}=context;return scope;}
 export const departmentTabs:Record<string,{view:string;label:string;phase:string}[]>={
  service:[{view:'service',label:'客户订单',phase:'订单总览'},{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'核对与上传'}],
@@ -88,7 +85,6 @@ export function workspacePrimaryView(view:string){const department=workspaceDepa
 export function resolveWorkspaceView(requested:string,context:WorkspaceNavigationContext={}){let view=({rules:'business-rules',knowledge:'business-rules',home:'workbench',inbox:'communications',mailbox:'mail',accounts:'customers',projects:'customer-projects'} as Record<string,string>)[requested]||requested;const department=workspaceDepartment(view);if(view===department&&context.tab&&departmentTabs[department]?.some(t=>t.view===context.tab))view=context.tab;return view;}
 export function readWorkspaceContext(search:string):WorkspaceNavigationContext{const params=new URLSearchParams(search),result:WorkspaceNavigationContext={};for(const key of ['recordId','customerId','projectId','orderId','tab'] as const){const value=params.get(key);if(value&&value.length<=160)result[key]=value;}if(result.tab==='assign-task'){result.tab='directory';delete result.recordId;}return result;}
 
-/** Existing production capabilities retained as secondary tools; no legacy route or record is removed. */
 export const existingBusinessTools = [
  {id:'sales',label:'业务工作台',group:'业务与客服',detail:'原业务交接、客户责任和订单协作'},
  {id:'customer-quotes',label:'客户报价',group:'业务与客服',detail:'中英报价明细、审批与正式版本'},

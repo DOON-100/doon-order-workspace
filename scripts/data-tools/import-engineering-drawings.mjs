@@ -1,4 +1,3 @@
-// Additive maintenance import. Defaults to preview; never reads passwords or sessions.
 import {DatabaseSync,backup} from 'node:sqlite';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -38,7 +37,6 @@ for(const row of sourceRows){
   if(!Object.prototype.hasOwnProperty.call(cells,address)||JSON.stringify(cells[address])!==JSON.stringify(cell?.v??''))throw new Error(`Source content mismatch at ${address}; no data written.`);
  }
 }
-// Preserve each original row, including identical rows. No fuzzy name/customer linking.
 const originalColumns=['状态','客户编号','画图类型','需求发出时间','新款数量','改图数量','需求者','款号','画图备注','画图人员','截止日期','完成日期','老郑审批确认'];
 const originalCell=(row,col)=>row.sourceValues[XLSX.utils.encode_cell({r:row.sourceRow-1,c:col})];
 const sourceText=(row,col)=>String(originalCell(row,col)).trim();

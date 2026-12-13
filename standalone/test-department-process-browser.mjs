@@ -1,4 +1,3 @@
-// Full browser checks against an isolated build and a fresh synthetic database only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -72,7 +71,6 @@ try{
  await page.goto(origin+'/process-workspace?tab=iqc&recordId='+id);await page.getByRole('region',{name:'流程作业记录编辑'}).waitFor();editor=page.getByRole('region',{name:'流程作业记录编辑'});assert.equal(await editor.getByLabel('检验数量',{exact:true}).inputValue(),'10');assert.equal(await editor.getByLabel('补充说明 / 本次修改原因',{exact:true}).inputValue(),'Synthetic follow-up evidence');
  await page.screenshot({path:path.join(root,'process-editor-desktop.png'),fullPage:true});
  pass('Numeric quantities save, versions survive reload, history is readable, and dirty navigation is blocked.');
- // A second writer advances the record. The first writer must keep its own draft and show the conflict.
  await editor.getByLabel('补充说明 / 本次修改原因',{exact:true}).fill('Unsaved local change');
  records=(await api('workspace/process-data?type=iqc')).records;const remote=records[0];
  const fields=['id','version','type','customerId','orderId','teamId','title','batch','ownerId','responsibleId','plannedDate','actualDate','status','inputBasis','inputVersion','outputEvidence','gateStatus','blocker','nextAction','nextOwnerId','nextDueDate','notes','details'];

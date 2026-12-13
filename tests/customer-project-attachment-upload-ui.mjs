@@ -1,4 +1,3 @@
-// Real component event tests, synthetic hooks and in-memory files only. No server/browser/database.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const H={slots:[],effects:[],index:0,changed:false};globalThis.__cpauHooks=H;
@@ -38,7 +37,6 @@ try{
  let attempts=0;handler=async(_action,body)=>{if(body.get('file').name==='pasted.png'&&++attempts===1)throw Error('Synthetic uncertain network reply');return {ok:true};};submit();await flush();assert.equal(requests.length,2);assert.equal(refreshes,1);assert.equal(closed,0);assert.equal(dirty,true);assert.ok(text().includes('上传失败'));assert.equal(named('上传文件说明').props.disabled,true);
  for(const entry of requests){assert.equal(entry.action,'customer-project-attachment');assert.equal(entry.body.get('projectId'),'synthetic-project-a');assert.equal(entry.body.get('roundId'),'synthetic-round-a');assert.equal(entry.body.get('category'),'general');assert.equal(entry.body.get('note'),'Synthetic batch note');}
  assert.deepEqual(new Uint8Array(await requests[0].body.get('file').arrayBuffer()),new Uint8Array(await pdf.arrayBuffer()));assert.equal(requests[0].body.get('file').name,pdf.name);
- // A new render cannot move an already-open queue to another project/round.
  props={...props,target:{...props.target,projectId:'synthetic-project-b',roundId:'synthetic-round-b'}};render();named('重试上传 pasted.png').props.onClick();await flush();assert.equal(requests.length,3);assert.equal(requests.filter(row=>row.body.get('file').name===pdf.name).length,1);assert.equal(requests.at(-1).body.get('projectId'),'synthetic-project-a');assert.equal(requests.at(-1).body.get('roundId'),'synthetic-round-a');assert.equal(requests.at(-1).body.get('note'),'Synthetic batch note');assert.deepEqual(new Uint8Array(await requests.at(-1).body.get('file').arrayBuffer()),new Uint8Array(await png.arrayBuffer()));assert.equal(dirty,false);assert.equal(unloadBlocked(),false);assert.equal(refreshes,2);submit();await flush();assert.equal(requests.length,3);named('关闭上传对话框').props.onClick();assert.equal(closed,1);
  console.log('PASS partial failure remains open, retry retains exact bytes/scope/note and never resends successful items');
 

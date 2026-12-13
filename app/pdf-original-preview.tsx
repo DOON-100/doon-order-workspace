@@ -3,7 +3,6 @@ import {useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import type {PDFDocumentLoadingTask,PDFDocumentProxy,RenderTask} from 'pdfjs-dist';
 
-/** Render only the already authorized in-memory original; no PDF URL or new permission path. */
 export function PdfOriginalPreview({blob,filename,onLoaded,onError}:{blob?:Blob;filename:string;onLoaded:()=>void;onError:()=>void}){
  const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[page,setPage]=useState(1),[zoom,setZoom]=useState(1),[width,setWidth]=useState(800),[rendering,setRendering]=useState(true);
  const container=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),callbacks=useRef({onLoaded,onError});callbacks.current={onLoaded,onError};
@@ -14,7 +13,6 @@ export function PdfOriginalPreview({blob,filename,onLoaded,onError}:{blob?:Blob;
   void (async()=>{try{
    if(!blob)throw new Error('Original unavailable');
    const [library,worker,bytes]=await Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'),import('pdfjs-dist/legacy/build/pdf.worker.min.mjs'),blob.arrayBuffer()]);if(!active)return;
-   // PDF.js supports an in-process worker handler. Both modules are bundled same-origin.
    (globalThis as typeof globalThis & {pdfjsWorker?:{WorkerMessageHandler:unknown}}).pdfjsWorker={WorkerMessageHandler:worker.WorkerMessageHandler};
    loading=library.getDocument({data:new Uint8Array(bytes),useSystemFonts:true,useWorkerFetch:false,useWasm:false});
    const document=await loading.promise;if(!active){await loading.destroy();return;}if(!document.numPages)throw new Error('No pages');setPdf(document);

@@ -1,4 +1,3 @@
-// Shared calendar schedules. Legacy {time, timezone} stays daily, without migration.
 const weekdays=['周一','周二','周三','周四','周五','周六','周日'];
 export function validateSchedule(input){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!['time','timezone','frequency','weekdays'].includes(k))||!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.time)||input.timezone!=='Asia/Shanghai')throw new Error('定时任务使用北京时间 HH:mm。');

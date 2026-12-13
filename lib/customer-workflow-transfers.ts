@@ -1,9 +1,9 @@
 import {z} from 'zod';
-import {all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {AppError,json} from './store';
 import {customerPoolEligibility,workflowDate,workflowId,workflowToday,workflowToken,workflowVersion} from './customer-workflow';
 import {customerPrimarySalesMemberId,customerSalesMemberIds} from './customer-workflow-responsibility';
-import {workflowCapabilities,workflowCommit,workflowCustomer,workflowProfile,workflowReplay,workflowState,workflowVersionCheck} from './customer-workflow-api';
+import {workflowCapabilities,workflowCommit,workflowCustomer,workflowProfile,workflowState,workflowVersionCheck} from './customer-workflow-api';
 import {customerTaskDtos,customerTaskOpenStatuses,customerTaskRevisionChanges,type CustomerWorkflowTask} from './customer-workflow-tasks';
 
 const reason=z.string().trim().min(1,'请填写原因或确认说明').max(3000);
@@ -20,7 +20,7 @@ const schemas={
  'claim':z.object({...base,next:z.string().trim().min(1).max(300),nextDate:workflowDate.refine(Boolean,'请填写下次跟进日期'),reason}).strict(),
  'claim-approve':z.object({...base,id:workflowId,requestVersion:workflowVersion,note:reason}).strict(),
 } as const;
-function customerRecord(s:State,id:string){const customer=all(s,'customer_account').find(c=>c.id===id) as CustomerAccount|undefined;if(!customer||!customer.active)throw new AppError('客户不存在或已停用。',403);return customer;}
+function customerRecord(s:State,id:string){const customer=recordOfKind<CustomerAccount>(s,'customer_account',id);if(!customer||!customer.active)throw new AppError('客户不存在或已停用。',403);return customer;}
 function targetMember(s:State,id:string){const m=all(s,'member').find(m=>m.id===id&&m.active&&m.role==='sales') as Member|undefined;if(!m)throw new AppError('请选择一位有效销售成员。');return m;}
 function requestRecord(s:State,kind:string,input:any){const item=all(s,kind).find(r=>r.id===input.id&&r.customerId===input.customerId);if(!item||item.status!=='pending')throw new AppError('申请已处理或不存在，请刷新核对。',409);workflowVersionCheck(item,input.requestVersion);return item;}
 function stateRecord(s:State,m:Member,id:string){const before=workflowState(s,id);return {...before,id:before?.id||newId('customer_workflow_state'),kind:'customer_workflow_state',customerId:id,version:(before?.version||0)+1,next:before?.next||'',nextDate:before?.nextDate||'',followState:before?.followState||'待安排',latestFollowupOn:before?.latestFollowupOn||'',updatedAt:now(),updatedBy:m.name} as Entity;}
@@ -35,8 +35,6 @@ export function customerWorkflowTransferGet(action:string,req:Request,s:State,m:
  const handoffs=all(s,'customer_workflow_handoff').filter(r=>m.role==='admin'||r.to===m.id||allowed.has(r.customerId));
  const poolRequests=all(s,'customer_workflow_pool_request').filter(r=>m.role==='admin'||r.actorId===m.id||allowed.has(r.customerId));
  const claims=all(s,'customer_workflow_claim').filter(r=>m.role==='admin'||r.actorId===m.id);
- // Pool is deliberately a small summary projection; no contacts, notes, files,
- // profile metadata, bank details, customer history or followup text is included.
  const pool=['admin','sales'].includes(m.role)?customers.filter(c=>workflowState(s,c.id)?.inPool===true).map(c=>summary(s,c)):[];
  const relevant=new Set([...allowed,...handoffs.map(r=>r.customerId),...claims.map(r=>r.customerId)]);
  return json({pool,handoffs:handoffs.map(safeRequest),poolRequests:poolRequests.map(safeRequest),claims:claims.map(safeRequest),tasks:customerTaskDtos(s,m),customers:customers.filter(c=>relevant.has(c.id)).map(c=>summary(s,c)),sales:all(s,'member').filter(row=>row.active&&row.role==='sales').map(row=>({id:row.id,name:row.name})),canApprove:m.role==='admin'});
@@ -52,8 +50,6 @@ export async function customerWorkflowTransferPost(action:string,req:Request,s:S
  else workflowCustomer(s,m,customer.id);
  if(['primary','pool-approve','pool-reject','claim-approve'].includes(name)&&!admin)throw new AppError('此操作须由管理员确认。',403);
  if(['handoff','pool-request'].includes(name)&&!admin&&primary!==m.id)throw new AppError('此操作须由当前明确主负责人发起。',403);
- // Replays of pending outsider claim/handoff use the same actor/fingerprint but
- // cannot rely on broad full-customer access. Replayed records reveal no content.
  const previous=all(s,'customer_workflow_request').find(r=>r.id==='customer_workflow_request_'+input.token);
  if(previous){
   const {sha}=await import('./workbooks');if(previous.actorId!==m.id||previous.action!==action||previous.fingerprint!==await sha(JSON.stringify(input)))throw new AppError('请求编号冲突。',409);return json({ok:true,idempotent:true,customerId:customer.id});

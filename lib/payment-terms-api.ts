@@ -1,6 +1,6 @@
 import {arModuleAccess,arPendingMessage} from './ar-module-access';
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {sha} from './workbooks';
 import {eligiblePaymentTermAuthorizer,paymentTermAuthority,paymentTermAuthorityId,paymentTermById,paymentTermContentSchema,paymentTermKind,paymentTermsCapabilities,type PaymentTerm,type PaymentTermAuthority,type PaymentTermsFeed} from './payment-terms';
@@ -40,7 +40,7 @@ export async function paymentTermsPost(action:string,req:Request,s:State,m:Membe
  const at=now();let item:PaymentTerm|PaymentTermAuthority;
  if(name==='authorizers-save'){
   if(s.records.some(r=>r.id===paymentTermAuthorityId&&r.kind!=='payment_term_authority'))throw new AppError('付款授权配置编号被其他记录占用。',409);const old=paymentTermAuthority(s);if((old?.version||0)!==input.version)throw new AppError('授权名单已变化，请刷新后核对。',409);
-  for(const memberId of input.authorizerMemberIds){const owner=all(s,'member').find(r=>r.id===memberId) as Member|undefined;if(!owner||!eligiblePaymentTermAuthorizer(s,owner))throw new AppError('请选择在职业务或管理员账号；取数只读账号不能被指定。',403);}
+  for(const memberId of input.authorizerMemberIds){const owner=recordOfKind(s,'member',memberId) as Member|undefined;if(!owner||!eligiblePaymentTermAuthorizer(s,owner))throw new AppError('请选择在职业务或管理员账号；取数只读账号不能被指定。',403);}
   item={...old,id:paymentTermAuthorityId,kind:'payment_term_authority',version:(old?.version||0)+1,authorizerMemberIds:input.authorizerMemberIds,reason:input.reason,updatedAt:at,updatedById:m.id};
  }else{
   if((before?.version||0)!==input.version)throw new AppError('付款条件已变化，请刷新后核对；未覆盖其他人的更改。',409);

@@ -4,7 +4,6 @@ import {Input} from '@/components/ui/input';
 import {moneyEntry} from '@/lib/money-entry';
 type Props=Omit<ComponentProps<typeof Input>,'value'|'onChange'|'type'> & {value:string;onChange:(event:{target:{value:string}})=>void;currency?:string;signed?:boolean;precision?:number};
 const CCY_SYMBOLS:Record<string,string>={USD:'$',CNY:'¥',RMB:'¥',HKD:'$',EUR:'€',GBP:'£',JPY:'¥',AUD:'$',CAD:'$'};
-/** Shared bank-style preview; storage value remains an exact, ungrouped decimal string. */
 export function MoneyInput({value,onChange,currency='',signed=false,precision=2,onFocus,onBlur,...props}:Props){
  const [focused,setFocused]=useState(false),ref=useRef<HTMLInputElement>(null),entry=moneyEntry(value,precision,signed),sym=CCY_SYMBOLS[currency.toUpperCase()]||'';
  useEffect(()=>ref.current?.setCustomValidity(entry.error),[entry.error]);

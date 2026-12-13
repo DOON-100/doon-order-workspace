@@ -1,4 +1,3 @@
-// Real relocated CLI entry points, synthetic inputs and isolated SQLite only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -94,7 +93,6 @@ const workbookHash=sha(await fs.readFile(workbookPath)),expectationsPath=await w
 const mismatch=run(purchase,'import-purchase-live.mjs',[workbookPath,'2026-01-02'],{success:false,env:{DOON_IMPORT_EXPECTATIONS:expectationsPath}});
 assert.match(mismatch.stderr,/源文件数量与本次验收不一致/);assert.equal(entities(purchase).filter(row=>row.kind==='purchase').length,0);
 await assertPreserved(purchase,purchaseBefore);assert.equal(sha(await fs.readFile(workbookPath)),workbookHash);
-// A preview persists its source and job for review, but does not commit purchase rows.
 assert(entities(purchase).some(row=>row.kind==='purchase_import'));
 pass('purchase count mismatch retains review evidence but commits no purchase rows and preserves originals');
 await writeJson(purchase,'expectations.json',{rows:2,orders:1,suppliers:1});

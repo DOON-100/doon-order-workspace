@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Synthetic records only: exercise persisted assignments and the real attachment API.
 export async function runServiceTeamAssignmentCases({ok,call,state,pass,rawRecords,rawUpdate}){
  const users={};
  for(const [key,role] of [['follow','clerk'],['review','clerk'],['sales','sales'],['outsider','sales'],['finance','finance']]){
@@ -36,7 +35,6 @@ export async function runServiceTeamAssignmentCases({ok,call,state,pass,rawRecor
  for(const patch of [{teamId:otherTeam.id},{ownerId:mid('outsider')},{ownerId:mid('sales')},{salesReviewerId:mid('review')},{serviceReviewerId:mid('follow')},{ownerId:mid('finance')}])await deny('service-save',{...base,...assignment,...patch});
  await deny('service-save',{...base,...assignment},users.outsider);
  await deny('service-save',{...base,...assignment,id:record.id,version:record.version+1});
- // Older clients omit all new fields; they must not erase previously saved routing.
  record=(await ok('service-save',{...base,id:record.id,version:record.version,description:'旧客户端修改说明'},users.follow)).record;
  for(const [key,value] of Object.entries(assignment))assert.equal(record[key],value);
  const history=(await ok('service-history?id='+record.id,undefined,users.follow)).history;

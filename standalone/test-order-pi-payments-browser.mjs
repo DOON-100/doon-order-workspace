@@ -1,4 +1,3 @@
-// Synthetic accounts/data only. The temporary server never uses 8797 or live files.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

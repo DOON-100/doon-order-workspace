@@ -3,9 +3,8 @@ import {bucket,AppError} from './store';
 import type {Entity,Order} from './domain';
 import type {AcetateMaterialSnapshot} from './acetate-materials';
 
-const xml=(v:unknown)=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+import {escapeXml as xml} from './markup-escape';
 const main='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships',pkg='http://schemas.openxmlformats.org/package/2006/relationships';
-/** Append a separate adoption sheet without rewriting the customer's original sheets, formulas or drawings. */
 export async function appendAcetateAdoptions(bytes:ArrayBuffer|Uint8Array,orders:Order[],latest:Map<string,Entity>){
  const adopted=orders.flatMap(o=>(latest.get(o.id)?.materials||[]).flatMap((r:{snapshot?:AcetateMaterialSnapshot})=>r.snapshot?[{o,v:r.snapshot}]:[]));
  if(!adopted.length)return bytes instanceof Uint8Array?new Uint8Array(bytes).buffer:bytes;if(adopted.length>1000)throw new AppError('本次采用的板料超过1000项，请分批导出订单，避免漏图。');
@@ -22,7 +21,6 @@ export async function appendAcetateAdoptions(bytes:ArrayBuffer|Uint8Array,orders
  for(let i=0;i<adopted.length;i++){
   const {o,v}=adopted[i],row=i+2;rows.push(`<row r="${row}" ht="85" customHeight="1">`+[o.orderNo,o.drawing,v.supplier,v.code,v.descriptionZh||'中文颜色待核对',v.size,v.selectedThickness??'待选',v.imageKey?'':'原资料缺图',v.imageKind,v.material,v.erpCode,v.catalogVersion,v.sourceDate,v.descriptionOriginal,v.source,v.selectedPart].map((x,j)=>cell(String.fromCharCode(65+j),row,x)).join('')+'</row>');
   if(!v.imageKey)continue;
-  // File keys come only from server-resolved immutable snapshots.
   if(!/^acetate-image-[a-f0-9]{64}\.(jpg|png)$/.test(v.imageKey))throw new AppError('采用板料图片标识无效。');
   let image=media.get(v.imageKey);if(!image){const obj=await bucket().get(v.imageKey);if(!obj)throw new AppError('采用时的板料图片缺失，未生成不完整订单。');const raw=new Uint8Array(await new Response(obj.body).arrayBuffer());const type=v.imageKey.endsWith('.png')?'png':'jpeg',path=`xl/media/${prefix}-${media.size}.${type==='png'?'png':'jpg'}`;image={path,type};media.set(v.imageKey,image);z[path]=raw;}
   const imageRid='image'+i;drawRels.push(`<Relationship Id="${imageRid}" Type="${rel}/image" Target="../media/${image.path.split('/').at(-1)}"/>`);

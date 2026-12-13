@@ -1,4 +1,3 @@
-/** Shared by the PI form and server. Date-only arithmetic uses natural days, with the trigger day as day zero. */
 type DueRecord=Record<string,any>;
 const fields:Record<string,string>={issue:'issueDate',sent:'sentDate',shipment:'shipmentDate',completed:'completedDate',before:'plannedShipmentDate',month_end:'shipmentDate',fixed:'fixedDueDate'};
 const labels:Record<string,string>={issueDate:'开立日期',sentDate:'实际发送日期',shipmentDate:'本批实际出货日期',completedDate:'实际出齐日期',plannedShipmentDate:'计划出货日期',fixedDueDate:'固定付款日'};

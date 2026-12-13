@@ -8,6 +8,8 @@ import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-
 import {quoteRequestGet,quoteRequestPost} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
 import {mesDashboardGet,mesDashboardPost} from '@/lib/mes-dashboard-api';
+import {readDeliveryDateEvidence} from '@/lib/delivery-date-evidence';
+import {deliveryDashboardExport} from '@/lib/delivery-dashboard-export';
 import {processChangeGet,processChangePost} from '@/lib/process-change-api';
 import {purchaseChangeGet,purchaseChangePost} from '@/lib/purchase-change-api';
 import {assertHandoffProductionGate,requiresProductionGate} from '@/lib/handoff-production-gate';
@@ -16,7 +18,7 @@ import {drawingCorrectionPost} from '@/lib/drawing-correction-api';
 import {engineeringDrawingGet,engineeringDrawingPost} from '@/lib/engineering-drawing-api';
 import {engineeringSopGet,engineeringSopPost} from '@/lib/engineering-sop-api';
 import {finishedSupplierGet,finishedSupplierPost,assertLegacyFinishedMutation} from '@/lib/finished-supplier-api';
-import {warehouse,balance,currentStage,ownerLabel} from '@/lib/ledger';
+import {active,warehouse,balance,currentStage,ownerLabel} from '@/lib/ledger';
 import {departmentColumns} from '@/lib/departments';
 import {operationGet,operationPost} from '@/lib/operations';
 import {syncFollowColumns} from '@/lib/ledger-edit';
@@ -25,7 +27,7 @@ import {z} from 'zod';
 import {personnelTypeOf} from '@/lib/domain';
 import {actor,audit,AppError,bucket,commit,database,enroll,failure,json,sameOrigin,snapshot,readVersion} from '@/lib/store';
 import {publishWithNewObjects} from '@/lib/workspace-object-publication';
-import {all,indexReadState,recordById,allowedFields,broad,readsAllOrders,roles,businessKey,canRead,clean,email,fields,fieldLabels,mergeFields,newId,normalizeField,now,packed,productTypeOf,progress,validApproval,type Entity,type Member,type Order,type Report,type State,type PreviewRow} from '@/lib/domain';
+import {all,countPreviewRows,indexReadState,recordById,allowedFields,broad,readsAllOrders,roles,canRead,clean,email,fields,fieldLabels,mergeFields,newId,normalizeField,now,packed,productTypeOf,progress,validApproval,type Entity,type Member,type Order,type Report,type State} from '@/lib/domain';
 import {makeWorkbook,openWorkbook,previewOrders,previewReports,sha,sheetRows,suggestMapping,isOriginalLedger,detectHeader} from '@/lib/workbooks';
 import {canSeeSupplierPrice} from '@/lib/suppliers';
 import {customerQuoteGet,customerQuotePost} from '@/lib/customer-quote-api';
@@ -37,7 +39,7 @@ import {canUseIeQuotes,canFinalApproveIeSales} from '@/lib/ie-quote-access';
 import {customerPriceArchiveGet,customerPriceArchivePost} from '@/lib/customer-price-archive-api';
 import {customerQuotePolicyPost} from '@/lib/customer-quote-policy-api';
 import {canReadCustomerPriceAudit,publicCustomerPriceAudit} from '@/lib/customer-price-audit';
-import {eligibleCustomerQuoteAccounts,canReadCustomerQuoteHistory,readableCustomerQuoteAccounts} from '@/lib/customer-quote-access';
+import {canReadCustomerQuoteHistory,readableCustomerQuoteAccounts} from '@/lib/customer-quote-access';
 import {assertFrameworkMemberDisableAllowed} from '@/lib/framework-offboarding';
 import {serviceWorkspaceGet,serviceWorkspacePost} from '@/lib/service-workspace-api';
 import {customerProjectGet,customerProjectPost} from '@/lib/customer-project-api';
@@ -52,7 +54,7 @@ import {customerWorkflowGet,customerWorkflowPost} from '@/lib/customer-workflow-
 import {customerProjectFinanceGet,customerProjectFinancePost,projectFinanceSchemas} from '@/lib/customer-project-finance-api';
 import {canReadServiceRecord} from '@/lib/service-workspace';
 import {collaborationAssignments} from '@/lib/collaboration-api';
-import {canUseCustomerQuotes,canReadCustomerQuote,type CustomerQuote} from '@/lib/customer-quotes';
+import {canReadCustomerQuote,type CustomerQuote} from '@/lib/customer-quotes';
 import {businessTeamAuditPredicate,businessTeamData,businessTeamHeader,requireBusinessTeamScope,scopeBusinessTeamPayload,scopeBusinessTeamResponse,filterBusinessTeamRows} from '@/lib/business-team-scope';
 import {arWorkspaceGet,arWorkspacePost} from '@/lib/ar-workspace-api';
 import {arOrderPiGet,arOrderPiPost} from '@/lib/ar-order-pi-api';
@@ -60,8 +62,9 @@ import {arOrderPiFileGet,arOrderPiFilePost} from '@/lib/ar-order-pi-files';
 import {arOrderPiPaymentsGet,arOrderPiPaymentsPost} from '@/lib/ar-order-pi-payments';
 import {arInvoiceLedgerGet,arInvoiceLedgerPost} from '@/lib/ar-invoice-ledger-api';
 import {arCustomerProfilesGet,arCustomerProfilesPost} from '@/lib/ar-customer-profiles-api';
-import {arHistoryMaintenanceGet,arHistoryMaintenanceKinds,arHistoryMaintenancePost,arHistoryMaintenanceReads,arHistoryMaintenanceWrite} from '@/lib/ar-history-maintenance-api';
 import {arMasterLedgerGet,arMasterLedgerPost} from '@/lib/ar-master-ledger-api';
+import {arHistoryMaintenanceGet,arHistoryMaintenanceKinds,arHistoryMaintenancePost,arHistoryMaintenanceReads,arHistoryMaintenanceWrite} from '@/lib/ar-history-maintenance-api';
+import {canUseSalesEntry,salesEntryGet,salesEntryKinds,salesEntryPost,salesEntryReads,salesEntryWrites} from '@/lib/sales-order-entry-api';
 import {paymentTermsGet,paymentTermsPost} from '@/lib/payment-terms-api';
 import {kingdeePendingGet,kingdeePendingPost} from '@/lib/kingdee-pending-api';
 import {kingdeeReadonlyGet} from '@/lib/kingdee-readonly-api';
@@ -76,9 +79,6 @@ import {outsourcingCatalogGet,outsourcingCatalogPost} from '@/lib/outsourcing-ca
 import {outsourcingWorkbookGet,outsourcingWorkbookPost} from '@/lib/outsourcing-workbook-api';
 import {metalOutsourcingGet,metalOutsourcingPost} from '@/lib/metal-outsourcing-api';
 export const dynamic='force-dynamic';
-// Every action used to read the whole workspace on each request. The audit trail
-// and archive rows now make that tens of megabytes, so reads that only inspect
-// their own records declare the kinds they need and skip the rest.
 const navigationReadKinds=['member','customer_account','customer_project_team','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
 const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
 const quoteRequestReadKinds=['member','customer_account','customer_quote_access','ar_access_grant','ie_quote_policy','quote_request','quote_request_attachment','ie_quote'] as const;
@@ -89,6 +89,9 @@ const priceArchiveReadKinds=['customer_price_archive','customer_price_selection'
 const scopedReadKinds:Record<string,readonly string[]>={
  'data-navigation':navigationReadKinds,
  'data-navigation-team':teamDirectoryReadKinds,
+ 'data-imports':[...navigationReadKinds,'import','ledger_import'],
+ 'offboarding-directory':['member','framework_offboarding_plan','framework_offboarding_history'],
+ 'notification-directory':['member','member_notification_mailbox','ie_quote_notification_mailbox'],
  'business-team-data':teamDirectoryReadKinds,
  'project-collaboration-data':['member','customer_account','customer_project_team','customer_quote_access','ar_access_grant','customer_project','customer_project_round','customer_project_task','customer_project_followup','customer_project_collaboration_task','customer_project_assignment_roster','ar_order_pi','ar_order_pi_claim','ar_order_pi_claim_event','ar_order_pi_todo_open','ar_order_pi_receipt','ar_order_pi_receipt_cancel','ar_order_pi_claim_match'],
  'quote-request-data':quoteRequestReadKinds,
@@ -120,10 +123,8 @@ const scopedReadKinds:Record<string,readonly string[]>={
  'outsourcing-workbook-sheet':['member','outsourcing_workbook_archive'],
  'outsourcing-workbook-file':['member','outsourcing_workbook_archive'],
 };
-// These current views need several linked record kinds for authorization and workgroup
-// association. None reads the generic audit trail; histories keep their own routes.
 const currentReadActions=new Set([
- 'customer-quotes','customer-quote-completed','ie-quotes',
+ 'customer-quotes','customer-quote-completed','ie-quotes','ie-quote-handoffs',
  'unified-communication-data','handoff-business-data','framework-channels','service-data',
  'ar-order-pi-data','ar-order-pi-payments-data','ar-pi-statements',
  'kingdee-sales-data','sales-order-sources-data',
@@ -131,17 +132,21 @@ const currentReadActions=new Set([
 ]);
 
 function scopedReadAction(action:string,params:URLSearchParams,team:boolean){
+ if(!team&&action==='framework-offboarding'&&!params.get('memberId'))return 'offboarding-directory';
+ if(!team&&action==='member-notification-mailboxes')return 'notification-directory';
  if(action==='data'&&params.get('scope')==='navigation')return team?'data-navigation-team':'data-navigation';
+ if(action==='data'&&params.get('scope')==='imports')return team?'data-navigation-team':'data-imports';
  if(action==='quote-request-data'&&team&&params.get('mine')!=='1')return 'quote-request-data-team';
  if(team&&['drawing-data','sop-data','pmc-data','factory-orders','factory-order-templates','customer-price-archive'].includes(action))return action+'-team';
  return action;
 }
-// A working snapshot can serve current records and audit access rules without loading audit entries.
 const workspaceDataSnapshot=()=>snapshot(undefined,{excludeAudit:true});
 async function workspaceDataAudits(s:State,m:Member,orderIds:Set<string>,orderId?:string,teamId=''):Promise<Entity[]>{
  const db=database(),result:Entity[]=[];let cursor:string|undefined;
- const inTeam=businessTeamAuditPredicate(s,teamId),batchSize=orderId===undefined?512:64;
+ const inTeam=businessTeamAuditPredicate(s,teamId),batchSize=orderId===undefined?250:64;
+ const {yieldAuditBatch}=db as typeof db&{yieldAuditBatch?:()=>Promise<void>};
  while(result.length<250){
+  if(yieldAuditBatch)await yieldAuditBatch();
   const sql="SELECT CAST(rowid AS TEXT) AS cursor,data FROM records WHERE kind='audit'"+
    (orderId===undefined?'':" AND json_extract(data,'$.lineId')=?")+(cursor===undefined?'':' AND rowid<?')+' ORDER BY rowid DESC LIMIT '+batchSize;
   const params=[orderId,cursor].filter((value):value is string=>value!==undefined),statement=db.prepare(sql);
@@ -160,8 +165,6 @@ async function workspaceDataAudits(s:State,m:Member,orderIds:Set<string>,orderId
  return result;
 }
 
-// An order history or a legacy audit feed reads data after its initial snapshot.
-// Rebuild the response from a fresh authorization snapshot if a write intervenes.
 async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:State,m:Member)=>Promise<Response>){
  for(let attempt=0;attempt<3;attempt++){
   const s=indexReadState(await readState()),m=await actor(s),response=await read(s,m);
@@ -214,32 +217,19 @@ async function orderHistory(req:Request,s:State,m:Member,id:string){
 
 function visibleWorkspaceAudit(s:State,m:Member,record:Entity,orderIds:Set<string>){
  const target=recordById(s,record.targetId),parts=[target,record.before,record.after].filter(Boolean);
- // Followup records keep exact source permissions.
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('business_followup')))return false;
- // Process snapshots are available only through their responsibility-scoped history.
  if(parts.some(v=>typeof v.kind==='string'&&(v.kind.startsWith('process_record')||v.kind.startsWith('quote_request'))))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('fixed_tool_')))return false;
- // Shared definitions and restricted originals have independent history/access rules.
  if(parts.some(v=>typeof v.kind==='string'&&(v.kind.startsWith('outsourcing_catalog')||v.kind.startsWith('outsourcing_workbook'))))return false;
- // Metal prices and multi-source documents have independent access rules. A
- // readable legacy SKU must not expose a commercial snapshot through this feed.
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('metal_')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('sales_color_')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('sales_order_source')))return false;
+ if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('sales_entry_')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('kingdee_sales_')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&(v.kind.startsWith('ar_')||v.kind.startsWith('payment_term'))))return false;
- // Engineering has an independent, scoped history endpoint. Never expose its
- // source emails or snapshots through the broad production audit feed.
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('engineering_')))return false;
- // Manual communication drafts have their own responsibility-scoped history.
- // Broad PMC order access does not include these commercial source snapshots.
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('unified_communication')))return false;
- // Handoff business sources, customer profiles and channel/settings records have
- // independent authorization. Production-wide order access must not expose
- // their raw before/after values through the generic audit feed.
  if(parts.some(v=>typeof v.kind==='string'&&['handoff_business_','customer_shared_','customer_workflow_','framework_'].some(prefix=>v.kind.startsWith(prefix))))return false;
- // Project histories have their own customer/finance authorization. Broad PMC
- // order access must never expose project commercial or receipt snapshots.
  if(parts.some(v=>typeof v.kind==='string'&&(v.kind.startsWith('customer_project')||v.kind.startsWith('project_'))))return false;
  const priceArchive=canReadCustomerPriceAudit(s,m,record);if(priceArchive!==null)return priceArchive;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('service_'))){
@@ -261,6 +251,21 @@ function filterOrders(orders:Order[],reports:Report[],m:Member,f:Record<string,s
  const q=clean(f.q).toLowerCase();return o.lifecycle!=='archived'&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,productTypeOf(o)].some(v=>v.toLowerCase().includes(q)))&&(!f.customer||o.customer===f.customer)&&(!f.owner||o.ownerUsername===f.owner||ownerLabel(o)===f.owner)&&(!f.mine||!!m.username&&o.ownerUsername===m.username)&&(!f.status|| (f.status==='unfinished'?(balance(o,reports)??o.quantity)>0:f.status==='packed'?(balance(o,reports)??o.quantity)<=0: f.status==='late'?!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0:true));});}
 function validatePatch(input:unknown){if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('字段内容无效。');const patch:Record<string,any>={};for(const [k,v] of Object.entries(input)){if(!fields.some(([key])=>key===k))throw new AppError('不支持的修改字段。');try{patch[k]=normalizeField(k,v);}catch(e){throw new AppError(`${fieldLabels[k]}：${(e as Error).message}`);}}return patch;}
 function fileResponse(bytes:BodyInit,name:string,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
+function workspaceContext(s:State,m:Member){
+ return {
+  me:m,revision:s.revision,arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),
+  canUseSalesEntry:canUseSalesEntry(s,m),
+  customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),
+  quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),
+  members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),
+  integration:{mode:'file',mesConnected:false,kingdeeConnected:false},
+ };
+}
+function workspaceImports(s:State,m:Member){
+ const readAll=broad(m);
+ const imports=all(s,'import').filter(r=>readAll||r.actorId===m.id).map(({rows,...job})=>({...job,counts:countPreviewRows(rows)})).reverse();
+ return {imports,ledgerImports:readAll?all(s,'ledger_import'):[]};
+}
 async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const {action}=await ctx.params,url=new URL(req.url);
  const catalog=await outsourcingCatalogGet(action,req,s,m);if(catalog)return catalog;
@@ -269,8 +274,8 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const businessFollowup=await businessFollowupGet(action,req,s,m);if(businessFollowup)return businessFollowup;
  const supplier=await finishedSupplierGet(action,req,s,m);if(supplier)return supplier;
  if(m.role==='supplier')throw new AppError('供应商只能访问获分配的成品外发任务。',403);
- // Navigation and self-contained pages do not need the legacy order ledger.
- if(action==='data'&&url.searchParams.get('scope')==='navigation')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],ledgerImports:[],outsource:[],receipts:[],me:m,revision:s.revision,orders:[],reports:[],members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:[],corrections:[],attachments:[],imports:[],audits:[],exports:[],asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ const scope=action==='data'?url.searchParams.get('scope'):null;
+ if(scope==='navigation'||scope==='imports')return json({...workspaceContext(s,m),...(scope==='imports'?workspaceImports(s,m):{imports:[],ledgerImports:[]}),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],outsource:[],receipts:[],orders:[],reports:[],comments:[],corrections:[],attachments:[],audits:[],exports:[],asOf:now()});
  const orders=visible(s,m),ids=new Set(orders.map(o=>o.id));
  const kingdeeSales=await kingdeeSalesGet(action,req,s,m);if(kingdeeSales)return kingdeeSales;
  const kingdeeSync=await kingdeeSyncGet(action,req,s,m);if(kingdeeSync)return kingdeeSync;
@@ -295,7 +300,12 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const quotation=await customerQuoteGet(action,req,s,m);if(quotation)return quotation;
  const service=await serviceWorkspaceGet(action,req,s,m);if(service)return service;
  const operation=await operationGet(action,req,s,m);if(operation)return operation;
- if(action==='data')return json({arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),ledgerImports:all(s,'ledger_import').filter(r=>broad(m)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),me:m,revision:s.revision,orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),imports:all(s,'import').filter(r=>broad(m)||r.actorId===m.id).map(({rows,...r})=>({...r,counts:Object.fromEntries(['new','update','conflict','skip','error'].map(k=>[k,rows.filter((r:PreviewRow)=>r.status===k).length]))})).reverse(),audits:url.searchParams.get('includeAudit')==='0'?[]:await workspaceDataAudits(s,m,ids),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now(),integration:{mode:'file',mesConnected:false,kingdeeConnected:false}});
+ if(action==='data'){
+  const deliveryDateEvidence=url.searchParams.get('deliveryDashboard')==='1'
+   ?await readDeliveryDateEvidence(filterBusinessTeamRows(s,orders,requireBusinessTeamScope(req,s,m)).filter(active))
+   :undefined;
+  return json({deliveryDateEvidence,...workspaceContext(s,m),...workspaceImports(s,m),collaborationTemplates:all(s,'collaboration_template').map(({fileKey,...r})=>r),losses:all(s,'loss').filter(r=>ids.has(r.lineId)),suppliers:all(s,'supplier').filter(v=>readsAllOrders(m)||all(s,'outsource').some(x=>ids.has(x.lineId)&&x.supplier===v.name)),supplierQuotes:canSeeSupplierPrice(m)?all(s,'supplier_quote'):[],supplierFollowups:all(s,'supplier_followup').filter(v=>ids.has(v.lineId)),outsource:all(s,'outsource').filter(r=>ids.has(r.lineId)),receipts:all(s,'receipt').filter(r=>r.lines.some((l:any)=>ids.has(l.lineId))).map(r=>({...r,lines:r.lines.filter((l:any)=>ids.has(l.lineId))})),orders,reports:all(s,'report').filter(r=>readsAllOrders(m)||ids.has(r.lineId)),comments:all(s,'comment').filter(r=>ids.has(r.lineId)),corrections:all(s,'correction').filter(r=>ids.has(r.lineId)),attachments:all(s,'attachment').filter(r=>ids.has(r.lineId)),audits:url.searchParams.get('includeAudit')==='0'?[]:await workspaceDataAudits(s,m,ids),exports:all(s,'export').filter(r=>r.actorId===m.id||broad(m)).map(({lines,...r})=>r).reverse(),asOf:now()});
+ }
  if(action==='job'){const job=s.records.find(r=>r.id===url.searchParams.get('id')&&r.kind==='import');if(!job||(job.actorId!==m.id&&!broad(m)))throw new AppError('无权访问导入批次。',403);return json(job);}
  if(action==='file'){
   const file=s.records.find(r=>r.id===url.searchParams.get('id')&&['attachment','import','export'].includes(r.kind));if(!file)throw new AppError('文件不存在。',404);
@@ -313,7 +323,9 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
  if(action==='read-version')return json(await readVersion());
+ if(salesEntryReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(salesEntryKinds(action)),(s,m)=>salesEntryGet(action,req,s,m));
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
+ if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
  if(action==='order-detail'){
   const id=orderReadId(req);
@@ -333,17 +345,14 @@ export async function GET(req:Request,ctx:Context){try{
  }
  if(action==='kingdee-pending-data'&&!req.headers.get('X-Workspace-Team')?.trim()){
   const s=await kingdeeSyncState(),m=await actor(s);
-  // Only full-table roles can render this view without customer/group relations.
   if(broad(m)||readsAllOrders(m)){
    const response=(await kingdeePendingGet(action,req,s,m))!;
    response.headers.set('X-Workspace-Revision',String(s.revision));return response;
   }
  }
- // Reads that only inspect their own records load those kinds instead of the
- // whole workspace; the audit trail alone is most of the database by now.
  const params=new URL(req.url).searchParams;
  const readAction=scopedReadAction(action,params,team);
- if(readAction==='data'&&params.get('includeAudit')!=='0')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>workspaceRead(req,ctx,action,s,m));
+ if(readAction==='data'&&(params.get('includeAudit')!=='0'||params.get('deliveryDashboard')==='1'))return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>workspaceRead(req,ctx,action,s,m));
  const s=indexReadState(readAction==='data'||currentReadActions.has(readAction)?await workspaceDataSnapshot():await snapshot(scopedReadKinds[readAction])),m=await actor(s);requireArAction(s,m,action);
  const response=await workspaceRead(req,ctx,action,s,m);
  response.headers.set('X-Workspace-Revision',String(s.revision));return response;
@@ -377,6 +386,7 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action));return await salesEntryPost(action,req,s,await actor(s));}
  if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
  let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}

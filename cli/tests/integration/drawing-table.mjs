@@ -1,4 +1,3 @@
-// Real native HTTP + CLI commands. Isolated synthetic accounts/data; no production requests.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -129,7 +128,6 @@ try{
  for(const row of ordered)assert.equal(sops.filter(s=>s.drawingRecordId===row.id).length,1);
  assert.equal((await webRows()).filter(row=>ordered.some(o=>o.id===row.id)&&row.customerId===ordered[0].customerId).length,2);
  pass('CLI分步新增的填写顺序不影响客户关联及SOP，重复填写不会重复建立义务');
- // A candidate fetched earlier must not authorize a later write after disabling.
  const syntheticDb=new DatabaseSync(path.join(dataDir,'workspace.sqlite'));
  try{
   const row=syntheticDb.prepare("SELECT r.id,r.data FROM records r JOIN local_accounts a ON a.member_id=r.id WHERE a.username='dengkai'").get();

@@ -2,7 +2,6 @@ import {all,clean,type Entity,type State} from './domain';
 import {legacyOrderKeys} from './ar-pi-legacy-classification';
 
 export const orderPiTypeLabel=(type:unknown)=>type==='prepayment'?'预收订金':type==='receivable'?'出货应收':type==='mixed'?'混合付款阶段':'付款阶段待确认';
-/** A workbook batch is provenance, never an order identifier. */
 export function orderPiSameOrder(p:Entity,source:Entity){
  if(p.sourceKind!=='legacy_workbook'&&source.kind!=='legacy_workbook'&&p.sourceKind===source.kind&&p.sourceId===source.id)return true;
  if(p.sourceKind==='legacy_workbook'){

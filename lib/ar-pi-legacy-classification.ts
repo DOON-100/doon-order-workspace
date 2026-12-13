@@ -1,4 +1,3 @@
-/** Deterministic source classification. Receipt-document codes and payment approval are not PI types. */
 export const legacyPiRuleVersion='hsbc-pi-classification-v1';
 export type LegacyPiType='prepayment'|'receivable'|'mixed'|'unclassified';
 type Row=Record<string,any>;
@@ -29,7 +28,6 @@ export function classifyLegacyPi(rows:Row[]){
  const receiptReferences=rows.flatMap(r=>['O','P'].flatMap(col=>{const c=r.cells?.[col],value=normalize(c?.value);return /^YSKD-\d{6}-\d+$/i.test(value)||/^SKD-\d{6}-\d+$/i.test(value)?[{number:value,kind:value.toUpperCase().startsWith('YSKD')?'advance_receipt':'receipt',cell:c.address}]:[];}));
  return {type,ruleVersion:legacyPiRuleVersion,evidence,orderKeys:keys,percent:percentages.length===1?percentages[0]:null,extraCharges:evidence.some(e=>e.extraCharges),receiptReferences,issues:type==='unclassified'?['缺少明确付款阶段，未默认当作出货PI']:type==='mixed'?['同号PI包含多个付款阶段，保持单一票据及原金额']:[]};
 }
-/** Historical tail invoices are already net stage amounts. These links never subtract them again. */
 export function planLegacyPrepaymentLinks(pis:Row[]){
  const deposits=pis.filter(p=>p.piType==='prepayment'),shipments=pis.filter(p=>p.piType==='receivable'),links:Row[]=[],issues:Row[]=[];
  for(const p of deposits){

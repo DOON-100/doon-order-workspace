@@ -1,12 +1,12 @@
 import {z} from 'zod';
-import {all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,optionalDay,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json,snapshot,actor} from './store';
 import {sha} from './workbooks';
 import {assertProjectNotTrashed,isProjectTrashed,projectAccess,projectServiceMemberIds,type CustomerProject} from './customer-projects';
 import {followupAccess,followupMailAccess,followupCategories,followupStatuses,getVisibleProjectFollowups,customerProjectFollowupSummary} from './customer-project-followup';
 
 const id=z.string().trim().min(1).max(160),text=(max=6000)=>z.string().max(max).default(''),token=z.string().uuid();
-const day=text(10).refine(value=>{try{return !value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&strictDate(value)===value;}catch{return false;}},'日期须为有效 YYYY-MM-DD');
+const day=text(10).refine(optionalDay,'日期须为有效 YYYY-MM-DD');
 const ids=z.array(id).max(100).refine(a=>new Set(a).size===a.length,'编号重复').default([]);
 const checklist=z.array(z.object({id,text:z.string().min(1).max(3000),checked:z.boolean()}).strict()).max(100).refine(a=>new Set(a.map(r=>r.id)).size===a.length,'检查项编号重复').default([]);
 const original=z.unknown().refine(v=>v!==undefined&&JSON.stringify(v).length<=1024*1024,'原始记录不得超过 1 MiB');
@@ -63,7 +63,6 @@ export async function customerProjectFollowupGet(action:string,req:Request,s:Sta
  }
  if(action==='customer-project-followup-history'){
   const row=s.records.find(r=>r.id===new URL(req.url).searchParams.get('id')&&['customer_project_followup','customer_project_followup_mail'].includes(r.kind));if(!row)throw new AppError('记录不存在或无权限。',403);assertAccess(s,m,row);
-  // Historical snapshots can contain earlier customer associations. Check those too.
   return json({history:all(s,'audit').filter(a=>a.targetId===row.id&&[a.before,a.after].filter(Boolean).every(r=>r.kind==='customer_project_followup_mail'?followupMailAccess(s,m,r):followupAccess(s,m,r))).map(a=>({...a,before:a.before?publicRecord(a.before):null,after:a.after?publicRecord(a.after):null})).reverse()});
  }
  const followups=getVisibleProjectFollowups(s,m).map(r=>({...publicRecord(r),canWrite:followupAccess(s,m,r,true),canPromote:followupAccess(s,m,r,true)&&!r.projectId}));
@@ -74,11 +73,9 @@ export async function customerProjectFollowupGet(action:string,req:Request,s:Sta
  const projects=all(s,'customer_project').filter(p=>!isProjectTrashed(p)&&customers.some(c=>c.id===p.customerId));
  const teams=all(s,'customer_project_team').filter(t=>t.active&&t.customerIds.some((id:string)=>customers.some(c=>c.id===id))).map(t=>({id:t.id,name:t.name,active:t.active,customerIds:t.customerIds.filter((id:string)=>customers.some(c=>c.id===id)),salesMemberIds:t.salesMemberIds,leaderIds:t.leaderIds,serviceMemberIds:t.serviceMemberIds}));
  const projectById=new Map(projects.map(p=>[p.id,p]));
- const projectTasks=['customer_project_task','customer_project_collaboration_task'].flatMap(kind=>all(s,kind).filter(row=>projectById.get(row.projectId)?.customerId===row.customerId&&projectById.has(row.projectId)).map(row=>({id:row.id,projectId:row.projectId,customerId:row.customerId,roundId:row.roundId,title:row.title,ownerId:row.ownerId,ownerName:all(s,'member').find(member=>member.id===row.ownerId)?.name||'',dueDate:row.dueDate,status:row.status,source:kind==='customer_project_task'?'project':'collaboration'})));
+ const projectTasks=['customer_project_task','customer_project_collaboration_task'].flatMap(kind=>all(s,kind).filter(row=>projectById.get(row.projectId)?.customerId===row.customerId&&projectById.has(row.projectId)).map(row=>({id:row.id,projectId:row.projectId,customerId:row.customerId,roundId:row.roundId,title:row.title,ownerId:row.ownerId,ownerName:recordOfKind(s,'member',row.ownerId)?.name||'',dueDate:row.dueDate,status:row.status,source:kind==='customer_project_task'?'project':'collaboration'})));
  const mails=all(s,'customer_project_followup_mail').filter(r=>followupMailAccess(s,m,r)).map(r=>({...publicRecord(r),canClassify:followupMailAccess(s,m,r,true)}));
  const sourceBundles=all(s,'customer_project_followup_source').filter(r=>m.role==='admin'||r.ownerId===m.id).map(publicRecord);
- // Show owners referenced by this authorized view, including historical owners,
- // without widening the active member choices used when assigning a followup.
  const visibleOwnerIds=new Set<string>([...projects.flatMap(project=>[project.salesMemberId,...projectServiceMemberIds(project as CustomerProject)]),...projectTasks.map(task=>task.ownerId),...followups.map((row:Entity)=>row.ownerId),...mails.map((row:Entity)=>row.ownerId),...sourceBundles.map(row=>row.ownerId)].filter(Boolean));
  const people=Array.from(new Map([...primaryPeople,...all(s,'member').filter(member=>visibleOwnerIds.has(member.id)).map(member=>({id:member.id,name:member.name}))].map(person=>[person.id,person])).values());
  return json({followupRestoreContract:'scoped-source-version-token-v1',followupSourceFileContract:'metadata-hash-reauthorize-v1',followups,projectTasks,teams,summary:customerProjectFollowupSummary(followups,projects),mails,sourceBundles,customers:customers.map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active})),projects:projects.map(p=>({id:p.id,customerId:p.customerId,title:p.title,code:p.code,status:p.status,teamId:p.teamId,salesMemberId:p.salesMemberId,serviceMemberIds:projectServiceMemberIds(p as CustomerProject)})),people,members:members.map(r=>({id:r.id,name:r.name,role:r.role})),canImport:m.role==='admin'});
@@ -144,7 +141,6 @@ async function importWorkspace(s:State,m:Member,action:string,input:any){
   const hash=await sha(bytes.buffer),found=existing('customer_project_followup_source',row.sourceId);if(found){if(found.hash!==hash)throw new AppError('原始文件已变化，请建立新来源版本。',409);fileResults.push(found);skipped.sourceFiles++;continue;}
   const filename=row.filename.replace(/[\\/\u0000-\u001f\u007f]/g,'_'),fileKey=newId('customer_project_followup_source_file'),item={...base('customer_project_followup_source',row.sourceId),filename,contentType:'application/octet-stream',size:bytes.length,hash,fileKey};files.push({key:fileKey,bytes});changes.push({item});fileResults.push(item);created.sourceFiles++;
  }
- // Immutable objects are written only after the entire payload has passed validation.
  for(const file of files)await bucket().put(file.key,file.bytes);
  const response={ok:true,created,skipped,followups:[...mapped.values()].map(r=>({id:r.id,sourceId:r.sourceId})),mails:mailResults.map(r=>({id:r.id,sourceId:r.sourceId})),sourceBundles:fileResults.map(r=>({id:r.id,sourceId:r.sourceId,filename:r.filename}))};
  return persist(s,m,action,input,changes,response);

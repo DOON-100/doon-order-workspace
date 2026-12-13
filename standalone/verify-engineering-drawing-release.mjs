@@ -1,5 +1,3 @@
-// Run the required suite, then bind its evidence to the exact source and staging build.
-// --check-only verifies existing evidence without running tests or changing production.
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import fs from 'node:fs/promises';

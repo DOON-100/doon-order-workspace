@@ -6,7 +6,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Isolated, synthetic route regression: no production DB, files or account credentials.
 const output=path.resolve('test-output','customer-service-quote-readonly-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');
@@ -67,7 +66,6 @@ pass('未授报价编辑专权的本人客服可读对客历史；无关查看�
 for(const action of ['customer-quote-save','customer-quote-revise','customer-quote-confirm','customer-quote-upload','customer-quote-media-upload','customer-quote-record-sent','customer-quote-template-apply','customer-quote-template-register','customer-quote-template-archive','customer-price-archive-import','customer-price-archive-file-upload','customer-price-selection-save'])await reject(action,{id:q.id,version:q.version});
 safe((await ok('data',undefined,user('clerk'))).audits);await reject('customer-quote-file?id='+q.id,undefined);
 pass('仅新增只读历史入口，不授任何报价变更/附件归档/审批/历史价导入权限；拒绝时数据库和附件零写');
-// A retained older quote/internal grant must not override the newly confirmed service policy.
 const broader={...policy,memberIds:[...policy.memberIds,member('clerk').id],internalMemberIds:[member('clerk').id]};db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(broader),policy.id);
 const oldBinding={...account,quoteMemberIds:[...account.quoteMemberIds,member('clerk').id]};db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(oldBinding),account.id);
 result=await ok('customer-quotes',undefined,user('clerk'));safe(result);assert.equal(result.quotes[0].canSeeInternal,false);assert.equal(result.quotes[0].canEdit,false);

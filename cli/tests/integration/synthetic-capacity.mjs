@@ -1,4 +1,3 @@
-// Optional, bounded read load against the integration fixture only; no production probe.
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';

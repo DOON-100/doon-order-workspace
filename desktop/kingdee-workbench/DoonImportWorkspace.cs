@@ -15,7 +15,6 @@ namespace DoonPanelPreview {
   }
   void PreviewDoonImport(IList<OrderDraft> orders,bool preflight=false){
    var prepared=DoonImportTables.Prepare(store,orders);
-   // Generate and read back both XLSX files before reporting that preflight passed.
    var workbooks=preflight?prepared.BuildWorkbooks(store.TemplateBytes):null;
    var window=new Window{Title=preflight?"度昂账套 · 金蝶导入预检":"度昂账套 · 导入两表",Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner,
     Width=Math.Min(1160,SystemParameters.WorkArea.Width-35),Height=Math.Min(635,SystemParameters.WorkArea.Height-35),

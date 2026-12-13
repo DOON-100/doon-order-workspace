@@ -1,5 +1,6 @@
+import {sha256Json as fingerprint} from './sha256';
 import {z} from 'zod';
-import {all,broad,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,broad,canRead,clean,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {assignedServiceCustomer,serviceOrderCustomerKeys} from './service-workspace';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
@@ -21,7 +22,6 @@ function profileReadable(s:State,m:Member,profile:SalesColorProfile){
  const allAccounts=all(s,'customer_account') as CustomerAccount[];
  if(allAccounts.filter(account=>[account.customer,account.customerCode].some(value=>customerKey(value)===target)).length>1)return false;
  const accounts=allAccounts.filter(account=>serviceOrderCustomerKeys(s,account).some(key=>customerKey(key)===target));
- // Ambiguous customer identities must not widen responsibility-based access.
  if(accounts.length>1)return false;
  const account=accounts[0];
  if(account&&assignedServiceCustomer(s,m,account))return true;
@@ -32,14 +32,12 @@ function profileReadable(s:State,m:Member,profile:SalesColorProfile){
 export async function salesColorFieldsGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(action!=='sales-color-fields-data')return null;internal(m);
  const teamId=requestedExportBusinessTeam(s,m,req),current=latestSalesColorCatalog(s);
- // Filter wrappers without a profile id, which must never be resolved as a
- // coincidentally same-named business record by the shared team association.
  const permitted=current?.catalog.profiles.filter(profile=>profileReadable(s,m,profile))||[];
  const profiles=filterBusinessTeamRows(s,permitted.map(profile=>({customer:profile.customer,profile})),teamId).map(row=>row.profile);
  const catalog=current?{...current.catalog,profiles}:null;
  const response=json({catalog,version:current?.version||0,canConfigure:m.role==='admin'});response.headers.set('Vary',businessTeamHeader);return response;
 }
-async function fingerprint(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(v=>v.toString(16).padStart(2,'0')).join('');}
+
 export async function salesColorFieldsPost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(action!=='sales-color-fields-save')return null;internal(m);
  if(m.role!=='admin')throw new AppError('仅管理员可维护颜色字段库及客户对应规则。',403);
@@ -49,7 +47,7 @@ export async function salesColorFieldsPost(action:string,req:Request,s:State,m:M
  const input=parsed.data;let catalog:SalesColorCatalog;
  try{catalog=parseSalesColorCatalog(input.catalog);}catch(error){if(error instanceof SalesColorCatalogError)throw new AppError(error.message);throw error;}
  const fp=await fingerprint({version:input.version,token:input.token,catalog});
- const requestId='sales_color_field_request_'+input.token,prior=all(s,'sales_color_field_request').find(row=>row.id===requestId);
+ const requestId='sales_color_field_request_'+input.token,prior=recordOfKind(s,'sales_color_field_request',requestId);
  if(prior){if(prior.actorId!==m.id||prior.action!==action||prior.fingerprint!==fp)throw new AppError('请求标识已用于不同内容或人员。',409);return json({...prior.result,idempotent:true});}
  const before=latestSalesColorCatalog(s);if((before?.version||0)!==input.version)throw new AppError('字段库已更新，请读取最新版本后重新保存。',409);
  const nextIds=new Set(catalog.fields.map(field=>field.id));

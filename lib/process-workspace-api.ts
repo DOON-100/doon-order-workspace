@@ -1,5 +1,6 @@
+import {sha256Json as fingerprint} from './sha256';
 import {z} from 'zod';
-import {all,canRead,newId,now,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,newId,now,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
 import {serviceOrderCustomerKeys} from './service-workspace';
@@ -16,7 +17,7 @@ function requestTeam(req:Request,s:State,m:Member){
  return teamId;
 }
 function readable(s:State,m:Member,id:string,teamId:string){
- const record=all(s,'process_record').find(row=>row.id===id) as ProcessRecord|undefined;
+ const record=recordOfKind(s,'process_record',id) as ProcessRecord|undefined;
  if(!record||!canReadProcessRecord(s,m,record)||!filterBusinessTeamRows(s,[record],teamId).length)throw new AppError('流程记录不存在或不在当前授权客户、订单及业务小组范围内。',403);
  return record;
 }
@@ -33,11 +34,11 @@ function validateAssociation(s:State,m:Member,fields:ProcessFields,teamId:string
 function validateOwners(s:State,fields:ProcessFields){
  for(const [key,label] of [['ownerId','执行负责人'],['responsibleId','最终负责人'],['nextOwnerId','下一步负责人']] as const){
   const id=fields[key];if(!id)continue;
-  const member=all(s,'member').find(row=>row.id===id) as Member|undefined;
+  const member=recordOfKind(s,'member',id) as Member|undefined;
   if(!member||!canReadProcessRecord(s,member,fields))throw new AppError(`${label}必须是已有客户或订单访问权限的有效内部成员；选择负责人不会授予权限。`);
  }
 }
-async function fingerprint(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))].map(n=>n.toString(16).padStart(2,'0')).join('');}
+
 
 export async function processWorkspaceGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['process-data','process-history'].includes(action))return null;
@@ -62,7 +63,6 @@ export async function processWorkspaceGet(action:string,req:Request,s:State,m:Me
   businessTeamScope:{teamId},notice:'流程作业记录仅用于跟进与证据登记，不替代 ERP 库存、财务记账或品质系统的实际放行。'});
 }
 
-// Shared deterministic validation and write plan. Building a plan never commits.
 export async function buildProcessSave(req:Request,s:State,m:Member,body:unknown,source='流程作业工作台'){
  const teamId=requestTeam(req,s,m),input=parse(processSaveSchema,body);
  if(!canWriteProcessKind(s,m,input.type))throw new AppError('当前角色或部门没有该流程的维护权限。',403);

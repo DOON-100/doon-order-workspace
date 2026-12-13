@@ -1,7 +1,6 @@
 import type {WorkspaceNavigationContext} from './handoff-navigation';
 type ContextRecord={id?:string;customerId?:string;customerAccountId?:string|null};
 export type ResolvedRecordContext<T>={status:'none'}|{status:'unavailable';reason:string}|{status:'customer';customerId:string}|{status:'record';record:T;customerId:string};
-/** Inputs must be the latest server-authorized feed. No names/codes/row-order joins. */
 export function resolveWorkspaceRecordContext<T extends ContextRecord>(context:WorkspaceNavigationContext|undefined,customers:readonly {id:string}[],records:readonly T[]):ResolvedRecordContext<T>{
  if(!context?.recordId&&!context?.customerId)return {status:'none'};
  if(context.customerId&&!customers.some(customer=>customer.id===context.customerId))return {status:'unavailable',reason:'指定客户不在当前授权清单内。'};

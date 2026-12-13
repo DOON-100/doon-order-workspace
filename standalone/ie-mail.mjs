@@ -4,9 +4,6 @@ const email=/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 function baseUrl(value){try{const u=new URL(value);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||u.search||u.hash||['localhost','127.0.0.1','[::1]','0.0.0.0'].includes(u.hostname))return '';return u.origin;}catch{return '';}}
 const safeEmail=value=>typeof value==='string'&&email.test(value)&&!/[\r\n\0]/.test(value)&&!/@(?:.*\.)?(?:local|invalid|localhost|example|test)$/i.test(value);
-/** The SMTP endpoint and encryption mode are fixed to Tencent enterprise mail.
- * Browser requests never choose hosts, credentials, files, URLs or from headers.
- * The default instance is disabled unless the host owner configures every field. */
 export function createIeMailAdapter(environment=process.env,dependencies={}){
  const from=String(environment.DOON_IE_MAIL_FROM||'').trim().toLowerCase(),password=String(environment.DOON_IE_MAIL_AUTH_CODE||''),workspaceBaseUrl=baseUrl(environment.DOON_IE_WORKSPACE_URL||''),enabled=environment.DOON_IE_MAIL_ENABLED==='1';
  const configured=enabled&&safeEmail(from)&&!!password&&!!workspaceBaseUrl;
@@ -26,8 +23,6 @@ export function createIeMailAdapter(environment=process.env,dependencies={}){
    if(!accepted.size&&rejected.length===recipients.length)return {status:'failed',providerMessageId:messageId,message:'邮件服务器未接受收件人；请核对邮箱后重新预览。'};
    return {status:'unknown',providerMessageId:messageId,message:'仅部分收件人被服务器接受，请人工核查，禁止直接重复发送。'};
   }catch(error){
-   // Auth/connection/greeting failures are known to precede SMTP DATA. Once
-   // message transfer may have started, a timeout cannot prove non-delivery.
    const preSend=['EAUTH','EDNS','ECONNREFUSED','ETLS','EENVELOPE'].includes(error?.code)||['ECONNECTION','ETIMEDOUT'].includes(error?.code)&&['CONN','AUTH'].includes(error?.command);
    return {status:preSend?'failed':'unknown',providerMessageId:messageId,message:preSend?'连接、认证或收件地址验证失败；请由管理员检查邮件配置。':'发送结果不确定，请核查邮箱发信记录；系统不会自动重发。'};
   }finally{try{transport?.close?.();}catch{}}

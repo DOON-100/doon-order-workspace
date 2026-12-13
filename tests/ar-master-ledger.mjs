@@ -1,4 +1,3 @@
-// Synthetic only: no production records, attachments, credentials or network access.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

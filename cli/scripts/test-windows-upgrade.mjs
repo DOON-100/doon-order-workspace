@@ -1,4 +1,3 @@
-// Developer-only synthetic upgrade test. Never uses the employee's actual CLI home.
 import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';import {fileURLToPath} from 'node:url';import {inventory} from './package-windows.mjs';
 if(process.platform!=='win32')throw Error('Windows upgrade verification requires Windows');
 const arg=name=>{const i=process.argv.indexOf(name);if(i<0||!process.argv[i+1])throw Error('Missing '+name);return path.resolve(process.argv[i+1]);};

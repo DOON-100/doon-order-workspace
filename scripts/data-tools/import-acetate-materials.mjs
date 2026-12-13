@@ -1,4 +1,3 @@
-// Private business input is supplied by path; never bundled or printed.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';

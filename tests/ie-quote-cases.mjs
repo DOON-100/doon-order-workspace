@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// All identities, customers, references and prices below are synthetic.
 export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  const at='2026-10-01T00:00:00.000Z';
  const actor=(name,role='production',displayName=name)=>{const key='ie_test_'+name;const m={id:key,kind:'member',userId:key,email:key+'@test.invalid',name:displayName,role,customers:[],active:true,createdAt:at};rawInsert(m);return {m,user:{userId:m.userId,email:m.email,displayName:m.name,fullName:m.name}};};
@@ -81,7 +80,6 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  assert.equal((await ok('ie-quotes',undefined,engineer.user)).toolingRegistry.find(r=>r.id===t.id).chargeStatus,'uncollected');
  let duplicate=(await ok('ie-quote-save',{...shared,quoteNo:'IE-TOOL-B',batchId:'TOOL-OTHER-BATCH'},engineer.user)).quote;
  assert.equal((await call('ie-quote-submit',{id:duplicate.id,version:duplicate.version},engineer.user)).status,400);
- // A new draft does not erase the live released charging source.
  const moldDraft=(await ok('ie-quote-revise',{id:mold.id,version:mold.version},engineer.user)).quote;
  assert.equal((await call('ie-quote-submit',{id:duplicate.id,version:duplicate.version},engineer.user)).status,400);
  const reuse=fields(duplicate);reuse.tooling[0].chargeMode='included_in_batch';reuse.tooling[0].chargeQuoteId=mold.id;reuse.tooling[0].chargeVersion=mold.version;reuse.tooling[0].amount=null;
@@ -112,7 +110,6 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  assert.equal(preset.version,2);assert.equal(rawRecords().filter(r=>r.kind==='ie_quote_process_preset_revision'&&r.presetId===preset.id).length,2);assert((await ok('ie-quotes',undefined,engineer.user)).processPresets.some(p=>p.id===preset.id));
  pass('可复用主子工序预设按稳定 ID 保留顺序与版本，循环父级和非工程成员维护被阻止');
 
- // Business readers use existing stable customer responsibility and its quote grant.
  const access=rawRecords().find(r=>r.kind==='customer_quote_access');
  if(access){const member=rawRecords().find(r=>r.kind==='member'&&r.active&&r.userId&&access.memberIds.includes(r.id)&&r.role!=='admin');if(member){
   const owned={...a,id:'ie_test_sales_customer',customer:'IE 业务范围合成客户',customerCode:'IE-SALES-TEST',quoteMemberIds:[member.id],salesMemberIds:[member.id],serviceMemberIds:[]};rawInsert(owned);
@@ -131,8 +128,6 @@ export async function testIeToolingChargeSources({ok,rawRecords,pass}){
  pass('关联收费来源独立保留最后已发布版本，来源新建草稿后仍可明确选择，不把草稿当作收费依据');
 }
 
-// Fast independent API run, using the same exported handlers and optimistic
-// transaction contract. The main suite also exercises these cases with SQLite.
 if(process.argv[1]&&new URL(import.meta.url).pathname.toLowerCase().endsWith(process.argv[1].replaceAll('\\','/').toLowerCase().replace(/^.*\/tests\//,'/tests/'))){
  const {build}=await import('esbuild');const {mkdir}=await import('node:fs/promises');await mkdir('test-output',{recursive:true});
  const store=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status;}} export const bucket=()=>globalThis.__ieTestBucket;export const snapshot=async()=>structuredClone(globalThis.__ieTestState);export const json=(v,status=200)=>Response.json(v,{status});export const audit=(m,target,before,action,source,after)=>({id:'audit_'+crypto.randomUUID(),kind:'audit',actorId:m.id,targetId:target.id,before,after,action,source});export async function commit(revision,records){const s=globalThis.__ieTestState;if(s.revision!==revision)throw new AppError('revision conflict',409);const ids=new Set(records.map(r=>r.id));s.records=[...s.records.filter(r=>!ids.has(r.id)),...structuredClone(records)];s.revision++;}`;

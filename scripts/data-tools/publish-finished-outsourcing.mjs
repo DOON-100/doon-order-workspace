@@ -1,5 +1,3 @@
-// Trusted local owner operation. The ignored plan contains the specific lines
-// and human confirmation; source never contains production IDs or quantities.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';

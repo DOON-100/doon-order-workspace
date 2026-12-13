@@ -1,5 +1,3 @@
-// Explicit local maintenance. Supply a private, reviewed configuration file.
-// Defaults to read-only dry-run. Never reads passwords, tokens or sessions.
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -34,7 +32,6 @@ assert(Array.isArray(bindings)&&bindings.every(value=>exactKeys(value,['quoteId'
 const canonicalPolicy=value=>JSON.stringify({memberIds:[...value.memberIds].sort(),aliasesByMember:Object.fromEntries([...value.memberIds].sort().map(id=>[id,[...(value.aliasesByMember[id]||[])].sort()]))});
 const desiredPolicy=canonicalPolicy(config),sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const readRows=db=>db.prepare('SELECT id,kind,data FROM records ORDER BY id').all();
-// Deliberately avoid SELECT * or credential columns in local_accounts.
 const readAccounts=db=>db.prepare('SELECT id,username,member_id FROM local_accounts ORDER BY id').all();
 const readRevision=db=>db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").get()?.revision;
 const fileHashes=async()=>{
@@ -104,7 +101,6 @@ try{
   const runtime=await import(pathToFileURL(path.join(buildDir,'runtime.mjs'))),api=await import(pathToFileURL(path.join(buildDir,'workspace-api.mjs')));
   db=runtime.db;
   assert(path.resolve(runtime.dataDir)===dataDir,'Runtime data directory differs from preflight.');
-  // Recheck under the writable connection before the first write.
   const live=preflight(db);
   assert(live.revision===baseline.revision&&JSON.stringify(live.accounts)===JSON.stringify(baseline.accounts),'Concurrent changes occurred during preflight; retry after review.');
   const identity={identity:{userId:live.owner.userId,email:live.owner.email,displayName:live.owner.name,fullName:live.owner.name}};
@@ -113,7 +109,6 @@ try{
    const response=await runtime.context.run(identity,()=>api[method](request,{params:Promise.resolve({action})}));
    const result=await response.json();assert(response.ok,'Validated quotation API rejected maintenance ('+response.status+'); no database restore was attempted.');return result;
   };
-  // Ensure the supplied build supports the new access contract before insertion.
   const access=await call('customer-quote-access');assert(Object.hasOwn(access,'policy'),'Build does not support customer quotation access configuration.');
   if(!live.policy){
    const at=new Date().toISOString(),policy={id:'customer_quote_access_'+randomUUID(),kind:'customer_quote_access',memberIds:config.memberIds,aliasesByMember:config.aliasesByMember,createdAt:at,createdById:live.owner.id};

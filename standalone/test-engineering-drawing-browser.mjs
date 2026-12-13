@@ -1,4 +1,3 @@
-// Synthetic fixtures only. Uses an isolated database and a nonproduction port.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -29,8 +28,6 @@ try{
  await context.addInitScript(()=>Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true}));
  const split=cookie.indexOf('=');await context.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
  const page=await context.newPage(),dialogs=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>{dialogs.push(d.message());return d.accept();});
- // Hold the unrelated feed until the drawing table is ready. This would deadlock
- // the former combined index and catches duplicate downloads when switching tabs.
  const readCounts={'drawing-data':0,'sop-data':0};let releaseSop;
  const sopGate=new Promise(resolve=>releaseSop=resolve);
  page.on('request',r=>{const action=new URL(r.url()).pathname.split('/').at(-1);if(r.method()==='GET'&&action in readCounts)readCounts[action]++;});

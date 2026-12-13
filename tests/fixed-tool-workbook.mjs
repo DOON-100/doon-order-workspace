@@ -21,7 +21,6 @@ const built = await build({
   build.onLoad({filter: /.*/, namespace: 'pure-app-error'}, () => ({contents: 'export class AppError extends Error {constructor(message,status=400){super(message);this.status=status}}', loader: 'js'}));
  }}],
 });
-// This unit bundle has no runtime, database, filesystem or legacy-script imports.
 assert(Object.values(built.metafile.outputs).every(value => value.imports.length === 0));
 assert(!Object.keys(built.metafile.inputs).some(name => /(?:standalone|scripts\/data-tools|lib\/store\.ts)/.test(name)));
 const {inspectFixedWorkbook: inspect, fixedWorkbookLimits: limits, readFixedWorkbookSheet} = await import(pathToFileURL(outfile));
@@ -187,7 +186,6 @@ test('fixed cooperative time budget rejects an expired operation without a parti
  const bytes = fixture(), before = new Uint8Array(bytes).slice(), originalNow = Date.now;
  let calls = 0;
  try {
-  // Advance while traversing ZIP entries, without sleeping or changing the API budget.
   Date.now = () => 100000 + (calls++ < 12 ? 0 : limits.parseBudgetMs + 1);
   rejected(bytes, {operation: 'rows', sheet: 'Data', range: 'A1:H4'}, /超过 10 秒预算/);
   assert(calls > 12);

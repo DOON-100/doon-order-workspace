@@ -8,7 +8,6 @@ import {orderPiVisible} from './ar-order-pi';
 export type OrderPiPendingTask={id:string;taskType?:'payment_claim'|'pi_review';claimId:string;submissionId:string;customerId:string;customer:string;piNumbers:string[];amountCents:number;currency:string;submittedBy:string;submittedAt:string};
 const openedKind='ar_order_pi_todo_open';
 function eligible(s:State,m:Member){const access=arModuleAccess(s,m);return clean(m.username).toLowerCase()==='ivy'&&access.admin&&!access.readOnly;}
-/** A bank exception or reversal does not constitute a new customer-service submission. */
 function submission(s:State,c:Entity){return all(s,'ar_order_pi_claim_event').filter(e=>e.claimId===c.id&&e.status==='submitted').sort((a,b)=>b.version-a.version)[0]||c;}
 function task(s:State,m:Member,c:Entity):OrderPiPendingTask|null{
  const status=piClaimState(s,c).status,pis=(c.piIds||[]).map((id:string)=>recordById(s,id,'ar_order_pi'));
@@ -35,7 +34,6 @@ export async function orderPiTodoPost(action:string,req:Request,s:State,m:Member
  const parsed=schema.safeParse(await req.json());if(!parsed.success)throw new AppError('待办提交标识无效。');
  const {claimId,submissionId}=parsed.data,c=recordById(s,claimId,piClaimKind);
  if(!c||(c.piIds||[]).some((id:string)=>{const p=recordById(s,id,'ar_order_pi');return !p||!orderPiVisible(s,m,p);}))throw new AppError('待办不存在或无权访问。',403);
- // Retrying a previously opened submission never hides a subsequent submission.
  if(all(s,openedKind).some(e=>e.actorId===m.id&&e.claimId===claimId&&e.submissionId===submissionId))return json({ok:true,idempotent:true,claimId,submissionId});
  const current=task(s,m,c);if(!current||current.submissionId!==submissionId)throw new AppError('这次提交已撤回、已确认或已有新提交，请刷新待办。',409);
  const item:Entity={id:newId(openedKind),kind:openedKind,actorId:m.id,claimId,submissionId,customerId:c.customerId,createdAt:now()};

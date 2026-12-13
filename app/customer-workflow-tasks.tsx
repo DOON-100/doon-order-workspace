@@ -1,11 +1,12 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {useEffect,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import type {Data} from './workspace';
 import type {CustomerWorkflowTask} from '@/lib/customer-workflow-tasks';
 import {useWorkflowMutation,workflowRequest} from './customer-workflow-panel';
-import './customer-workflow.css';
+import './styles/customer-workflow.css';
 
 type Task=CustomerWorkflowTask&{canEdit:boolean};
 type Draft=Pick<Task,'customerId'|'title'|'ownerId'|'due'|'status'|'result'|'notes'|'version'>&{id?:string};
@@ -22,7 +23,7 @@ export function CustomerWorkflowTasks({data,customerId='',initialTaskId='',onDir
  const eligibleDraft=!!feed&&!!draft&&(!draft.customerId||feed.customers.some(c=>c.id===draft.customerId));
  const stale=!!draft?.id&&(!existing||existing.version!==draft.version);
  const dirty=!!draft||!!mutation.pending||mutation.busy;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{if(mutation.error)void query.refetch();},[mutation.error]);
  useEffect(()=>{if(!initialTaskId||applied.current===initialTaskId||!feed||draft||mutation.busy)return;applied.current=initialTaskId;const task=feed.tasks.find(t=>t.id===initialTaskId);if(!task){setContextError('指定任务不存在或当前无权读取，未打开其他任务。');return;}setContextError('');setDraft(draftOf(task));},[initialTaskId,feed,draft,mutation.busy]);
  useEffect(()=>{if(!dirty)return;const block=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue='';};addEventListener('beforeunload',block);return()=>removeEventListener('beforeunload',block);},[dirty]);

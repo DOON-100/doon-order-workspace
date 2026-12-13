@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 
-// Appended after other suites. All fixtures are synthetic; this test never opens
-// a database, a LAN URL, a real account or an employee-supplied workbook.
 export async function runServiceReadonlyPmcCases({ok,call,state,pass,rawRecords,rawInsert}){
  const clone=value=>structuredClone(value),before=clone(rawRecords());
  const user={userId:'synthetic_service_readonly_pmc',username:'synthetic_service_readonly_pmc',email:'synthetic_service_readonly_pmc@test.invalid',displayName:'合成客服PMC只读员',fullName:'合成客服PMC只读员'};
@@ -65,8 +63,6 @@ export async function runServiceReadonlyPmcCases({ok,call,state,pass,rawRecords,
  for(const action of ['ledger-preview','receipt-photo','purchase-preview'])await denied(action,new FormData());
  for(const action of ['ledger-commit','purchase-commit','purchase-save','purchase-receipt','purchase-archive','outsource-create','outsource-update','outsource-cancel','supplier-save','match','review','member'])await denied(action,{});
  await denied('loss-record',{lineId:ownOrder.id,version:1,process:'assembly',department:'plastic',input:100,wip:0,reportDate:'2026-10-08',reason:'合成工序写入拒绝',token:crypto.randomUUID(),patch:{BD:'100'}});
- // A historical receipt photo owned by this sales account must not reopen a
- // process-write route after its old role has been removed.
  const photo={id:'synthetic_readonly_photo',kind:'receipt_photo',actorId:member.id,filename:'synthetic.pdf'};
  const outsource={id:'synthetic_readonly_outsource',kind:'outsource',lineId:ownOrder.id,supplier:'合成供应商',process:'plating',approvalStatus:'已审批',quantity:100,received:0,version:1};
  rawInsert(photo);rawInsert(outsource);
@@ -95,8 +91,6 @@ export async function runServiceReadonlyPmcCases({ok,call,state,pass,rawRecords,
  }
  for(const action of ['accept-pmc','save-pmc'])await denied('workflow',{id:aliasOrder.id,version:current(aliasOrder.id).version,action},403,aliasUser);
  for(const action of ['draft','service-confirm'])assert((await ok('factory-order-save',{lineId:aliasOrder.id,action,sourceEnglish:'Synthetic approved English',chineseProcess:'合成客服中文审核内容'},aliasUser)).item.id);
- // Existing internal-order drafting remains intentionally available; this suite
- // does not redefine its customer scope. Only its PMC stages must stay blocked.
  for(const action of ['pmc-confirm','release'])await denied('factory-order-save',{lineId:aliasOrder.id,action,sourceEnglish:'Synthetic approved English',chineseProcess:'合成客服中文审核内容',materialImageConfirmed:true},403,aliasUser);
  pass('客服仍可维护责任 CRM，并按管理员完整别名及已确认客户代号退回/提交 PMC；部分姓名与其他客户不可交接，内部订单客服审核保留');
 
@@ -111,8 +105,6 @@ export async function runServiceReadonlyPmcCases({ok,call,state,pass,rawRecords,
  const beforeCollision=clone(rawRecords()),collisionResponse=await call('customer-save',collisionInput);
  assert.equal(collisionResponse.status,409,await collisionResponse.text());
  assert.deepEqual(rawRecords(),beforeCollision,'A conflicting customer identity must reject without any partial write.');
- // Preserve coverage of historical corrupt data without using the guarded API
- // to introduce a new conflict. This fixture contains only synthetic records.
  rawInsert({...clone(other),...collisionInput,id:'synthetic_readonly_historical_customer_collision',version:1});
  assert(!(await ok('data',undefined,aliasUser)).collaborationAssignments.some(a=>a.orderKeys.includes('TEST-REVIEWED-SERVICE-CODE')));
  await denied('workflow',{id:aliasOrder.id,version:current(aliasOrder.id).version,action:'submit-pmc'},403,aliasUser);

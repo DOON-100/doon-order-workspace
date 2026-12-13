@@ -9,7 +9,7 @@ import {businessTeamFetch} from './business-team-client';
 import {useBusinessTeamScope} from './business-team-context';
 import {Input} from './ui';
 import type {Data} from './workspace';
-import './sales-order-sources-panel.css';
+import './styles/sales-order-sources-panel.css';
 
 type SourceLine=SalesOrderSource['lines'][number];
 type ColorField=SourceLine['colorFields'][number];
@@ -32,7 +32,7 @@ function exportFilename(disposition:string|null,orderNo:string){
  const encoded=disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
  const plain=disposition?.match(/filename="([^"]+)"/i)?.[1];
  let filename=fallback;
- try{filename=encoded?decodeURIComponent(encoded):plain||fallback;}catch{/* Keep the selected order's fallback filename. */}
+ try{filename=encoded?decodeURIComponent(encoded):plain||fallback;}catch{ }
  const safe=filename.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g,'_').trim().replace(/\.+$/,'').slice(0,180);
  return (safe.replace(/\.xlsx$/i,'')||'销售原单')+'.xlsx';
 }
@@ -54,15 +54,7 @@ function fieldLabel(key:string,labels?:FieldLabels):FieldLabel{return labels&&Ob
 function colorLabel(field:ColorField,labels?:FieldLabels):FieldLabel{
  return field.standardZh&&!Object.hasOwn(basicLabels,field.standardZh)&&labels&&Object.hasOwn(labels,field.standardZh)?labels[field.standardZh]:{zh:field.standardZh||field.sourceLabel,en:field.standardEn};
 }
-function colorEntries(line:SourceLine){
- const occurrences=new Map<string,number>();
- return line.colorFields.map(field=>{
-  // Repeated standard names must retain separate source positions and unresolved meanings.
-  const identity=JSON.stringify([field.sourceColumn,field.sourceLabel,field.standardZh,field.standardEn,field.qualifier,field.status]);
-  const occurrence=occurrences.get(identity)||0;occurrences.set(identity,occurrence+1);
-  return {key:identity+':'+occurrence,field};
- });
-}
+import {colorEntries} from '@/lib/sales-order-color-fields';
 function colorColumns(lines:SourceLine[]):ColorColumn[]{
  const columns=new Map<string,ColorColumn>();
  for(const line of lines)for(const entry of colorEntries(line))if(!columns.has(entry.key))columns.set(entry.key,entry);

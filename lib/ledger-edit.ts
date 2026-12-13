@@ -1,7 +1,7 @@
 import {AppError} from './store';
 import {departmentColumns} from './departments';
 import {automaticDates,colLabels,dateCols,dateValue,editableCols,numeric} from './ledger';
-import {now,strictDate,type Member,type Order} from './domain';
+import {now,type Member,type Order} from './domain';
 import {isFinishedOutsource} from './manufacturing';
 import {processDate} from './process-date';
 export function applyLedgerPatch(o:Order,m:Member,patch:Record<string,string>){

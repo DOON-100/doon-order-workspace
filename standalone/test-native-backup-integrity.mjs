@@ -56,7 +56,6 @@ try{
  assert.equal(manifest.files.find(file=>file.name===sha(legacyKey)).sha256,sha('synthetic legacy bytes'));
  assert.equal(lastBackup().folder,result.folder);
 
- // A missing referenced original must not publish a new success or remove older backups.
  await env.BUCKET.delete(imageKey);
  await assert.rejects(makeBackup(),/缺少数据库引用的原件/);
  await env.BUCKET.put(imageKey,image);

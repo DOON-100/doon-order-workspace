@@ -67,7 +67,7 @@ export async function createBackup({dataDir, keyFile, outputDir}) {
   const relativeKey = path.relative(outputDir, keyFile);
   if (!relativeKey.startsWith(`..${path.sep}`) && relativeKey !== '..' && !path.isAbsolute(relativeKey)) throw new Error('密钥必须保存在备份上传目录之外');
   const key = await readKey(keyFile, true);
-  await fs.mkdir(outputDir, {recursive: false}); // Never replace an existing snapshot.
+  await fs.mkdir(outputDir, {recursive: false});
   return temporaryWork(async work => {
     const snapshot = path.join(work, 'snapshot');
     await fs.mkdir(path.join(snapshot, 'files'), {recursive: true});
@@ -77,14 +77,11 @@ export async function createBackup({dataDir, keyFile, outputDir}) {
       db.exec('PRAGMA busy_timeout=5000');
       await backup(db, path.join(snapshot, 'workspace.sqlite'));
     } finally { db.close(); }
-    // Runtime objects are immutable. Copy them after taking the WAL-aware DB snapshot.
     for (const entry of await fs.readdir(path.join(dataDir, 'files'), {withFileTypes: true})) {
       if (entry.name.endsWith('.tmp')) continue;
       if (!entry.isFile() || !/^[0-9a-f]{64}$/.test(entry.name)) throw new Error('附件目录包含不符合对象存储格式的文件');
       await fs.copyFile(path.join(dataDir, 'files', entry.name), path.join(snapshot, 'files', entry.name));
     }
-    // The online backup is complete; make this copy standalone without WAL sidecars.
-    // Only the temporary snapshot is opened writable, never the live database.
     const snapshotDb = new DatabaseSync(path.join(snapshot, 'workspace.sqlite'));
     try { snapshotDb.exec('PRAGMA journal_mode=DELETE'); }
     finally { snapshotDb.close(); }
@@ -127,7 +124,6 @@ export async function restoreBackup({backupDir, keyFile, destination}) {
     decipher.setAAD(magic); decipher.setAuthTag(tag);
     const archive = path.join(work, 'snapshot.tar.gz');
     await pipeline(createReadStream(encrypted, {start: 20, end: size - 17}), decipher, createWriteStream(archive, {flags: 'wx', mode: 0o600}));
-    // Authenticate before extracting. Only our flat, hashed object paths are allowed.
     const {stdout} = await run('tar', ['-tzf', archive], {windowsHide: true, maxBuffer: 16 * 1024 * 1024});
     const names = stdout.trim().split(/\r?\n/);
     if (new Set(names).size !== names.length || names.some(name => !['workspace.sqlite', 'manifest.json', 'files/'].includes(name) && !/^files\/[0-9a-f]{64}$/.test(name))) throw new Error('备份包含不安全的归档路径');
@@ -138,7 +134,7 @@ export async function restoreBackup({backupDir, keyFile, destination}) {
     if (inner.format !== 'DOON-SNAPSHOT-1' || JSON.stringify(actual.filter(e => e.name !== 'manifest.json')) !== JSON.stringify(inner.entries)) throw new Error('还原文件完整性校验失败');
     checkDatabase(path.join(snapshot, 'workspace.sqlite'));
     await fs.mkdir(path.dirname(destination), {recursive: true});
-    await fs.mkdir(destination); // Exclusive creation also protects against a concurrent restore.
+    await fs.mkdir(destination);
     for (const entry of await fs.readdir(snapshot)) {
       await fs.cp(path.join(snapshot, entry), path.join(destination, entry), {recursive: true, errorOnExist: true, force: false});
     }

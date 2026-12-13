@@ -16,7 +16,6 @@ const alternate=dailySchedule({dayInterval:2});assert(scheduleDelay(alternate,t(
 const registered=t('2026-01-01T22:00:00Z');assert.equal(scheduleDelay(alternate,registered,registered,registered),3600000);assert.equal(scheduleDelay(alternate,t('2026-01-02T00:00:00Z'),t('2026-01-01T23:00:00Z'),registered),47*3600000);
 for(const value of [{start:'24:00'},{count:0},{count:25},{start:'23:00',count:2,spacingMinutes:61},{dayInterval:0}])assert.throws(()=>dailySchedule(value));
 assert.throws(()=>intervalSchedule(59));assert.throws(()=>intervalSchedule(60,0));assert.equal(scheduleDelay(intervalSchedule(60),100000,70000),30000);
-// Two registered fixed tasks use separate leases and state, without touching business data.
 const db=new DatabaseSync(':memory:');db.exec("CREATE TABLE business(id TEXT PRIMARY KEY);INSERT INTO business VALUES('keep')");
 const config={schedule:dailySchedule(),leaseMs:45000,renewMs:10000,bindingHash:'synthetic'},log={info(){},error(){}};let calls=0;
 const first=createFixedScheduler({db,config,runWorker:async()=>{calls++},leaseTable:'fixed_a_lease',statusTable:'fixed_a_status',taskLabel:'合成任务甲',logger:log});

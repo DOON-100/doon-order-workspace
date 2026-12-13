@@ -1,4 +1,3 @@
-// Default is a read-only preview. No passwords, sessions, or account tables are read.
 import {DatabaseSync,backup} from 'node:sqlite';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -89,8 +88,6 @@ try{
    await fs.cp(sourceFiles,path.join(saved,'files'),{recursive:true,errorOnExist:true,force:false});
    const copied=await storageInventory(path.join(saved,'files'));
    for(const [filename,hash] of inventory)if(copied.get(filename)!==hash)throw new Error('迁入前附件备份校验失败。');
-   // Save the bytes actually reviewed, not a second read of files that might
-   // have changed after preview. Configuration is private and stays in backups.
    await fs.writeFile(path.join(saved,'ivy-source-original.json'),backupBytes,{flag:'wx'});
    await fs.writeFile(path.join(saved,'ivy-mapping-original.json'),mappingBytes,{flag:'wx'});
    const prepared={mode:'prepared',planHash:plan.planHash,expectedRevision:plan.expectedRevision,sourceSha256:sha(backupBytes),mappingSha256:sha(mappingBytes),preservedRecords:rawRows.length,verifiedFiles:inventory.size,at:new Date().toISOString()};

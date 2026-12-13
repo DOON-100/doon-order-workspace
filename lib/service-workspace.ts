@@ -1,6 +1,6 @@
 import {arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
-import {all,clean,readStateIndexToken,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,readStateIndexToken,strictDate,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {customerQuoteAccessPolicy} from './customer-quote-access';
 import {matchesCustomerResponsibility} from './customer-responsibility';
 import {historicalCustomerIdentities} from './customer-identities';
@@ -39,8 +39,6 @@ export function assignedServiceCustomer(s:State,m:Member,account:CustomerAccount
  if(!m.active||!readRoles.has(m.role))return false;
  if(m.role==='admin')return true;
  if(!account.active)return false;
- // A quote grant is not required for CRM. Only administrator-configured aliases
- // are reused; broad order scopes and guessed English names never grant access.
  const policy=customerQuoteAccessPolicy(s);
  const aliases=policy&&Object.prototype.hasOwnProperty.call(policy.aliasesByMember,m.id)?policy.aliasesByMember[m.id]:[];
  return matchesCustomerResponsibility(account,m,'sales',aliases)||matchesCustomerResponsibility(account,m,'service',aliases);
@@ -58,8 +56,6 @@ function orderCustomerIdentityIndex(s:State):OrderCustomerIdentityIndex{
  for(const row of all(s,'service_record'))if(row.type==='customer_profile'){
   const rows=profiles.get(row.customerId);if(rows)rows.push(row);else profiles.set(row.customerId,[row]);
  }
- // Use an independent history snapshot even when the same State is reindexed.
- // The history helper's own State cache must never retain an earlier GET index.
  const historyState:State={revision:s.revision,records:all(s,'customer_workflow_identity')},owners=new Map<string,Set<string>>();
  for(const other of accounts){
   const claims=(profiles.get(other.id)||[]).map(row=>row.source?.confirmedCustomerCode)
@@ -72,7 +68,6 @@ function orderCustomerIdentityIndex(s:State):OrderCustomerIdentityIndex{
  const index={owners,profiles,historyState,keys:new WeakMap<CustomerAccount,string[]>()};
  if(token)orderCustomerIdentityIndexes.set(token,index);return index;
 }
-/** Explicit reviewed identities only; ambiguous codes never join an order. */
 export function serviceOrderCustomerKeys(s:State,account:CustomerAccount):string[]{
  const index=orderCustomerIdentityIndex(s),saved=index.keys.get(account);if(saved)return saved.slice();
  const matches=index.profiles.get(account.id)||[],value=matches.length===1?matches[0].source?.confirmedCustomerCode:'';
@@ -86,16 +81,14 @@ export function serviceOrderCustomerKeys(s:State,account:CustomerAccount):string
 export function canWriteServiceWorkspace(s:State,m:Member){
  if(!m.active||paymentTermsReadOnly(s,m))return false;
  if(m.role==='admin')return true;
- // Some customer-service accounts historically carry the PMC role. That role
- // alone grants nothing here: they still need an exact sales/service assignment.
  return ['sales','clerk','pmc'].includes(m.role)&&serviceCustomerAccounts(s,m).some(account=>account.active);
 }
 export function canReadServiceRecord(s:State,m:Member,record:Entity){
  if(!record.kind.startsWith('service_'))return false;
- const owner=record.kind==='service_record'?record:all(s,'service_record').find(row=>row.id===record.recordId);
+ const owner=record.kind==='service_record'?record:recordOfKind(s,'service_record',record.recordId);
  if(!owner||owner.kind!=='service_record'||(record.customerId&&record.customerId!==owner.customerId))return false;
  if(owner.type==='receivable'&&!arModuleRecordAllowed(s,m,owner))return false;
- const account=all(s,'customer_account').find(row=>row.id===owner.customerId) as CustomerAccount|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',owner.customerId);
  return !!account&&assignedServiceCustomer(s,m,account);
 }
 
@@ -107,7 +100,6 @@ const day=z.string().trim().default('').superRefine((value,ctx)=>{
  catch{ctx.addIssue({code:z.ZodIssueCode.custom,message:'日期须为有效的 YYYY-MM-DD（2000—2100 年）'});}
 });
 
-/** Parse decimal money without binary floating-point multiplication or rounding. */
 export function serviceMoneyCents(value:unknown):number{
  const raw=typeof value==='number'?String(value):typeof value==='string'?value.trim():'';
  if(!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(raw))throw new Error('金额须为非负数，最多两位小数，不接受科学计数法');
@@ -142,7 +134,6 @@ export const serviceSaveSchema=z.object({
  if(value.id&&!value.version)ctx.addIssue({code:z.ZodIssueCode.custom,path:['version'],message:'更新时必须提供当前版本号'});
  if(!value.id&&value.version!==undefined)ctx.addIssue({code:z.ZodIssueCode.custom,path:['version'],message:'新记录不能指定历史版本号'});
 });
-/** Shared strict validation for the API and a reviewed, additive migration. */
 export function validateServiceRecordInput(value:unknown){
  const input=serviceSaveSchema.parse(value),validated=serviceDetailsSchemas[input.type].parse(input.details);
  let details:Record<string,string|number>=validated as Record<string,string|number>;

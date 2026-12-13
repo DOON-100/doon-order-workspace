@@ -1,4 +1,3 @@
-// Measure usable business content in cold browser contexts using a disposable LAN server.
 import assert from 'node:assert/strict';
 import {execFileSync, spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -95,7 +94,7 @@ const cases=[
  {id:'bulk-handover',label:'大货交接（订单进度入口）',url:'/customer-projects?projectId=first-screen-project-0&tab=orders',roles:projects,ready:page=>page.getByRole('button',{name:'订单进度',exact:true}).first(),orderDetails:true},
  {id:'orders',label:'动态订单总表',url:'/orders',roles:all,ready:orderReady},
  {id:'mine',label:'我的订单',url:'/mine',roles:['sales','clerk','viewer'],ready:orderReady},
- {id:'dashboard',label:'欠数与异常看板',url:'/dashboard',roles:technical,ready:page=>page.getByRole('button',{name:/合成首屏客户.*条明细/}).first()},
+ {id:'dashboard',label:'欠数与异常看板',url:'/dashboard',roles:technical,ready:page=>page.getByRole('button',{name:/合成首屏客户.*客户逾期.*PMC 逾期/}).first()},
  {id:'orders-group',label:'订单总表（切换工作组）',url:'/orders',roles:['viewer'],ready:orderReady,group:true},
  {id:'personal-tasks-group',label:'个人待办（沿用工作组）',url:'/personal-tasks',roles:['viewer'],ready:personalReady,savedGroup:true},
  {id:'engineering-drawings',label:'工程画图',url:'/engineering-drawings',roles:technical,ready:page=>page.getByText('暂无画图需求。',{exact:true})},

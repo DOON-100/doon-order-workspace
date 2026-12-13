@@ -1,4 +1,3 @@
-// Test environment, synthetic files only. Never uses the employee's CLI home or PATH.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -34,7 +33,6 @@ test('Windows updates serialize installs, survive inherited module paths and pre
  const zipScript=path.join(directory,'zip.ps1');
  await fs.writeFile(zipScript,"param([string]$Source,[string]$Zip)\n$ErrorActionPreference='Stop'\nAdd-Type -AssemblyName System.IO.Compression.FileSystem\n[IO.Compression.ZipFile]::CreateFromDirectory($Source,$Zip)\n");
  const launcher=path.join(directory,'launch.ps1');
- // Explicitly reproduce an Agent shell with unusable inherited modules.
  await fs.writeFile(launcher,"param([string]$Updater,[string]$Archive,[string]$Hash,[string]$Version,[string]$Commit)\n$ErrorActionPreference='Stop'\n$env:PSModulePath=''\n& $Updater -Archive $Archive -ExpectedHash $Hash -ExpectedVersion $Version -ExpectedCommit $Commit\n");
  async function pack(version){
   const source=path.join(directory,version);await fs.mkdir(source);
@@ -66,7 +64,6 @@ test('Windows updates serialize installs, survive inherited module paths and pre
  const newer=await pack(newerVersion.join('.')),updated=await run(newer.args).done;assert.equal(updated.code,0,updated.output);
  const stale=await run(next.args).done;assert.notEqual(stale.code,0);assert.match(stale.output,/newer CLI was installed/);
  assert((await fs.readFile(path.join(install,'bin/doon.cmd'),'utf8')).includes(newer.manifest.version+'-aaaaaaaaaaaa'));
- // An explicit manual rollback remains supported and uses the same install lock.
  const rollback=await run(['-File',path.join(next.source,'install.ps1'),'-InstallRoot',install,'-SkipPathUpdate']).done;
  assert.equal(rollback.code,0,rollback.output);
  assert((await fs.readFile(path.join(install,'bin/doon.cmd'),'utf8')).includes(next.manifest.version+'-aaaaaaaaaaaa'));
@@ -75,8 +72,6 @@ test('Windows updates serialize installs, survive inherited module paths and pre
  assert.deepEqual(await inventory(newer.target),newer.manifest.files);
  assert.deepEqual(await fs.readdir(path.join(install,'bin')),['doon.cmd']);
 
- // Exercise UpdateService itself over loopback while the installed CMD entry
- // is still running, including replacing that entry and clearing the download.
  await fs.cp(path.join(root,'cli/dist'),path.join(old,'dist'),{recursive:true});
  await fs.writeFile(path.join(old,'package.json'),'{"type":"module"}');
  await fs.writeFile(path.join(old,'doon.cmd'),'@echo off\r\n@"'+process.execPath+'" "%~dp0invoke-update.mjs" %*\r\n');

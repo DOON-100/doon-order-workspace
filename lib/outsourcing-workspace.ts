@@ -8,7 +8,6 @@ export const outsourcingScopeLabel=(scope:OutsourcingScope)=>scopeLabels[scope];
 const departmentProcesses:Record<'titanium'|'plastic',readonly string[]>={titanium:['welding','polishing','titanium'],plastic:['temple','cnc','kit','assembly']};
 const supportedStages=stageDefs.filter(stage=>!['procurement','packing'].includes(stage.id));
 
-/** View scopes reuse the stored process identifier; they never convert a business record. */
 export function matchesOutsourcingScope(process:unknown,scope:OutsourcingScope='all'){
  if(scope==='all')return true;
  if(scope==='plating')return process==='plating';
@@ -17,7 +16,6 @@ export function matchesOutsourcingScope(process:unknown,scope:OutsourcingScope='
 }
 export const outsourcingStages=(scope:OutsourcingScope='all')=>supportedStages.filter(stage=>matchesOutsourcingScope(stage.id,scope));
 
-/** A delivery document may contain several processes. Project its lines without changing the original. */
 export function scopeOutsourcingReceipts(receipts:readonly Entity[],scope:OutsourcingScope,sources:readonly Entity[]=[]):Entity[]{
  if(scope==='all')return [...receipts];
  const processById=new Map(sources.map(source=>[source.id,source.process]));

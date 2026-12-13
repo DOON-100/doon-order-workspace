@@ -1,11 +1,8 @@
+import {sha256Hex} from './sha256';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import type { IeQuote } from './ie-quotes';
-import { calculateIeQuote, ieCalculationVersion, ieCostMultiply, ieCostSum, ieCostRoundCents, ieAdjustmentTargets, type IeLineAdjustmentKey, type IeFormulaVersion } from './ie-quote-calculation';
+import { calculateIeQuote, ieCalculationVersion, ieCostMultiply, ieCostSum, ieCostRoundCents, ieAdjustmentTargets, ieIndirectCosts, type IeLineAdjustmentKey, type IeFormulaVersion } from './ie-quote-calculation';
 
-/** This is an INTERNAL cost workbook. Customer quotations use a separate exporter.
- * Never use a historical multi-customer workbook as a reusable blank template.
- * The original upload is immutable; store its bytes and SHA-256 in private storage.
- */
 export const IE_TEMPLATE_MAX_BYTES = 12 * 1024 * 1024;
 const MAX_INFLATED_BYTES = 80 * 1024 * 1024;
 const MAX_ENTRY_BYTES = 24 * 1024 * 1024;
@@ -14,6 +11,7 @@ const ZIP_OPTIONS = { level: 6 as const, mtime: new Date(1980, 0, 1, 0, 0, 0) };
 const MATERIAL_FIRST = 7, MATERIAL_LAST = 35, PROCESS_FIRST = 42, PROCESS_LAST = 49;
 type CellValue = string | number | null | { formula: string; value: number | string };
 type Cells = Record<string, CellValue>;
+type WorkbookEntries = Record<string, Uint8Array>;
 export type IeWorkbookLine = { code?: string; name: string; specification?: string; color?: string; description?: string; quantity: number; unitCostCny: number; basePrice?: number; coefficient?: number; lossRate?: number; lossAdjustmentReason?: string; notes?: string };
 export type IeWorkbookToolingCharge = { key: string; name: string; amountCny: number | null; alreadyCharged?: boolean; chargeMode?: 'charge' | 'already_charged' | 'included_in_batch' | 'not_applicable'; sourceReference?: string; evidence?: string; notes?: string };
 export type IeWorkbookBinding = {
@@ -34,8 +32,8 @@ function fail(message: string, code?: string): never { throw new IeWorkbookError
 const xml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 const unxml = (value: string) => value.replace(/&#x([0-9a-f]+);|&#(\d+);|&(amp|lt|gt|quot|apos);/gi, (_, hex: string, decimal: string, named: string) => hex ? String.fromCodePoint(parseInt(hex, 16)) : decimal ? String.fromCodePoint(Number(decimal)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }[named.toLowerCase()] || ''));
 const attrs = (tag: string): Record<string, string> => Object.fromEntries([...tag.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(m => [m[1], unxml(m[2] ?? m[3])]));
-const sha256 = async (bytes: Uint8Array) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes).buffer))].map(n => n.toString(16).padStart(2, '0')).join('');
-const textEntry = (entries: Record<string, Uint8Array>, path: string) => entries[path] ? strFromU8(entries[path]) : fail(`Excel 缺少必要文件：${path}`);
+const sha256 = (bytes: Uint8Array) => sha256Hex(new Uint8Array(bytes).buffer);
+const textEntry = (entries: WorkbookEntries, path: string) => entries[path] ? strFromU8(entries[path]) : fail(`Excel 缺少必要文件：${path}`);
 const excelCell = /<c\b[^>]*\br=(?:"([A-Z]+[1-9]\d*)"|'([A-Z]+[1-9]\d*)')[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g;
 function textContent(value: string) { return [...value.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => unxml(m[1])).join(''); }
 function cellsOf(sheetXml: string, strings: string[]) {
@@ -48,7 +46,6 @@ function cellsOf(sheetXml: string, strings: string[]) {
   return cells;
 }
 
-/** Validate ZIP metadata before inflation; reject encrypted/ZIP64/duplicate/path traversal entries. */
 export function readIeWorkbookArchive(bytes: Uint8Array) {
   if (bytes.length < 22 || bytes.length > IE_TEMPLATE_MAX_BYTES) fail('原版模板须为不超过 12 MB 的 .xlsx 文件');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -75,7 +72,7 @@ export function readIeWorkbookArchive(bytes: Uint8Array) {
     names.add(name.toLowerCase()); sizes.set(name, size); cursor = next;
   }
   if (cursor !== end) fail('模板 ZIP 目录长度不一致');
-  let entries: Record<string, Uint8Array>;
+  let entries: WorkbookEntries;
   try { entries = unzipSync(bytes); } catch { return fail('模板 ZIP 无法解压'); }
   for (const [name, content] of Object.entries(entries)) {
     if (content.length !== sizes.get(name)) fail('模板 ZIP 实际大小与目录不一致');
@@ -135,7 +132,7 @@ function resolvePart(source: string, target: string) {
 }
 function relsPath(part: string) { const pieces = part.split('/'), name = pieces.pop(); return [...pieces, '_rels', `${name}.rels`].join('/'); }
 function filterRelationships(value: string, keep: (a: Record<string, string>) => boolean) { return value.replace(/<Relationship\b[^>]*\/?\s*>/g, tag => keep(attrs(tag)) ? tag : ''); }
-function scrubSharedStrings(entries: Record<string, Uint8Array>, paths: string[]) {
+function scrubSharedStrings(entries: WorkbookEntries, paths: string[]) {
   if (!entries['xl/sharedStrings.xml']) return;
   const used = new Set<number>();
   for (const path of paths) for (const match of textEntry(entries, path).matchAll(excelCell)) if (/\bt=["']s["']/.test(match[0])) used.add(Number(match[0].match(/<v>(\d+)<\/v>/)?.[1]));
@@ -143,11 +140,6 @@ function scrubSharedStrings(entries: Record<string, Uint8Array>, paths: string[]
   entries['xl/sharedStrings.xml'] = strToU8(strFromU8(entries['xl/sharedStrings.xml']).replace(/<si\b[^>]*>[\s\S]*?<\/si>/g, entry => used.has(index++) ? entry : '<si><t></t></si>'));
 }
 
-/** Explicit template preparation, NOT an in-place edit of the upload. The caller
- * must keep the immutable original separately. Auxiliary history is removed;
- * every selected STYLE retains its exact print settings, dimensions and pictures.
- * Selecting fewer sheets creates a template restricted to those original models.
- */
 export async function prepareIeQuoteTemplate(bytes: Uint8Array, options: { sheetNames: string[] }) {
   const { entries, inspection } = await inspectArchive(bytes);
   if (!Array.isArray(options.sheetNames) || !options.sheetNames.length || new Set(options.sheetNames).size !== options.sheetNames.length) fail('须明确选择模板中要保留的款式表', 'IE_TEMPLATE_BINDING');
@@ -156,8 +148,6 @@ export async function prepareIeQuoteTemplate(bytes: Uint8Array, options: { sheet
   for (const name of Object.keys(entries)) if (/vbaProject|activeX|embeddings/i.test(name)) fail('模板含宏或嵌入程序，不支持自动准备');
   if (inspection.blockers.some(b => b.includes('宏或嵌入程序'))) fail('模板含宏或嵌入程序，不支持自动准备');
   for (const sheet of selected) {
-    // All original calculation cells are cleared in this explicit preparation;
-    // shared/array formulas therefore do not survive into the prepared template.
     const issues = inspection.blockers.filter(b => b.startsWith(`${sheet.name} `) && !b.includes('共享或数组公式'));
     if (issues.length) fail(issues.join('；'));
     const original = textEntry(entries, sheet.path);
@@ -178,7 +168,6 @@ export async function prepareIeQuoteTemplate(bytes: Uint8Array, options: { sheet
     if (!['_xlnm.Print_Area', '_xlnm.Print_Titles'].includes(a.name) || newIndex < 0) return '';
     return tag.replace(/localSheetId=(?:"\d+"|'\d+')/, `localSheetId="${newIndex}"`);
   }).replace(/<externalReferences\b[^>]*>[\s\S]*?<\/externalReferences>/g, '');
-  // Selecting STYLE2 only must not leave activeTab pointing at the old index.
   workbook = workbook.replace(/activeTab="\d+"/g, 'activeTab="0"').replace(/firstSheet="\d+"/g, 'firstSheet="0"');
   entries['xl/workbook.xml'] = strToU8(workbook);
   entries['_rels/.rels'] = strToU8(filterRelationships(textEntry(entries, '_rels/.rels'), a => /\/officeDocument$/.test(a.Type || '') && a.TargetMode !== 'External'));
@@ -208,7 +197,7 @@ export async function prepareIeQuoteTemplate(bytes: Uint8Array, options: { sheet
 }
 
 export function makeIeWorkbookBindings(quote: IeQuote, sheetBindings: { sheetName: string; lineId: string }[]): IeWorkbookBinding[] {
-  const checklist = ieCalculationVersion(quote) === 'ie-cost-v5-material-checklist';
+  const formulaVersion = ieCalculationVersion(quote), checklist = formulaVersion === 'ie-cost-v5-material-checklist';
   if (quote.exchangeRateCnyPerUsd === null || quote.exchangeRateCnyPerUsd <= 0) fail('请先手填有效汇率', 'IE_EXPORT_INPUT');
   if (sheetBindings.length !== quote.lines.length || new Set(sheetBindings.map(b => b.lineId)).size !== quote.lines.length) fail('每个报价款式须唯一绑定一个模板表', 'IE_TEMPLATE_BINDING');
   return sheetBindings.map(mapping => {
@@ -217,7 +206,7 @@ export function makeIeWorkbookBindings(quote: IeQuote, sheetBindings: { sheetNam
     return {
       sheetName: mapping.sheetName, customerCode: quote.customerCode, model: line.model, quantity: line.quantityMin ?? 0, exchangeRateCnyPerUsd: quote.exchangeRateCnyPerUsd!,
       color: line.color, drawingNo: line.drawingNo, drawingRevision: line.drawingRevision, quantityMax: line.quantityMax ?? undefined,
-      quoteNo: quote.quoteNo, revision: quote.revision, version: quote.version, status: quote.status, directLaborCny: costs.process, formulaVersion: ieCalculationVersion(quote),
+      quoteNo: quote.quoteNo, revision: quote.revision, version: quote.version, status: quote.status, directLaborCny: costs.process, formulaVersion,
       expectedAmounts: { material: costs.material, materialLoss: costs.materialLoss, productionCost: costs.productionCost, factoryPriceCny: costs.factoryPriceCny, factoryPriceUsd: costs.factoryPriceUsd },
       materials: line.materials.filter(m => !m.notApplicable).map(m => {
         const basePrice=checklist?(m.basePrice??0):m.basePrice,usage=checklist?(m.usage??1):m.usage,coefficient=checklist?(m.coefficient??1):m.coefficient;
@@ -243,42 +232,57 @@ function string(value: string | undefined, label: string, required = false) {
   return s;
 }
 function fits(value: string | undefined, units: number, label: string) {
-  const s = string(value, label), width = [...s].reduce((n, character) => n + (character.codePointAt(0)! > 255 ? 2 : 1), 0);
+  const s = string(value, label), width = textWidth(s);
   if (width > units || /[\r\n]/.test(s)) fail(`${label}超出原 Excel 固定格宽，请精简打印文字或登记扩展模板；不会截断内容`, 'IE_EXPORT_CAPACITY');
 }
 const textWidth = (value: string) => [...value].reduce((n, character) => n + (character.codePointAt(0)! > 255 ? 2 : 1), 0);
 const round = (n: number) => Math.round((n + Number.EPSILON) * 1e6) / 1e6;
-const f = (formula: string, value: number): CellValue => ({ formula, value });
+const formula = (formula: string, value: number | null): CellValue => ({ formula, value: value === null ? '' : value });
+const numericRef = (source: string, value: number | null) => formula(`IF(ISNUMBER(${source}),${source},"")`, value);
+const roundMaterials = (binding: IeWorkbookBinding) => binding.formulaVersion === 'ie-cost-v3-excel' || binding.formulaVersion === 'ie-cost-v5-material-checklist';
+const amountFactors = (line: IeWorkbookLine) => line.basePrice !== undefined && line.coefficient !== undefined
+  ? [line.basePrice, line.quantity, line.coefficient] : [line.quantity, line.unitCostCny];
+const revisionLabel = (binding: IeWorkbookBinding) => `R${binding.revision ?? 1} V${binding.version ?? 1}`;
+
+function clearCells(cells: Cells, row: number, columns = 'CDEFGHI') {
+  for (const column of columns) cells[column + row] = null;
+}
+
+function setIndirectCosts(cells: Cells, amounts: (index: number, row: number) => [CellValue, CellValue]) {
+  for (let row = 53; row <= 60; row++) clearCells(cells, row, 'DEI');
+  ieIndirectCosts.forEach((_, i) => {
+    const row = 54 + i;
+    cells[`F${row}`] = 1;
+    [cells[`G${row}`], cells[`H${row}`]] = amounts(i, row);
+  });
+  clearCells(cells, 60);
+}
 function quoteCells(binding: IeWorkbookBinding) {
-  const excel = binding.formulaVersion === 'ie-cost-v3-excel'||binding.formulaVersion === 'ie-cost-v5-material-checklist', digits = excel ? 2 : 6;
+  const excel = roundMaterials(binding), digits = excel ? 2 : 6;
   number(binding.quantity, '报价数量', true); number(binding.exchangeRateCnyPerUsd, '手填汇率', true); number(binding.directLaborCny, '直接人工');
   string(binding.customerCode, '客户代码', true); string(binding.model, '款号', true);
   fits(binding.customerCode, 24, '客户代码'); fits(binding.model, 24, '款号'); fits(binding.drawingNo, 24, '图纸编号'); fits(binding.quoteNo, 24, '报价编号'); fits(String(binding.exchangeRateCnyPerUsd), 11, '汇率');
   if (binding.quantityMax !== undefined && number(binding.quantityMax, '数量档上限', true) < binding.quantity) fail('数量档上限不能小于下限', 'IE_EXPORT_INPUT');
   if (!Array.isArray(binding.materials) || binding.materials.length > 29) fail('原 Excel 仅容纳 29 行材料；请调整模板后再导出，不会截断材料', 'IE_EXPORT_CAPACITY');
   if (!Array.isArray(binding.processes) || binding.processes.length > 8) fail('原 Excel 仅容纳 8 行外发工序；请调整模板后再导出，不会截断工序', 'IE_EXPORT_CAPACITY');
-  const out: Cells = { C3: binding.customerCode, E3: binding.model, G3: binding.drawingNo || binding.model, H3: '报价编号', I3: string(binding.quoteNo, '报价编号'), I2: '人民币', B4: '内部工程核价', C4: binding.status === 'released' ? '已复核' : '未发布', D4: `R${binding.revision ?? 1} V${binding.version ?? 1}`, E4: '美元兑人民币', F4: String(binding.exchangeRateCnyPerUsd), G4: null, H4: '成本加价30%', I4: null, G38: '分项', L4: binding.exchangeRateCnyPerUsd };
-  // The numeric exchange rate is kept outside the original print area. Row 4
-  // displays the same exact rate as a label, avoiding the template's integer-only
-  // number format. Row 69 stays blank so native print scaling remains unchanged.
+  const out: Cells = { C3: binding.customerCode, E3: binding.model, G3: binding.drawingNo || binding.model, H3: '报价编号', I3: string(binding.quoteNo, '报价编号'), I2: '人民币', B4: '内部工程核价', C4: binding.status === 'released' ? '已复核' : '未发布', D4: revisionLabel(binding), E4: '美元兑人民币', F4: String(binding.exchangeRateCnyPerUsd), G4: null, H4: '成本加价30%', I4: null, G38: '分项', L4: binding.exchangeRateCnyPerUsd };
   const lossFormulas: string[] = [], losses: number[] = [];
   const fill = (lines: IeWorkbookLine[], first: number, last: number, material: boolean) => {
     let total = 0;
     for (let row = first; row <= last; row++) {
-      for (const col of ['C', 'D', 'E', 'F', 'G', 'H', 'I']) out[`${col}${row}`] = null;
+      clearCells(out, row);
       const line = lines[row - first]; if (!line) continue;
       string(line.name, '项目名称', true); number(line.quantity, '项目用量'); number(line.unitCostCny, '项目单价');
       fits(line.name, material ? 24 : 20, '项目名称'); fits(material ? line.specification : line.description, 28, '规格描述'); fits(line.color, 20, '颜色');
-      const factors = line.basePrice !== undefined && line.coefficient !== undefined ? [line.basePrice, line.quantity, line.coefficient] : [line.quantity, line.unitCostCny];
+      const factors = amountFactors(line);
       const amount = ieCostMultiply(factors, material ? digits : 6); total += amount;
       out[`C${row}`] = material ? string(line.code, '物料编码') : line.name;
       out[`D${row}`] = material ? line.name : string(line.color, '颜色');
       out[`E${row}`] = material ? string(line.specification, '物料规格') : string(line.description, '工序描述');
-      out[`F${row}`] = line.quantity; out[`G${row}`] = line.unitCostCny; out[`H${row}`] = f(`ROUND(F${row}*G${row},${material ? digits : 6})`, amount); out[`I${row}`] = string(line.notes, '备注');
+      out[`F${row}`] = line.quantity; out[`G${row}`] = line.unitCostCny; out[`H${row}`] = formula(`ROUND(F${row}*G${row},${material ? digits : 6})`, amount); out[`I${row}`] = string(line.notes, '备注');
       if (material) {
         const lossRate = line.lossRate ?? 0.1; number(lossRate, '材料总损耗率');
         if (lossRate > 10) fail('材料损耗率超过允许范围', 'IE_EXPORT_INPUT');
-        // The rate is stated in the same row; no hidden helper or new print column.
         const fullNote = `损耗 ${round(lossRate * 100)}%${line.notes ? `；${line.notes}` : ''}`;
         out[`I${row}`] = textWidth(fullNote) <= 14 && !/[\r\n]/.test(fullNote) ? fullNote : `${round(lossRate * 100)}%附页`;
         losses.push(ieCostMultiply(excel ? [amount, lossRate] : [...factors, lossRate])); lossFormulas.push(excel ? `ROUND(H${row}*${lossRate},6)` : `ROUND(F${row}*G${row}*${lossRate},6)`);
@@ -294,12 +298,13 @@ function quoteCells(binding: IeWorkbookBinding) {
     for (const key of Object.keys(actual) as (keyof typeof actual)[]) if (Math.abs(actual[key] - binding.expectedAmounts[key]) > 0.0000005) fail('打印计算与当前工程报价不一致，已停止导出以避免金额错误', 'IE_EXPORT_RECONCILIATION');
   }
   const lossFormula = lossFormulas.length ? `SUM(${lossFormulas.join(',')})` : '0';
-  Object.assign(out, { H37: f('SUM(H7:H35)', materials), H38: f(excel ? `ROUND(${lossFormula},2)` : lossFormula, loss), H39: f('H37+H38', materialTotal), H50: f('SUM(H42:H49)', processes), F53: 1, G53: binding.directLaborCny, H53: f('ROUND(F53*G53,6)', round(binding.directLaborCny)), H61: f('SUM(H53:H60)', labor), H62: f('H39+H50+H61', cost), H63: f('ROUND(H62/$L$4,6)', round(cost / binding.exchangeRateCnyPerUsd)), H66: '生产成本×1.3出厂价', I66: f('ROUND(H62*1.3,6)', factory), H67: '出厂价（USD/副）', I67: f('ROUND(I66/$L$4,6)', round(factory / binding.exchangeRateCnyPerUsd)), H68: '销售毛利率', I68: f('(I66-H62)/I66', (factory - cost) / factory) });
+  Object.assign(out, { H37: formula('SUM(H7:H35)', materials), H38: formula(excel ? `ROUND(${lossFormula},2)` : lossFormula, loss), H39: formula('H37+H38', materialTotal), H50: formula('SUM(H42:H49)', processes), F53: 1, G53: binding.directLaborCny, H53: formula('ROUND(F53*G53,6)', round(binding.directLaborCny)), H61: formula('SUM(H53:H60)', labor), H62: formula('H39+H50+H61', cost), H63: formula('ROUND(H62/$L$4,6)', round(cost / binding.exchangeRateCnyPerUsd)), H66: '生产成本×1.3出厂价', I66: formula('ROUND(H62*1.3,6)', factory), H67: '出厂价（USD/副）', I67: formula('ROUND(I66/$L$4,6)', round(factory / binding.exchangeRateCnyPerUsd)), H68: '销售毛利率', I68: formula('(I66-H62)/I66', (factory - cost) / factory) });
   out.H67 = `${binding.quantity}${binding.quantityMax && binding.quantityMax !== binding.quantity ? `–${binding.quantityMax}` : ''}副出厂价USD`;
-  for (let row = 53; row <= 60; row++) { out[`D${row}`] = null; out[`E${row}`] = null; out[`I${row}`] = null; }
-  [5, 3, 0.2, 2, 2, 1.5].forEach((amount, i) => { const row = 54 + i; out[`F${row}`] = 1; out[`G${row}`] = amount; out[`H${row}`] = f(`ROUND(F${row}*G${row},6)`, amount); });
-  for (const col of ['C', 'D', 'E', 'F', 'G', 'H', 'I']) out[`${col}60`] = null;
-  Object.assign(out, { C66: f('H39', materialTotal), C67: f('H50', processes), C68: f('H61', labor), D66: f('C66/$I$66', materialTotal / factory), D67: f('C67/$I$66', processes / factory), D68: f('C68/$I$66', labor / factory), F66: f('H38', loss), F67: f('H59', 1.5), F68: f('I66-H62', factory - cost), G66: f('F66/$I$66', loss / factory), G67: f('F67/$I$66', 1.5 / factory), G68: f('F68/$I$66', (factory - cost) / factory) });
+  setIndirectCosts(out, (index, row) => {
+    const amount = ieIndirectCosts[index][2];
+    return [amount, formula(`ROUND(F${row}*G${row},6)`, amount)];
+  });
+  Object.assign(out, { C66: formula('H39', materialTotal), C67: formula('H50', processes), C68: formula('H61', labor), D66: formula('C66/$I$66', materialTotal / factory), D67: formula('C67/$I$66', processes / factory), D68: formula('C68/$I$66', labor / factory), F66: formula('H38', loss), F67: formula('H59', 1.5), F68: formula('I66-H62', factory - cost), G66: formula('F66/$I$66', loss / factory), G67: formula('F67/$I$66', 1.5 / factory), G68: formula('F68/$I$66', (factory - cost) / factory) });
   return out;
 }
 
@@ -317,7 +322,6 @@ function patchSheet(sheet: string, cells: Cells) {
   const pending = new Map(Object.entries(cells));
   let patched = sheet.replace(excelCell, (match, a: string, b: string) => {
     const address = a || b;
-    // Remove legacy customer prices and notes outside the approved print area.
     const row = Number(address.match(/\d+$/)?.[0]), col = address.match(/^[A-Z]+/)?.[0] || '';
     if (pending.has(address)) { const value = pending.get(address)!; pending.delete(address); return serializeCell(match, address, value); }
     if (row > 68 || col.length > 1 || col > 'I' || col < 'B') return serializeCell(match, address, null);
@@ -335,7 +339,7 @@ function patchSheet(sheet: string, cells: Cells) {
   return patched;
 }
 
-function appendStyles(entries: Record<string, Uint8Array>) {
+function appendStyles(entries: WorkbookEntries) {
   let styles = textEntry(entries, 'xl/styles.xml');
   const add = (collection: string, contents: string[], child: string) => {
     let index = -1;
@@ -354,8 +358,8 @@ function appendStyles(entries: Record<string, Uint8Array>) {
   return { text: first, heading: first + 1, money: first + 2, percent: first + 3, number: first + 4 };
 }
 
-function appendCostSupplement(entries: Record<string, Uint8Array>, bindings: IeWorkbookBinding[], tooling: (IeWorkbookToolingCharge & { models: string[]; chargedAmountCny: number })[]) {
-  const styles = appendStyles(entries), columns = 'ABCDEFGH', widths = [18, 22, 28, 17, 17, 17, 34, 30];
+function appendCostSupplement(entries: WorkbookEntries, bindings: IeWorkbookBinding[], tooling: (IeWorkbookToolingCharge & { models: string[]; chargedAmountCny: number })[]) {
+  const styles = appendStyles(entries), widths = [18, 22, 28, 17, 17, 17, 34, 30];
   const rows: string[] = [];
   const chunks = (value: CellValue) => {
     if (typeof value !== 'string') return [value];
@@ -369,16 +373,21 @@ function appendCostSupplement(entries: Record<string, Uint8Array>, bindings: IeW
       const number = rows.length + 1, current = pieces.map(p => p[part] ?? null);
       const lines = Math.max(1, ...current.map((v, i) => typeof v === 'string' ? Math.ceil(textWidth(v) / Math.max(8, widths[i] - 2)) : 1));
       const height = Math.min(300, Math.max(22, lines * 15 + 6));
-      rows.push(`<row r="${number}" ht="${height}" customHeight="1">${current.map((value, i) => serializeCell(`<c r="${columns[i]}${number}" s="${heading ? styles.heading : percentColumns.includes(i) ? styles.percent : moneyColumns.includes(i) ? styles.money : typeof value === 'number' ? styles.number : styles.text}"/>`, `${columns[i]}${number}`, value)).join('')}</row>`);
+      rows.push(worksheetRow(number, height, current, (value, i) => {
+        if (heading) return styles.heading;
+        if (percentColumns.includes(i)) return styles.percent;
+        if (moneyColumns.includes(i)) return styles.money;
+        return typeof value === 'number' ? styles.number : styles.text;
+      }));
     }
   };
   const first = bindings[0];
   add(['内部工程报价附表', null, null, first.status === 'released' ? '已复核内部核价' : '未发布内部核价'], true);
-  add(['报价编号', first.quoteNo || '', '工程版次', `R${first.revision ?? 1} V${first.version ?? 1}`, '客户', first.customerCode]);
+  add(['报价编号', first.quoteNo || '', '工程版次', revisionLabel(first), '客户', first.customerCode]);
   add(['汇率（1 USD = CNY）', first.exchangeRateCnyPerUsd, '适用范围', '仅供内部成本核对。业务客价另行审批。']);
   rows[2] = rows[2].replace(/ht="[^"]*"/, 'ht="22"');
   add(['款式', '颜色', '图纸编号', '图纸版本', '数量下限（副）', '数量上限（副）', '报价编号', '工程版次'], true);
-  for (const binding of bindings) add([binding.model, binding.color || '', binding.drawingNo || binding.model, binding.drawingRevision || '', binding.quantity, binding.quantityMax ?? binding.quantity, binding.quoteNo || '', `R${binding.revision ?? 1} V${binding.version ?? 1}`]);
+  for (const binding of bindings) add([binding.model, binding.color || '', binding.drawingNo || binding.model, binding.drawingRevision || '', binding.quantity, binding.quantityMax ?? binding.quantity, binding.quoteNo || '', revisionLabel(binding)]);
   const feeTitle = rows.length + 1;
   add(['模具等单列费用', null, null, '不计入产品生产成本或出厂单价'], true);
   rows[feeTitle - 1] = rows[feeTitle - 1].replace(/ht="[^"]*"/, 'ht="22"');
@@ -387,47 +396,42 @@ function appendCostSupplement(entries: Record<string, Uint8Array>, bindings: IeW
   for (const charge of tooling) add([charge.key, charge.name, charge.models.join('、'), ({ charge: '本次单独收费', already_charged: '已有实际收费凭证', included_in_batch: '关联报价已列费', not_applicable: '不适用' }[charge.chargeMode || (charge.alreadyCharged ? 'already_charged' : 'charge')]), charge.chargedAmountCny, charge.amountCny, [charge.sourceReference, charge.evidence].filter(Boolean).join('\n'), charge.notes || ''], false, [4, 5]);
   if (!tooling.length) add(['本报价无适用的单列费用', '', '', '已明确无收费项', 0, 0], false, [4, 5]);
   const chargeEnd = rows.length, total = round(tooling.reduce((sum, charge) => sum + charge.chargedAmountCny, 0));
-  add(['本次单列费用合计', '', '', '', f(`SUM(E${chargeStart}:E${chargeEnd})`, total)], true);
+  add(['本次单列费用合计', '', '', '', formula(`SUM(E${chargeStart}:E${chargeEnd})`, total)], true);
   const lossTitle = rows.length + 1;
   add(['材料分项损耗', null, null, '正常 10% + 本项额外百分点 = 本项合计%；未调整项目仍为 10%'], true);
   rows[lossTitle - 1] = rows[lossTitle - 1].replace(/ht="[^"]*"/, 'ht="22"');
   add(['款式', '材料名称', '规格描述', '正常损耗', '额外（百分点）', '本项合计损耗', '损耗金额（CNY）', '完整备注 / 调整原因'], true);
   for (const binding of bindings) {
     for (const material of binding.materials) {
-      const factors = material.basePrice !== undefined && material.coefficient !== undefined ? [material.basePrice,material.quantity,material.coefficient] : [material.quantity,material.unitCostCny];
-      const excel=binding.formulaVersion === 'ie-cost-v3-excel'||binding.formulaVersion === 'ie-cost-v5-material-checklist';
+      const factors = amountFactors(material), excel = roundMaterials(binding);
       const loss = ieCostMultiply(excel ? [ieCostMultiply(factors,2),material.lossRate??.1] : [...factors,material.lossRate??.1]);
       add([binding.model, material.name, material.specification || '', 0.1, round(((material.lossRate ?? 0.1) - 0.1) * 100), material.lossRate ?? 0.1, loss, [`用量 ${material.quantity}；计价单价 ${material.unitCostCny} CNY`, material.notes, material.lossAdjustmentReason ? `调整原因：${material.lossAdjustmentReason}` : '',excel?'材料行按分位，损耗加权合计后再按分位。':''].filter(Boolean).join('\n')], false, [6], [3, 5]);
     }
     if (!binding.materials.length) add([binding.model, '材料已明确不适用', '', null, null, null, 0, ''], false, [6], [3, 5]);
   }
   add(['说明', '共用收费编号只列一次。已收费或关联报价已列费的项目，本次收费为 0；原登记金额仅供追溯。']);
-  const path = 'xl/worksheets/ie-cost-supplement.xml', sheetName = '单列费用', relationshipId = 'ieCostSupplement';
-  entries[path] = strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:H${rows.length}"/><sheetViews><sheetView showGridLines="0" workbookViewId="0"><pane ySplit="5" topLeftCell="A6" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="22"/><cols>${widths.map((width, i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.join('')}</sheetData><mergeCells count="5"><mergeCell ref="A1:C1"/><mergeCell ref="D1:H1"/><mergeCell ref="D3:H3"/><mergeCell ref="D${feeTitle}:H${feeTitle}"/><mergeCell ref="D${lossTitle}:H${lossTitle}"/></mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.25" right="0.25" top="0.35" bottom="0.35" header="0.15" footer="0.15"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;R第 &amp;P 页</oddFooter></headerFooter><rowBreaks count="1" manualBreakCount="1"><brk id="${lossTitle - 1}" max="16383" man="1"/></rowBreaks></worksheet>`);
-  let workbook = textEntry(entries, 'xl/workbook.xml');
-  const currentSheets = [...workbook.matchAll(/<sheet\b[^>]*\/?\s*>/g)], sheetId = Math.max(...currentSheets.map(m => Number(attrs(m[0]).sheetId))) + 1;
-  workbook = workbook.replace('</sheets>', `<sheet name="${sheetName}" sheetId="${sheetId}" r:id="${relationshipId}"/></sheets>`);
-  const printName = `<definedName name="_xlnm.Print_Area" localSheetId="${currentSheets.length}">'${sheetName}'!$A$1:$H$${rows.length}</definedName>`;
-  workbook = workbook.includes('</definedNames>') ? workbook.replace('</definedNames>', printName + '</definedNames>') : workbook.replace('</sheets>', `</sheets><definedNames>${printName}</definedNames>`);
-  entries['xl/workbook.xml'] = strToU8(workbook);
-  entries['xl/_rels/workbook.xml.rels'] = strToU8(textEntry(entries, 'xl/_rels/workbook.xml.rels').replace('</Relationships>', `<Relationship Id="${relationshipId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/ie-cost-supplement.xml"/></Relationships>`));
-  entries['[Content_Types].xml'] = strToU8(textEntry(entries, '[Content_Types].xml').replace('</Types>', `<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`));
+  appendSheet(entries, '单列费用', rows, widths, {
+    breakAt: lossTitle - 1,
+    merges: ['A1:C1', 'D1:H1', 'D3:H3', `D${feeTitle}:H${feeTitle}`, `D${lossTitle}:H${lossTitle}`],
+  });
 }
 
-/** No workbook reconstruction: only values/formulas in bound STYLE sheets and unused
- * shared strings change. Print setup, styles, drawings, dimensions and relationships
- * remain intact. Unsupported auxiliary worksheets deliberately block the operation.
- */
-export async function exportIeQuoteWorkbook(bytes: Uint8Array, request: { expectedTemplateSha256: string; bindings: IeWorkbookBinding[]; attachmentRefs?: IeQuote['attachmentRefs'] }) {
-  const { inspection, entries } = await inspectArchive(bytes);
-  if (inspection.sha256 !== request.expectedTemplateSha256) fail('模板原件已变化，请重新核验后导出', 'IE_TEMPLATE_VERSION');
+const identity = (value: string) => value.normalize('NFKC').trim().toUpperCase();
+async function checkedTemplate(bytes: Uint8Array, expected: string) {
+  const archive = await inspectArchive(bytes);
+  const {inspection} = archive;
+  if (inspection.sha256 !== expected) fail('模板原件已变化，请重新核验后导出', 'IE_TEMPLATE_VERSION');
   if (!inspection.canExport) fail(inspection.blockers.join('；'), 'IE_TEMPLATE_UNMAPPED');
+  return archive;
+}
+
+export async function exportIeQuoteWorkbook(bytes: Uint8Array, request: { expectedTemplateSha256: string; bindings: IeWorkbookBinding[]; attachmentRefs?: IeQuote['attachmentRefs'] }) {
+  const { inspection, entries } = await checkedTemplate(bytes, request.expectedTemplateSha256);
   if (!Array.isArray(request.bindings) || request.bindings.length !== inspection.sheets.length || new Set(request.bindings.map(b => b.sheetName)).size !== inspection.sheets.length) fail('必须明确绑定原模板的全部款式，不能仅更新一款后携带其他款报价', 'IE_TEMPLATE_BINDING');
   if (new Set(request.bindings.map(b => b.customerCode)).size !== 1) fail('一个导出文件只能绑定同一客户的报价', 'IE_TEMPLATE_BINDING');
   const tooling = new Map<string, IeWorkbookToolingCharge & { models: string[]; chargedAmountCny: number }>();
   for (const sheet of inspection.sheets) {
     const binding = request.bindings.find(b => b.sheetName === sheet.name);
-    const identity = (value: string) => value.normalize('NFKC').trim().toUpperCase();
     if (!binding || (sheet.customerCode && identity(sheet.customerCode) !== identity(binding.customerCode)) || (sheet.model && identity(sheet.model) !== identity(binding.model))) fail(`${sheet.name} 的客户或款式与模板原图纸不匹配；请登记对应模板`, 'IE_TEMPLATE_BINDING');
     if (!Array.isArray(binding.toolingCharges)) fail('须明确填写单列模具费用，免收时提交空清单', 'IE_EXPORT_INPUT');
     const updated = patchSheet(textEntry(entries, sheet.path), quoteCells(binding));
@@ -442,14 +446,7 @@ export async function exportIeQuoteWorkbook(bytes: Uint8Array, request: { expect
       else tooling.set(charge.key, { ...charge, models: [binding.model], chargedAmountCny: charging ? charge.amountCny! : 0 });
     }
   }
-  // Unreferenced shared strings can contain old customer names/notes. Clear them
-  // without reindexing or changing any still-used label or rich-text formatting.
-  if (entries['xl/sharedStrings.xml']) {
-    const used = new Set<number>();
-    for (const sheet of inspection.sheets) for (const match of textEntry(entries, sheet.path).matchAll(excelCell)) if (/\bt=["']s["']/.test(match[0])) used.add(Number(match[0].match(/<v>(\d+)<\/v>/)?.[1]));
-    let index = 0;
-    entries['xl/sharedStrings.xml'] = strToU8(strFromU8(entries['xl/sharedStrings.xml']).replace(/<si\b[^>]*>[\s\S]*?<\/si>/g, entry => used.has(index++) ? entry : '<si><t></t></si>'));
-  }
+  scrubSharedStrings(entries, inspection.sheets.map(sheet => sheet.path));
   appendCostSupplement(entries, request.bindings, [...tooling.values()]);
   if (request.attachmentRefs?.length) appendAttachmentManifest(entries, request.attachmentRefs);
   return { bytes: zipSync(entries, ZIP_OPTIONS), inspection, toolingCharges: [...tooling.values()] };
@@ -457,39 +454,88 @@ export async function exportIeQuoteWorkbook(bytes: Uint8Array, request: { expect
 
 type GridRow = CellValue[];
 const colName = (index: number) => { let name = ''; for (let n = index + 1; n; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + (n - 1) % 26) + name; return name; };
-const draftFormula = (formula: string, value: number | null): CellValue => ({ formula, value: value === null ? '' : value });
 const ref = (sheet: string, cell: string) => `'${sheet.replace(/'/g, "''")}'!${cell}`;
 
-/** Adds an independent sheet; the bound STYLE XML and its print setup are untouched. */
-function appendGridSheet(entries: Record<string, Uint8Array>, name: string, rows: GridRow[], widths: number[]) {
-  const styles = appendStyles(entries), workbook = textEntry(entries, 'xl/workbook.xml'), existing = [...workbook.matchAll(/<sheet\b[^>]*\/?\s*>/g)];
-  if (existing.some(s => attrs(s[0]).name === name)) fail('导出辅助工作表名称冲突', 'IE_TEMPLATE_BINDING');
-  const sheetId = Math.max(0, ...existing.map(s => Number(attrs(s[0]).sheetId))) + 1, id = `ieGrid${sheetId}`, path = `xl/worksheets/ie-grid-${sheetId}.xml`;
-  const rowXml = rows.map((values, i) => {
-    const height = Math.min(400, Math.max(24, ...values.map((v, c) => typeof v === 'string' ? (Math.ceil(textWidth(v) / Math.max(8, (widths[c] || 18) - 2)) + (v.match(/\n/g)?.length || 0)) * 14 + 6 : 24)));
-    return `<row r="${i + 1}" ht="${height}" customHeight="1">${values.map((value, c) => serializeCell(`<c r="${colName(c)}${i + 1}" s="${i === 0 ? styles.heading : typeof value === 'number' || typeof value === 'object' && value !== null ? styles.number : styles.text}"/>`, `${colName(c)}${i + 1}`, value)).join('')}</row>`;
-  }).join('');
-  const last = `${colName(widths.length - 1)}${Math.max(1, rows.length)}`;
-  entries[path] = strToU8(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${last}"/><sheetViews><sheetView showGridLines="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="24"/><cols>${widths.map((w,i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rowXml}</sheetData><printOptions horizontalCentered="1"/><pageMargins left="0.25" right="0.25" top="0.35" bottom="0.35" header="0.15" footer="0.15"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>内部工程资料 &amp;R&amp;P / &amp;N</oddFooter></headerFooter></worksheet>`);
-  const names = `<definedName name="_xlnm.Print_Area" localSheetId="${existing.length}">${xml(`'${name}'!$A$1:$${colName(widths.length - 1)}$${Math.max(1, rows.length)}`)}</definedName><definedName name="_xlnm.Print_Titles" localSheetId="${existing.length}">${xml(`'${name}'!$1:$1`)}</definedName>`;
+function worksheetRow(row: number, height: number, values: CellValue[], style: (value: CellValue, index: number) => number, offset = 0) {
+  const cells = values.map((value, index) => {
+    const address = colName(index + offset) + row;
+    return serializeCell(`<c r="${address}" s="${style(value, index)}"/>`, address, value);
+  });
+  return `<row r="${row}" ht="${height}" customHeight="1">${cells.join('')}</row>`;
+}
+
+type SheetLayout = { merges?: string[]; breakAt?: number; styleFooter?: string };
+
+function worksheet(rows: string[], widths: number[], { merges = [], breakAt, styleFooter }: SheetLayout) {
+  const portrait = !!styleFooter;
+  const split = portrait ? 6 : breakAt ? 5 : 1;
+  const last = portrait ? 'B1:L69' : `A1:${colName(widths.length - 1)}${Math.max(1, rows.length)}`;
+  const columns = widths.map((width, i) => {
+    const n = i + (portrait ? 2 : 1);
+    return `<col min="${n}" max="${n}" width="${width}" customWidth="1"/>`;
+  });
+  const margins = portrait ? [0.2, 0.3, 0.1] : [0.25, 0.35, 0.15];
+  const [side, end, edge] = margins;
+  const footer = styleFooter || (breakAt ? '&amp;R第 &amp;P 页' : '内部工程资料 &amp;R&amp;P / &amp;N');
+  return strToU8([
+    portrait ? '' : '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>',
+    `<dimension ref="${last}"/><sheetViews><sheetView`,
+    portrait ? '' : ` showGridLines="${breakAt ? 0 : 1}"`,
+    ` workbookViewId="0"><pane ySplit="${split}" topLeftCell="${portrait ? 'B' : 'A'}${split + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`,
+    portrait ? '' : `<sheetFormatPr defaultRowHeight="${breakAt ? 22 : 24}"/>`,
+    `<cols>${columns.join('')}</cols><sheetData>${rows.join('')}</sheetData>`,
+    merges.length ? `<mergeCells count="${merges.length}">${merges.map(range => `<mergeCell ref="${range}"/>`).join('')}</mergeCells>` : '',
+    '<printOptions horizontalCentered="1"/>',
+    `<pageMargins left="${side}" right="${side}" top="${end}" bottom="${end}" header="${edge}" footer="${edge}"/>`,
+    `<pageSetup paperSize="9" orientation="${portrait ? 'portrait' : 'landscape'}" fitToWidth="1" fitToHeight="${portrait ? 1 : 0}"/>`,
+    `<headerFooter><oddFooter>${footer}</oddFooter></headerFooter>`,
+    breakAt ? `<rowBreaks count="1" manualBreakCount="1"><brk id="${breakAt}" max="16383" man="1"/></rowBreaks>` : '',
+    '</worksheet>',
+  ].join(''));
+}
+
+const relationship = (id: string, type: string, target: string) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+const sheetOverride = (path: string) => `<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`;
+
+function appendSheet(entries: WorkbookEntries, name: string, rows: string[], widths: number[], layout: SheetLayout = {}) {
+  const workbook = textEntry(entries, 'xl/workbook.xml');
+  const sheets = [...workbook.matchAll(/<sheet\b[^>]*\/?\s*>/g)].map(m => attrs(m[0]));
+  if (!layout.breakAt && sheets.some(s => s.name === name)) fail('导出辅助工作表名称冲突', 'IE_TEMPLATE_BINDING');
+  const sheetId = Math.max(0, ...sheets.map(s => Number(s.sheetId))) + 1;
+  const id = layout.breakAt ? 'ieCostSupplement' : `ieGrid${sheetId}`;
+  const path = layout.breakAt ? 'xl/worksheets/ie-cost-supplement.xml' : `xl/worksheets/ie-grid-${sheetId}.xml`;
+  entries[path] = worksheet(rows, widths, layout);
+  const defined = (kind: string, range: string) =>
+    `<definedName name="_xlnm.Print_${kind}" localSheetId="${sheets.length}">${layout.breakAt ? range : xml(range)}</definedName>`;
+  const names = defined('Area', `'${name}'!$A$1:$${colName(widths.length - 1)}$${Math.max(1, rows.length)}`)
+    + (layout.breakAt ? '' : defined('Titles', `'${name}'!$1:$1`));
   let next = workbook.replace('</sheets>', `<sheet name="${xml(name)}" sheetId="${sheetId}" r:id="${id}"/></sheets>`);
   next = next.includes('</definedNames>') ? next.replace('</definedNames>', names + '</definedNames>') : next.replace('</sheets>', '</sheets><definedNames>' + names + '</definedNames>');
   entries['xl/workbook.xml'] = strToU8(next);
-  entries['xl/_rels/workbook.xml.rels'] = strToU8(textEntry(entries, 'xl/_rels/workbook.xml.rels').replace('</Relationships>', `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/ie-grid-${sheetId}.xml"/></Relationships>`));
-  entries['[Content_Types].xml'] = strToU8(textEntry(entries, '[Content_Types].xml').replace('</Types>', `<Override PartName="/${path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`));
+  const rels = 'xl/_rels/workbook.xml.rels', types = '[Content_Types].xml';
+  entries[rels] = strToU8(textEntry(entries, rels).replace('</Relationships>', relationship(id, 'worksheet', path.slice(3)) + '</Relationships>'));
+  entries[types] = strToU8(textEntry(entries, types).replace('</Types>', sheetOverride(path) + '</Types>'));
 }
 
-function appendAttachmentManifest(entries: Record<string, Uint8Array>, attachments: IeQuote['attachmentRefs'] = []) {
+function appendGridSheet(entries: WorkbookEntries, name: string, rows: GridRow[], widths: number[]) {
+  const styles = appendStyles(entries);
+  const rowXml = rows.map((values, i) => {
+    const height = Math.min(400, Math.max(24, ...values.map((v, c) => typeof v === 'string' ? (Math.ceil(textWidth(v) / Math.max(8, (widths[c] || 18) - 2)) + (v.match(/\n/g)?.length || 0)) * 14 + 6 : 24)));
+    return worksheetRow(i + 1, height, values, value =>
+      i === 0 ? styles.heading : typeof value === 'number' || typeof value === 'object' && value !== null ? styles.number : styles.text);
+  });
+  appendSheet(entries, name, rowXml, widths);
+}
+
+function appendAttachmentManifest(entries: WorkbookEntries, attachments: IeQuote['attachmentRefs'] = []) {
   appendGridSheet(entries, '图纸附件清单', [['款式行编号', '图纸编号', '图纸版本', '原文件名', 'SHA-256', '附件编号'], ...attachments.map(a => [a.lineId, a.drawingNo, a.drawingRevision, a.filename, a.sha256, a.attachmentId])], [24, 24, 18, 42, 68, 32]);
 }
 
-/** Clean general-purpose grid. It carries no uploaded customer pictures or old data.
- * The section/column positions follow STYLE, but this is not the client's exact print template. */
 function genericDraftTemplate(quote: IeQuote,offlineConfirmed=false) {
-  const entries: Record<string, Uint8Array> = {}, mappings = quote.lines.map((l,i) => ({ lineId: l.id, sheetName: `STYLE${i + 1}`, path: `xl/worksheets/sheet${i + 1}.xml` }));
-  const relationship = (id: string, type: string, target: string) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+  const entries: WorkbookEntries = {}, mappings = quote.lines.map((l,i) => ({ lineId: l.id, sheetName: `STYLE${i + 1}`, path: `xl/worksheets/sheet${i + 1}.xml` }));
   const rels = (s: string) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${s}</Relationships>`;
-  entries['[Content_Types].xml'] = strToU8(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${mappings.map(m => `<Override PartName="/${m.path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`);
+  entries['[Content_Types].xml'] = strToU8(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${mappings.map(m => sheetOverride(m.path)).join('')}</Types>`);
   entries['_rels/.rels'] = strToU8(rels(relationship('office', 'officeDocument', 'xl/workbook.xml')));
   entries['xl/_rels/workbook.xml.rels'] = strToU8(rels(relationship('styles','styles','styles.xml') + mappings.map((m,i) => relationship(`r${i+1}`,'worksheet',m.path.slice(3))).join('')));
   entries['xl/workbook.xml'] = strToU8(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets>${mappings.map((m,i) => `<sheet name="${m.sheetName}" sheetId="${i+1}" r:id="r${i+1}"/>`).join('')}</sheets><definedNames>${mappings.map((m,i) => `<definedName name="_xlnm.Print_Area" localSheetId="${i}">'${m.sheetName}'!$B$1:$I$69</definedName>`).join('')}</definedNames><calcPr calcMode="auto" fullCalcOnLoad="1" forceFullCalc="1"/></workbook>`);
@@ -497,37 +543,35 @@ function genericDraftTemplate(quote: IeQuote,offlineConfirmed=false) {
   const labels: Cells = { E1:'产品物料清单及报价明细', B3:'客户', D3:'工厂型号', F3:'图纸号', B5:'一、材料', B37:'材料小计', B38:'材料损耗', B39:'材料合计', B40:'二、电镀 / 外发费用', B50:'外发费用合计', B51:'三、人工及间接费用', B61:'人工间接合计', B62:'成本合计（元/副）', B63:'成本（美元/副）', B64:'内部成本分析 / 出厂核价', B66:'材料', B67:'外发', B68:'人工间接', E66:'损耗', E67:'辅料', E68:'加价金额' };
   ['序号','物料编码','物料名称','规格','用量','未税单价','金额','备注'].forEach((v,i) => labels[`${colName(i+1)}6`] = v);
   ['序号','项目','颜色','说明','数量','未税单价','金额','备注'].forEach((v,i) => { labels[`${colName(i+1)}41`] = v; labels[`${colName(i+1)}52`] = v; });
-  ['直接人工','间接人工','房租','水费','电费','折旧','辅料'].forEach((v,i) => labels[`C${53+i}`] = v);
-  for (const m of mappings) {
-    let data = '';
-    for (let row=1;row<=69;row++) data += `<row r="${row}" ht="${row===1?28:18}" customHeight="1">${[...'BCDEFGHI'].map(c => serializeCell(`<c r="${c}${row}" s="${[1,5,6,37,38,39,40,41,50,51,52,61,62,63,64].includes(row)?2:1}"/>`,`${c}${row}`,labels[`${c}${row}`]??null)).join('')}</row>`;
-    const merges = ['E1:I1','B5:I5','B37:G37','B38:F38','B39:G39','B40:I40','B50:G50','B51:I51','B61:G61','B62:G62','B63:G63','B64:I64'];
-    entries[m.path] = strToU8(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="B1:L69"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="6" topLeftCell="B7" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${[5,15,20,20,12,12,16,26].map((w,i)=>`<col min="${i+2}" max="${i+2}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${data}</sheetData><mergeCells count="${merges.length}">${merges.map(m=>`<mergeCell ref="${m}"/>`).join('')}</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.2" right="0.2" top="0.3" bottom="0.3" header="0.1" footer="0.1"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="1"/><headerFooter><oddFooter>${offlineConfirmed?'主管线下已确认报价':'未审填报草稿'} · 通用版式</oddFooter></headerFooter></worksheet>`);
+  ['直接人工', ...ieIndirectCosts.map(([,label]) => label)].forEach((label,i) => labels[`C${53+i}`] = label);
+  const rows: string[] = [];
+  for (let row = 1; row <= 69; row++) {
+    const style = [1,5,6,37,38,39,40,41,50,51,52,61,62,63,64].includes(row) ? 2 : 1;
+    const values = [...'BCDEFGHI'].map(c => labels[c + row] ?? null);
+    rows.push(worksheetRow(row, row === 1 ? 28 : 18, values, () => style, 1));
   }
+  const blank = worksheet(rows, [5,15,20,20,12,12,16,26], {
+    merges: ['E1:I1','B5:I5','B37:G37','B38:F38','B39:G39','B40:I40','B50:G50','B51:I51','B61:G61','B62:G62','B63:G63','B64:I64'],
+    styleFooter: `${offlineConfirmed ? '主管线下已确认报价' : '未审填报草稿'} · 通用版式`,
+  });
+  for (const mapping of mappings) entries[mapping.path] = blank;
   return { entries, mappings };
 }
 
 type IeEditableWorkbookOptions = { issues: string[]; purpose?: 'draft' | 'internal'; offlineConfirmation?:{evidence:string;recordedAt:string;recordedBy:string;attachmentSha256:string;contentSha256:string}|null; template?: { bytes: Uint8Array; expectedSha256: string; sheetBindings: { sheetName: string; lineId: string }[] } };
 
-/** The same detail schedules feed both the unreviewed filling copy and the
- * internal approved export. Manual values are explicit inputs with reasons;
- * automatic and effective amounts remain separate, linked Excel formulas. */
 export async function exportIeQuoteInternalWorkbook(quote: IeQuote, options: IeEditableWorkbookOptions & { template: NonNullable<IeEditableWorkbookOptions['template']> }) {
   if (options.issues.length || calculateIeQuote(quote).adjustmentCells.some(c => c.stale)) fail('内部报价导出前请补全并核对所有明细和人工调整', 'IE_EXPORT_INPUT');
   return exportIeQuoteDraftWorkbook(quote, { ...options, purpose: 'internal' });
 }
 
-/** Incomplete, explicitly UNREVIEWED filling copy. Downloading or editing it
- * never authorizes release, customer pricing, mail, or a write back to the app. */
 export async function exportIeQuoteDraftWorkbook(quote: IeQuote, options: IeEditableWorkbookOptions) {
-  let entries: Record<string, Uint8Array>, mappings: { sheetName: string; lineId: string; path: string }[];
+  let entries: WorkbookEntries, mappings: { sheetName: string; lineId: string; path: string }[];
   if (options.template) {
-    const inspected = await inspectArchive(options.template.bytes);
-    if (inspected.inspection.sha256 !== options.template.expectedSha256) fail('模板原件已变化，请重新核验后导出', 'IE_TEMPLATE_VERSION');
-    if (!inspected.inspection.canExport) fail(inspected.inspection.blockers.join('；'), 'IE_TEMPLATE_UNMAPPED');
-    const binding = options.template.sheetBindings, normalize = (v: string) => v.normalize('NFKC').trim().toUpperCase();
+    const inspected = await checkedTemplate(options.template.bytes, options.template.expectedSha256);
+    const binding = options.template.sheetBindings;
     if (binding.length !== quote.lines.length || binding.length !== inspected.inspection.sheets.length || new Set(binding.map(b=>b.lineId)).size !== binding.length || new Set(binding.map(b=>b.sheetName)).size !== binding.length) fail('草稿必须逐款绑定全部模板，不得夹带其他款资料', 'IE_TEMPLATE_BINDING');
-    mappings = binding.map(b => { const sheet = inspected.inspection.sheets.find(s=>s.name===b.sheetName), line = quote.lines.find(l=>l.id===b.lineId); if (!sheet || !line || normalize(sheet.customerCode)!==normalize(quote.customerCode) || normalize(sheet.model)!==normalize(line.model)) fail('草稿模板的客户、款式绑定不一致', 'IE_TEMPLATE_BINDING'); return {...b,path:sheet.path}; });
+    mappings = binding.map(b => { const sheet = inspected.inspection.sheets.find(s=>s.name===b.sheetName), line = quote.lines.find(l=>l.id===b.lineId); if (!sheet || !line || identity(sheet.customerCode)!==identity(quote.customerCode) || identity(sheet.model)!==identity(line.model)) fail('草稿模板的客户、款式绑定不一致', 'IE_TEMPLATE_BINDING'); return {...b,path:sheet.path}; });
     entries = inspected.entries;
   } else ({ entries, mappings } = genericDraftTemplate(quote,!!options.offlineConfirmation));
   const internal=options.purpose==='internal', formulaVersion=ieCalculationVersion(quote), excel=formulaVersion!=='ie-cost-v2-line-loss', sourceExcel=formulaVersion==='ie-cost-v6-source-excel', checklist=formulaVersion==='ie-cost-v5-material-checklist', costs=calculateIeQuote(quote);
@@ -543,12 +587,15 @@ export async function exportIeQuoteDraftWorkbook(quote: IeQuote, options: IeEdit
   const adjusted=(target:string,automatic:CellValue):CellValue=>{
     const cell=calculationByTarget.get(target); if(!cell)return automatic;
     let row=adjustmentRowByTarget.get(target);
-    if(!row){row=adjustmentRows.length+1;adjustmentRowByTarget.set(target,row);adjustmentRows.push([target,cell.label,draftFormula(expression(automatic),cell.automaticValue),cell.applied?cell.adjustment!.value:null,cell.adjustment?.reason||'',draftFormula(`IF(ISNUMBER(D${row}),IF(LEN(TRIM(E${row}))>0,D${row},""),IF(ISNUMBER(C${row}),C${row},""))`,cell.effectiveValue),cell.stale?'来源已变更，人工值未采用':cell.applied?'已采用人工调整':'自动计算',cell.sourceSignature,cell.stale?cell.adjustment!.value:null,cell.adjustment?.sourceSignature||'']);}
-    return draftFormula(`IF(ISNUMBER(${ref('人工调整',`F${row}`)}),${ref('人工调整',`F${row}`)},"")`,cell.effectiveValue);
+    if(!row){row=adjustmentRows.length+1;adjustmentRowByTarget.set(target,row);adjustmentRows.push([target,cell.label,formula(expression(automatic),cell.automaticValue),cell.applied?cell.adjustment!.value:null,cell.adjustment?.reason||'',formula(`IF(ISNUMBER(D${row}),IF(LEN(TRIM(E${row}))>0,D${row},""),IF(ISNUMBER(C${row}),C${row},""))`,cell.effectiveValue),cell.stale?'来源已变更，人工值未采用':cell.applied?'已采用人工调整':'自动计算',cell.sourceSignature,cell.stale?cell.adjustment!.value:null,cell.adjustment?.sourceSignature||'']);}
+    return numericRef(ref('人工调整', `F${row}`), cell.effectiveValue);
   };
   const effectiveRef=(target:string)=>ref('人工调整',`F${adjustmentRowByTarget.get(target)!}`);
-  const guardedSum=(sheet:string,column:string,first:number,last:number,value:number|null,digits=6)=>draftFormula(`IF(COUNT(${ref(sheet,`${column}${first}:${column}${last}`)})=${last-first+1},ROUND(SUM(${ref(sheet,`${column}${first}:${column}${last}`)}),${digits}),"")`,value);
-  const sumCells=(refs:string[],value:number|null,digits=6)=>draftFormula(`IF(COUNT(${refs.join(',')})=${refs.length},ROUND(SUM(${refs.join(',')}),${digits}),"")`,value);
+  const checkedSum = (range: string, count: number, value: number | null, digits = 6) =>
+    formula(`IF(COUNT(${range})=${count},ROUND(SUM(${range}),${digits}),"")`, value);
+  const guardedSum = (sheet: string, column: string, first: number, last: number, value: number | null, digits = 6) =>
+    checkedSum(ref(sheet, `${column}${first}:${column}${last}`), last - first + 1, value, digits);
+  const sumCells = (refs: string[], value: number | null) => checkedSum(refs.join(','), refs.length, value);
   const short=(s:string,length:number,fallback:string)=>textWidth(s)<=length&&!/[\r\n]/.test(s)?s:fallback;
   const textRef=(sheet:string,cell:string,value:string,max:number,fallback:string):CellValue=>({formula:`IF(LEN(${ref(sheet,cell)})<=${Math.floor(max/2)},${ref(sheet,cell)}&"","${fallback}")`,value:value.length<=Math.floor(max/2)?value:fallback});
   const brief:GridRow[]=[
@@ -572,79 +619,92 @@ export async function exportIeQuoteDraftWorkbook(quote: IeQuote, options: IeEdit
     const materials=line.materials.length?line.materials:[{id:'',name:'',specification:'',unit:'',basePrice:null,usage:null,coefficient:null,lossRate:.1,notApplicable:false,notes:checklist?'材料清单尚未填写，空白按 0；请按实际选填。':'请列明材料或明确不适用',lossAdjustmentReason:'',priceSource:''}];
     for(const m of materials){
       const r=materialRows.length+1,basePrice=checklist||sourceExcel?(m.basePrice??0):m.basePrice,usage=sourceExcel?(m.usage??0):checklist?(m.usage??1):m.usage,coefficient=sourceExcel?(m.coefficient??0):checklist?(m.coefficient??1):m.coefficient,raw=m.notApplicable?0:basePrice===null||usage===null||coefficient===null?null:ieCostMultiply([basePrice,usage,coefficient],excel?2:6);
-      // Keep the original blank inputs visible; only the v5 formula supplies defaults.
-      // Text entered offline must remain incomplete instead of silently becoming a number.
-      const rawFormula=draftFormula(checklist||sourceExcel?`IF(L${r}=1,0,IF(AND(OR(F${r}="",ISNUMBER(F${r})),OR(G${r}="",ISNUMBER(G${r})),OR(H${r}="",ISNUMBER(H${r}))),ROUND(IF(ISNUMBER(F${r}),F${r},0)*IF(ISNUMBER(G${r}),G${r},${sourceExcel?0:1})*IF(ISNUMBER(H${r}),H${r},${sourceExcel?0:1}),2),""))`:`IF(L${r}=1,0,IF(COUNT(F${r}:H${r})=3,ROUND(F${r}*G${r}*H${r},${excel?2:6}),""))`,raw);
-      const amountCell=adjusted(ieAdjustmentTargets.material(line.id,m.id),draftFormula(`IF(ISNUMBER(${ref('材料填报',`R${r}`)}),${ref('材料填报',`R${r}`)},"")`,raw));
+      const rawFormula=formula(checklist||sourceExcel?`IF(L${r}=1,0,IF(AND(OR(F${r}="",ISNUMBER(F${r})),OR(G${r}="",ISNUMBER(G${r})),OR(H${r}="",ISNUMBER(H${r}))),ROUND(IF(ISNUMBER(F${r}),F${r},0)*IF(ISNUMBER(G${r}),G${r},${sourceExcel?0:1})*IF(ISNUMBER(H${r}),H${r},${sourceExcel?0:1}),2),""))`:`IF(L${r}=1,0,IF(COUNT(F${r}:H${r})=3,ROUND(F${r}*G${r}*H${r},${excel?2:6}),""))`,raw);
+      const amountCell=adjusted(ieAdjustmentTargets.material(line.id,m.id),formula(`IF(ISNUMBER(${ref('材料填报',`R${r}`)}),${ref('材料填报',`R${r}`)},"")`,raw));
       const net=cache(amountCell),loss=net===null?null:m.notApplicable?0:ieCostMultiply(excel?[net,m.lossRate??.1]:[m.basePrice!,m.usage!,m.coefficient!,m.lossRate??.1]);
-      materialRows.push([line.id,line.model,m.name,m.specification,m.unit,m.basePrice,m.usage,m.coefficient,m.lossRate??.1,amountCell,draftFormula(`IF(L${r}=1,0,IF(AND(ISNUMBER(J${r}),ISNUMBER(I${r})),ROUND(${excel?`J${r}`:`F${r}*G${r}*H${r}`}*I${r},6),""))`,loss),m.notApplicable?1:0,m.notes,m.lossAdjustmentReason,m.priceSource,.1,draftFormula(`IF(ISNUMBER(I${r}),ROUND((I${r}-P${r})*100,6),"")`,round(((m.lossRate??.1)-.1)*100)),rawFormula]);
+      materialRows.push([line.id,line.model,m.name,m.specification,m.unit,m.basePrice,m.usage,m.coefficient,m.lossRate??.1,amountCell,formula(`IF(L${r}=1,0,IF(AND(ISNUMBER(J${r}),ISNUMBER(I${r})),ROUND(${excel?`J${r}`:`F${r}*G${r}*H${r}`}*I${r},6),""))`,loss),m.notApplicable?1:0,m.notes,m.lossAdjustmentReason,m.priceSource,.1,formula(`IF(ISNUMBER(I${r}),ROUND((I${r}-P${r})*100,6),"")`,round(((m.lossRate??.1)-.1)*100)),rawFormula]);
     }
     const processes=line.processes.length?line.processes:[{id:'',name:'',parentId:'',sequence:0,basePrice:null,difficulty:null,usage:1,standardSeconds:null,notApplicable:false,notes:'请列明工序或明确不适用',priceSource:''}];
-    for(const p of processes){const r=processRows.length+1,usage=p.usage===undefined?1:p.usage,raw=p.notApplicable?0:sourceExcel?ieCostMultiply([p.basePrice??0,p.difficulty??0,usage??0]):p.basePrice===null||p.difficulty===null||usage===null?null:ieCostMultiply([p.basePrice,p.difficulty,usage]),f=ref('工序填报',`F${r}`),g=ref('工序填报',`G${r}`),u=ref('工序填报',`M${r}`);processRows.push([line.id,line.model,p.name,p.parentId,p.sequence,p.basePrice,p.difficulty,adjusted(ieAdjustmentTargets.process(line.id,p.id),draftFormula(sourceExcel?`IF(${ref('工序填报',`J${r}`)}=1,0,IF(AND(OR(${f}="",ISNUMBER(${f})),OR(${g}="",ISNUMBER(${g})),OR(${u}="",ISNUMBER(${u}))),${f}*${g}*${u},""))`:`IF(${ref('工序填报',`J${r}`)}=1,0,IF(COUNT(${f}:${g.split('!')[1]},${u})=3,ROUND(${f}*${g}*${u},6),""))`,raw)),p.standardSeconds,p.notApplicable?1:0,p.notes,p.priceSource,usage]);}
+    for(const p of processes){const r=processRows.length+1,usage=p.usage===undefined?1:p.usage,raw=p.notApplicable?0:sourceExcel?ieCostMultiply([p.basePrice??0,p.difficulty??0,usage??0]):p.basePrice===null||p.difficulty===null||usage===null?null:ieCostMultiply([p.basePrice,p.difficulty,usage]),f=ref('工序填报',`F${r}`),g=ref('工序填报',`G${r}`),u=ref('工序填报',`M${r}`);processRows.push([line.id,line.model,p.name,p.parentId,p.sequence,p.basePrice,p.difficulty,adjusted(ieAdjustmentTargets.process(line.id,p.id),formula(sourceExcel?`IF(${ref('工序填报',`J${r}`)}=1,0,IF(AND(OR(${f}="",ISNUMBER(${f})),OR(${g}="",ISNUMBER(${g})),OR(${u}="",ISNUMBER(${u}))),${f}*${g}*${u},""))`:`IF(${ref('工序填报',`J${r}`)}=1,0,IF(COUNT(${f}:${g.split('!')[1]},${u})=3,ROUND(${f}*${g}*${u},6),""))`,raw)),p.standardSeconds,p.notApplicable?1:0,p.notes,p.priceSource,usage]);}
     const outsourced=[...line.outsourcing];for(const category of ['plating','general'] as const)if(!outsourced.some(o=>o.category===category))outsourced.push({id:'',category,name:'',part:'',usage:1,unitPrice:null,notApplicable:false,notes:'请列明或明确不适用',priceSource:'',catalogId:'',catalogVersion:null});
     const outsourceRefs:{sheet:string;row:number;value:number|null}[]=[];
-    for(const o of outsourced){const rows=o.category==='plating'?platingRows:outsourceRows,sheet=o.category==='plating'?'电镀填报':'外发填报',r=rows.length+1,usage=o.usage===undefined?1:o.usage,raw=o.notApplicable?0:sourceExcel?ieCostMultiply([o.unitPrice??0,usage??0]):o.unitPrice===null||usage===null?null:ieCostMultiply([o.unitPrice,usage]),p=ref(sheet,`E${r}`),u=ref(sheet,`K${r}`);const value=adjusted(ieAdjustmentTargets.outsourcing(line.id,o.id),draftFormula(sourceExcel?`IF(${ref(sheet,`F${r}`)}=1,0,IF(AND(OR(${p}="",ISNUMBER(${p})),OR(${u}="",ISNUMBER(${u}))),${p}*${u},""))`:`IF(${ref(sheet,`F${r}`)}=1,0,IF(COUNT(${p},${u})=2,ROUND(${p}*${u},6),""))`,raw));rows.push([line.id,line.model,o.category==='plating'?'电镀':'一般外发',o.name,o.unitPrice,o.notApplicable?1:0,value,o.notes,o.priceSource,o.part||'',usage]);outsourceRefs.push({sheet,row:r,value:cache(value)});}
+    for(const o of outsourced){const rows=o.category==='plating'?platingRows:outsourceRows,sheet=o.category==='plating'?'电镀填报':'外发填报',r=rows.length+1,usage=o.usage===undefined?1:o.usage,raw=o.notApplicable?0:sourceExcel?ieCostMultiply([o.unitPrice??0,usage??0]):o.unitPrice===null||usage===null?null:ieCostMultiply([o.unitPrice,usage]),p=ref(sheet,`E${r}`),u=ref(sheet,`K${r}`);const value=adjusted(ieAdjustmentTargets.outsourcing(line.id,o.id),formula(sourceExcel?`IF(${ref(sheet,`F${r}`)}=1,0,IF(AND(OR(${p}="",ISNUMBER(${p})),OR(${u}="",ISNUMBER(${u}))),${p}*${u},""))`:`IF(${ref(sheet,`F${r}`)}=1,0,IF(COUNT(${p},${u})=2,ROUND(${p}*${u},6),""))`,raw));rows.push([line.id,line.model,o.category==='plating'?'电镀':'一般外发',o.name,o.unitPrice,o.notApplicable?1:0,value,o.notes,o.priceSource,o.part||'',usage]);outsourceRefs.push({sheet,row:r,value:cache(value)});}
     const mEnd=materialRows.length,pEnd=processRows.length,plEnd=platingRows.length,oEnd=outsourceRows.length;
-    const lineValue=(key:IeLineAdjustmentKey,value:CellValue)=>adjusted(target(key),value);
-    const material=lineValue('material',guardedSum('材料填报','J',mStart,mEnd,cost.material));
-    const loss=lineValue('materialLoss',guardedSum('材料填报','K',mStart,mEnd,cost.materialLoss,excel?2:6));
-    const materialTotal=lineValue('materialWithLoss',sumCells([effectiveRef(target('material')),effectiveRef(target('materialLoss'))],cost.materialWithLoss));
-    const direct=lineValue('process',guardedSum('工序填报','H',pStart,pEnd,cost.process));
-    const plating=lineValue('plating',guardedSum('电镀填报','G',plStart,plEnd,cost.plating));
-    const outside=lineValue('outsourcing',guardedSum('外发填报','G',oStart,oEnd,cost.outsourcing));
-    const outsideTotal=lineValue('outsourcingTotal',sumCells([effectiveRef(target('plating')),effectiveRef(target('outsourcing'))],cost.outsourcingTotal));
-    const indirectItems=[['indirectLabor','间接人工',5],['rent','房租',3],['water','水费',.2],['electricity','电费',2],['depreciation','折旧',2],['supplies','辅料',1.5]] as const;
-    for(const [key,label,value]of indirectItems){const r=indirectRows.length+1;indirectRows.push([line.id,line.model,label,value,lineValue(key,draftFormula(`IF(ISNUMBER(${ref('间接费用',`D${r}`)}),${ref('间接费用',`D${r}`)},"")`,value))]);}
-    const indirect=lineValue('indirect',guardedSum('间接费用','E',indStart,indirectRows.length,cost.indirect));
-    const labor=lineValue('laborTotal',sumCells([effectiveRef(target('process')),effectiveRef(target('indirect'))],cost.laborTotal));
-    const production=lineValue('productionCost',sumCells([effectiveRef(target('materialWithLoss')),effectiveRef(target('outsourcingTotal')),effectiveRef(target('laborTotal'))],cost.productionCost));
+    const lineValue = (key: IeLineAdjustmentKey, value: CellValue) => adjusted(target(key), value);
+    const subtotal = (key: IeLineAdjustmentKey, sheet: string, column: string, first: number, last: number, digits = 6) =>
+      lineValue(key, guardedSum(sheet, column, first, last, cost[key], digits));
+    const combined = (key: IeLineAdjustmentKey, ...parts: IeLineAdjustmentKey[]) =>
+      lineValue(key, sumCells(parts.map(part => effectiveRef(target(part))), cost[key]));
+    const material = subtotal('material', '材料填报', 'J', mStart, mEnd);
+    const loss = subtotal('materialLoss', '材料填报', 'K', mStart, mEnd, excel ? 2 : 6);
+    const materialTotal = combined('materialWithLoss', 'material', 'materialLoss');
+    const direct = subtotal('process', '工序填报', 'H', pStart, pEnd);
+    const plating = subtotal('plating', '电镀填报', 'G', plStart, plEnd);
+    const outside = subtotal('outsourcing', '外发填报', 'G', oStart, oEnd);
+    const outsideTotal = combined('outsourcingTotal', 'plating', 'outsourcing');
+    for (const [key, label, value] of ieIndirectCosts) {
+      const input = ref('间接费用', `D${indirectRows.length + 1}`);
+      indirectRows.push([line.id, line.model, label, value, lineValue(key, numericRef(input, value))]);
+    }
+    const indirect = subtotal('indirect', '间接费用', 'E', indStart, indirectRows.length);
+    const labor = combined('laborTotal', 'process', 'indirect');
+    const production = combined('productionCost', 'materialWithLoss', 'outsourcingTotal', 'laborTotal');
     const fx=ref('填报说明','$B$5'), productionRef=effectiveRef(target('productionCost'));
-    const productionUsd=lineValue('productionCostUsd',draftFormula(`IF(AND(ISNUMBER(${productionRef}),ISNUMBER(${fx}),${fx}>0),${sourceExcel?`${productionRef}/${fx}`:`ROUND(${productionRef}/${fx},6)`},"")`,cost.productionCostUsd));
+    const productionUsd=lineValue('productionCostUsd',formula(`IF(AND(ISNUMBER(${productionRef}),ISNUMBER(${fx}),${fx}>0),${sourceExcel?`${productionRef}/${fx}`:`ROUND(${productionRef}/${fx},6)`},"")`,cost.productionCostUsd));
     let factory:CellValue,factoryUsd:CellValue,sourceMarkupReference='';
-    if(sourceExcel){const markup=ref('填报说明',`$B$${sourceMarkupRateRow}`),quoteFx=ref('填报说明','$B$6'),finalFx=ref('填报说明','$B$7'),row=brief.length+1;sourceMarkupReference=ref('填报说明',`B${row}`);brief.push([`${line.model} 原表 I66 加价中间价`,draftFormula(`IF(AND(ISNUMBER(${productionRef}),ISNUMBER(${markup})),${productionRef}*(1+${markup}),"")`,cost.sourceMarkupPriceCny??null)]);factoryUsd=lineValue('factoryPriceUsd',draftFormula(`IF(AND(ISNUMBER(${sourceMarkupReference}),ISNUMBER(${quoteFx}),${quoteFx}>0),${sourceMarkupReference}/${quoteFx},"")`,cost.factoryPriceUsd));const usd=effectiveRef(target('factoryPriceUsd'));factory=lineValue('factoryPriceCny',draftFormula(`IF(AND(ISNUMBER(${usd}),ISNUMBER(${finalFx}),${finalFx}>0),${usd}*${finalFx},"")`,cost.factoryPriceCny));}
-    else{factory=lineValue('factoryPriceCny',draftFormula(`IF(ISNUMBER(${productionRef}),ROUND(${productionRef}*1.3,6),"")`,cost.factoryPriceCny));const usdOverrideRow=adjustmentRowByTarget.get(target('productionCostUsd'))!,usdInput=ref('人工调整',`D${usdOverrideRow}`),usdReason=ref('人工调整',`E${usdOverrideRow}`),usdCost=effectiveRef(target('productionCostUsd')),cnyFactory=effectiveRef(target('factoryPriceCny'));factoryUsd=lineValue('factoryPriceUsd',draftFormula(`IF(AND(ISNUMBER(${usdInput}),LEN(TRIM(${usdReason}))>0),IF(ISNUMBER(${usdCost}),ROUND(${usdCost}*1.3,6),""),IF(AND(ISNUMBER(${cnyFactory}),ISNUMBER(${fx}),${fx}>0),ROUND(${cnyFactory}/${fx},6),""))`,cost.factoryPriceUsd));}
+    if(sourceExcel){const markup=ref('填报说明',`$B$${sourceMarkupRateRow}`),quoteFx=ref('填报说明','$B$6'),finalFx=ref('填报说明','$B$7'),row=brief.length+1;sourceMarkupReference=ref('填报说明',`B${row}`);brief.push([`${line.model} 原表 I66 加价中间价`,formula(`IF(AND(ISNUMBER(${productionRef}),ISNUMBER(${markup})),${productionRef}*(1+${markup}),"")`,cost.sourceMarkupPriceCny??null)]);factoryUsd=lineValue('factoryPriceUsd',formula(`IF(AND(ISNUMBER(${sourceMarkupReference}),ISNUMBER(${quoteFx}),${quoteFx}>0),${sourceMarkupReference}/${quoteFx},"")`,cost.factoryPriceUsd));const usd=effectiveRef(target('factoryPriceUsd'));factory=lineValue('factoryPriceCny',formula(`IF(AND(ISNUMBER(${usd}),ISNUMBER(${finalFx}),${finalFx}>0),${usd}*${finalFx},"")`,cost.factoryPriceCny));}
+    else{factory=lineValue('factoryPriceCny',formula(`IF(ISNUMBER(${productionRef}),ROUND(${productionRef}*1.3,6),"")`,cost.factoryPriceCny));const usdOverrideRow=adjustmentRowByTarget.get(target('productionCostUsd'))!,usdInput=ref('人工调整',`D${usdOverrideRow}`),usdReason=ref('人工调整',`E${usdOverrideRow}`),usdCost=effectiveRef(target('productionCostUsd')),cnyFactory=effectiveRef(target('factoryPriceCny'));factoryUsd=lineValue('factoryPriceUsd',formula(`IF(AND(ISNUMBER(${usdInput}),LEN(TRIM(${usdReason}))>0),IF(ISNUMBER(${usdCost}),ROUND(${usdCost}*1.3,6),""),IF(AND(ISNUMBER(${cnyFactory}),ISNUMBER(${fx}),${fx}>0),ROUND(${cnyFactory}/${fx},6),""))`,cost.factoryPriceUsd));}
     const marginFactoryRef=sourceExcel?sourceMarkupReference:'I66',marginFactoryCache=sourceExcel?cost.sourceMarkupPriceCny??null:cost.factoryPriceCny;
-    const cells:Cells={C3:short(quote.customerCode,24,'详见填报说明'),E3:short(line.model,24,'详见填报说明'),G3:short(line.drawingNo,24,'详见填报说明'),H3:'报价编号',I3:short(quote.quoteNo,24,'详见填报说明'),I2:'人民币',B4:options.offlineConfirmation?'状态':internal?'内部工程核价':'未审填报草稿',C4:options.offlineConfirmation?'主管线下已确认':internal&&quote.status==='released'?'已复核':'待核对',D4:`R${quote.revision} V${quote.version}`,E4:null,F4:sourceExcel?'原表汇率见填报说明':{formula:`IF(AND(ISNUMBER(${fx}),${fx}>0),TEXT(${fx},"0.######"),"汇率待填")`,value:quote.exchangeRateCnyPerUsd&&quote.exchangeRateCnyPerUsd>0?String(quote.exchangeRateCnyPerUsd):'汇率待填'},G4:null,H4:sourceExcel?(options.offlineConfirmation?'主管线下已确认':'原表公式 · 待 IE 审核'):'成本加价30%',I4:null,G38:'分项',L4:draftFormula(`IF(ISNUMBER(${fx}),${fx},"")`,sourceExcel?quote.sourceFormula?.costExchangeRateCnyPerUsd??null:quote.exchangeRateCnyPerUsd)};
-    for(let i=0;i<29;i++){const row=7+i,m=materials[i],src=mStart+i;for(const c of 'CDEFGHI')cells[`${c}${row}`]=null;if(!m)continue;
+    const cells:Cells={C3:short(quote.customerCode,24,'详见填报说明'),E3:short(line.model,24,'详见填报说明'),G3:short(line.drawingNo,24,'详见填报说明'),H3:'报价编号',I3:short(quote.quoteNo,24,'详见填报说明'),I2:'人民币',B4:options.offlineConfirmation?'状态':internal?'内部工程核价':'未审填报草稿',C4:options.offlineConfirmation?'主管线下已确认':internal&&quote.status==='released'?'已复核':'待核对',D4:`R${quote.revision} V${quote.version}`,E4:null,F4:sourceExcel?'原表汇率见填报说明':{formula:`IF(AND(ISNUMBER(${fx}),${fx}>0),TEXT(${fx},"0.######"),"汇率待填")`,value:quote.exchangeRateCnyPerUsd&&quote.exchangeRateCnyPerUsd>0?String(quote.exchangeRateCnyPerUsd):'汇率待填'},G4:null,H4:sourceExcel?(options.offlineConfirmation?'主管线下已确认':'原表公式 · 待 IE 审核'):'成本加价30%',I4:null,G38:'分项',L4:formula(`IF(ISNUMBER(${fx}),${fx},"")`,sourceExcel?quote.sourceFormula?.costExchangeRateCnyPerUsd??null:quote.exchangeRateCnyPerUsd)};
+    for(let i=0;i<29;i++){const row=7+i,m=materials[i],src=mStart+i;clearCells(cells,row);if(!m)continue;
       if(i===28&&materials.length>29){cells[`D${row}`]=`其余 ${materials.length-28} 项见材料填报`;const values=materialRows.slice(src-1,mEnd).map(v=>cache(v[9]));cells[`H${row}`]=guardedSum('材料填报','J',src,mEnd,values.some(v=>v===null)?null:ieCostSum(values as number[]));continue;}
       cells[`D${row}`]=textRef('材料填报',`C${src}`,m.name,24,`材料填报第${src}行`);cells[`E${row}`]=textRef('材料填报',`D${src}`,m.specification,28,`见材料填报第${src}行`);
       const baseRef=ref('材料填报',`F${src}`),usageRef=ref('材料填报',`G${src}`),coefficientRef=ref('材料填报',`H${src}`);
-      cells[`F${row}`]=draftFormula(checklist?`IF(ISNUMBER(${usageRef}),${usageRef},IF(${usageRef}="",1,""))`:`IF(ISNUMBER(${usageRef}),${usageRef},"")`,checklist?(m.usage??1):m.usage);
-      cells[`G${row}`]=draftFormula(checklist?`IF(AND(OR(${baseRef}="",ISNUMBER(${baseRef})),OR(${coefficientRef}="",ISNUMBER(${coefficientRef}))),IF(ISNUMBER(${baseRef}),${baseRef},0)*IF(ISNUMBER(${coefficientRef}),${coefficientRef},1),"")`:`IF(COUNT(${baseRef},${coefficientRef})=2,${baseRef}*${coefficientRef},"")`,checklist?(m.basePrice??0)*(m.coefficient??1):m.basePrice===null||m.coefficient===null?null:m.basePrice*m.coefficient);
-      cells[`H${row}`]=draftFormula(`IF(ISNUMBER(${ref('材料填报',`J${src}`)}),${ref('材料填报',`J${src}`)},"")`,cache(materialRows[src-1][9]));cells[`I${row}`]={formula:`IF(${ref('材料填报',`L${src}`)}=1,"不适用见附页",IF(ISNUMBER(${ref('材料填报',`I${src}`)}),TEXT(${ref('材料填报',`I${src}`)}*100,"0.######")&"%详见附页","损耗待填"))`,value:m.notApplicable?'不适用见附页':`${round((m.lossRate??.1)*100)}%详见附页`};}
-    for(let i=0;i<8;i++){const row=42+i,o=outsourced[i],source=outsourceRefs[i];for(const c of 'CDEFGHI')cells[`${c}${row}`]=null;if(!o)continue;
+      cells[`F${row}`]=formula(checklist?`IF(ISNUMBER(${usageRef}),${usageRef},IF(${usageRef}="",1,""))`:`IF(ISNUMBER(${usageRef}),${usageRef},"")`,checklist?(m.usage??1):m.usage);
+      cells[`G${row}`]=formula(checklist?`IF(AND(OR(${baseRef}="",ISNUMBER(${baseRef})),OR(${coefficientRef}="",ISNUMBER(${coefficientRef}))),IF(ISNUMBER(${baseRef}),${baseRef},0)*IF(ISNUMBER(${coefficientRef}),${coefficientRef},1),"")`:`IF(COUNT(${baseRef},${coefficientRef})=2,${baseRef}*${coefficientRef},"")`,checklist?(m.basePrice??0)*(m.coefficient??1):m.basePrice===null||m.coefficient===null?null:m.basePrice*m.coefficient);
+      cells[`H${row}`]=numericRef(ref('材料填报',`J${src}`),cache(materialRows[src-1][9]));cells[`I${row}`]={formula:`IF(${ref('材料填报',`L${src}`)}=1,"不适用见附页",IF(ISNUMBER(${ref('材料填报',`I${src}`)}),TEXT(${ref('材料填报',`I${src}`)}*100,"0.######")&"%详见附页","损耗待填"))`,value:m.notApplicable?'不适用见附页':`${round((m.lossRate??.1)*100)}%详见附页`};}
+    for(let i=0;i<8;i++){const row=42+i,o=outsourced[i],source=outsourceRefs[i];clearCells(cells,row);if(!o)continue;
       if(i===7&&outsourced.length>8){cells[`C${row}`]=`其余 ${outsourced.length-7} 项见外发填报`;const rest=outsourceRefs.slice(7);cells[`H${row}`]=sumCells(rest.map(v=>ref(v.sheet,`G${v.row}`)),rest.some(v=>v.value===null)?null:ieCostSum(rest.map(v=>v.value!)));continue;}
-      const {sheet,row:src}=source;cells[`C${row}`]=textRef(sheet,`D${src}`,o.name,20,`${sheet}第${src}行`);cells[`D${row}`]=textRef(sheet,`J${src}`,o.part||'',20,'部位见子表');cells[`F${row}`]=draftFormula(`IF(ISNUMBER(${ref(sheet,`K${src}`)}),${ref(sheet,`K${src}`)},"")`,o.usage===undefined?1:o.usage);cells[`G${row}`]=draftFormula(`IF(ISNUMBER(${ref(sheet,`E${src}`)}),${ref(sheet,`E${src}`)},"")`,o.unitPrice);cells[`H${row}`]=draftFormula(`IF(ISNUMBER(${ref(sheet,`G${src}`)}),${ref(sheet,`G${src}`)},"")`,source.value);cells[`I${row}`]=o.notApplicable?'不适用见附页':`详见${sheet}`;}
-    Object.assign(cells,{H37:material,H38:loss,H39:materialTotal,H50:outsideTotal,F53:1,G53:direct,H53:draftFormula('IF(ISNUMBER(G53),G53,"")',cost.process),H61:labor,H62:production,H63:productionUsd,H66:sourceExcel?'工厂价CNY（原D73）':'成本×1.3出厂价',I66:factory,H67:sourceExcel?'工厂价USD（原C73）':'出厂价USD/副',I67:factoryUsd,H68:sourceExcel?'原表I68毛利率':'销售毛利率',I68:draftFormula(`IF(AND(ISNUMBER(${marginFactoryRef}),${marginFactoryRef}>0,ISNUMBER(H62)),(${marginFactoryRef}-H62)/${marginFactoryRef},"")`,marginFactoryCache&&cost.productionCost!==null?(marginFactoryCache-cost.productionCost)/marginFactoryCache:null)});
-    for(let row=53;row<=60;row++)for(const c of ['D','E','I'])cells[`${c}${row}`]=null;
-    indirectItems.forEach(([key],i)=>{const row=54+i,source=ref('间接费用',`E${indStart+i}`);cells[`F${row}`]=1;cells[`G${row}`]=draftFormula(`IF(ISNUMBER(${source}),${source},"")`,cost[key]);cells[`H${row}`]=draftFormula(`IF(ISNUMBER(G${row}),G${row},"")`,cost[key]);});for(const c of 'CDEFGHI')cells[`${c}60`]=null;
-    for(const [cell,source,value]of [['C66','H39',cost.materialWithLoss],['C67','H50',cost.outsourcingTotal],['C68','H61',cost.laborTotal],['F66','H38',cost.materialLoss],['F67','H59',cost.supplies]] as const)cells[cell]=draftFormula(`IF(ISNUMBER(${source}),${source},"")`,value);
-    cells.F68=draftFormula(`IF(COUNT(${marginFactoryRef},H62)=2,${marginFactoryRef}-H62,"")`,marginFactoryCache===null||cost.productionCost===null?null:round(marginFactoryCache-cost.productionCost));for(const c of ['D','G'])for(let row=66;row<=68;row++){const source=`${c==='D'?'C':'F'}${row}`,value=cache(cells[source]);cells[`${c}${row}`]=draftFormula(`IF(AND(ISNUMBER(${source}),ISNUMBER(${marginFactoryRef}),${marginFactoryRef}>0),${source}/${marginFactoryRef},"")`,value===null||!marginFactoryCache?null:value/marginFactoryCache);}
+      const {sheet, row: src} = source;
+      cells[`C${row}`] = textRef(sheet, `D${src}`, o.name, 20, `${sheet}第${src}行`);
+      cells[`D${row}`] = textRef(sheet, `J${src}`, o.part || '', 20, '部位见子表');
+      cells[`F${row}`] = numericRef(ref(sheet, `K${src}`), o.usage === undefined ? 1 : o.usage);
+      cells[`G${row}`] = numericRef(ref(sheet, `E${src}`), o.unitPrice);
+      cells[`H${row}`] = numericRef(ref(sheet, `G${src}`), source.value);
+      cells[`I${row}`] = o.notApplicable ? '不适用见附页' : `详见${sheet}`;
+    }
+    Object.assign(cells,{H37:material,H38:loss,H39:materialTotal,H50:outsideTotal,F53:1,G53:direct,H53:numericRef('G53',cost.process),H61:labor,H62:production,H63:productionUsd,H66:sourceExcel?'工厂价CNY（原D73）':'成本×1.3出厂价',I66:factory,H67:sourceExcel?'工厂价USD（原C73）':'出厂价USD/副',I67:factoryUsd,H68:sourceExcel?'原表I68毛利率':'销售毛利率',I68:formula(`IF(AND(ISNUMBER(${marginFactoryRef}),${marginFactoryRef}>0,ISNUMBER(H62)),(${marginFactoryRef}-H62)/${marginFactoryRef},"")`,marginFactoryCache&&cost.productionCost!==null?(marginFactoryCache-cost.productionCost)/marginFactoryCache:null)});
+    setIndirectCosts(cells, (index, row) => {
+      const amount = cost[ieIndirectCosts[index][0]];
+      return [numericRef(ref('间接费用', `E${indStart + index}`), amount), numericRef(`G${row}`, amount)];
+    });
+    for(const [cell,source,value]of [['C66','H39',cost.materialWithLoss],['C67','H50',cost.outsourcingTotal],['C68','H61',cost.laborTotal],['F66','H38',cost.materialLoss],['F67','H59',cost.supplies]] as const)cells[cell]=numericRef(source,value);
+    cells.F68=formula(`IF(COUNT(${marginFactoryRef},H62)=2,${marginFactoryRef}-H62,"")`,marginFactoryCache===null||cost.productionCost===null?null:round(marginFactoryCache-cost.productionCost));for(const c of ['D','G'])for(let row=66;row<=68;row++){const source=`${c==='D'?'C':'F'}${row}`,value=cache(cells[source]);cells[`${c}${row}`]=formula(`IF(AND(ISNUMBER(${source}),ISNUMBER(${marginFactoryRef}),${marginFactoryRef}>0),${source}/${marginFactoryRef},"")`,value===null||!marginFactoryCache?null:value/marginFactoryCache);}
     const manualPrinted=costs.adjustmentCells.some(c=>c.applied&&c.target.startsWith(`line:${encodeURIComponent(line.id)}:`));
     if(manualPrinted)cells.H4='含人工调整';
-    for(const [key,address]of [['material','I37'],['materialLoss','I38'],['materialWithLoss','I39'],['outsourcingTotal','I50'],['process','I53'],['indirectLabor','I54'],['rent','I55'],['water','I56'],['electricity','I57'],['depreciation','I58'],['supplies','I59'],['laborTotal','I61'],['productionCost','I62'],['productionCostUsd','I63']] as const)if(calculationByTarget.get(target(key))?.applied)cells[address]='人工调整见附页';
+    for(const [key,address]of [['material','I37'],['materialLoss','I38'],['materialWithLoss','I39'],['outsourcingTotal','I50'],['process','I53'],...ieIndirectCosts.map(([key],i)=>[key,`I${54+i}`] as const),['laborTotal','I61'],['productionCost','I62'],['productionCostUsd','I63']] as const)if(calculationByTarget.get(target(key))?.applied)cells[address]='人工调整见附页';
     if(calculationByTarget.get(target('factoryPriceCny'))?.applied)cells.H66='人工出厂价CNY';
     if(calculationByTarget.get(target('factoryPriceUsd'))?.applied)cells.H67='人工出厂价USD';
     entries[mapping.path]=strToU8(patchSheet(textEntry(entries,mapping.path),cells));
     brief.push(['款式信息',`${mapping.sheetName} / ${line.model} / 客款 ${line.customerModel} / 色号 ${line.color} / 图号 ${line.drawingNo} / 图纸版次 ${line.drawingRevision} / 数量 ${line.quantityMin??'待填'}–${line.quantityMax??'待填'}`],['结构分析',line.structureNotes],['报价范围',line.scopeNotes]);
-    // These summary rows are outside each detail range and cannot double count.
     processRows.push([line.id,line.model,'本款直接人工合计',null,null,null,null,direct]);
     platingRows.push([line.id,line.model,'本款电镀合计',null,null,null,plating]);outsourceRows.push([line.id,line.model,'本款外发合计',null,null,null,outside]);
     indirectRows.push([line.id,line.model,'本款间接费用合计',null,indirect]);
   }
   const charges:GridRow[]=[['收费登记编号','费用名称','适用款式','收费状态','登记金额CNY','本次收费CNY（公式）','来源报价及版本','收费证据','备注']];
-  for(const t of quote.tooling){const row=charges.length+1;charges.push([t.toolingId||t.id,t.name,t.lineIds.map(id=>quote.lines.find(l=>l.id===id)?.model||id).join('、'),({charge:'本次单独收费',already_charged:'已有收费记录待核对凭证',included_in_batch:'关联报价已列费',not_applicable:'不适用'}[t.chargeMode]),t.amount,draftFormula(`IF(D${row}="本次单独收费",IF(ISNUMBER(E${row}),E${row},""),0)`,t.chargeMode==='charge'?t.amount:0),`${t.chargeQuoteId}${t.chargeVersion?` V${t.chargeVersion}`:''}`,t.evidence,t.notes]);}
+  for(const t of quote.tooling){const row=charges.length+1;charges.push([t.toolingId||t.id,t.name,t.lineIds.map(id=>quote.lines.find(l=>l.id===id)?.model||id).join('、'),({charge:'本次单独收费',already_charged:'已有收费记录待核对凭证',included_in_batch:'关联报价已列费',not_applicable:'不适用'}[t.chargeMode]),t.amount,formula(`IF(D${row}="本次单独收费",IF(ISNUMBER(E${row}),E${row},""),0)`,t.chargeMode==='charge'?t.amount:0),`${t.chargeQuoteId}${t.chargeVersion?` V${t.chargeVersion}`:''}`,t.evidence,t.notes]);}
   if(!quote.tooling.length)charges.push(['待登记','尚未明确单列费用；不可理解为免收']);
   const end=charges.length,duplicate=new Set(quote.tooling.map(t=>t.toolingId||t.id)).size!==quote.tooling.length;
   const toolingFormula=quote.tooling.length?`IF(AND(COUNT(${ref('单列费用',`F2:F${end}`)})=${quote.tooling.length},SUMPRODUCT(--(COUNTIF(${ref('单列费用',`A2:A${end}`)},${ref('单列费用',`A2:A${end}`)})>1))=0),SUM(${ref('单列费用',`F2:F${end}`)}),"")`:'""';
-  charges.push(['本次费用合计（不摊单价）',null,null,null,null,duplicate||!quote.tooling.length?draftFormula('""',null):adjusted(ieAdjustmentTargets.tooling,draftFormula(toolingFormula,!quote.tooling.length?null:costs.toolingChargeCny))]);
+  charges.push(['本次费用合计（不摊单价）',null,null,null,null,duplicate||!quote.tooling.length?formula('""',null):adjusted(ieAdjustmentTargets.tooling,formula(toolingFormula,!quote.tooling.length?null:costs.toolingChargeCny))]);
   if(duplicate)brief.push(['共用模具待核对','登记编号重复，费用合计保持空白；请合并适用款式，避免重复收费。']);
   options.issues.forEach((issue,i)=>brief.push([`待核验 ${i+1}`,issue]));
   costs.warnings.forEach((warning,i)=>brief.push([`核价提示 ${i+1}`,warning]));
   scrubSharedStrings(entries,mappings.map(m=>m.path));
   appendGridSheet(entries,'材料填报',materialRows,[20,20,26,34,14,16,14,14,18,18,18,20,36,36,36,16,16,22]);
-  appendGridSheet(entries,'电镀填报',platingRows,[20,20,18,28,18,20,18,36,36,28,20]);
-  appendGridSheet(entries,'外发填报',outsourceRows,[20,20,18,28,18,20,18,36,36,28,20]);
+  const outsourceWidths = [20,20,18,28,18,20,18,36,36,28,20];
+  appendGridSheet(entries,'电镀填报',platingRows,outsourceWidths);
+  appendGridSheet(entries,'外发填报',outsourceRows,outsourceWidths);
   appendGridSheet(entries,'工序填报',processRows,[20,20,28,24,10,18,16,18,18,20,36,36,20]);
   appendGridSheet(entries,'间接费用',indirectRows,[20,20,24,20,24]);
   appendGridSheet(entries,'人工调整',adjustmentRows,[46,40,22,24,48,22,32,40,24,40]);

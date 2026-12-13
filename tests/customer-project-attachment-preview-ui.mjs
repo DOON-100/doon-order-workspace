@@ -1,4 +1,3 @@
-// Real component event tests with synthetic hooks/DOM and HEAD responses; no server, files or browser.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const react=`export function useState(initial){const H=globalThis.__cppFrame,i=H.index++;if(!H.slots[i])H.slots[i]={value:typeof initial==='function'?initial():initial};return [H.slots[i].value,value=>{const next=typeof value==='function'?value(H.slots[i].value):value;if(!Object.is(next,H.slots[i].value)){H.slots[i].value=next;H.changed=true;}}];}export function useRef(value){const H=globalThis.__cppFrame,i=H.index++;return H.slots[i]||(H.slots[i]={current:value});}export function useEffect(fn,deps){const H=globalThis.__cppFrame,i=H.index++,old=H.slots[i];if(!old||deps.some((value,j)=>value!==old.deps[j])){H.slots[i]={deps,cleanup:old?.cleanup};H.effects.push(()=>{old?.cleanup?.();H.slots[i].cleanup=fn();});}}`;

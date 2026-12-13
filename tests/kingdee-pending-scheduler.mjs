@@ -1,4 +1,3 @@
-// Test environment, synthetic SQLite and Kingdee responses only.
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID,createHash} from 'node:crypto';
@@ -105,7 +104,6 @@ try{
  const beforeRace=rows().filter(r=>r.kind!=='kingdee_pending_sync_state');mode='source-race';await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.deepEqual(rows().filter(r=>r.kind!=='kingdee_pending_sync_state'),beforeRace);assert.equal(rows().find(r=>r.kind==='kingdee_pending_sync_state').otherWriter,'synthetic-newer-sync');mode='ok';
  for(const failure of ['revision','lease','storage','readback']){renew();failCommit=failure;const before=JSON.stringify(rows());await assert.rejects(()=>run({requestId:randomUUID(),lease}));assert.equal(JSON.stringify(rows()),before);}failCommit='';renew();
  assert.equal((await run({requestId:randomUUID(),lease})).inserted,1);
- // Historical Excel/legacy rows cannot suppress current source identities.
  const text=JSON.stringify([{rowType:'data',values:['PO-92','MAT','Synthetic supplier','件']}]);blobs.set('synthetic',text);insert({id:'snapshot',kind:'kingdee_pending_snapshot',rowsKey:'synthetic',rowsHash:createHash('sha256').update(text).digest('hex'),headers:['单据编号','商品编码','供应商','单位']});count++;
  assert.equal((await run({requestId:randomUUID(),lease})).inserted,1);assert.equal(JSON.stringify(rows().filter(r=>r.id==='legacy')),originals);
  count--;assert.equal((await run({requestId:randomUUID(),lease})).removed,1);assert(!rows().some(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='92'));

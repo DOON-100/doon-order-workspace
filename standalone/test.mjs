@@ -1,30 +1,48 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import os from 'node:os';
+import {testHttpPort} from './test-http-port.mjs';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import * as XLSX from 'xlsx';
-const dist=path.resolve(process.env.DOON_BUILD_DIR||'lan-dist'),dir=await fs.mkdtemp(path.resolve('test-output/lan-test-')),port=18787,origin=`http://127.0.0.1:${port}`;
+import {API_VERSION} from './frontend-release.mjs';
+const scope=process.env.DOON_NATIVE_TEST_SCOPE||'full',modules=scope==='modules';
+assert(modules||scope==='full','DOON_NATIVE_TEST_SCOPE must be modules or full');
+if(modules)assert(process.env.DOON_BUILD_DIR,'Specify an isolated DOON_BUILD_DIR');
+const start=performance.now(),dist=path.resolve(process.env.DOON_BUILD_DIR||'lan-dist');
+const output=path.resolve('test-output');
+await fs.mkdir(output,{recursive:true});
+assert.equal(await fs.realpath(output),output);
+const port=await testHttpPort();
+const dir=await fs.mkdtemp(path.join(output,'lan-test-')),origin='http://127.0.0.1:'+port;
 const releaseDir=await fs.mkdtemp(path.resolve('test-output/cli-release-test-')),releaseBytes=Buffer.from('synthetic-cli-archive'),releaseFile='doon-cli-0.43.0-aaaaaaaaaaaa-windows-x64.zip',release={format:'doon-cli-update-v1',version:'0.43.0',commit:'a'.repeat(40),file:releaseFile,bytes:releaseBytes.length,sha256:createHash('sha256').update(releaseBytes).digest('hex'),sourceDirty:false};
-await fs.writeFile(path.join(releaseDir,releaseFile),releaseBytes);await fs.writeFile(path.join(releaseDir,'latest.json'),JSON.stringify(release));
-const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_KINGDEE_/i.test(name))),DOON_DATA_DIR:dir,DOON_CLI_RELEASE_DIR:releaseDir,DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0'};
+const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_/i.test(name))),DOON_DATA_DIR:dir,DOON_CLI_RELEASE_DIR:releaseDir,DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_NO_AUTO_BACKUP:'1'};
+if(process.env.DOON_FRONTEND_RELEASE_DIR)env.DOON_FRONTEND_RELEASE_DIR=process.env.DOON_FRONTEND_RELEASE_DIR;
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe'});
 const text=await fs.readFile(path.join(dir,'管理员首次登录.txt'),'utf8'),initial=text.match(/初始密码：([^\n]+)/)[1];
-const server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});const serverDone=new Promise(resolve=>server.once('exit',resolve));let logs='';server.stdout.on('data',b=>logs+=b);server.stderr.on('data',b=>logs+=b);
+const server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'ignore',windowsHide:true});const serverDone=new Promise(resolve=>server.once('exit',resolve));
 const checks=[];function pass(s){checks.push(s);console.log('PASS '+s);}
 let adminCookie='',clerkCookie='';
 async function request(route,body,cookie='',extra={}){return fetch(origin+route,{method:body===undefined?'GET':'POST',headers:{...(body===undefined?{}:{Origin:origin}),...(body instanceof FormData?{}:{'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{}),...extra},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});}
 async function ok(route,body,cookie){const res=await request(route,body,cookie);const data=await res.json();assert.equal(res.status,200,JSON.stringify(data));return {res,data};}
 try{
- for(let i=0;i<40;i++){try{if((await fetch(origin+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
+ let started;
+ for(let i=0;i<100&&server.exitCode===null;i++){
+  try{started=JSON.parse(await fs.readFile(path.join(dir,'server-status.json'),'utf8'));break;}
+  catch(error){if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;}
+  await new Promise(r=>setTimeout(r,100));
+ }
+ assert.equal(started?.pid,server.pid,'Isolated HTTP process did not start');
+ const health=await ok('/health');assert.equal(health.data.ok,true);
+ if(modules)assert.equal(health.data.apiVersion,API_VERSION);
  assert.equal((await request('/api/workspace/data')).status,401);
  assert.equal((await request('/api/workspace/read-version')).status,401);
  assert.equal((await request('/api/workspace/data',undefined,'',{'oai-authenticated-user-id':'spoof','oai-authenticated-user-email':'admin@doon.local'})).status,401);
  assert.equal((await request('/api/auth/login',{username:'admin',password:initial},'',{Origin:'https://evil.example'})).status,403);pass('匿名、伪造身份头及跨站登录均无法进入');
  const login=await ok('/api/auth/login',{username:'admin',password:initial});adminCookie=login.res.headers.get('set-cookie').split(';')[0];assert(login.data.user.mustChange);assert.match(login.res.headers.get('set-cookie'),/HttpOnly; SameSite=Strict/);assert.equal((await request('/api/workspace/data',undefined,adminCookie)).status,403);
  const changed=await ok('/api/auth/password',{currentPassword:initial,password:'Test-Only-Admin-2026!'},adminCookie);const old=adminCookie;adminCookie=changed.res.headers.get('set-cookie').split(';')[0];assert.equal((await request('/api/workspace/data',undefined,old)).status,401);pass('首次改密后才可操作，旧会话失效');
+ if(!modules){
+ await fs.writeFile(path.join(releaseDir,releaseFile),releaseBytes);await fs.writeFile(path.join(releaseDir,'latest.json'),JSON.stringify(release));
  const updateRevision=(await ok('/api/workspace/read-version',undefined,adminCookie)).data.revision;
  assert.equal((await request('/api/cli-update/latest')).status,401);
  const latest=await ok('/api/cli-update/latest',undefined,adminCookie);assert.deepEqual(latest.data,release);
@@ -32,8 +50,12 @@ try{
  const history=await ok('/api/cli-update/history',undefined,adminCookie);assert.equal(history.data.events[0].username,'admin');assert.equal(history.data.events[0].event,'download');assert.equal(history.data.events[1].event,'check');assert(!JSON.stringify(history.data.events).includes('Test-Only-Admin-2026!'));
  await fs.writeFile(path.join(releaseDir,releaseFile),'tampered');assert.equal((await request('/api/cli-update/package',undefined,adminCookie)).status,503);
  assert.equal((await ok('/api/cli-update/history',undefined,adminCookie)).data.events.length,2);assert.equal((await ok('/api/workspace/read-version',undefined,adminCookie)).data.revision,updateRevision);pass('CLI更新仅登录员工可下载，账号与版本审计留痕，篡改包拒绝且不记成功下载');
+ }
  const version=await ok('/api/workspace/read-version',undefined,adminCookie),read=await ok('/api/workspace/data',undefined,adminCookie);assert.equal(String(version.data.revision),read.res.headers.get('X-Workspace-Revision'));
+ assert.equal(read.data.me.role,'admin');
  const document=await request('/'),html=await document.text(),asset=html.match(/src="([^\"]+\.js)"/)[1];assert.equal(document.headers.get('cache-control'),'no-store');
+ assert.equal(document.status,200);
+ if(modules)assert.equal(document.headers.get('x-doon-api-version'),String(API_VERSION));
  const pagePolicy=new Map((document.headers.get('content-security-policy')||'').split(';').map(rule=>rule.trim().split(/\s+/)).filter(rule=>rule[0]).map(([directive,...sources])=>[directive,sources]));
  assert.deepEqual(pagePolicy.get('frame-src'),["'self'",'blob:'],'Authorized original PDFs use same-origin or fetched blob frames');
  assert.deepEqual(pagePolicy.get('script-src'),["'self'"]);assert.deepEqual(pagePolicy.get('object-src'),["'none'"]);assert.deepEqual(pagePolicy.get('frame-ancestors'),["'none'"]);assert.equal(document.headers.get('x-frame-options'),'DENY');
@@ -45,6 +67,8 @@ try{
  assert.match(zippedAsset.headers.get('cache-control'),/public.*immutable/);assert.match(zippedAsset.headers.get('vary'),/Accept-Encoding/);assert.equal(read.res.headers.get('cache-control'),'no-store');
  const uncompressed=await request(asset,undefined,'',{'Accept-Encoding':'gzip;q=0'});assert.equal(uncompressed.headers.get('content-encoding'),null);await uncompressed.arrayBuffer();
  pass('页面资源与JSON支持无损gzip，指纹资源可缓存，HTML和业务API仍不缓存');
+ if(!modules){
+ const XLSX=await import('xlsx');
  const largeIeForm=new FormData();largeIeForm.set('file',new File([new Uint8Array(12*1024*1024)],'synthetic-boundary.pdf',{type:'application/pdf'}));largeIeForm.set('quoteId','synthetic-missing-quote');largeIeForm.set('version','1');largeIeForm.set('lineId','synthetic-line');
  const permittedIe=await request('/api/workspace/ie-quote-attachment-upload',largeIeForm,adminCookie,{'Connection':'close'});assert.equal(permittedIe.status,403);await permittedIe.arrayBuffer();
  const unrelatedLarge=await request('/api/workspace/receipt-photo',largeIeForm,adminCookie,{'Connection':'close'});assert.equal(unrelatedLarge.status,413);await unrelatedLarge.arrayBuffer();
@@ -71,7 +95,52 @@ try{
  assert.equal((await request('/api/auth/accounts',{username:'attack',name:'提升',password:'No-Permissions-12345!',role:'admin'},clerkCookie)).status,403);pass('文员不能创建账号或提升自身权限');
  const book=XLSX.utils.book_new(),sheet={};for(const [address,v] of Object.entries({I3:'订单号',M3:'订单数量',BF3:'包装入仓数量',I4:'LAN-TEST',J4:'DN-TEST',C4:'TEST',M4:100,BF4:0,AL4:10}))sheet[address]={t:typeof v==='number'?'n':'s',v};sheet['!ref']='A1:BF4';XLSX.utils.book_append_sheet(book,sheet,'动态表');const bytes=XLSX.write(book,{type:'buffer',bookType:'xlsx'});const form=new FormData();form.set('file',new File([bytes],'test.xlsx'));form.set('mode','active');let job=(await ok('/api/workspace/ledger-preview',form,adminCookie)).data;await ok('/api/workspace/ledger-commit',{id:job.id,offset:0},adminCookie);await ok('/api/workspace/ledger-commit',{id:job.id,offset:0},adminCookie);
  let state=(await ok('/api/workspace/data',undefined,clerkCookie)).data;assert.equal(state.orders.length,1);let order=state.orders[0];
- await ok('/api/workspace/ledger-edit',{id:order.id,version:order.version,patch:{AL:'20'},reason:'本部门核对'},clerkCookie);
+ {
+ const cliHistory='/api/auth/cli-history',invocation=crypto.randomUUID();
+ const headers={'User-Agent':'doon-cli/0.47.0','X-Doon-CLI-Invocation':invocation,'X-Doon-CLI-Command':'operations ledger save'};
+ const cliLogin=await request('/api/auth/cli-login',{username:'clerk',password:'Test-Clerk-Personal!'},'',{...headers,'X-Doon-CLI-Command':'login','X-Doon-CLI-Invocation':crypto.randomUUID()});
+ assert.equal(cliLogin.status,200);
+ const cliCookie=cliLogin.headers.get('set-cookie').split(';')[0];
+ const startRevision=(await ok('/api/workspace/read-version',undefined,adminCookie)).data.revision;
+ const lookup=await request('/api/workspace/data?includeAudit=0&extra=SYNTHETIC_PRIVATE',undefined,cliCookie,headers);
+ assert.equal(lookup.status,200);await lookup.arrayBuffer();
+ const check=await request(cliHistory,undefined,cliCookie);
+ assert.equal(check.status,403);
+ assert.equal((await request(cliHistory)).status,401);
+ const forged=await request('/api/workspace/read-version',undefined,cliCookie,{'X-Doon-CLI-Command':'login --password SYNTHETIC_PRIVATE','X-Doon-CLI-Invocation':'SYNTHETIC_PRIVATE','X-Doon-CLI-Phase':'SYNTHETIC_PRIVATE'});
+ assert.equal(forged.status,200);
+ assert.equal((await ok('/api/workspace/read-version',undefined,adminCookie)).data.revision,startRevision);
+ const changedViaCli=await request('/api/workspace/ledger-edit',{id:order.id,version:order.version,patch:{AL:'20'},reason:'本部门核对'},cliCookie,headers);
+ assert.equal(changedViaCli.status,200);
+ const traced=(await ok(cliHistory+'?trace='+invocation,undefined,adminCookie)).data.events;
+ assert.deepEqual(traced.map(row=>row.operation),['change','view']);
+ assert.deepEqual(traced.map(row=>row.id),[changedViaCli,lookup].map(r=>r.headers.get('X-Doon-Request-Id')));
+ assert(traced.every(row=>row.command==='operations ledger save'&&row.status===200&&row.result==='success'&&row.source==='cli'&&row.version==='0.47.0'&&row.username==='clerk'&&row.actor==='电镀测试'&&row.actorId&&row.accountId&&row.durationMs>=0&&Date.parse(row.createdAt)));
+ const auditUrl=cliHistory+'?username=clerk',auditRows=(await ok(auditUrl,undefined,adminCookie)).data.events;
+ const unlabelled=auditRows.find(row=>row.id===forged.headers.get('X-Doon-Request-Id'));
+ assert(unlabelled&&!unlabelled.command&&!unlabelled.phase&&!unlabelled.invocationId);
+ assert(auditRows.some(row=>row.command==='login'&&row.operation==='auth'&&row.source==='cli'&&row.actorId===traced[0].actorId));
+ assert(auditRows.some(row=>row.status===403&&row.result==='failure'&&row.id===check.headers.get('X-Doon-Request-Id')));
+ const serialized=JSON.stringify(auditRows);
+ const refusedId=crypto.randomUUID();
+ const refusedHeaders={...headers,'X-Doon-CLI-Command':'login','X-Doon-CLI-Invocation':refusedId};
+ const refused=await request('/api/auth/cli-login',{},'',{...refusedHeaders,Origin:'https://synthetic.invalid'});
+ assert.equal(refused.status,403);
+ const malformed=await fetch(origin+'/api/auth/cli-login',{method:'POST',headers:{...refusedHeaders,Origin:origin,'Content-Type':'application/json'},body:'SYNTHETIC_PRIVATE'});
+ assert.equal(malformed.status,400);
+ assert(!JSON.stringify(await malformed.json()).includes('SYNTHETIC_PRIVATE'));
+ const failures=(await ok(cliHistory+'?trace='+refusedId,undefined,adminCookie)).data.events;
+ assert.deepEqual(failures.map(row=>row.status),[400,403]);
+ assert(failures.every(row=>row.result==='failure'&&!row.username&&row.operation==='auth'));
+ assert(!JSON.stringify(failures).includes('SYNTHETIC_PRIVATE'));
+ for(const secret of ['SYNTHETIC_PRIVATE','Test-Clerk-Personal!',cliCookie.split('=')[1],'本部门核对','includeAudit'])assert(!serialized.includes(secret));
+ const first=(await ok(auditUrl+'&limit=1',undefined,adminCookie)).data;
+ assert(first.nextBefore);
+ assert.deepEqual((await ok(auditUrl+'&before='+first.nextBefore,undefined,adminCookie)).data.events,auditRows.slice(1));
+ assert.deepEqual((await ok(auditUrl+'&operation=change&result=success&command=operations+ledger&trace='+traced[0].id,undefined,adminCookie)).data.events,[traced[0]]);
+ for(const arg of ['trace=no','command=bad%25','limit=101','before=1.1','result=maybe'])assert.equal((await request(cliHistory+'?'+arg,undefined,adminCookie)).status,400);
+ pass('CLI 查询和真实修改按同一命令追溯，登录、拒绝及旧客户端有记录，分页和管理员权限有效，不存参数、凭据或业务正文');
+ }
  assert.equal((await request('/api/workspace/ledger-edit',{id:order.id,version:2,patch:{AG:'90'},reason:'跨部门'},clerkCookie)).status,403);
  assert.equal((await request('/api/workspace/ledger-edit',{id:order.id,version:1,patch:{AL:'30'},reason:'旧版本'},clerkCookie)).status,409);
  state=(await ok('/api/workspace/data',undefined,adminCookie)).data;assert.equal(state.orders[0].ledger.columns.AL,'20');pass('独立账号共享总表，工序越权与旧版本覆盖被拒绝');
@@ -118,19 +187,21 @@ try{
  const adminState=(await ok('/api/workspace/data',undefined,adminCookie)).data;const member=adminState.members.find(m=>m.name==='电镀测试');await ok('/api/workspace/member',{...member,active:false},adminCookie);assert.equal((await request('/api/workspace/data',undefined,clerkCookie)).status,401);await ok('/api/workspace/member',{...member,active:true},adminCookie);assert.equal((await request('/api/workspace/data',undefined,clerkCookie)).status,401);pass('停用账号立即撤销会话，重新启用后旧会话仍失效');
  const list=(await ok('/api/auth/accounts',undefined,adminCookie)).data;assert(!JSON.stringify(list).includes('password_hash'));const acct=list.accounts.find(a=>a.username==='clerk');await ok('/api/auth/reset',{id:acct.id,password:'Reset-Clerk-Initial!'},adminCookie);const resetLogin=await ok('/api/auth/login',{username:'clerk',password:'Reset-Clerk-Initial!'});assert(resetLogin.data.user.mustChange);pass('密码摘要不出现在 API，重置后强制改密');
  for(let i=0;i<8;i++)assert.equal((await request('/api/auth/login',{username:'nobody',password:'wrong'})).status,401);assert.equal((await request('/api/auth/login',{username:'nobody',password:'wrong'})).status,429);pass('错误登录次数限制生效');
+ }
  assert.equal((await request('/lan-data/workspace.sqlite')).status,404);assert.equal((await request('/api/auth/backup',undefined,clerkCookie)).status,401);await ok('/api/auth/logout',{},adminCookie);assert.equal((await request('/api/workspace/data',undefined,adminCookie)).status,401);pass('数据文件不静态公开，退出后不可继续操作');
- await fs.writeFile(path.join(dir,'results.json'),JSON.stringify({checks,at:new Date().toISOString()},null,2));console.log(`完成 ${checks.length} 项内网 HTTP 测试`);
+ if(!modules)await fs.writeFile(path.join(dir,'results.json'),JSON.stringify({checks,at:new Date().toISOString()},null,2));
+ console.log('完成 '+checks.length+' 项内网 HTTP 测试，范围 '+scope+'，耗时 '+Math.round(performance.now()-start)+' ms');
 }finally{
  server.kill();await serverDone;
  if(path.dirname(releaseDir)===path.resolve('test-output')&&path.basename(releaseDir).startsWith('cli-release-test-'))await fs.rm(releaseDir,{recursive:true,force:true});
- if(process.env.DOON_TEST_CLEANUP==='1'){
+ if(modules||process.env.DOON_TEST_CLEANUP==='1'){
   const base=path.resolve('test-output'),target=path.resolve(dir);
   if(path.dirname(target)!==base||!path.basename(target).startsWith('lan-test-'))throw Error('Unsafe native test cleanup');
   await fs.rm(target,{recursive:true,force:true});assert.equal(await fs.stat(target).then(()=>true,()=>false),false);
  }
 }
-execFileSync(process.execPath,['standalone/test-snapshot-responsiveness.mjs'],{stdio:'inherit',windowsHide:true});
-execFileSync(process.execPath,['standalone/test-native-backup-integrity.mjs'],{stdio:'inherit',windowsHide:true});
-execFileSync(process.execPath,['standalone/test-supplier-catalog-scheduler.mjs'],{stdio:'inherit',windowsHide:true});
-execFileSync(process.execPath,['standalone/test-kingdee-pending-scheduler.mjs'],{stdio:'inherit',windowsHide:true});
-execFileSync(process.execPath,['standalone/test-mes-dashboard-scheduler.mjs'],{stdio:'inherit',windowsHide:true});
+const isolatedEnv={...process.env};
+delete isolatedEnv.DOON_FRONTEND_RELEASE_DIR;
+if(!modules)for(const suite of ['snapshot-responsiveness','native-backup-integrity','supplier-catalog-scheduler','kingdee-pending-scheduler','mes-dashboard-scheduler','frontend-release']){
+ execFileSync(process.execPath,['standalone/test-'+suite+'.mjs'],{env:isolatedEnv,stdio:'inherit',windowsHide:true});
+}

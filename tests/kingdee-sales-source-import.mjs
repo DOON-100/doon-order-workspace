@@ -1,4 +1,3 @@
-// Synthetic workbooks only. Never reads a production database, file bucket or server.
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';

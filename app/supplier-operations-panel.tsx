@@ -20,7 +20,7 @@ import {PurchasePanel} from './purchase-panel';
 import {LegacySupplierPanel} from './supplier-panel';
 import {OutsourcingCatalogPanel} from './outsourcing-catalog-panel';
 import {BusinessTeamDownloadButton} from './business-team-download';
-import './supplier-operations-panel.css';
+import './styles/supplier-operations-panel.css';
 
 const OutsourcingWorkbookPanel=lazy(()=>import('./outsourcing-workbook-panel').then(module=>({default:module.OutsourcingWorkbookPanel})));
 const MetalOutsourcingPanel=lazy(()=>import('./metal-outsourcing-panel').then(module=>({default:module.MetalOutsourcingPanel})));

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import "./core-modules-obsidian.css";
-import "./excel-table.css";
+import "./styles/core-modules-obsidian.css";
+import "./styles/excel-table.css";
 import { AppFeedbackRoot } from "./ui-feedback";
 
 export const metadata: Metadata = {

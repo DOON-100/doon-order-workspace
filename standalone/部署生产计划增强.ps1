@@ -1,5 +1,4 @@
-﻿# Code-only release: never restore, import, initialize, or overwrite business data.
-param(
+﻿param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedLiveManifestHash,
     [Parameter(Mandatory=$true)][string]$BrowserAcceptancePath,
     [string]$ReleaseSourceRoot = '',
@@ -61,7 +60,6 @@ function Assert-Artifacts([string]$Root,$Manifest) {
     }
 }
 function Read-ArtifactInventory([string]$Root) {
-    # Node supplies the same lexical path ordering as the build evidence verifier.
     $inventoryCode = @'
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -108,7 +106,6 @@ function Install-CompleteManifest($Base,[string]$TestedHash,[string]$Phase) {
     $stream = [IO.File]::Open($candidate,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
     $hash = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
-    # Both paths are in this project on the same volume. Replace only the manifest atomically.
     $previousManifest = $candidate+'.previous'
     if (Test-Path -LiteralPath $previousManifest) { throw 'Previous manifest backup already exists.' }
     if ($Phase -eq 'release') { Assert-LiveManifest }
@@ -165,7 +162,6 @@ function Stop-VerifiedService {
 }
 function Start-VerifiedService {
     Enable-ScheduledTask -TaskName $taskName | Out-Null
-    # Existing service-host-start.ps1 launches Node with WindowStyle Hidden.
     Start-ScheduledTask -TaskName $taskName
 }
 function Assert-Health {
@@ -198,7 +194,6 @@ try {
     Write-ReleaseLog 'preflight-passed'
     if ($PreflightOnly) { [pscustomobject]@{preflight=$true;productionWrites=0;expectedLiveManifestHash=$ExpectedLiveManifestHash} | ConvertTo-Json; return }
 
-    # Final check is immediately before the maintenance window; stale releases abort.
     Assert-LiveManifest
     Assert-Artifacts $live $baseline
     Assert-LiveInventory
@@ -228,7 +223,6 @@ try {
         New-Item -ItemType Directory -Path (Split-Path $to -Parent) -Force | Out-Null
         Copy-Item -LiteralPath $from -Destination $to -Force
     }
-    # Preserve old hashed assets and cover every actual artifact in the installed evidence.
     $deployedManifestHash = Install-CompleteManifest $release $stageManifestHash 'release'
     Write-ReleaseLog ('deployed-manifest-sha256-'+$deployedManifestHash)
     Assert-Artifacts $live $release
@@ -242,7 +236,6 @@ try {
     Assert-CompleteArtifacts (Get-Content -LiteralPath $liveManifest -Raw -Encoding UTF8 | ConvertFrom-Json)
     $page = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8787/production-planning' -TimeoutSec 15
     if ($page.StatusCode -ne 200 -or $page.Content -ne [IO.File]::ReadAllText((Join-Path $stage 'client/index.html'))) { throw 'Served page differs from the tested release.' }
-    # Do not compare the live DB after reopening: employees may have committed new work.
     $maintenance = $false
     Write-ReleaseLog 'release-complete'
     [pscustomobject]@{healthy=$true;codeOnly=$true;frozenDataUnchanged=$true;databaseRestored=$false;testedManifestSha256=$stageManifestHash;deployedManifestSha256=$deployedManifestHash;backup=$backupPath;checkpoint=$checkpoint;rollback=$rollback;log=$logPath} | ConvertTo-Json
@@ -257,7 +250,6 @@ try {
                 $currentManifestHash = (Get-FileHash -LiteralPath $liveManifest -Algorithm SHA256).Hash
                 if ($currentManifestHash -ne $ExpectedLiveManifestHash -and $currentManifestHash -ne $deployedManifestHash) { throw 'Another release changed live code; automatic code rollback is blocked.' }
                 Stop-VerifiedService
-                # Remove only newly introduced code/static files from this release; retain hashed assets.
                 foreach ($entry in $release.artifactHashes.PSObject.Properties) {
                     if (-not $baselineInventory.PSObject.Properties[$entry.Name] -and -not (Test-LegacyAsset $entry.Name)) {
                         $target = Artifact-Path $live $entry.Name

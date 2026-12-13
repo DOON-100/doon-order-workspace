@@ -1,10 +1,9 @@
-import {all,clean,type Entity,type Member,type State} from './domain';
-import {arAccess,arAttribution,arDay,arToday,arUngrouped,arWorkspaceData} from './ar-workspace';
+import {recordOfKind,all,clean,type Entity,type Member,type State} from './domain';
+import {arAccess,arAttribution,arDay,arUngrouped,arWorkspaceData} from './ar-workspace';
 import {arAccountSummary} from './ar-account-summary';
 import {AppError} from './store';
 import {arCustomerProfile,arInvoiceExtra,arInvoiceTraceLinks,type ArCustomerProfile} from './ar-customer-profiles';
 
-/** Historical invoice archives and cumulative reconciliations are not cash events. */
 export const arInvoiceKey=(value:unknown)=>clean(value).normalize('NFKC').replace(/\s+/g,'').toUpperCase().replace(/\d+$/,digits=>digits.replace(/^0+(?=\d)/,''));
 export function arInvoiceReadable(s:State,m:Member,row:Entity,selectedTeam=''){
  const scope=arAccess(s,m);if(!scope.allowed)return false;
@@ -33,7 +32,6 @@ export function arInvoiceData(s:State,m:Member,customerId='',teamId=''){
  const visible=(kind:string)=>all(s,kind).filter(r=>(!customerId||r.customerId===customerId)&&arInvoiceReadable(s,m,r,teamId));
  const invoices=visible('ar_invoice').map(r=>arInvoiceDto(s,r)),batches=visible('ar_invoice_import');
  const customerIds=new Set([...invoices,...batches].map(r=>r.customerId));
- // Import selection is company-scoped; current customer membership never grants historical access.
  const customers=all(s,'customer_account').filter(c=>(scope.company&&!teamId)||customerIds.has(c.id)).map(c=>({id:c.id,customer:c.customer,customerCode:c.customerCode,active:c.active}));
  return {customers,invoices,batches,receipts:visible('ar_invoice_reconciliation'),statements:visible('ar_invoice_statement'),attachments:visible('ar_invoice_attachment').map(arInvoiceAttachmentDto),canWrite:scope.canConfigure,scope,basis:'历史累计核销不是实际到账；原表未核对数字不计正式余额或现金业绩。'};
 }
@@ -47,7 +45,6 @@ export function arInvoiceDuplicateReason(s:State,row:Entity){
  return linked?'该发票已引用原应收，不能重复确认历史账。':'';
 }
 
-/** Preserve all versions, but select at most one version of each invoice for totals. */
 export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,currency:string,asOf:string,teamId=''){
  const view=arWorkspaceData(s,m,{customerId,currency,teamId});
  const accountSummary=arAccountSummary(s,view.receivables,view.unallocated,asOf);
@@ -62,9 +59,8 @@ export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,cu
   if(!chosen){duplicateCount++;pendingCount++;issues.push(`${versions[0].invoiceNo} 有多个未确定版本，不重复合计`);for(const r of versions){const dto=arInvoiceDto(s,r);lines.push({...dto,historicalReceivedCents:dto.receivedCents,historicalBalanceCents:dto.balanceCents,includedInTotals:false,statementIssue:'同号版本待核对'});}continue;}
   const date=arDay(chosen.invoiceDate);
   if(date&&date>asOf){excluded.push({id:chosen.id,invoiceNo:chosen.invoiceNo,reason:'发票日期晚于对账截止日'});continue;}
-  const batch=all(s,'ar_invoice_import').find(b=>b.id===chosen.batchId),basisDate=arDay(batch?.sourceAsOf),dto=arInvoiceDto(s,chosen);
+  const batch=recordOfKind(s,'ar_invoice_import',chosen.batchId),basisDate=arDay(batch?.sourceAsOf),dto=arInvoiceDto(s,chosen);
   const temporalKnown=!!date&&!!basisDate&&basisDate>=date&&basisDate<=asOf;
-  // A cumulative value without an established source cutoff cannot be presented as an as-of balance.
   const verified=chosen.status==='confirmed'&&dto.receivedCents!==null&&temporalKnown;
   const amountKnown=Number.isSafeInteger(chosen.amountCents)&&chosen.amountCents>=0&&!!date;
   if(amountKnown)knownAmountCents+=chosen.amountCents;
@@ -76,11 +72,10 @@ export function arInvoiceStatementSnapshot(s:State,m:Member,customerId:string,cu
  }
  const sourceBatches=all(s,'ar_invoice_import').filter(b=>rows.some(r=>r.batchId===b.id)).map(b=>({id:b.id,filename:b.filename,hash:b.hash,sourceCutoff:b.sourceCutoff,sourceAsOf:b.sourceAsOf,issues:b.issues}));
  for(const b of sourceBatches)for(const issue of b.issues||[])issues.push(`${b.filename}：${issue}`);
- const customer=all(s,'customer_account').find(c=>c.id===customerId);
+ const customer=recordOfKind(s,'customer_account',customerId);
  return {customerId,customer:clean(customer?.customer),customerCode:clean(customer?.customerCode),currency,asOf,status:'draft',teamId,accountSummary,accountLines:accountSummary.lines,presentationVersion:1,customerProfileSnapshot:profile,lines:lines.map(row=>({...row,...arInvoiceStatementFields(s,m,row,profile)})),excluded,sourceBatches,totals:{knownAmountCents,confirmedAmountCents,confirmedReceivedCents,confirmedBalanceCents,pendingCount,duplicateCount,receivedCents:pendingCount?null:confirmedReceivedCents,balanceCents:pendingCount?null:confirmedBalanceCents},issues:[...new Set(issues)],basis:'历史发票档案草稿；金额为历史 STATEMENT 所列净应收，不表示 PI 票面金额或全订单余额。仅汇总唯一版本，历史累计核销不代表银行到账。已核对部分金额与未知部分分列，不能作为完整正式对账单。'};
 }
 
-/** Presentation evidence is frozen independently; it cannot change financial totals or source records. */
 function arInvoiceStatementFields(s:State,m:Member,row:Entity,profile:ArCustomerProfile){
  const candidate=arInvoiceExtra(s,row.id),extra=candidate?.customerId===row.customerId?structuredClone(candidate):null;
  const schemaCurrent=!!extra&&extra.profileId===profile.id&&extra.profileVersion===profile.version&&JSON.stringify(extra.schemaSnapshot)===JSON.stringify(profile.customFields);

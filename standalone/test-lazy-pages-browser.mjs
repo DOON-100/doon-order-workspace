@@ -1,4 +1,3 @@
-// Real browser checks against an isolated build, temporary database and test port.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +28,6 @@ try{
  const signed=await auth('login',{username:'admin',password});
  const cookie=await auth('password',{currentPassword:password,password:'Synthetic-Lazy-Pages-2026!'},signed);
  const member=(await fetch(origin+'/api/workspace/data',{headers:{Cookie:cookie}}).then(r=>r.json())).me;
- // A non-empty ledger catches accidental full-data downloads on the default page.
  const db=new DatabaseSync(path.join(dir,'workspace.sqlite'));
  try{
   const insert=db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)');
@@ -149,7 +147,7 @@ try{
  }
  assert.deepEqual(errors,[],'Lazy panels must not throw browser errors');
  const report={baseline:!!process.env.DOON_LAZY_BASELINE,firstPageReadyMs,timings,loginScripts:loginScripts.length,firstPageScripts:resources.length,firstPageJsBytes:resources.reduce((n,r)=>n+r.bytes,0),firstPageJsTransferBytes:resources.reduce((n,r)=>n+r.transferBytes,0),firstPageApiRequests:firstRequests.filter(url=>url.startsWith('/api/')),resources};
- await fs.writeFile(path.join(dist,'lazy-pages-result.json'),JSON.stringify(report,null,2));
+ await fs.writeFile(path.join(root,'lazy-pages-result.json'),JSON.stringify(report,null,2));
  console.log(JSON.stringify({...report,resources:undefined}));
  console.log('PASS login and unopened panels stay unloaded; actual navigation and browser back work without changing business records');
 }finally{

@@ -55,7 +55,6 @@ namespace DoonPanelPreview {
    }
    result.Name=composed.Value;result.NameBasis=composed.Basis;result.NameIssues=composed.Issues;return result;
   }
-  // A code is validated against explicit segment inputs; inner '-' and '+' are never guessed apart.
   public static bool Matches(string existing,CodingResult result){return result.Valid&&PriceParser.Key(existing)==PriceParser.Key(result.Code);}
  }
  public static class CodingParser {

@@ -1,4 +1,3 @@
-"""Publish desktop binaries and a clean seed package, never open live app data."""
 import hashlib
 import importlib.util
 import fcntl
@@ -349,7 +348,6 @@ def publish(stage):
     with (directory / ".publish.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         manifest = publish_locked(stage)
-        # Rollback is finished before any older binaries are removed.
         cleanup = prune_releases(stage, config, manifest["version"])
         print(json.dumps({"published": True, "version": manifest["version"], "sha256": manifest["sha256"], "download": config.get("canonicalOrigin", config["origin"]) + "DoonWorkbench.exe", "originalEntryUpdated": bool(config.get("promoteLegacy")), "applicationRestarted": False, **cleanup}))
 

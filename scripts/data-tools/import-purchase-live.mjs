@@ -1,4 +1,3 @@
-// Authorized local maintenance import through the same validated API. No staff credentials are read.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';

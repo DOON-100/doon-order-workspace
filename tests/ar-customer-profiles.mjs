@@ -1,4 +1,3 @@
-// Synthetic customer templates and trace records; no production files or API calls.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

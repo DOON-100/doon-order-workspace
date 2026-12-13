@@ -10,8 +10,6 @@ const directoryDate=z.string().trim().max(10).refine(value=>{
  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value&&value<=today;
 },'历史日期应为不晚于今天的有效 YYYY-MM-DD，或留空');
 
-// Optional metadata is added only by an explicit save; old records have no defaults or backfill.
-// Contact information uses the private customer workflow profile and exact-ID legacy sources.
 export const customerDirectorySchema=z.object({
  country:z.string().trim().max(160).optional(),
  grade:z.enum(customerDirectoryGrades).optional(),
@@ -27,5 +25,4 @@ export const customerDirectorySchema=z.object({
 
 export type CustomerDirectory=z.infer<typeof customerDirectorySchema>;
 
-/** Display an explicit legacy note marker only; this is never a customer join key. */
 export function customerDirectorySourceCode(notes?:string){return notes?.match(/\[\d{8}交接核查:([A-Za-z0-9_-]{1,40})\]/)?.[1]||'';}

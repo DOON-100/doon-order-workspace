@@ -1,4 +1,4 @@
-import {all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount} from './customer-quote-access';
 import {canFillIeQuote,canReadIeQuote,ieQuotePolicy,iePolicyMember,isIeApprover} from './ie-quote-access';
 import {ieTemplateStatus} from './ie-quote-template';
@@ -20,7 +20,7 @@ export type IeCatalog=Entity & IeCatalogMetadata & {kind:'ie_quote_catalog';vers
 export type IeQuote=Entity & IeQuoteFields & {kind:'ie_quote';version:number;revision:number;status:'draft'|'submitted'|'returned'|'released';attachmentRefs?:IeAttachmentRef[];customerName:string;customerCode:string;preparedByIds:string[];policyVersion:number;requiredReviewMemberId:string;costs:IeQuoteCosts;createdAt:string;createdBy:string;createdById:string;updatedAt:string;updatedBy:string;updatedById:string;submittedAt?:string;submittedBy?:string;submittedById?:string;reviewedAt?:string;reviewedBy?:string;reviewedById?:string;reviewReason?:string};
 export type IeQuoteRevision=Entity & {kind:'ie_quote_revision';quoteId:string;version:number;revision:number;action:string;updatedAt:string;updatedBy:string;snapshot:IeQuote};
 export type IeQuoteCosts=ReturnType<typeof calculateIeQuote>;
-export function currentIeQuote(s:State,id:string){return all(s,'ie_quote').find(q=>q.id===id) as IeQuote|undefined;}
+export function currentIeQuote(s:State,id:string){return recordOfKind<IeQuote>(s,'ie_quote',id);}
 export function releasedIeSnapshot(s:State,id:string,version:number):IeQuote|null{
  const rows=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===id&&r.version===version&&r.snapshot?.status==='released');
  if(rows.length!==1)return null;const q=rows[0].snapshot;return q.id===id&&q.version===version?q:null;
@@ -31,7 +31,6 @@ export function ieQuoteVersion(s:State,id:string,version?:number):IeQuote|null{
  const q=currentIeQuote(s,id);if(!q)return null;if(!version||version===q.version)return q;
  const rows=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===id&&r.version===version);return rows.length===1?rows[0].snapshot:null;
 }
-/** Participation belongs to the quotation, including its earlier revisions. */
 export function ieQuotePreparedByIds(s:State,q:Pick<IeQuote,'id'|'version'|'preparedByIds'|'createdById'>,actorId=''){
  const history=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===q.id&&r.version<=q.version&&r.snapshot?.id===q.id);
  return [...new Set([q.createdById,...(q.preparedByIds||[]),...history.flatMap(r=>[r.snapshot.createdById,...(r.snapshot.preparedByIds||[])]),actorId].filter(id=>typeof id==='string'&&!!id))];
@@ -48,7 +47,7 @@ export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttac
  const nameReferenceIssue=validateIeMaterialNameReferences(s,q);if(nameReferenceIssue)issues.push(nameReferenceIssue);
  const costs=calculateIeQuote(q),sourceExcel=costs.formulaVersion==='ie-cost-v6-source-excel',checklist=sourceExcel||costs.formulaVersion==='ie-cost-v5-material-checklist',manualCells=new Map(costs.adjustmentCells.filter(c=>c.applied).map(c=>[c.target,c]));
  for(const c of costs.adjustmentCells)if(c.stale)issues.push(c.label+'：计算依据已变动，须重新确认人工调整或恢复自动计算');
- const account=all(s,'customer_account').find(a=>a.id===q.customerAccountId);need(account?.active,'客户档案不存在或已停用');
+ const account=recordOfKind(s,'customer_account',q.customerAccountId);need(account?.active,'客户档案不存在或已停用');
  need(q.quoteNo,'填写工程报价编号');need(q.quoteDate,'填写报价日期');need(q.validUntil,'填写报价有效期');need(!q.validUntil||!q.quoteDate||q.validUntil>=q.quoteDate,'有效期不能早于报价日期');need(q.batchId,'填写客户报价批次编号，用于跨款共用模具计费');
  if(sourceExcel){const source=q.sourceFormula;need(source?.sourceFilename,'填写原 Excel 来源文件名');need(source?.sourceSha256,'填写原 Excel 来源 SHA-256 摘要');need(source&&source.costExchangeRateCnyPerUsd!==null&&source.costExchangeRateCnyPerUsd>0,'填写原表美元成本汇率 H63');need(source&&source.quoteExchangeRateCnyPerUsd!==null&&source.quoteExchangeRateCnyPerUsd>0,'填写原表美元报价汇率 I67 / C73');need(source&&source.finalExchangeRateCnyPerUsd!==null&&source.finalExchangeRateCnyPerUsd>0,'填写原表人民币工厂价换算汇率 D73');need(source?.factoryMarkupRate!==null&&source?.factoryMarkupRate!==undefined,'填写原表成本加价比例 I66');}else{need(q.exchangeRateCnyPerUsd!==null&&q.exchangeRateCnyPerUsd>0,'手填正数汇率（1 USD = x CNY）');need(q.exchangeRateDate,'填写汇率采集日期');need(q.exchangeRateSource,'填写汇率来源');}
  q.lines.forEach((l,index)=>{
@@ -84,7 +83,7 @@ export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttac
 export function publicIeQuote(s:State,m:Member,q:IeQuote){
  const current=currentIeQuote(s,q.id),latest=current?.version===q.version,editable=latest&&['draft','returned'].includes(q.status)&&canFillIeQuote(s,m);
  const routing=ieQuoteReviewRouting(s,q,m.id),submissionBlockReason=editable?routing.reason:'';
- const account=all(s,'customer_account').find(a=>a.id===q.customerAccountId) as CustomerAccount|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',q.customerAccountId);
  const templateStatus=ieTemplateStatus(s,m,q),issues=ieQuoteIssues(s,q,q.id),costs=calculateIeQuote(q);
  const offlineConfirmation=activeIeOfflineConfirmation(s,q),warnings=offlineConfirmation?costs.warnings.map(warning=>warning==='已按原 Excel 公式生成工程报价，仍待 IE 工程师审核和修改；计算结果不表示已复核或已释放。'?'工程主管已在线下确认；本记录为当前版本确认依据登记，不是线上复核签名。':warning):costs.warnings;
  return {...q,...ieHandoffFields(s,m,q),offlineConfirmation:publicIeOfflineConfirmation(offlineConfirmation),offlineConfirmationAttachments:publicIeOfflineSourceAttachments(s,q),canRegisterOfflineConfirmation:!!latest&&canRegisterIeOfflineConfirmation(s,m,q),attachments:publicIeAttachments(s,q),costs,warnings,issues,...(editable&&q.materialPricingMode!=='checklist'?{checklistIssues:ieQuoteIssues(s,{...q,materialPricingMode:'checklist',costs:undefined},q.id)}:{}),templateStatus,canExportDraftWorkbook:canReadIeQuote(s,m,q),canExportWorkbook:templateStatus.verified&&!issues.length,canEdit:!!editable,canSubmit:!!editable&&!!routing.reviewer,nextReviewMemberId:editable?routing.reviewer?.id||'':'',submissionBlockReason,canReview:!!latest&&canReviewIeQuote(s,m,q),canRevise:!!latest&&q.status==='released'&&canFillIeQuote(s,m),canExport:canReadIeQuote(s,m,q),canHandoff:q.status==='released'&&!!account&&canMaintainCustomerQuoteAccount(s,m,account),

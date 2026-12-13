@@ -7,8 +7,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-// Isolated synthetic fixtures only. No production DB, JSON, mapping or account
-// secret is read. The CLI is always pointed at an explicit temporary data dir.
 export async function runIvyMigrationCases({pass=console.log}={}){
  const root=process.cwd();await fs.mkdir(path.join(root,'test-output'),{recursive:true});
  const tmp=await fs.mkdtemp(path.join(root,'test-output','ivy-migration-cases-'));

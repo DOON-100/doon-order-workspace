@@ -19,22 +19,33 @@ export type Report={id:string;kind:'report';version:number;lineId:string;orderNo
 export type Entity={id:string;kind:string;[key:string]:any};
 export type State={revision:number;records:Entity[]};
 export type PreviewRow={index:number;status:'new'|'update'|'conflict'|'skip'|'error';reason:string;before?:any;after?:any;changes?:string[];expectedVersion?:number};
-// Request-local index, enabled only for GET snapshots. Writes and arbitrary
-// mutable states retain the original filtering behavior; no cross-user cache.
+export function countPreviewRows(rows:readonly PreviewRow[]){
+ const counts:Record<PreviewRow['status'],number>={new:0,update:0,conflict:0,skip:0,error:0};
+ for(const {status} of rows)if(Object.hasOwn(counts,status))counts[status]++;
+ return counts;
+}
 const readIndexes=new WeakMap<State,{records:Entity[];length:number;kinds:Map<string,Entity[]>;byId:Map<string,Entity>}>();
 export function indexReadState(s:State){
  const kinds=new Map<string,Entity[]>(),byId=new Map<string,Entity>();
  for(const row of s.records){const rows=kinds.get(row.kind);if(rows)rows.push(row);else kinds.set(row.kind,[row]);if(!byId.has(row.id))byId.set(row.id,row);}
  readIndexes.set(s,{records:s.records,length:s.records.length,kinds,byId});return s;
 }
-/** Opaque request-local cache key; mutable/write states have no reusable index. */
-export function readStateIndexToken(s:State):object|undefined{
+function validReadIndex(s:State){
  const index=readIndexes.get(s);
  return index&&index.records===s.records&&index.length===s.records.length?index:undefined;
 }
-export const all=(s:State,kind:string)=>{const index=readIndexes.get(s);return index&&index.records===s.records&&index.length===s.records.length?(index.kinds.get(kind)||[]).slice():s.records.filter(r=>r.kind===kind);};
-export function recordById(s:State,id:string|undefined,kind?:string){const index=readIndexes.get(s);const record=index&&index.records===s.records&&index.length===s.records.length?index.byId.get(id!):s.records.find(row=>row.id===id);return record&&(!kind||record.kind===kind)?record:undefined;}
-/** For positive limits, same result as filter(...).slice(-limit).reverse(). */
+export const readStateIndexToken:(s:State)=>object|undefined=validReadIndex;
+export const all=(s:State,kind:string)=>{const index=validReadIndex(s);return index?(index.kinds.get(kind)||[]).slice():s.records.filter(r=>r.kind===kind);};
+export function recordById(s:State,id:string|undefined,kind?:string){
+ const index=validReadIndex(s),record=index?index.byId.get(id!):s.records.find(row=>row.id===id);
+ return record&&(!kind||record.kind===kind)?record:undefined;
+}
+export function recordOfKind<T extends Entity=Entity>(s:State,kind:string,id:string|null|undefined):T|undefined{
+ const index=validReadIndex(s);
+ if(!index)return s.records.find(row=>row.kind===kind&&row.id===id) as T|undefined;
+ const first=index.byId.get(id!);
+ return (first&&first.kind!==kind?index.kinds.get(kind)?.find(row=>row.id===id):first) as T|undefined;
+}
 export function latestVisibleRecords(rows:Entity[],visible:(row:Entity)=>boolean,limit:number){const result:Entity[]=[];for(let i=rows.length-1;i>=0&&result.length<limit;i--)if(visible(rows[i]))result.push(rows[i]);return result;}
 export const now=()=>new Date().toISOString();
 export const newId=(prefix:string)=>prefix+'_'+crypto.randomUUID();
@@ -45,7 +56,6 @@ export const broad=(m:Member)=>m.role==='admin'||m.role==='pmc';
 export const managesProduction=(m:Member)=>broad(m)||m.role==='production';
 export const readsAllOrders=(m:Member)=>m.role!=='supplier'&&(managesProduction(m)||m.role==='finance'||m.orderScope==='all');
 export const canEditDeliveryMonth=(m:Member|undefined|null)=>!!m?.active&&(m.role==='pmc'&&clean(m.username).toLowerCase()==='candy'||m.role==='admin'&&clean(m.username).toLowerCase()==='it_admin');
-// New and standard orders use productType; historical ledger orders retain the source value in column W.
 export const productTypeOf=(o:Order)=>clean(o.productType||o.ledger?.columns?.W||o.extra?.['W · 产品类型']||o.extra?.['产品类型']);
 export const assignedOrder=(m:Member,o:Order)=>!!m.username&&o.ownerUsername===m.username||m.customers.includes(o.customer);
 export function canRead(m:Member,o:Order){return m.role!=='supplier'&&(readsAllOrders(m)||assignedOrder(m,o)||(m.orderScope===undefined&&m.role==='clerk'&&!!o.ledger&&!!m.departments?.some(d=>['pmc','titanium','outsourcing','plating','semifinished','plastic','finished'].includes(d))));}
@@ -61,12 +71,21 @@ export function allowedFields(m:Member,o:Order):string[]{
 export const validApproval=(r:Report)=>['已审批','审批完成'].includes(r.approval);
 export function packed(o:Order,reports:Report[]){return reports.filter(r=>r.lineId===o.id&&validApproval(r)).reduce((n,r)=>n+r.quantity,0);}
 export function progress(o:Order,reports:Report[]){const qty=packed(o,reports);return qty>o.quantity?'超量待核对':qty===o.quantity&&qty>0?'包装足量 · 待验收':qty>0?'部分包装完成':o.stage;}
+function isCalendarDay(y:number,mo:number,d:number){
+ const date=new Date(Date.UTC(y,mo-1,d));
+ return y>=2000&&y<=2100&&date.getUTCMonth()===mo-1&&date.getUTCDate()===d;
+}
+export function optionalDay(value:string){
+ if(!value)return true;
+ const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+ return !!m&&isCalendarDay(+m[1],+m[2],+m[3]);
+}
 export function strictDate(value:unknown,withTime=false){
  const raw=clean(value);if(!raw)return '';
  const m=raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?(?:\.\d+)?(?:Z|\+08:00)?$/);
  if(!m)throw new Error('日期格式应为 YYYY-MM-DD'+(withTime?' HH:mm:ss':''));
- const [y,mo,d]=[+m[1],+m[2],+m[3]];const test=new Date(Date.UTC(y,mo-1,d));
- if(y<2000||y>2100||test.getUTCMonth()!==mo-1||test.getUTCDate()!==d||+(m[4]||0)>23||+(m[5]||0)>59||+(m[6]||0)>59)throw new Error('日期不存在或超出有效范围');
+ const [y,mo,d]=[+m[1],+m[2],+m[3]];
+ if(!isCalendarDay(y,mo,d)||+(m[4]||0)>23||+(m[5]||0)>59||+(m[6]||0)>59)throw new Error('日期不存在或超出有效范围');
  const day=`${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
  if(withTime&&!m[4])throw new Error('报工时间必须包含时分秒');
  return withTime?`${day} ${m[4].padStart(2,'0')}:${m[5].padStart(2,'0')}:${(m[6]||'0').padStart(2,'0')}`:day;

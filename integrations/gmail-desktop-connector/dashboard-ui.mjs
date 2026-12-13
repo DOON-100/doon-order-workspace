@@ -1,4 +1,3 @@
-// Served by the existing Chatwoot gateway after middle-platform authentication.
 export const gmailUi='('+function(){
  let panel,timer,busy=false,lastPath='';
  const credentials=()=>{try{const raw=document.cookie.split('; ').find(v=>v.startsWith('cw_d_session_info='));return raw?JSON.parse(decodeURIComponent(raw.split('=').slice(1).join('='))):null;}catch{return null;}};

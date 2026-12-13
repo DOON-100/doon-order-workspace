@@ -1,13 +1,11 @@
 import * as XLSX from 'xlsx';
 import {z} from 'zod';
-import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {managesSuppliers} from './suppliers';
 import {businessTeamHeader} from './business-team-scope';
 import {openWorkbook,sheetRows,sha} from './workbooks';
 
-// The export itself contains no account identity. Do not claim it is linked to a
-// specific Kingdee account; API identities need an explicit future reconciliation.
 const scope='金蝶导出未标明账套';
 const columns=['供应商编码','供应商名称','供应商分类','增值税税率（%）','结算期限','部门','采购员','银行账号','公司地址','采购入库时自动抵扣预付款','联系人','手机','性别','EMail','创建人','创建时间','发票类型','Email','银行户名','开票地址'];
 type SourceRow={row:number;code:string;name:string;values:string[]};
@@ -66,7 +64,7 @@ export async function supplierImportPost(action:string,req:Request,s:State,m:Mem
   await bucket().put(job.fileKey,bytes);await commit(s.revision,[job]);return json(response(job,decisions));
  }
  const {previewId}=z.object({previewId:z.string().min(1).max(160)}).strict().parse(await req.json());
- const job=all(s,'supplier_import').find(x=>x.id===previewId);if(!job||job.actorId!==m.id)throw new AppError('导入预览不存在或不属于当前操作人。',404);
+ const job=recordOfKind(s,'supplier_import',previewId);if(!job||job.actorId!==m.id)throw new AppError('导入预览不存在或不属于当前操作人。',404);
  if(job.status==='已完成')return json(job.result);
  if(job.status!=='待确认'||!Array.isArray(job.rows)||!Array.isArray(job.decisions))throw new AppError('导入预览不可用，请重新上传。',409);
  const rows=job.rows as SourceRow[],decisions=decide(rows,all(s,'supplier'));
@@ -74,8 +72,6 @@ export async function supplierImportPost(action:string,req:Request,s:State,m:Mem
  const at=now(),writes:Entity[]=[];
  for(let i=0;i<rows.length;i++){
   const row=rows[i],decision=decisions[i],supplierId=decision.status==='new'?newId('supplier'):'';
-  // Preserve all original columns as a separate restricted source record, including
-  // both distinct email columns; never put bank details on the general supplier DTO.
   writes.push({id:newId('kingdee_supplier_source'),kind:'kingdee_supplier_source',batchId:job.id,fileHash:job.hash,sourceScope:scope,row:row.row,columns,values:row.values,status:decision.status,reason:decision.reason,supplierId,createdAt:at});
   if(supplierId){const supplier={id:supplierId,kind:'supplier',name:row.name,contact:clean(row.values[10]),phone:clean(row.values[11]),notes:'',active:true,version:1,createdAt:at,updatedAt:at,updatedBy:m.name,kingdeeImportCode:row.code,kingdeeImportScope:scope};writes.push(supplier,audit(m,supplier,null,'导入金蝶供应商','金蝶供应商文件',{id:supplierId,kind:'supplier',name:row.name,kingdeeImportCode:row.code}));}
  }

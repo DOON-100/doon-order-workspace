@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {PdfOriginalPreview} from './pdf-original-preview';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
-import './ie-supplier-evidence-preview.css';
+import './styles/ie-supplier-evidence-preview.css';
 export type OriginalFilePreview={blob?:Blob;filename:string;contentType:string;url:string;loading:boolean;mediaLoading:boolean;error:string};
 export function OriginalFilePreviewDialog({title,preview,details,note,onClose,onRetry,onDownload,onMediaLoaded,onMediaError,returnFocus,downloadDisabled=false}:{title:string;preview:OriginalFilePreview;details:{label:string;value:string}[];note?:string;onClose:()=>void;onRetry:()=>void;onDownload:()=>void;onMediaLoaded:()=>void;onMediaError:()=>void;returnFocus:()=>void;downloadDisabled?:boolean}){
  const [zoom,setZoom]=useState(1);useEffect(()=>setZoom(1),[preview.filename]);

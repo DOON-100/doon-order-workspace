@@ -1,5 +1,3 @@
-// Real browser + real HTTP requests, using an isolated synthetic origin and fixtures.
-// This origin deliberately is not localhost: randomUUID is unavailable over HTTP.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -7,11 +5,11 @@ import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 
-const correctedPanels=['ar-invoice-ledger-panel','ar-customer-profile-panel','ar-workspace-panel','customer-workflow-files','customer-workflow-panel','handoff-business-panel','framework-offboarding-panel','framework-finance-task-panel','handoff-workbench-panel','handoff-framework-panel','payment-terms-panel','planning-control-panel'];
+const correctedPanels=['ar-invoice-ledger-panel','ar-redesign-preview-panel','ar-ledger-panel','ar-pi-statements-panel','ar-order-pi-payments-panel','customer-workflow-files','customer-workflow-panel','handoff-business-panel','framework-offboarding-panel','framework-finance-task-panel','handoff-workbench-panel','handoff-framework-panel','payment-terms-panel','planning-control-panel'];
 for(const name of correctedPanels){
  const source=await fs.readFile(`app/${name}.tsx`,'utf8');
  assert.doesNotMatch(source,/\bcrypto\.randomUUID\s*\(/,name+' must support HTTP LAN browsers');
- assert.match(source,/import \{clientId\} from '@\/lib\/client-id'/,name);
+ assert.match(source,/import\s*\{\s*clientId\s*\}\s*from\s*['"]@\/lib\/client-id['"]/,name);
 }
 const bundle=await build({stdin:{contents:`
 import React,{useState} from 'react';
@@ -94,7 +92,7 @@ try{
  await page.getByLabel('付款条件名称',{exact:true}).fill('Synthetic LAN terms');
  await page.getByLabel('付款条件适用范围及依据',{exact:true}).fill('Synthetic test only');
  await page.getByRole('button',{name:'保存待授权草稿',exact:true}).click();
- await page.getByRole('button',{name:'审核条款并授权',exact:true}).click();
+ await page.getByRole('button',{name:'审核授权',exact:true}).click();
  await page.getByLabel('付款条件授权或停用依据',{exact:true}).fill('Synthetic confirmation');
  await page.getByRole('button',{name:'确认授权',exact:true}).click();
  await page.getByRole('button',{name:'停用',exact:true}).waitFor();

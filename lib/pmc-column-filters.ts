@@ -8,7 +8,6 @@ export type PmcFilterColumn=typeof pmcFilterColumns[number];
 export type PmcColumnFilters=Partial<Record<PmcFilterColumn,string>>;
 export const pmcFilterLabels:Record<PmcFilterColumn,string>={sourceRow:'原行号',order:'订单 / 图纸编号',productType:'产品类型',owner:'跟单员',V:'交期月',U:'PMC排期',AB:'状态备注',color:'色号',lens:'镜片',quantity:'订单数',balance:'欠数',requestedDate:'客原交期',AC:'配件齐日期',AD:'板料齐期',AE:'配套齐料期',AF:'投产日',stage:'当前工序',close:'结单',review:'本轮核对'};
 
-// Read only: use the same displayed values in the browser and filtered export.
 export function pmcFilterValue(o:Order,column:PmcFilterColumn,reports:Report[],state:string,productionScope:ProductionScope='internal'):string{
  if((pmcColumns as readonly string[]).includes(column))return pmcValue(o,column);
  switch(column){
@@ -32,7 +31,6 @@ export function matchesPmcColumnFilters(o:Order,filters:PmcColumnFilters,reports
  return pmcFilterColumns.every(column=>filters[column]===undefined||pmcFilterValue(o,column,reports,state,productionScope)===filters[column]);
 }
 
-// Keep validation browser-safe; the API boundary translates validation errors to AppError.
 export function parsePmcColumnFilters(raw:string|null):PmcColumnFilters{
  if(raw===null)return {};
  let parsed:unknown;

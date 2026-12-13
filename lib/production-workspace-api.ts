@@ -1,3 +1,4 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
 import {all,allowedFields,broad,canRead,clean,newId,now,validApproval,type Entity,type Member,type Order,type Report,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
@@ -25,7 +26,7 @@ function dto(s:State,m:Member,row:Entity):any{
  throw new AppError('生产记录类型无效。');
 }
 const canonical=(v:any):string=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
-async function hash(value:unknown){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(value))))].map(v=>v.toString(16).padStart(2,'0')).join('');}
+async function hash(value:unknown){return sha256Hex(canonical(value));}
 function version(row:Entity,value:number){if((row.version??0)!==value)throw new AppError('生产记录版本已变化，请重新读取。',409);}
 const id=z.string().trim().min(1).max(160),token=z.string().uuid(),expectedVersion=z.number().int().min(0),reason=z.string().trim().min(3).max(3000);
 const actionSchema=z.discriminatedUnion('type',[
@@ -40,8 +41,6 @@ export async function productionWorkspaceGet(action:string,req:Request,s:State,m
  if(action==='production-workspace-data')return json({contract:productionContract,lifecycleContract:'ledger-lifecycle-readback-v1',receiptContract:'production-receipt-v1',mesContract:'production-mes-v1',orders:all(s,'order').filter(readable).map(r=>dto(s,m,r)),reports:all(s,'report').filter(readable).map(r=>dto(s,m,r)),corrections:all(s,'correction').filter(readable).map(r=>dto(s,m,r)),losses:all(s,'loss').filter(readable).map(r=>dto(s,m,r)),columnLabels:pick(colLabels,columns),receiptPhotos:all(s,'receipt_photo').filter(r=>broad(m)||r.actorId===m.id||all(s,'receipt').some(receipt=>receipt.photoId===r.id&&receipt.lines?.every((line:any)=>{try{order(s,m,line.lineId);return true;}catch{return false;}}))).map(r=>pick(r,keys('id filename hash contentType actorId actor createdAt')))});
  const query=new URL(req.url).searchParams,type=query.get('type'),targetId=query.get('id')||'',kind=type==='ledger'?'order':type==='report'?'report':type==='correction'?'correction':type==='loss'?'loss':'';
  const target=s.records.find(r=>r.id===targetId&&r.kind===kind);if(!target||!readable(target))throw new AppError('无权读取此生产记录历史。',403);
- // A rematched report's current order cannot authorize its previous order's
- // snapshots. Unlinked historical reports retain their PMC/admin-only scope.
  const historicalReadable=(row:Entity)=>{try{
   if(row.kind==='report'){if(!row.lineId)return broad(m);order(s,m,row.lineId);return true;}
   if(row.kind==='correction'){order(s,m,row.lineId);return true;}

@@ -1,5 +1,3 @@
-// Explicit server-side maintenance. Never invoked during application startup.
-// Configs, reports and snapshots are private data, not source-control inputs.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -8,7 +6,6 @@ import {DatabaseSync,backup} from 'node:sqlite';
 import {check,hash,fingerprint,equal,normalize,omit,totalExtras,regularFile,fileHashes,parseOptions,loadConfig,mediaIdentity,MaintenanceError} from './lib/quote-maintenance-core.mjs';
 
 const readRows = db => db.prepare('SELECT id,kind,data FROM records ORDER BY id').all();
-// Deliberately excludes passwords, sessions, login state and all secret columns.
 const readAccounts = db => db.prepare('SELECT id,username,member_id,must_change,created_at FROM local_accounts ORDER BY id').all();
 const within = (parent,child) => { const relative=path.relative(parent,child); return relative === '' || !relative.startsWith('..'+path.sep) && relative !== '..' && !path.isAbsolute(relative); };
 let reportPath,report,checkpointDir,runtime,transactionOpen=false,committed=false;
@@ -22,7 +19,6 @@ async function main() {
   const {config,configHash}=await loadConfig(configPath);
   for(const directory of [dataDir,path.join(dataDir,'files'),buildDir]) { const stat=await fs.lstat(directory); check(stat.isDirectory() && !stat.isSymbolicLink(),'EXPECTED_EXISTING_DIRECTORY'); }
   for(const filename of [path.join(dataDir,'workspace.sqlite'),path.join(buildDir,'runtime.mjs'),path.join(buildDir,'workspace-api.mjs')]) await regularFile(filename);
-  // Read-only validation must happen before importing runtime (which can create a DB).
   const original=new DatabaseSync(path.join(dataDir,'workspace.sqlite'),{readOnly:true});
   try {
     check(Object.values(original.prepare('PRAGMA integrity_check').get())[0]==='ok','DATABASE_INTEGRITY_FAILED');
@@ -44,7 +40,6 @@ async function main() {
     check(age>=0 && age<24*3600*1000,'PREFLIGHT_EXPIRED');
   }
   await fs.mkdir(path.dirname(candidateReport),{recursive:true});
-  // Check real parents as well, so a symlinked report directory cannot enter live data.
   const realReport=path.join(await fs.realpath(path.dirname(candidateReport)),path.basename(candidateReport));
   check(!within(input.dataDir,realReport) && !within(input.buildDir,realReport),'REPORT_MUST_BE_SEPARATE');
   const checkpointRoot=path.join(path.dirname(realReport),'checkpoints'),configDirectory=await fs.realpath(path.dirname(configPath));
@@ -115,7 +110,7 @@ async function main() {
     for(const [key,value] of Object.entries(params)) url.searchParams.set(key,String(value));
     const req=new Request(url,{method,headers:body instanceof FormData?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});
     const response=await runtime.context.run({identity:{userId:member.userId,email:member.email,displayName:member.name,fullName:member.name}},()=>api[method](req,{params:Promise.resolve({action})}));
-    check(response.ok,'BUSINESS_API_REJECTED'); // Never include API error bodies or business values in reports.
+    check(response.ok,'BUSINESS_API_REJECTED');
     return response;
   }
   const call=async(...args)=>(await request(...args)).json();
@@ -125,7 +120,6 @@ async function main() {
     return {canUse:!!view.canUse,canRead:!!account,canWrite:!!account?.canWrite,canSeeInternal:!!account?.canSeeInternal,canSeeReviewDetails:!!account?.canSeeReviewDetails};
   };
   async function verifyAccess(quote,media,sourceHash) {
-    // Original pricing workbooks can contain internal costs; only the owner reads them.
     const sourceResponse=await request(actor,'customer-quote-file',undefined,{id:quote.id});
     check(hash(Buffer.from(await sourceResponse.arrayBuffer()))===sourceHash,'SOURCE_DOWNLOAD_MISMATCH');
     for(const member of readers) {
@@ -157,7 +151,7 @@ async function main() {
       check(!Object.hasOwn(originalFiles,name) && !createdFiles.has(name),'IMMUTABLE_ATTACHMENT_EXISTS');
       temporaryFiles.add(temporary);
       await fs.writeFile(temporary,bytes,{flag:'wx'});
-      await fs.link(temporary,target); // Exclusive creation: never replace an existing attachment.
+      await fs.link(temporary,target);
       createdFiles.set(name,hash(bytes));
       await fs.unlink(temporary); temporaryFiles.delete(temporary);
     };

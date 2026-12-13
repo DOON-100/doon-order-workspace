@@ -1,6 +1,6 @@
 import {arModuleAccess,arModuleCustomerAllowed,arModuleRecordAllowed,arPendingMessage} from './ar-module-access';
 import {z} from 'zod';
-import {all,canRead,clean,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
 import {sha} from './workbooks';
@@ -18,13 +18,13 @@ function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.output<T>{
  return result.data;
 }
 function readable(s:State,m:Member,id:string):ServiceRecord{
- const record=all(s,'service_record').find(row=>row.id===id) as ServiceRecord|undefined;
+ const record=recordOfKind(s,'service_record',id) as ServiceRecord|undefined;
  if(!record||!canReadServiceRecord(s,m,record))throw new AppError('该客服记录不存在或不在你负责的客户范围内。',403);
  return record;
 }
 function editable(s:State,m:Member,id:string){
  if(!canWriteServiceWorkspace(s,m))throw new AppError('仅管理员及负责客户的业务 / 客服人员可维护客服业务。',403);
- const record=readable(s,m,id),account=all(s,'customer_account').find(row=>row.id===record.customerId);
+ const record=readable(s,m,id),account=recordOfKind(s,'customer_account',record.customerId);
  if(!account?.active)throw new AppError('客户已停用，原业务记录仍保留；请由管理员核对客户档案。',409);
  return record;
 }
@@ -33,9 +33,8 @@ function current(record:ServiceRecord,version:number|undefined){
 }
 function linkedOrder(s:State,account:CustomerAccount,orderId:string){
  if(!orderId)return;
- const order=all(s,'order').find(row=>row.id===orderId) as Order|undefined;
+ const order=recordOfKind(s,'order',orderId) as Order|undefined;
  const key=(value:unknown)=>clean(value).toLowerCase();
- // Source codes are never inferred from a name or a neighbouring record.
  const identities=serviceOrderCustomerKeys(s,account).map(key).filter(Boolean);
  if(!order||!identities.includes(key(order.customer)))throw new AppError('关联订单的客户与当前客户档案不一致；若客户编码缺失，请先由管理员核对，不能猜测关联。');
  return order;
@@ -58,7 +57,6 @@ function financial(record:ServiceRecord){
 async function fingerprint(value:unknown){return sha(JSON.stringify(value));}
 const canonicalSave=(value:any):string=>value===null||typeof value!=='object'?JSON.stringify(value):Array.isArray(value)?'['+value.map(canonicalSave).join(',')+']':'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonicalSave(value[key])).join(',')+'}';
 function serviceTeam(req:Request,s:State,m:Member,record:ServiceRecord|Record<string,unknown>){const team=(req.headers.get(businessTeamHeader)||'').trim();if(!team)return;
- // These two authorization reads share an immutable view; the mutable write State is never cached.
  const view=indexReadState({...s,records:s.records.slice()});
  if(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(view,m).teams.some(row=>row.id===team)||!filterBusinessTeamRows(view,[record],team).length)throw new AppError('客服记录不在所选业务组范围。',403);}
 const imageExtensions:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',gif:'image/gif',webp:'image/webp'};
@@ -104,7 +102,7 @@ export async function serviceWorkspaceGet(action:string,req:Request,s:State,m:Me
   return json({history:(all(s,'service_revision') as ServiceRevision[]).filter(row=>row.recordId===record.id&&row.customerId===record.customerId&&(record.type!=='receivable'||!row.snapshot||arModuleRecordAllowed(s,m,row.snapshot)))
    .sort((a,b)=>b.version-a.version)});
  }
- const item=all(s,'service_attachment').find(row=>row.id===id) as ServiceAttachment|undefined;
+ const item=recordOfKind(s,'service_attachment',id) as ServiceAttachment|undefined;
  if(!item||!canReadServiceRecord(s,m,item))throw new AppError('附件不存在或没有该客户的访问权限。',403);
  const object=await bucket().get(item.fileKey);if(!object)throw new AppError('附件文件暂不可用，请联系管理员核对存储；原附件记录仍保留。',404);
  if(new URL(req.url).searchParams.get('preview')==='1'){
@@ -125,7 +123,7 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
   const input=parse(serviceSaveSchema,await req.json()),before=input.id?editable(s,m,input.id):null;
   serviceTeam(req,s,m,input);if(before)serviceTeam(req,s,m,before);
   if(before){if(before.customerId!==input.customerId||before.type!==input.type)throw new AppError('已保存记录的客户和业务类型不能改换，请为其他客户或类型新建记录；原记录及历史会保留。');}
-  const account=all(s,'customer_account').find(row=>row.id===input.customerId) as CustomerAccount|undefined;
+  const account=recordOfKind(s,'customer_account',input.customerId) as CustomerAccount|undefined;
   if(!account?.active||!assignedServiceCustomer(s,m,account))throw new AppError('只能选择客户责任清单中自己跟进的有效客户。',403);
   validateServiceAssignment(s,account.id,input,before);
   const sourceOrder=linkedOrder(s,account,input.orderId);
@@ -134,7 +132,6 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
   if(prior){if(prior.kind!=='service_save_request'||prior.actorId!==m.id||prior.action!=='service-save'||prior.requestFingerprint!==requestFingerprint)throw new AppError('客服保存请求标识已用于其他身份或内容。',409);const currentRecord=editable(s,m,prior.recordId);serviceTeam(req,s,m,currentRecord);return json({ok:true,idempotent:true,record:publicServiceRecord(s,currentRecord)});}
   if(before)current(before,input.version);
   if(input.token&&sourceOrder&&sourceOrder.version!==input.sourceOrderVersion)throw new AppError('关联订单版本已变化，请重新核对来源。',409);
-  // Omitted optional fields retain existing facts; explicit blanks remain explicit.
   const detailsInput:Record<string,unknown>={};
   if(before)for(const key of Object.keys(serviceDetailsSchemas[input.type].shape))if(Object.hasOwn(before.details,key))detailsInput[key]=before.details[key];
   if(before?.type==='receivable'&&Number.isSafeInteger(before.details.amountCents))detailsInput.amount=(Number(before.details.amountCents)/100).toFixed(2);
@@ -147,7 +144,7 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
    if(!Number.isSafeInteger(details.quantity)||Number(details.quantity)<1)throw new AppError('标记实际出货完成时须填写出货数量。');
    if(!details.shipDate)throw new AppError('完成出货时须填写实际出货日期；包装入仓不能当作已发货。');
    if(input.orderId){
-    const order=all(s,'order').find(row=>row.id===input.orderId) as Order;
+    const order=recordOfKind(s,'order',input.orderId) as Order;
     const shipped=all(s,'service_record').filter(row=>row.id!==before?.id&&row.type==='shipment'&&row.status==='done'&&row.orderId===order.id)
      .reduce((sum,row)=>sum+Number(row.details.quantity),0);
     if(!Number.isSafeInteger(shipped)||shipped+Number(details.quantity)>order.quantity)
@@ -183,7 +180,7 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
   const next=await persist(s,m,record,before,'客服确认到账并核销',[receipt]);return json({ok:true,record:publicServiceRecord(next,record),receipt:publicServiceReceipt(receipt)});
  }
  if(action==='service-receipt-reverse'){
-  const input=parse(serviceReceiptReverseSchema,await req.json()),original=all(s,'service_receipt').find(row=>row.id===input.receiptId) as ServiceReceipt|undefined;
+  const input=parse(serviceReceiptReverseSchema,await req.json()),original=recordOfKind(s,'service_receipt',input.receiptId) as ServiceReceipt|undefined;
   if(!original||original.entryType!=='payment')throw new AppError('原到账凭证不存在或不是可冲销的到账凭证。',404);
   const before=editable(s,m,original.recordId);financial(before);serviceTeam(req,s,m,before);
   if(original.customerId!==before.customerId||original.currency!==before.details.currency)throw new AppError('原到账凭证与应收客户或币种不一致，请由管理员核对。',409);
@@ -212,8 +209,6 @@ export async function serviceWorkspacePost(action:string,req:Request,s:State,m:M
  if(prior)return json({ok:true,idempotent:true,record:publicServiceRecord(s,before),attachment:publicServiceAttachment(prior)});
  const record=advance(before,m),attachment:ServiceAttachment={id:newId('service_attachment'),kind:'service_attachment',recordId,customerId:record.customerId,filename,category,
   fileKey:newId('service_file'),contentType:extensions[ext],size:file.size,hash,note,actorId:m.id,actor:m.name,createdAt:record.updatedAt};
- // New opaque keys make every object immutable. A failed optimistic commit can
- // leave an unreferenced object, but never delete or overwrite a historical one.
  await bucket().put(attachment.fileKey,bytes);
  const next=await persist(s,m,record,before,'新增客服业务附件',[attachment]);return json({ok:true,record:publicServiceRecord(next,record),attachment:publicServiceAttachment(attachment)});
 }

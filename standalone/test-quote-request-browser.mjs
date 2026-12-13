@@ -1,5 +1,3 @@
-// Quote request handoff acceptance. Test environment, synthetic records only.
-// Build into test-output and provide DOON_PLAYWRIGHT_MODULE when not installed locally.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

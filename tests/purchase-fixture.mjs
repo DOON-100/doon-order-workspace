@@ -1,4 +1,3 @@
-// Entirely synthetic Kingdee-shaped workbook; no production workbook is needed.
 import * as XLSX from 'xlsx';
 
 export function purchaseFixture(){

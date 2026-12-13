@@ -51,8 +51,9 @@ const outcomes = analyze({
   ],
 });
 assert.equal(outcomes.asOf, '2026-12-07');
-assert.equal(outcomes.kpis.otdSampleCount, 3);
-assert.equal(outcomes.kpis.otdRatePct, 33.3);
+assert.equal(outcomes.kpis.otdSampleCount, 4);
+assert.equal(outcomes.kpis.unknownOtdCount, 2);
+assert.equal(outcomes.kpis.otdRatePct, null);
 const bucket = no => outcomes.allOrderGroups.find(order => order.orderNo === no).otdBucket;
 assert.equal(bucket('SYN-LATE'), 'lateDone');
 assert.equal(bucket('SYN-PAST'), 'overdueWip');
@@ -60,6 +61,126 @@ assert.equal(bucket('SYN-FUTURE-EVIDENCE'), 'unknownDone');
 assert.equal(bucket('SYN-PART'), 'normalWip');
 assert.equal(analyze({workorders: [workorder('SYN-ONLY', {status: 9})]}).kpis.otdRatePct, null);
 console.log('PASS MES analytics: Shanghai core basis, dated OTD sample and outstanding child deadlines.');
+
+const originalShape = analyze({workorders: [
+  workorder('SYN-RAW-1', {orderNumber: null, salesorderNo: null, completedQty: null,
+    actualCompleteTime: null, startTime: '2025-01-01', createTime: '2026-12-01', endTime: '2026-12-03'}),
+  workorder('SYN-RAW-2', {orderNumber: null, salesorderNo: null, completedQty: null,
+    status: 9, actualCompleteTime: null, createTime: '2026-12-01', endTime: '2026-12-03'}),
+]});
+assert.equal(originalShape.workordersScoped.length, 2);
+assert.equal(originalShape.allOrderGroups.length, 2);
+assert.equal(originalShape.kpis.totalWorkorders, 2);
+assert.equal(originalShape.kpis.totalOrders, 2);
+assert.equal(originalShape.kpis.unidentifiedOrderCount, 2);
+assert.equal(originalShape.kpis.wipOrderCount, 1);
+assert.equal(originalShape.kpis.wipShortageQty, null);
+assert.equal(originalShape.kpis.wipUnitBreakdown[0].shortageQty, null);
+assert.equal(originalShape.kpis.avgCycleDays, 6);
+assert.equal(originalShape.cycleBuckets[0].count, 1);
+assert.equal(originalShape.otdBuckets.reduce((sum, b) => sum + b.count, 0), 2);
+assert.equal(originalShape.kpis.otdRatePct, null);
+assert.equal(originalShape.allOrderGroups.find(o => o.orderNo === 'SYN-RAW-1').runState, 'waiting');
+assert.equal(originalShape.allOrderGroups.find(o => o.orderNo === 'SYN-RAW-1').cycleDays, 6);
+assert.equal(originalShape.allOrderGroups.find(o => o.orderNo === 'SYN-RAW-2').cycleDays, null);
+const linkedReferences = analyze({workorders: [
+  workorder('SYN-REF-1', {remark: 'SYN-CUSTOMER-ORDER', planFollowWordNo: 'SYN-FOLLOW-1'}),
+  workorder('SYN-REF-2', {remark: 'SYN-CUSTOMER-ORDER', planFollowWordNo: 'SYN-FOLLOW-2'}),
+  workorder('SYN-REF-3', {remark: null, planFollowWordNo: 'SYN-CUSTOMER-ORDER'}),
+  workorder('SYN-REF-4', {customerNo: 'SYN-B', remark: 'SYN-CUSTOMER-ORDER'}),
+]});
+assert.equal(linkedReferences.kpis.totalOrders, 3);
+assert.equal(linkedReferences.kpis.totalWorkorders, 4);
+assert.equal(linkedReferences.kpis.knownCustomerOrderCount, 2);
+assert.equal(linkedReferences.kpis.customerOrderLinkedWorkorderCount, 3);
+assert.equal(linkedReferences.kpis.customerOrderUnlinkedWorkorderCount, 1);
+assert.equal(linkedReferences.kpis.salesOrderCount, null);
+assert.equal(linkedReferences.allWorkorders[0].customerOrderNo, 'SYN-CUSTOMER-ORDER');
+assert.equal(linkedReferences.allWorkorders[0].customerOrderNoSource, 'remark');
+assert.equal(linkedReferences.allWorkorders[0].remark, 'SYN-CUSTOMER-ORDER');
+assert.equal(linkedReferences.allWorkorders[2].customerOrderNo, '');
+const completeReferences = analyze({workorders: [
+  workorder('SYN-REF-1', {remark: 'SYN-CUSTOMER-ORDER'}),
+  workorder('SYN-REF-2', {remark: 'SYN-CUSTOMER-ORDER'}),
+]});
+assert.equal(completeReferences.kpis.salesOrderCount, 1);
+const codedOrder = (number, fields = {}) => workorder(number, {customerNo: 'C01', ...fields});
+const encodedOrders = analyze({workorders: [
+  codedOrder('2026-C01-001-01-1', {remark: 'EXTERNAL-CUSTOMER-REF', planFollowWordNo: 'SYN-PLAN-A'}),
+  codedOrder('2026-C01-001-01-53', {planFollowWordNo: 'SYN-PLAN-B'}),
+  codedOrder('-9', {remark: '2026-C01-001-01'}),
+  codedOrder('2026-C01-YB-002-01-1'),
+  codedOrder('2026-C01-003复色3-1'),
+  codedOrder('SYN-TRAINING', {customerNo: ''}),
+  codedOrder('2026-C02-001-01-1'),
+]});
+assert.equal(encodedOrders.kpis.totalWorkorders, 7);
+assert.equal(encodedOrders.kpis.totalOrders, 5);
+assert.equal(encodedOrders.allOrderGroups.find(o => o.orderNo === '2026-C01-001-01').workorderCount, 3);
+assert.equal(encodedOrders.allWorkorders[0].productionOrderNoSource, 'encodedWorkorder');
+assert.equal(encodedOrders.allWorkorders[0].customerOrderNo, 'EXTERNAL-CUSTOMER-REF');
+assert.equal(encodedOrders.allWorkorders[2].productionOrderNoSource, 'remark');
+assert.equal(encodedOrders.allWorkorders.at(-1).productionOrderNoSource, 'workorder');
+assert(encodedOrders.allOrderGroups.some(o => o.orderNo === '2026-C01-YB-002-01'));
+assert(encodedOrders.allOrderGroups.some(o => o.orderNo === '2026-C01-003复色3'));
+assert.equal(analyze({workorders: [codedOrder('2026-C01-001-01-1', {orderNumber: 'EXPLICIT-ORDER'})]}).allOrderGroups[0].orderNo, 'EXPLICIT-ORDER');
+const explicitOrder = (no, fields = {}) => workorder(no, {orderNumber: no, ...fields});
+const completedOtd = analyze({workorders: [
+  explicitOrder('SYN-OTD-ON', {status: 9, endTime: '2026-12-03', actualCompleteTime: '2026-12-03'}),
+  explicitOrder('SYN-OTD-LATE', {status: 9, endTime: '2026-12-03', actualCompleteTime: '2026-12-04'}),
+  explicitOrder('SYN-OTD-WIP', {endTime: '2026-12-03'}),
+  explicitOrder('SYN-OTD-OLD', {status: 9, endTime: '2026-10-01', actualCompleteTime: '2026-10-01'}),
+]});
+assert.equal(completedOtd.kpis.otdRatePct, 50);
+assert.equal(completedOtd.kpis.otdSampleCount, 2);
+assert.equal(completedOtd.kpis.overdueOrderCount, 1);
+assert.equal(completedOtd.otdBuckets.reduce((n, b) => n + b.count, 0), 3);
+assert.equal(analyze({workorders: [explicitOrder('SYN-OTD-NONE', {endTime: '2026-12-03'})]}).kpis.otdRatePct, null);
+assert.equal(analyze({workorders: [explicitOrder('SYN-OTD-ZERO', {status: 9, endTime: '2026-12-03', actualCompleteTime: '2026-12-04'})]}).kpis.otdRatePct, 0);
+const quantities = analyze({workorders: [
+  explicitOrder('SYN-QTY-ZERO', {completedQty: 0}),
+  explicitOrder('SYN-QTY-UNKNOWN', {completedQty: null}),
+]});
+assert.equal(quantities.allOrderGroups.find(o => o.orderNo === 'SYN-QTY-ZERO').shortageQty, 100);
+assert.equal(quantities.allOrderGroups.find(o => o.orderNo === 'SYN-QTY-UNKNOWN').shortageQty, null);
+assert.equal(quantities.kpis.wipShortageQty, null);
+const age = analyze({workorders: [
+  explicitOrder('SYN-AGE-CHILD-1', {orderNumber: 'SYN-AGE', status: 9, createTime: '2026-11-01', actualCompleteTime: '2026-11-02'}),
+  explicitOrder('SYN-AGE-CHILD-2', {orderNumber: 'SYN-AGE', createTime: '2026-12-01'}),
+]});
+assert.equal(age.kpis.totalOrders, 1);
+assert.equal(age.kpis.totalWorkorders, 2);
+assert.equal(age.kpis.avgCycleDays, 36);
+for (const date of [null, 'invalid', '2026-12-08']) {
+  const invalidAge = analyze({workorders: [explicitOrder('SYN-AGE-MISSING', {createTime: date})]});
+  assert.equal(invalidAge.allOrderGroups[0].cycleDays, null);
+  assert.equal(invalidAge.kpis.avgCycleDays, null);
+  assert(invalidAge.cycleBuckets.every(b => b.count === null));
+}
+assert.equal(analyze({}).kpis.avgCycleDays, null);
+assert.equal(analyze({workorders: [explicitOrder('SYN-AGE-ZERO', {createTime: '2026-12-07'})]}).kpis.avgCycleDays, 0);
+assert.equal(analyze({workorders: [explicitOrder('SYN-AGE-VALID', {createTime: '2026-12-01'}), explicitOrder('SYN-AGE-UNKNOWN')]}).kpis.avgCycleDays, null);
+const confirmedOnly = analyze({workorders: [explicitOrder('SYN-CONFIRMED')], procedures: [
+  {workorderNo: 'SYN-CONFIRMED', procedureNo: 'P1', planQty: 100, arrangedQty: 100, completedQty: null},
+]});
+assert.equal(confirmedOnly.kpis.producingCount, 0);
+const produced = analyze({workorders: [explicitOrder('SYN-PRODUCED')], procedures: [
+  {workorderNo: 'SYN-PRODUCED', procedureNo: 'P1', planQty: 100, completedQty: 1},
+]});
+assert.equal(produced.kpis.producingCount, 1);
+const dueCohort = analyze({workorders: [
+  explicitOrder('SYN-DUE-EARLY', {orderNumber: 'SYN-DUE-GROUP', endTime: '2026-11-01'}),
+  explicitOrder('SYN-DUE-LATER', {orderNumber: 'SYN-DUE-GROUP', endTime: '2026-12-28'}),
+]});
+assert.equal(dueCohort.allOrderGroups[0].deliveryDueDate, '2026-11-01');
+assert.equal(dueCohort.otdBuckets.length, 0);
+const fullyDoneAge = analyze({workorders: [
+  explicitOrder('SYN-DONE-AGE-1', {orderNumber: 'SYN-DONE-AGE', status: 9, createTime: '2026-11-01', actualCompleteTime: '2026-11-02'}),
+  explicitOrder('SYN-DONE-AGE-2', {orderNumber: 'SYN-DONE-AGE', status: 9, createTime: '2026-12-01', actualCompleteTime: '2026-12-06'}),
+]});
+assert.equal(fullyDoneAge.allOrderGroups[0].cycleDays, 35);
+assert.equal(fullyDoneAge.kpis.avgCycleDays, null);
+console.log('PASS MES metrics: unknown source fields stay null; completed OTD, explicit order identity, confirmed status and complete WIP age.');
 
 const source = {
   workorders: [workorder('SYN-SHOP-A', {orderNumber: 'SYN-SHOP-ORDER'}), workorder('SYN-SHOP-B', {orderNumber: 'SYN-SHOP-ORDER'})],
@@ -213,3 +334,50 @@ const unavailableMaterials = analyze({...historicalMaterials, sourceStatus: {mat
 assert.deepEqual(unavailableMaterials.materialUsesScoped, []);
 assert.equal(unavailableMaterials.materialFeeding.orderCoveragePct, null);
 console.log('PASS MES analytics: material date and department scope, stale coverage, and unknown or incompatible units and amounts.');
+
+const crossShop = {
+  workorders: [
+    workorder('WO-A', {orderNumber: 'SHARED', status: 9, endTime: '2026-12-03', actualCompleteTime: '2026-12-02'}),
+    workorder('WO-B', {orderNumber: 'SHARED', endTime: '2026-12-28'}),
+  ],
+  schedules: [
+    {workorderNo: 'WO-A', departmentName: 'SYN-Shop A / Line A'},
+    {workorderNo: 'WO-B', departmentName: 'SYN-Shop B / Line B'},
+  ],
+};
+const crossShopAll = analyze(crossShop);
+const shopA = crossShopAll.deptMatrix.find(row => row.workshop === 'SYN-Shop A');
+const selectedA = analyze(crossShop, {dept: shopA.departmentKey});
+assert.equal(selectedA.ordersForCharts.length, 1);
+const sharedOrder = selectedA.ordersForCharts[0];
+assert.equal(sharedOrder.orderNo, 'SHARED');
+assert.deepEqual(sharedOrder.workorders.map(w => w.workorderNo).sort(), ['WO-A', 'WO-B']);
+assert.notEqual(sharedOrder.runState, 'done');
+assert.equal(selectedA.kpis.otdSampleCount, 0);
+assert.equal(selectedA.kpis.otdRatePct, null);
+console.log('PASS MES analytics: workshop selection keeps whole-order completion and OTD; no false done / 100% OTD.');
+
+const rangeScoped = analyze({workorders: [
+  workorder('WO-NEAR', {orderNumber: 'NEAR', endTime: '2026-12-03'}),
+  workorder('WO-FAR', {orderNumber: 'FAR', endTime: '2026-01-01'}),
+]}, {timeRange: '30d'});
+assert.deepEqual(rangeScoped.ordersForCharts.map(o => o.orderNo), ['NEAR']);
+const overdueBucket = rangeScoped.otdBuckets.find(b => b.key === 'overdueWip');
+assert.equal(overdueBucket.count, 1);
+assert.equal(rangeScoped.ordersForCharts.filter(o => o.otdBucket === 'overdueWip').length, overdueBucket.count);
+assert.equal(rangeScoped.kpis.overdueOrderCount, overdueBucket.count);
+console.log('PASS MES analytics: current-range overdue count matches the underlying order bucket.');
+
+const riskRows = [
+  workorder('SHORT', {orderNumber: 'OPEN', endTime: '2026-12-04'}),
+  workorder('LONG', {orderNumber: 'OPEN', endTime: '2026-11-06'}),
+  workorder('LATE-DONE', {orderNumber: 'OPEN', status: 9, endTime: '2026-10-20', actualCompleteTime: '2026-12-01'}),
+  workorder('DUE-TODAY', {endTime: '2026-12-07'}),
+  workorder('NO-DUE'),
+  workorder('DONE', {status: 9, endTime: '2026-12-03'}),
+];
+const risk = analyze({workorders: riskRows}, {timeRange: '90d'});
+assert.equal(risk.kpis.overdueOrderCount, 1);
+assert.deepEqual(risk.ordersForCharts.filter(o => o.overdueDays > 0).map(o => [o.orderNo, o.overdueDays]), [['OPEN', 31]]);
+assert.equal(analyze({workorders: riskRows}).kpis.overdueOrderCount, 0);
+console.log('PASS MES overdue orders: one count per order, longest unfinished delay, excluding closed, undated and not-yet-overdue workorders.');

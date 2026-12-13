@@ -1,6 +1,5 @@
 import {randomUUID} from 'node:crypto';
 
-// Programs are passed as base64 on stdin: no business values are shell code.
 export function pythonCommand(program,config){
  const data=Buffer.from(JSON.stringify(config)).toString('base64');
  const source=`import json,base64\ncfg=json.loads(base64.b64decode('${data}'))\n${program}`;
@@ -13,6 +12,22 @@ export function deploymentPaths(commit,releasesDir='/opt/app/releases'){
  const parent=releasesDir.slice(0,releasesDir.lastIndexOf('/'));
  return {stamp,releaseDir:releasesDir+'/'+stamp,stageDir:parent+'/stage-'+stamp,uploadZip:parent+'/'+stamp+'.zip'};
 }
+export const unpackProgram=String.raw`
+import hashlib,zipfile
+from pathlib import Path
+def digest(source):
+ h=hashlib.sha256()
+ with source.open('rb') as stream:
+  for data in iter(lambda:stream.read(1024*1024),b''): h.update(data)
+ return h.hexdigest()
+source=Path(cfg['uploadZip'])
+stage=Path(cfg['stageDir'])
+if digest(source)!=cfg['zipSha']: raise ValueError('Uploaded ZIP mismatch')
+stage.mkdir()
+with zipfile.ZipFile(source) as z: z.extractall(stage)
+if digest(stage/cfg['tarName'])!=cfg['tarSha']: raise ValueError('Uploaded archive mismatch')
+print('UPLOAD_VERIFIED')
+`;
 export const reserveReleaseProgram=String.raw`
 from pathlib import Path
 import os
@@ -20,7 +35,6 @@ root=Path(cfg['root']).resolve(strict=True)
 target=Path(cfg['target'])
 assert target.parent.resolve(strict=True)==root, 'Release outside expected root'
 assert not target.is_symlink(), 'Release cannot be a symlink'
-# mkdir without exist_ok refuses an existing or active version. Never remove it.
 target.mkdir(mode=0o755)
 print('RELEASE_RESERVED')
 `;
@@ -33,7 +47,6 @@ assert target.parent.resolve(strict=True)!=source, 'Invalid backup destination'
 deadline=time.monotonic()+90
 def progress(status,remaining,total):
  if time.monotonic()>deadline: raise TimeoutError('Online backup timed out')
-# Exclusive create prevents a retry from overwriting an earlier rollback snapshot.
 fd=os.open(str(target),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
 os.close(fd)
 with sqlite3.connect(source.as_uri()+'?mode=ro',uri=True,timeout=10) as live:
@@ -53,7 +66,6 @@ export const writeDropinProgram=String.raw`
 from pathlib import Path
 import os,re
 directory=Path(cfg['directory']).resolve(strict=True)
-# Sort after existing ASCII names without concatenating all previous filenames.
 names=[p.name for p in directory.glob('*.conf')]
 assert all(re.fullmatch(r'[A-Za-z0-9_.-]+',name) for name in names), 'Review nonstandard service config filenames first'
 prefix='z'*(max([len(re.match(r'z*',name).group()) for name in names],default=0)+1)
@@ -71,6 +83,69 @@ actual=subprocess.check_output(['systemctl','show',cfg['service'],'--property=Wo
 assert Path(actual).resolve(strict=True)==Path(cfg['releaseDir']).resolve(strict=True), 'Effective service release mismatch'
 print('EFFECTIVE_RELEASE_OK')
 `;
+export const switchFrontendProgram=String.raw`
+import re, shutil, os, subprocess, pwd
+from pathlib import Path
+releases=Path(cfg['root']).resolve(strict=True)
+incoming=Path(cfg['releaseDir']).resolve(strict=True)
+assert incoming.parent==releases
+mode=cfg['mode']
+assert mode in ('combined','frontend','backend')
+api=cfg['apiVersion']
+assert type(api) is int and api>0
+def property(name):
+ return subprocess.check_output(['systemctl','show',cfg['service'],'--property='+name,'--value'],text=True).strip()
+active=Path(property('WorkingDirectory')).resolve(strict=True)
+pid=int(property('MainPID'))
+assert pid>0 and Path('/proc/'+str(pid)+'/cwd').resolve(strict=True)==active, 'Active backend changed'
+old=releases/('frontend-'+active.name)
+new=releases/('frontend-'+incoming.name)
+version=incoming.name.lower()
+assert re.fullmatch('[a-z0-9-]{1,64}',version)
+if mode!='combined':
+ assert active.parent==releases and not old.is_symlink() and old.is_dir(), 'Install a combined split-capable release first'
+ back=json.loads((active/'release.json').read_text())
+ current=json.loads((old/'current.json').read_text())
+ assert back.get('mode') in ('combined','backend') and back['apiVersion']==current['apiVersion']==api, 'Incompatible API version'
+ assert re.fullmatch('[a-z0-9-]{1,64}',current['version']) and current['version']!='bundled'
+ assert re.fullmatch('[a-f0-9]{40}',back['commit'])
+ if mode=='frontend':
+  new=old
+  if 'restore' in cfg:
+   assert current['version']==version and cfg['restore']['releaseDir']==str(active), 'Newer release detected'
+   version=cfg['restore']['version']
+  else:
+   print(json.dumps({'prior':{'version':current['version'],'pid':pid,'releaseDir':str(active),'commit':back['commit']}}),flush=True)
+ else:
+  version=current['version']
+if mode!='frontend':
+ new.mkdir()
+ shutil.chown(new,user='doon',group='doon')
+account=pwd.getpwnam('doon')
+os.setgroups([])
+os.setgid(account.pw_gid)
+os.setuid(account.pw_uid)
+if mode!='frontend' and active.parent==releases and old.exists():
+ assert not old.is_symlink()
+ lock=old/'.publish-lock'
+ lock.mkdir()
+ try:
+  for part in (['assets','releases'] if mode=='backend' else ['assets']):
+   src=old/part
+   assert src.is_dir() and not src.is_symlink()
+   for entry in src.rglob('*'):
+    assert not entry.is_symlink() and (entry.is_dir() or entry.is_file())
+   shutil.copytree(src,new/part,copy_function=os.link)
+ finally:
+  lock.rmdir()
+publisher=(active if mode=='frontend' else incoming)/'lan-dist'/'frontend-release.mjs'
+publish=mode!='backend' and 'restore' not in cfg
+args=[cfg['node'],str(publisher),'publish' if publish else 'activate','--root',str(new),'--version',version]
+if publish: args.extend(['--client-dir',str(incoming/'lan-dist'/'client')])
+subprocess.run(args,check=True,cwd=publisher.parent)
+assert json.loads((new/'current.json').read_text())['version']==version
+print(json.dumps({'frontendVersion':version}))
+`;
 export const verifyReleaseProgram=String.raw`
 import subprocess,urllib.request,time
 from pathlib import Path
@@ -80,6 +155,7 @@ actual=subprocess.check_output(['systemctl','show',cfg['service'],'--property=Wo
 assert Path(actual).resolve(strict=True)==release, 'Effective service release mismatch'
 pid=int(subprocess.check_output(['systemctl','show',cfg['service'],'--property=MainPID','--value'],text=True).strip())
 assert pid>0 and Path('/proc/'+str(pid)+'/cwd').resolve(strict=True)==release, 'Running process release mismatch'
+if cfg.get('pid'): assert pid==cfg['pid'], 'Backend restarted during frontend update'
 assert str(release/'lan-dist'/'server.mjs').encode() in Path('/proc/'+str(pid)+'/cmdline').read_bytes().split(bytes([0])), 'Running entrypoint mismatch'
 opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def probe():
@@ -93,6 +169,9 @@ def probe():
   with opener.open(request,timeout=5) as response:
    assert response.status==200 and response.geturl()==url, 'HTTP verification failed'
    if endpoint=='/health': assert json.load(response).get('ok') is True, 'Unhealthy response'
+   if endpoint=='/' and cfg.get('frontendVersion'):
+    assert response.getheader('X-DOON-Frontend-Version')==cfg['frontendVersion'], 'Unexpected frontend version'
+    assert response.getheader('X-DOON-API-Version')==str(cfg['apiVersion']), 'Unexpected API version'
 attempts=cfg.get('attempts',15)
 for attempt in range(attempts):
  try:

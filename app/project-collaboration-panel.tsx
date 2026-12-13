@@ -12,7 +12,7 @@ import type {ProjectCollaborationAssignment} from '@/lib/project-collaboration-a
 import type {Data} from './workspace';
 import {engineeringDataQuery} from './engineering-data-query';
 import type {DrawingData} from './engineering-drawing-panel';
-import './project-collaboration-panel.css';
+import './styles/project-collaboration-panel.css';
 
 const steps={directory:'项目清单',overview:'需求与款色',communication:'沟通与待办',drawings:'图纸与客批',quotes:'报价版本',samples:'样办与寄样',finance:'费用与收款',documents:'PI / CI 单据',orders:'大货交接','after-sales':'售后与额外费用'};
 const departments={sales:'业务',service:'客服',pmc:'PMC',purchasing:'采购',engineering:'工程',factory:'工厂 / 文员',finance:'财务',other:'其他部门'};
@@ -31,7 +31,6 @@ type CreateRequestConsumed=(key:string|number,outcome:CreateRequestOutcome)=>voi
 type Props={simple?:boolean;data?:Data;projectId?:string;roundId?:string;stepKey?:string;createRequestKey?:string|number;onCreateRequestConsumed?:CreateRequestConsumed;onDirtyChange?:(dirty:boolean)=>void;onChanged?:()=>void|Promise<void>;onNavigate?:WorkspaceNavigate;initialContext?:WorkspaceNavigationContext};
 class TaskRequestError extends Error{constructor(message:string,public status:number){super(message);}}
 async function taskRequest(action:string,body?:Record<string,unknown>,signal?:AbortSignal):Promise<Feed>{
- // Personal assignments span business groups. Server authorization, not a UI team filter, determines access.
  const response=await workspaceFetch('/api/workspace/'+action,{method:body?'POST':'GET',credentials:'same-origin',cache:'no-store',signal,headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined},{unscoped:true});
  let result:any;try{result=await response.json();}catch{throw new TaskRequestError('未取得完整返回，请使用同一请求核实并重试。',response.status>=400?response.status:0);}
  if(!response.ok)throw new TaskRequestError(result.error||'操作未完成，请核对后重试。',response.status);return result;
@@ -89,7 +88,6 @@ function TaskWorkspace({simple=false,data,projectId='',roundId='',stepKey='direc
  const locked=busy||!!pending;
  useEffect(()=>{onDirtyChange?.(dirty);},[dirty,onDirtyChange]);
  useEffect(()=>{if(!receivableNavigation||dirty)return;setReceivableNavigation(null);if(receivableNavigation.scope===scope)onNavigate?.('ar-workspace',receivableNavigation.context);},[receivableNavigation,dirty,scope,onNavigate]);
- // Run external navigation only after the cleared editor has committed and the parent dirty callback has run.
  useEffect(()=>{if(!navigationRequest||dirty)return;setNavigationRequest(null);if(navigationRequest.scope===scope&&selected?.id===navigationRequest.taskId&&selected.canOpenProject)onNavigate?.('customer-projects',navigationRequest.context);else setError('任务范围已变化，请重新读取后打开项目。');},[navigationRequest,dirty,scope,selected,onNavigate]);
  useEffect(()=>()=>onDirtyChange?.(false),[onDirtyChange]);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;controller.current?.abort();};},[]);
@@ -101,7 +99,6 @@ function TaskWorkspace({simple=false,data,projectId='',roundId='',stepKey='direc
   if(personal||createRequestKey===undefined||feedQuery.isPending||locked)return;
   const requestKey=createRequestKey,key=JSON.stringify([projectId,requestKey]);if(appliedCreateRequest.current===key||consumedCreateRequests.current.has(key))return;
   appliedCreateRequest.current=key;
-  // Responsibility may have just changed in the maintenance dialog. Re-read before choosing a default.
   void feedQuery.refetch().then(result=>{
    if(!mounted.current||appliedCreateRequest.current!==key)return;
    if(scopeRef.current!==scope){consumeCreateRequest(requestKey,'cancelled');return;}
@@ -151,9 +148,7 @@ function TaskWorkspace({simple=false,data,projectId='',roundId='',stepKey='direc
    busyRef.current=false;setBusy(false);return;
   }
   if(!mounted.current)return;
-  // A confirmed write is final even if any subsequent list refresh fails.
   pendingRef.current=null;setPending(null);clearEditor();setNotice('已保存，完成记录与回复已同步留在项目中。');
-  // Mark every collaboration view stale, including the next visit to the personal queue.
   for(const key of ['project-collaboration','project-collaboration-detail','project-collaboration-candidates','workspace'])void cache.invalidateQueries({queryKey:[key],refetchType:'none'});
   try{
    const results=await Promise.all([feedQuery.refetch(),...(selectedId?[detailQuery.refetch()]:[])]);

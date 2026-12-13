@@ -1,4 +1,3 @@
-// Explicit, additive maintenance import. Business input stays outside the public repository.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';

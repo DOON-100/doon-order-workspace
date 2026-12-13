@@ -1,7 +1,6 @@
 import type {Entity} from './domain';
-const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+import {escapeHtml as esc} from './markup-escape';
 const money=(n:unknown)=>typeof n==='number'?(n/100).toFixed(2):'待核对 / Unknown';
-/** Only frozen statement data is rendered. No live profiles, receipts or business rows. */
 export function arAccountStatementHtml(d:Entity){
  if(!d.accountSummary)return '';
  const summary=d.accountSummary,totals=summary.totalsByCurrency?.[d.currency];

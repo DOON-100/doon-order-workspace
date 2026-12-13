@@ -7,7 +7,7 @@ import {ACETATE_SUPPLIERS,ACETATE_ALLOWANCES,ACETATE_RULE_VERSION,calculateAceta
 import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
 import {ExcelTable} from './excel-table';
 import {clientId} from '@/lib/client-id';
-import './acetate-bom.css';
+import './styles/acetate-bom.css';
 
 type Result=ReturnType<typeof calculateAcetateBom>;
 type RecordValue={id:string;version:number;fields:AcetateBomFields;result:Result;ruleVersion:string;updatedAt:string;bomId?:string};

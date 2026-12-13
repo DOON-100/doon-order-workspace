@@ -1,0 +1,672 @@
+.mes-dept-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.mes-dept-pill.is-ok {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.mes-dept-pill.is-warn {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.mes-dept-pill.is-late {
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+.mes-dept-pill.is-muted {
+  background: var(--subtle, #f3f4f6);
+  color: var(--text-3, #6b7280);
+}
+
+.mes-dept-card-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mes-ring-wrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+.mes-ring-center,
+:is(.mes-dept-kv, .mes-plan-stat, .mes-eff-kpi, .mes-order-progress-row) strong {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1, #111827);
+}
+
+.mes-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mes-dept-metrics {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 10px;
+}
+
+.mes-dept-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mes-dept-kv span,
+.mes-plan-stat span,
+.mes-eff-kpi :is(span, small),
+.mes-order-progress-row,
+.mes-workshop-sub,
+.mes-workshop-lines-title {
+  font-size: 11px;
+  color: var(--text-3, #6b7280);
+}
+
+.mes-dept-kv strong,
+.mes-order-no,
+.mes-line-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mes-dept-kv strong {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.mes-dept-kv strong.is-danger {
+  color: #dc2626;
+}
+
+.mes-dept-kv strong.is-safe {
+  color: #059669;
+}
+.mes-oee-list {
+  display: grid;
+  gap: 10px;
+}
+
+.mes-oee-row {
+  display: grid;
+  gap: 5px;
+}
+
+.mes-oee-head,
+.mes-order-card-top,
+.mes-order-meta,
+.mes-workshop-head,
+.mes-device-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mes-oee-head {
+  font-size: 12px;
+}
+
+.mes-oee-head strong {
+  color: var(--text-1, #111827);
+  font-weight: 600;
+}
+
+.mes-oee-head span,
+.mes-line-val {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2, #4b5563);
+}
+
+.mes-oee-bar {
+  display: flex;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #e5e7eb;
+}
+
+.mes-oee-seg-green { background: #10b981; }
+.mes-oee-seg-yellow { background: #f59e0b; }
+.mes-oee-seg-red { background: #ef4444; }
+.mes-oee-seg-close { background: #cbd5e1; }
+
+.mes-plan-detail-strip,
+.mes-order-banner,
+.mes-device-group {
+  padding: 12px 14px;
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--subtle, #f8fafc);
+}
+
+.mes-plan-detail-strip,
+.mes-plan-stats,
+.mes-order-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mes-plan-detail-strip {
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  border-radius: var(--r-md);
+}
+
+.mes-plan-stats {
+  gap: 16px;
+}
+
+.mes-plan-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mes-plan-stat strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.mes-plan-bar-active {
+  background: color-mix(in srgb, var(--brand, #0071e3) 8%, transparent);
+  border-radius: 8px;
+}
+
+.mes-eff-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mes-eff-kpi {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--subtle, #f9fafb);
+}
+
+.mes-eff-kpi span {
+  display: block;
+}
+
+.mes-eff-kpi strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.mes-eff-kpi small {
+  font-weight: 500;
+  margin-left: 4px;
+}
+
+.mes-order-toolbar {
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.mes-order-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 260px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #d1d5db);
+  background: var(--surface, #fff);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mes-order-search:focus-within {
+  border-color: var(--brand, #0071e3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand, #0071e3) 16%, transparent);
+}
+
+.mes-order-search-icon {
+  flex-shrink: 0;
+  color: var(--text-3, #9ca3af);
+}
+
+.mes-order-search-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  padding: 0 !important;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text-1, #111827);
+}
+
+.mes-order-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.mes-order-card,
+.mes-subwo-card,
+.mes-workshop-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border, #e5e7eb);
+  background: var(--surface, #fff);
+}
+
+.mes-order-card {
+  gap: 8px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border-left-width: 4px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+
+.mes-order-card:hover {
+  border-color: var(--brand, #0071e3);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.mes-order-card.state-producing { border-left-color: #2563eb; }
+.mes-order-card.state-waiting { border-left-color: #94a3b8; }
+.mes-order-card.state-done { border-left-color: #10b981; }
+.mes-order-card.tier-severe { border-left-color: #dc2626; }
+.mes-order-card.tier-warn { border-left-color: #f59e0b; }
+
+.mes-order-no,
+.mes-line-name {
+  color: var(--text-1, #111827);
+}
+
+.mes-order-no {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.mes-order-meta {
+  font-size: 12px;
+  color: var(--text-2, #4b5563);
+}
+
+.mes-order-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 3px;
+}
+
+.mes-order-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.mes-order-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: var(--r-sm);
+  background: var(--subtle, #f3f4f6);
+  color: var(--text-2, #4b5563);
+}
+
+.mes-order-tag.is-brand {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.mes-order-tag.is-late {
+  background: #fef2f2;
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.mes-order-banner {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+  border-radius: 12px;
+}
+
+.mes-subwo-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+.mes-subwo-card {
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: var(--r-md);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mes-subwo-card:hover {
+  border-color: var(--brand, #0071e3);
+  box-shadow: 0 2px 10px rgba(0, 113, 227, 0.08);
+}
+.mes-workshop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 14px;
+}
+
+.mes-workshop-card {
+  gap: 11px;
+  padding: 15px 16px;
+  border-radius: var(--r-lg);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mes-workshop-card:hover {
+  border-color: color-mix(in srgb, var(--brand, #0071e3) 55%, var(--border, #e5e7eb));
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+}
+
+.mes-workshop-card.is-active {
+  border-color: var(--brand, #0071e3);
+  background: color-mix(in srgb, var(--brand, #0071e3) 4%, var(--surface, #fff));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand, #0071e3) 18%, transparent);
+}
+
+.mes-workshop-head {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.mes-workshop-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mes-workshop-title strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-1, #111827);
+}
+
+.mes-workshop-lines {
+  display: grid;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border, #e5e7eb);
+}
+
+.mes-workshop-lines-title {
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+}
+
+.mes-line-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.mes-line-row:is(:hover, .is-active) {
+  background: color-mix(in srgb, var(--brand, #0071e3) 8%, transparent);
+}
+
+.mes-line-name {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mes-line-val {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.mes-bars-chart {
+  height: auto !important;
+  min-height: 192px;
+  padding: 10px 4px 12px;
+  align-items: end;
+}
+
+.mes-bars-chart .pmc-dash-bar-col {
+  padding: 6px 2px 4px;
+  gap: 5px;
+}
+
+.mes-bars-legend {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border, #e5e7eb);
+}
+.mes-funnel-insight {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  font-size: 12px;
+  color: #991b1b;
+}
+
+.mes-funnel-insight.is-ok {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.mes-funnel-insight strong {
+  font-weight: 700;
+}
+
+.mes-funnel-svg-box {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.mes-funnel-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 440px;
+}
+
+.mes-funnel-hit {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.mes-funnel-hit:hover {
+  opacity: 0.88;
+}
+.mes-device-groups {
+  display: grid;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.mes-device-group {
+  border-radius: 12px;
+}
+
+.mes-device-group-head {
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.mes-device-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-1, #111827);
+}
+
+.mes-device-group-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mes-overdue-donut .pmc-dash-donut-wrap {
+  justify-content: center;
+  gap: 20px;
+}
+
+.mes-overdue-donut .pmc-dash-donut-list {
+  flex: 0 1 230px;
+  max-width: 240px;
+}
+
+.mes-source-summary {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.mes-time-coverage {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.mes-time-coverage-summary,
+.mes-time-coverage-sources,
+.mes-time-coverage-sources li,
+.mes-source-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.mes-time-coverage-summary {
+  gap: 2px 12px;
+}
+
+.mes-time-coverage-summary > strong:first-child,
+.mes-time-coverage-sources strong,
+.mes-time-coverage-warning,
+.mes-source-status strong {
+  color: var(--foreground);
+}
+
+.mes-time-coverage-sources {
+  gap: 4px 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mes-time-coverage-sources li {
+  gap: 2px 6px;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--muted);
+}
+
+.mes-source-summary summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mes-source-summary[open] summary {
+  margin-bottom: 10px;
+}
+
+.mes-source-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 8px;
+}
+
+.mes-source-status {
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--border);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
+.mes-source-status:is([data-state="stale"], [data-state="unavailable"]) {
+  border-inline-start-color: var(--pmc-chart-warn, #b45309);
+}
+
+.mes-record-dialog[data-slot="dialog-content"] {
+  display: flex;
+  flex-direction: column;
+  width: min(80rem, 94vw);
+  max-width: 94vw;
+  max-height: 90dvh;
+}
+
+.mes-detail-fields > .field {
+  min-width: 0;
+}
+
+.mes-detail-fields dd,
+.mes-wrapped-value {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.mes-wrapped-value {
+  min-width: 7rem;
+  max-width: 32rem;
+}
+
+.mes-plan-bars {
+  max-width: 100%;
+  overflow-x: auto;
+}

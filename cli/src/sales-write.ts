@@ -6,7 +6,6 @@ import {type WriteField, type WriteSchema} from './write-input.js';
 import {object, pick, fields} from './business.js';
 import {isDeepStrictEqual} from 'node:util';
 
-// Bank and courier account data stay out of this initial CLI contract.
 const names='legalName shortName website brandIntroduction backgroundResearch contactPerson contactTitle phone email whatsapp wechat contacts companyAddress billingAddress shippingAddress defaultPaymentMethod defaultTradeTerms ndaStatus packagingRequirements documentRequirements longTermNotes type source stage orderHistory firstListedOn lastOrderOn';
 const profileFields=Object.fromEntries(names.split(' ').map(name=>[name,{type:'string'} as WriteField]));
 const customerCreate:WriteSchema={customer:{type:'string',required:true,min:1,max:120},customerCode:{type:'string',max:80},salesName:{type:'string',max:80},serviceName:{type:'string',max:80},notes:{type:'string',max:1000}};

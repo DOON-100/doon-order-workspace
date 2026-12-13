@@ -1,4 +1,4 @@
-import {all,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,type Entity,type Member,type State} from './domain';
 import {AppError,json} from './store';
 import {memberNotificationMailbox} from './member-notification-mailboxes';
 export const communicationCliContract='communication-cli-version-hash-token-v1';
@@ -16,6 +16,6 @@ export async function communicationCliGet(action:string,req:Request,s:State,m:Me
   const dto=(r:Entity|null)=>r?{id:r.id,memberId:r.memberId,email:r.email,version:r.version,confirmed:r.confirmed,updatedAt:r.updatedAt,updatedBy:r.updatedBy}:null;
   return json({item:dto(row),history:all(s,'audit').filter(x=>x.targetId===row.id&&x.after?.memberId===id).map(x=>({id:x.id,action:x.action,actor:x.actor,createdAt:x.createdAt,before:dto(x.before),after:dto(x.after)}))});
  }
- const row=all(s,'framework_channel_account').find(x=>x.id===id);if(!row)throw new AppError('渠道账号不存在。',404);
+ const row=recordOfKind(s,'framework_channel_account',id);if(!row)throw new AppError('渠道账号不存在。',404);
  return json({item:account(row),history:all(s,'framework_history').filter(x=>x.targetId===id&&x.snapshot?.kind==='framework_channel_account').map(x=>({id:x.id,version:x.version,actor:x.actor,createdAt:x.createdAt,snapshot:account(x.snapshot)}))});
 }

@@ -27,7 +27,6 @@ for(const filename of await readdir(path.join(publicDir,'assets'))){
  for(const [index,name] of (map.sources||[]).entries()){
   const entry=name.match(/\/(dashboard|widget|survey)\/i18n\/index\.js$/);
   if(entry){
-   // Vite inlines JSON modules without their own source map entries.
    const imports=[...(map.sourcesContent?.[index]||'').matchAll(/from '\.\/locale\/([^'.]+)(?:\.json)?'/g)].map(match=>match[1]);
    if(imports.length!==2||languages.some(locale=>!imports.includes(locale)))throw Error('Unexpected language imports for '+entry[1]);
    for(const locale of imports)found.get(entry[1]).add(locale);

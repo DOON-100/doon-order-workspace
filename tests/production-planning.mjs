@@ -1,4 +1,3 @@
-// Navigation regression only: synthetic members and route metadata; no production data or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -67,7 +66,7 @@ pass('Finished clerks retain priority shortcuts without duplicates, and the over
 const incoming={customerId:'synthetic-customer',projectId:'synthetic-project',orderId:'synthetic-order',recordId:'synthetic-pmc-record',tab:'pmc'};
 const incomingSnapshot=JSON.stringify(incoming);
 assert.equal(nav.resolveWorkspaceView('production-orders',incoming),'pmc');
-assert.equal(nav.workspacePrimaryView('factory-orders'),'production-orders');
+assert.equal(nav.workspacePrimaryView('factory-orders'),'service', '生产订单保留客服与单证主入口');
 for(const id of expectedSpaces)assert.equal(nav.resolveWorkspaceView(id,incoming),id,'Existing direct route '+id+' retains its identity.');
 assert.equal(nav.resolveWorkspaceView(parentId),parentId);
 assert.equal(nav.resolveWorkspaceView('factory-orders',incoming),'factory-orders');

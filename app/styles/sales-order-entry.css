@@ -1,0 +1,175 @@
+.sales-order-entry {
+  min-width:0;
+  color:var(--text);
+  font-size:13px;
+  line-height:1.5;
+}
+.sales-order-entry.soe-page,.sales-order-entry .soe-stack {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:18px;
+  min-width:0;
+  container-type:inline-size;
+}
+.sales-order-entry :is(.soe-top,.soe-actions,.soe-bar,.soe-tip,.soe-signature,.soe-selection,.soe-groups>div>div) {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  min-width:0;
+}
+.sales-order-entry :is(.soe-top,.soe-bar,.soe-tip) {justify-content:space-between;gap:12px}
+.sales-order-entry .soe-top {align-items:flex-end;padding-bottom:2px}
+.sales-order-entry .soe-top h2 {font-size:24px;font-weight:700;line-height:1.35;letter-spacing:-.02em;margin:4px 0}
+.sales-order-entry .soe-top p,.sales-order-entry :is(.soe-tip,.soe-bar,.soe-hint) {color:var(--text-2)}
+.sales-order-entry [data-slot=tabs-list] {background:var(--brand-50);border-radius:var(--r-md);height:auto;max-width:100%;flex-wrap:wrap}
+.sales-order-entry [data-slot=tabs-trigger] {padding:5px 12px;font-size:12px;border-radius:var(--r-sm)}
+.sales-order-entry [data-slot=tabs-trigger][data-state=active] {background:var(--surface);font-weight:600;box-shadow:var(--sh-sm)}
+.sales-order-entry .soe-section {
+  min-width:0;
+  background:var(--surface);
+  border:1px solid var(--border-default);
+  border-radius:var(--r-lg);
+  box-shadow:var(--sh-sm);
+  scroll-margin-top:16px;
+}
+.sales-order-entry .soe-section>header {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  gap:3px 10px;
+  align-items:center;
+  padding:14px 18px;
+  border-bottom:1px solid var(--border-default);
+}
+.sales-order-entry .soe-section h3 {font-size:15px;font-weight:650}
+.sales-order-entry .soe-section>header>:is(small,.soe-actions) {grid-column:2;grid-row:1 / span 2}
+.sales-order-entry .soe-section>header>span {grid-column:1;font-size:12px;color:var(--text-2)}
+.sales-order-entry .soe-section>header small,.sales-order-entry .soe-history small {color:var(--text-3);font-size:12px}
+.sales-order-entry :is(.soe-field>span,.soe-section>header small) b {color:var(--danger)}
+.sales-order-entry .soe-fields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;padding:18px}
+.sales-order-entry .soe-field {display:grid;gap:6px;position:relative;min-width:0;font-size:12px;color:var(--text-2)}
+.sales-order-entry .soe-field :is(input:not([type=checkbox]),.cp-search-input) {
+  min-width:0;width:100%;height:36px;font-size:13px;color:var(--text);border-radius:var(--r-md)
+}
+.sales-order-entry .soe-field input:read-only:not([type=checkbox]) {background:var(--subtle)}
+.sales-order-entry .soe-field[data-invalid=true] :is(input,.cp-search-input,.doon-datepicker) {border-color:var(--danger)}
+.sales-order-entry .doon-datepicker:has(input:disabled) {background:var(--subtle)}
+.sales-order-entry .soe-due label {position:absolute;top:0;right:0;display:flex;align-items:center;gap:5px;color:var(--brand);font-weight:600;cursor:pointer}
+.sales-order-entry .soe-due input {accent-color:var(--brand)}
+.sales-order-entry :is(.soe-wait,.soe-selection,.soe-bar,.soe-tip,.soe-hint) {padding:15px 18px}
+.sales-order-entry .soe-selection {border-top:1px solid var(--border-default)}
+.sales-order-entry em,.sales-order-entry .soe-badge {
+  display:inline-flex;align-items:center;vertical-align:middle;
+  padding:3px 9px;
+  border-radius:999px;
+  color:var(--brand-h);
+  background:var(--brand-50);
+  font-style:normal;
+  font-size:12px;font-weight:500;
+}
+.sales-order-entry h3 em {margin-left:5px}
+.sales-order-entry .soe-groups {padding:4px 18px}
+.sales-order-entry .soe-groups>div {display:grid;grid-template-columns:130px minmax(0,1fr);align-items:start;padding:12px 0}
+.sales-order-entry .soe-groups>div+div {border-top:1px solid var(--border-default)}
+.sales-order-entry .soe-groups h4 {font-weight:600;line-height:30px}
+.sales-order-entry .soe-groups button {
+  display:flex;align-items:center;gap:6px;
+  border:1px solid var(--border-default);
+  padding:5px 9px;font-size:12px;
+  border-radius:var(--r-sm);
+}
+.sales-order-entry .soe-groups button small {color:var(--text-3);font-weight:600;font-variant-numeric:tabular-nums}
+.sales-order-entry .soe-groups button:is(:hover,[aria-pressed=true]) {background:var(--brand-50);border-color:var(--brand-100);color:var(--brand-h)}
+.sales-order-entry .soe-groups button[aria-pressed=true] small {color:inherit}
+.sales-order-entry .soe-groups:empty::before {display:block;padding:18px 0;content:"没有匹配的工艺列";color:var(--text-2)}
+.sales-order-entry .soe-search {display:flex;align-items:center;position:relative;min-width:0}
+.sales-order-entry .soe-search>svg {position:absolute;left:10px;color:var(--text-3)}
+.sales-order-entry .soe-search input {padding-left:32px;width:230px;max-width:100%}
+.sales-order-entry .soe-actions .cp-search-input {width:142px}
+.sales-order-entry .soe-editor {padding:12px 16px}
+.sales-order-entry .soe-warning {
+  position:sticky;top:4px;z-index:12;
+  padding:10px 14px;border-radius:var(--r-md);background:var(--danger-bg);color:var(--danger-fg)
+}
+.sales-order-entry .soe-warning button {float:right}
+.sales-order-entry .soe-proof {min-width:0}
+.sales-order-entry .soe-paper {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 22px;
+  border:1px solid var(--text);
+  padding:14px 16px 8px;
+  font-weight:650;border-radius:var(--r-md)
+}
+.sales-order-entry .soe-paper>div {display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;overflow-wrap:anywhere}
+.sales-order-entry .soe-paper>div:not(:nth-child(3n)) b {min-width:68px;border-bottom:3px double;text-align:center}
+.sales-order-entry .soe-paper mark {display:block;background:#ff0}
+.sales-order-entry .soe-paper h4 {grid-column:1/-1;font-size:16px;font-weight:700;text-align:center}
+body .sales-order-entry table.excel-table.soe-output>thead>tr>th {
+  white-space:normal;word-break:normal;overflow-wrap:anywhere;
+  color:#14283d;background:#5b9bd5;text-align:center;font-size:12px;
+  border-color:#14283d
+}
+.sales-order-entry .soe-output thead {position:sticky;top:0;z-index:8}
+body .sales-order-entry table.excel-table.soe-output>thead>tr>th {position:relative;top:auto;line-height:1.35}
+body .sales-order-entry table.excel-table.soe-output>thead>tr:nth-child(2)>th {height:28px;padding:3px;font-size:12px;color:var(--text);background:var(--surface)}
+.sales-order-entry .soe-filters {padding:12px 18px;background:var(--subtle)}
+.sales-order-entry .soe-filters .soe-search {width:min(420px,100%)}
+.sales-order-entry .soe-filters .soe-search input {width:100%}
+.sales-order-entry .soe-filters .cp-search-input input {width:100%;min-width:0}
+.sales-order-entry .soe-history .soe-badge {white-space:nowrap}
+.sales-order-entry .soe-history td:nth-child(10) {min-width:80px}
+.sales-order-entry .soe-history td:nth-child(9) {min-width:136px}
+.sales-order-entry .soe-proof .excel-view-bar {margin:6px 0}
+.sales-order-entry .soe-tip .cp-search-input input {width:100%;min-width:0}
+body .sales-order-entry .soe-proof[data-kind=pmc] table.soe-output tr>:last-child {background:var(--brand-50);border-left:2px solid var(--text)}
+body .sales-order-entry table.soe-output tbody tr td {
+  text-align:center;white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;
+  height:auto;min-height:32px;max-height:none;padding:8px 5px;border-color:var(--border-strong)
+}
+.sales-order-entry .soe-output td input {min-width:50px;width:100%;padding:4px;border-radius:var(--r-sm);text-align:center;background:transparent}
+.sales-order-entry .soe-output td input:is(:hover,:focus) {outline:1px solid var(--brand)}
+body .sales-order-entry table.soe-output td[data-untranslated=true] {background:#fff1a1}
+.sales-order-entry .soe-signature {padding:10px 14px;background:var(--brand-50);gap:18px}
+.sales-order-entry .soe-signature b {margin-right:auto}
+.sales-order-entry .soe-signature span {font-size:12px}
+.sales-order-entry .soe-bar>button {margin-left:auto}
+.sales-order-entry .soe-badge {background:var(--success-bg);color:var(--success-fg)}
+.sales-order-entry .soe-badge[data-void=true] {background:var(--warning-bg);color:var(--warning-fg)}
+.sales-order-entry table.soe-history {min-width:1250px}
+.sales-order-entry table.soe-history :is(td,th) {text-align:center}
+.sales-order-entry table.soe-history .soe-actions {flex-wrap:nowrap;justify-content:center;gap:12px;white-space:nowrap}
+.sales-order-entry table.soe-history button:not([data-excel-ui]) {color:var(--brand-h);font-size:12px}
+.sales-order-entry .soe-history td:first-child {min-width:102px}
+.sales-order-entry .soe-history td:nth-child(2) {min-width:174px}
+.sales-order-entry .soe-history td:last-child {min-width:224px}
+.sales-order-entry.soe-dialog {
+  width:min(680px,94vw);max-width:none;max-height:92dvh;overflow:auto;
+  grid-template-columns:minmax(0,1fr);
+  border-radius:var(--r-xl)
+}
+.sales-order-entry.soe-dialog.soe-wide {width:min(1500px,96vw)}
+.sales-order-entry .soe-facts {display:flex;gap:12px 22px;flex-wrap:wrap;overflow-wrap:anywhere;background:var(--subtle);border-radius:var(--r-md);padding:14px}
+.sales-order-entry .soe-facts span {margin-right:8px;color:var(--text-2)}
+.sales-order-entry .soe-checks>div {display:flex;gap:10px;padding:10px 0}
+.sales-order-entry .soe-checks>div+div {border-top:1px solid var(--border-default)}
+.sales-order-entry .soe-checks svg {width:18px;color:var(--success)}
+.sales-order-entry .soe-checks p {color:var(--text-2);font-size:12px}
+.sales-order-entry .soe-checks>div[data-warning=true] :is(svg,p) {color:var(--warning-fg)}
+.sales-order-entry .soe-term {display:grid;grid-template-columns:1fr 1fr auto;align-items:center;gap:8px;overflow-wrap:anywhere;padding:5px 0}
+.sales-order-entry .soe-line-facts {max-height:38vh;overflow:auto;overflow-wrap:anywhere}
+.sales-order-entry .soe-line-facts summary {cursor:pointer;color:var(--brand-h)}
+.sales-order-entry .soe-line-facts>div {padding:10px 0;white-space:pre-wrap;border-bottom:1px solid var(--border-default)}
+.sales-order-entry .soe-terms {overflow:auto;max-height:45dvh;border-block:1px solid var(--border-default)}
+.sales-order-entry .soe-actions>input {flex:1;min-width:128px}
+.sales-order-entry [data-slot=dialog-footer] {align-items:center;flex-wrap:wrap}
+.sales-order-entry [data-slot=dialog-footer]>span {margin-right:auto;color:var(--text-2)}
+@container (max-width: 820px) {
+  .sales-order-entry .soe-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sales-order-entry .soe-section>header {display:flex;align-items:flex-start;flex-direction:column;gap:8px}
+  .sales-order-entry .soe-groups>div {grid-template-columns:1fr}
+}
+@container (max-width: 545px) {
+  .sales-order-entry .soe-fields {grid-template-columns:1fr}
+  .sales-order-entry .soe-paper {grid-template-columns:1fr}
+  .sales-order-entry .soe-top h2 {font-size:21px}
+  .sales-order-entry .soe-actions [data-slot=tabs] {max-width:100%}
+}

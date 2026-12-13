@@ -1,7 +1,6 @@
 import {clean,strictDate} from './domain';
 import {colLabels,dateCols,dateValue} from './ledger';
 
-// Process dates accept a full year only; never infer a year for a factory report.
 export function processDate(value:unknown,label:string){
  const raw=clean(value);if(!raw||raw==='-')return raw;
  const formatted=raw.replace(/年|月/g,'-').replace(/日$/,'').replace(/\./g,'-').replace(/\s*([-\/])\s*/g,'$1');

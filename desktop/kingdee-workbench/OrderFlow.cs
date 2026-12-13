@@ -8,7 +8,6 @@ using System.Collections.Generic;
 
 namespace DoonPanelPreview {
  public sealed class OrderSettings {
-  // DeliveryDate is retained for old draft payloads; exports use each resolved line's calculated date.
   public string BillDate=DateTime.Today.ToString("yyyy-MM-dd"),DeliveryDate=DateTime.Today.AddDays(105).ToString("yyyy-MM-dd"),Salesperson="",BusinessType="赊销",Rate="7",Factor="0.89",Tax="13",PcsUnit="副",Warehouse="成品仓",Currency="人民币";
  }
  public sealed class OrderLine {

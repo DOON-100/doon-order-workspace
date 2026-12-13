@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 
-// Synthetic identities only. Uses the test runner's isolated database; never
-// reads the shared customer workbook or writes the production workspace.
 export async function runCustomerResponsibilityCases({ok,call,state,pass,rawRecords,rawInsert,admin}){
  const clone=value=>structuredClone(value),original=clone(rawRecords());
  const users={};
@@ -77,8 +75,6 @@ export async function runCustomerResponsibilityCases({ok,call,state,pass,rawReco
  for(const value of [[id('teamA'),id('teamA')],['not-a-member'],[id('disabled')],['']])await deny('customer-save',{...team,serviceMemberIds:value},admin,400);
  pass('管理员可调整责任数组；不存在、停用、空ID及重复成员拒绝，PMC只能回传不变名单维护普通资料');
 
- // Compile pure permission helpers separately so malformed historical records
- // and aliases can be checked without mutating even the synthetic database.
  await build({entryPoints:['lib/customer-responsibility.ts'],outfile:'test-output/customer-responsibility-unit.mjs',bundle:true,platform:'node',format:'esm',packages:'external'});
  const permissions=await import('../test-output/customer-responsibility-unit.mjs');
  const explicit={...team,salesName:users.teamB.displayName,salesMemberIds:[],serviceName:users.teamB.displayName,serviceMemberIds:[id('teamA')]};
@@ -124,8 +120,6 @@ export async function runCustomerResponsibilityCases({ok,call,state,pass,rawReco
  assert.deepEqual(Buffer.from(await (await call(attachmentUrl,undefined,users.teamB)).arrayBuffer()),attachmentBytes);
  pass('同组附件和交接按明确客服侧共享；清除成员立即收回附件历史，销售提交与PMC接单排期不因共享放开');
 
- // Omitted fields mean preserve unless the corresponding human responsibility
- // changes; null is the administrator's explicit reset to legacy name mapping.
  const saveWithoutLists={...team,expectedVersion:team.version,serviceName:users.other.displayName};
  for(const key of permissions.customerResponsibilityListKeys)delete saveWithoutLists[key];
  team=(await ok('customer-save',saveWithoutLists)).item;

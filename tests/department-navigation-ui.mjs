@@ -1,4 +1,3 @@
-// Synthetic state and authorized-list tests only: no production data or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';
@@ -13,7 +12,6 @@ for(const name of ['factory-order','engineering-department'])await build({entryP
  b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));
  b.onResolve({filter:/^\.\/ui$/},()=>({path:'ui',namespace:'synthetic'}));
  b.onResolve({filter:/engineering-(drawing-panel|sop-panel|task-board)$/},a=>({path:a.path,namespace:'synthetic'}));
- // Isolate the spreadsheet DOM and auxiliary sales panels from navigation/dirty-state assertions.
  b.onResolve({filter:/excel-table$/},()=>({path:'excel-table',namespace:'synthetic'}));
  b.onResolve({filter:/sales-(color-fields-panel|order-sources-panel)$/},a=>({path:a.path,namespace:'synthetic'}));
  b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='react'?react:a.path==='react/jsx-runtime'?jsx:a.path==='@tanstack/react-query'?`export function useQuery(o){globalThis.__departmentQueryOptions=o;const q=globalThis.__departmentQuery;return {...q,data:q.data?{records:o.queryKey.at(-1)==='drawing-data'?q.data.drawings:q.data.sops}:undefined};}`:a.path==='button'?`export const Button='button';`:a.path==='ui'?`export const Input='input',Empty='empty';export async function request(){throw Error('unexpected request');}`:a.path==='lucide-react'?`export const Download='icon',FileImage='icon',Languages='icon',Save='icon',Send='icon',Upload='icon';`:a.path==='excel-table'?`export const ExcelTable='table';const filters={};export function useExcelColumnFilters(rows){return {rows,total:rows.length,filters,clearFilters(){},setFilter(){},values(){return []}};}`:a.path.includes('color-fields-panel')?`export const SalesColorFieldsPanel='sales-color-fields-panel';`:a.path.includes('order-sources-panel')?`export const SalesOrderSourcesPanel='sales-order-sources-panel';`:a.path.includes('drawing-panel')?`export const EngineeringDrawingPanel='drawing-panel';`:a.path.includes('sop-panel')?`export const EngineeringSopPanel='sop-panel';`:`export const EngineeringTaskBoard='task-board';`}));
@@ -68,7 +66,6 @@ const tasks=nodes().find(n=>n.type==='task-board').props.tasks;
 assert.deepEqual(tasks.filter(task=>task.attention).map(task=>task.id),['flagged','legacy-flagged','import-approved','done','cancelled']);
 assert.equal(tasks.find(task=>task.id==='history').status,'未完成');
 assert.equal(tasks.find(task=>task.id==='import-approved').status,'已完成');
-// Exercise the actual board's terminal-state exclusion, not a duplicate predicate.
 await build({entryPoints:['app/engineering-task-board.tsx'],outfile:'test-output/engineering-task-board-ui.mjs',bundle:true,platform:'node',format:'esm',packages:'external',loader:{'.css':'empty'}});
 const {EngineeringTaskBoard}=await import(pathToFileURL(path.resolve('test-output/engineering-task-board-ui.mjs')).href);
 const {renderToStaticMarkup}=await import('react-dom/server'),{createElement}=await import('react');

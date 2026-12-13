@@ -1,8 +1,6 @@
-import {personnelTypeOf,all,type Entity,type Member,type State} from './domain';
+import {recordOfKind,personnelTypeOf,all,type Entity,type Member,type State} from './domain';
 import {projectAccess,projectServiceMemberIds,type CustomerProject} from './customer-projects';
 
-// Confirmed collaboration policy: assignment grants access to this task only.
-// Existing project/customer permissions and the old two-stage task review stay separate.
 export const collaborationTaskKind='customer_project_collaboration_task' as const;
 export const collaborationStepKeys=['directory','overview','communication','drawings','quotes','samples','finance','documents','orders','after-sales'] as const;
 export const collaborationDepartments=['sales','service','pmc','purchasing','engineering','factory','finance','other'] as const;
@@ -43,9 +41,8 @@ export function projectCollaborationPermissions(s:State,member:Member,task:Proje
 }
 
 const historyFields=new Set(['roundId','stepKey','department','ownerId','title','description','dueDate','status']);
-/** Explicit projection also applies to mutation/replay responses. Never return unknown record fields. */
 export function projectCollaborationTaskDto(s:State,member:Member,task:ProjectCollaborationTask):ProjectCollaborationTaskDto{
- const project=collaborationTaskProject(s,task),customer=project&&all(s,'customer_account').find(c=>c.id===project.customerId),owner=all(s,'member').find(m=>m.id===task.ownerId);
+ const project=collaborationTaskProject(s,task),customer=project&&recordOfKind(s,'customer_account',project.customerId),owner=recordOfKind(s,'member',task.ownerId);
  const history=(Array.isArray(task.history)?task.history:[]).map(event=>({id:event.id,actorId:event.actorId,actorName:event.actorName,at:event.at,action:event.action,comment:event.comment,...(Array.isArray(event.changes)?{changes:event.changes.filter(change=>historyFields.has(change.field)).map(change=>({field:change.field,before:change.before,after:change.after}))}:{})}));
  return {id:task.id,kind:collaborationTaskKind,version:task.version,projectId:task.projectId,customerId:task.customerId,roundId:task.roundId||'',roundTitle:task.roundId?all(s,'customer_project_round').find(r=>r.id===task.roundId&&r.projectId===task.projectId&&r.customerId===task.customerId)?.title||'待核查轮次':'项目级（不指定轮次）',stepKey:task.stepKey,department:task.department,ownerId:task.ownerId,title:task.title,description:task.description,dueDate:task.dueDate,status:task.status,result:task.result,history,createdById:task.createdById,createdBy:task.createdBy,createdAt:task.createdAt,updatedBy:task.updatedBy,updatedAt:task.updatedAt,completedBy:task.completedBy||'',completedAt:task.completedAt||'',acknowledgedBy:task.acknowledgedBy||'',acknowledgedAt:task.acknowledgedAt||'',projectTitle:project?.title||'',projectCode:project?.code||'',customerLabel:customer?.customer||'',ownerName:owner?.name||'',stepLabel:collaborationStepLabels[task.stepKey]||'',...projectCollaborationPermissions(s,member,task)};
 }

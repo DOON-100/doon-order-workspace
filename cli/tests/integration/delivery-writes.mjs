@@ -1,4 +1,3 @@
-// W7 evidence and actual shipment registration. No carrier, email, ERP, or production request.
 import assert from 'node:assert/strict';import fs from 'node:fs/promises';import path from 'node:path';import {randomUUID} from 'node:crypto';import {execFileSync} from 'node:child_process';import {DatabaseSync} from 'node:sqlite';
 import {StateStore,windowsCodec} from '../../dist/state.js';import {FoundationService} from '../../dist/service.js';import {DeliveryWriteService} from '../../dist/delivery-write.js';import {deliveryWriteCommands} from '../../dist/delivery-write-catalog.js';import {main} from '../../dist/program.js';
 export async function verifyDeliveryWrites({services,dir,origin,env,root,pass,nativeCommands=process.platform==='win32',runtime}){

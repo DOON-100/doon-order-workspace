@@ -1,13 +1,15 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
+import {today as day} from '@/lib/business-date';
 import {ExcelTable} from './excel-table';
 import {clientId} from '@/lib/client-id';
 import {businessTeamFetch} from './business-team-client';
-import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import {businessNames,businessSections,businessDocumentTypes} from '@/lib/handoff-business-catalog';
 import type {Data} from './workspace';
-import './handoff-business.css';
+import './styles/handoff-business.css';
 import {FrameworkFinanceTaskPanel} from './framework-finance-task-panel';
 import {PaymentProofInboxPanel} from './payment-proof-inbox-panel';
 
@@ -39,7 +41,7 @@ async function api(action:string,body?:unknown,signal?:AbortSignal){
 }
 const fromRow=(r:Row):Draft=>({id:r.id,expectedVersion:r.version,kind:r.kind==='handoff_business_source'?'source':'document',type:r.type,customerId:r.customerId,projectId:r.projectId,orderId:r.orderId,number:r.number,fields:{...r.fields},lines:r.lines.map((l:Row)=>({...l})),sourceRefs:r.sourceRefs.map((v:Row)=>({...v})),originRefs:(r.originRefs||[]).map((v:Row)=>({...v}))});
 const serial=(x:unknown)=>JSON.stringify(x);
-const day=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+
 const title=(o:Row)=>`${o.orderNo} · ${o.drawing||'款号待核对'}${o.color?' / '+o.color:''}${o.lens?' / '+o.lens:''}`;
 
 export function HandoffBusinessPanel({data,onNavigate,onDirtyChange,initialSection='documents',quotePanel,initialContext}:{data:Data;onNavigate:(view:string,context?:InitialContext)=>void;onDirtyChange?:(dirty:boolean)=>void;initialSection?:string;quotePanel?:ReactNode;initialContext?:InitialContext}){
@@ -49,7 +51,7 @@ export function HandoffBusinessPanel({data,onNavigate,onDirtyChange,initialSecti
  const [section,setSection]=useState(initialSection),[audience,setAudience]=useState('customer'),[reviewDirty,setReviewDirty]=useState(false),[fundingReview,setFundingReview]=useState<Row|null>(null),[configDirty,setConfigDirty]=useState(false),[customer,setCustomer]=useState(''),[order,setOrder]=useState(''),[search,setSearch]=useState(''),[financeFilter,setFinanceFilter]=useState(''),[draft,setDraft]=useState<Draft|null>(null),[baseline,setBaseline]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState<{action:string;body:Row|FormData}|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[history,setHistory]=useState<Row|null>(null),[historyScope,setHistoryScope]=useState(''),[generation,setGeneration]=useState<{source:Row;type:string;number:string;piId:string;targetId?:string;expectedVersion?:number}|null>(null);
  const [financeTaskDirty,setFinanceTaskDirty]=useState(false);
  const dirty=financeTaskDirty||!!draft&&serial(draft)!==baseline||!!generation||!!pending||busy||reviewDirty||configDirty||!!fundingReview?.note,dirtyRef=useRef(dirty);dirtyRef.current=dirty;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{const fn=(e:BeforeUnloadEvent)=>{if(dirtyRef.current){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',fn);return()=>window.removeEventListener('beforeunload',fn);},[]);
  const guard=()=>!dirtyRef.current||(!busy&&!pending&&window.confirm('有未保存的业务资料，确定放弃本次输入吗？'));
  const live=draft?.id?feed.items.find(r=>r.id===draft.id):null;
@@ -149,7 +151,7 @@ export function ProductionReviewPanel({data,onDirtyChange,settings=false}:{data:
  const client=useQueryClient(),q=useQuery({queryKey:['handoff-production-review',data.me.id,data.revision],queryFn:({signal})=>api('review-data',undefined,signal)}),value=q.isError?null:q.data;
  const [selected,setSelected]=useState(''),[selectedVersion,setSelectedVersion]=useState(0),[selectedPolicy,setSelectedPolicy]=useState(0),[lead,setLead]=useState(''),[supervisor,setSupervisor]=useState(''),[note,setNote]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState<{action:string;body:Row}|null>(null);
  const dirty=!!note||!!lead||!!supervisor||!!pending||busy;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{const prevent=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[dirty]);
  const run=async(action:string,body:Row)=>{if(busy)return;setBusy(true);setError('');try{await api(action,body);setPending(null);setNote('');setLead('');setSupervisor('');setNotice('已保存指定版本的岗位操作；是否生效取决于两位不同人员对同一当前版本的确认。');await Promise.allSettled([client.invalidateQueries({queryKey:['handoff-production-review']}),client.invalidateQueries({queryKey:['handoff-business']})]);}catch(e){setError((e as Error).message);if(!(e instanceof BusinessRequestError)||!e.definitive)setPending({action,body});else setPending(null);}finally{setBusy(false);}};
  const drawing=value?.drawings?.find((r:Row)=>r.id===selected),canView=!!value&&(settings?value.canConfigure:!!value.reviewerRole);
@@ -164,7 +166,7 @@ export function EngineeringServiceConfigPanel({data,onDirtyChange}:{data:Data;on
  const config=q.isError?null:q.data?.serviceConfig;
  const [draft,setDraft]=useState<Row|null>(null),[pending,setPending]=useState<Row|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const dirty=!!draft||!!pending||busy;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{const fn=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',fn);return()=>window.removeEventListener('beforeunload',fn);},[dirty]);
  const update=(key:string,value:string|number)=>setDraft(d=>({...d||{expectedVersion:config.version,drawingRoot:config.drawingRoot,quoteRoot:config.quoteRoot,leadDays:config.leadDays},[key]:value}));
  const save=async(body:Row)=>{if(busy)return;setBusy(true);setError('');try{await api('service-config',body);setPending(null);setDraft(null);setNotice('路径与提醒设置已保存。未挂载、同步或读取共享盘。');await Promise.allSettled([client.invalidateQueries({queryKey:['handoff-business']})]);}catch(e){setError((e as Error).message);if(!(e instanceof BusinessRequestError)||!e.definitive)setPending(body);else setPending(null);}finally{setBusy(false);}};

@@ -1,4 +1,3 @@
-// Consistent, private, fresh-destination backup. Source connection is read-only.
 import {DatabaseSync,backup} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +8,7 @@ assert.equal(source,path.join(root,'lan-data'),'Unexpected production backup sou
 assert.equal(path.dirname(target),path.join(root,'test-output'),'Backup must remain in the private test-output directory');
 assert(/^ar-workspace-data-backup-\d{8}-\d{6}(?:-\d+)?$/.test(path.basename(target)),'Unexpected backup destination');
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-await fs.mkdir(target); // Refuse to overwrite an existing backup.
+await fs.mkdir(target);
 const original=new DatabaseSync(path.join(source,'workspace.sqlite'),{readOnly:true});
 try{await backup(original,path.join(target,'workspace.sqlite'));}finally{original.close();}
 await fs.cp(path.join(source,'files'),path.join(target,'files'),{recursive:true,errorOnExist:true,force:false});

@@ -12,7 +12,6 @@ const display=(field:SalesColorField|NonNullable<SalesColorCatalog['orderFields'
  ...('notes' in field&&field.notes?{notes:field.notes}:{}),
 });
 
-/** Labels only: never mutates source snapshots, values, column slots or permissions. */
 export function salesOrderDisplayLabels(catalog:SalesColorCatalog|null,records:SalesOrderSourceRecord[]):SalesOrderDisplayLabels{
  const labels:SalesOrderDisplayLabels=Object.create(null);
  if(!catalog||!records.length)return labels;
@@ -20,8 +19,6 @@ export function salesOrderDisplayLabels(catalog:SalesColorCatalog|null,records:S
  const reserved=new Set<string>(salesOrderFieldKeys);
  const names=new Set(records.flatMap(record=>record.source.lines.flatMap(line=>line.colorFields.map(field=>field.standardZh))).filter(Boolean));
  for(const name of names){
-  // A legacy source has no dictionary ID. Only a unique exact name/approved
-  // historical alias can relabel it; fuzzy or ambiguous matches keep the source.
   if(reserved.has(name))continue;
   const result=matchSalesColorField(catalog,name);
   if(result.status==='matched'&&result.basis==='dictionary-exact'&&result.field)labels[name]=display(result.field);

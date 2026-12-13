@@ -42,10 +42,8 @@ namespace DoonPanelPreview {
    string text=FrontText(row);
    string fromSource=UniqueBoard(FrontBoardCandidates(text)),saved=CodingEngine.Clean(row.Board),previous=Board(text);
    if(HasFormula(row.Source,"P10")){
-    // Older drafts may have stored the formula's cached value as an automatic board ID.
     return string.IsNullOrWhiteSpace(row.Note)&&(PriceParser.Key(saved)==PriceParser.Key(fromSource)||PriceParser.Key(saved)==PriceParser.Key(previous))?"":saved;
    }
-   // Existing drafts can contain an uppercased ID from the previous automatic extraction.
    return saved==""||saved==previous?fromSource:saved;
   }
   public static string Expected(OrderLine row,CodingRule rule){string middle=Middle(row,rule),p1=CustomerTemplate(row.Source)?Plating(row):"";return string.Join("-",new[]{CustomerTemplate(row.Source)?OrderMaterial.Category(row):rule.Category,row.Customer,row.Drawing,Model(row.Model)}.Concat(p1==""?new string[0]:new[]{p1}).Concat(middle==""?new string[0]:new[]{middle}).Concat(new[]{row.Color}).Select(CodingEngine.Clean).Where(v=>v!=""));}

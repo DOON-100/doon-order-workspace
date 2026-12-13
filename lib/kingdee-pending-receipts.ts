@@ -36,7 +36,6 @@ function object(value:unknown):Source|null{
 }
 
 function field(value:unknown){
- // IDs must arrive as strings so a JSON number cannot silently lose significant digits.
  return typeof value==='string'&&value.length<=100&&value.trim()===value?value:'';
 }
 
@@ -183,7 +182,6 @@ async function resolveReceiptGroup(group:ReceiptGroup,read:ReceiptRead,sourceLin
  }
  for(const lines of candidates.values())for(const totals of lines.values()){
   const {lookup,primary,aux}=totals;
-  // The source executed amount only checks that every relevant receipt was accounted for.
   if(!totals.valid||!equal(primary,lookup.executed))continue;
   const received=exactNumber(primary);
   if(received===undefined)continue;
@@ -193,7 +191,6 @@ async function resolveReceiptGroup(group:ReceiptGroup,read:ReceiptRead,sourceLin
  }
 }
 
-/** Verify purchase receipt evidence without making the procurement snapshot depend on the optional API. */
 export async function resolveKingdeePendingReceipts(config:KingdeeConfig,lookups:KingdeePendingReceiptLookup[],signal:AbortSignal,full:boolean,ensureActive?:()=>Promise<void>){
  signal.throwIfAborted();
  if(!lookups.length)return;

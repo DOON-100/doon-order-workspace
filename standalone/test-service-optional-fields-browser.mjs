@@ -5,7 +5,6 @@ import {spawn,execFileSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {pathToFileURL} from 'node:url';
 
-// 测试环境，不含正式业务数据；独立目录、端口及合成客户。
 const dist=path.resolve(process.env.DOON_BUILD_DIR||'test-output/service-customer-search-build');
 const dir=await fs.mkdtemp(path.resolve('test-output/service-customer-search-'));
 const origin='http://127.0.0.1:18826';

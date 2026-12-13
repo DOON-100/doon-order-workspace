@@ -1,4 +1,3 @@
-// Exact policy update, with reviewed member/account identity checks. No password/session queries.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';

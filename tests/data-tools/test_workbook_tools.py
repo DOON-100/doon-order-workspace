@@ -1,5 +1,3 @@
-"""Synthetic-only integration coverage for portable workbook commands."""
-
 import hashlib
 import importlib.util
 import json
@@ -50,7 +48,6 @@ def fixture(folder):
         if cell.get("r") == "C2":
             cell.find(f"{{{SS}}}v").text = "42"
     parts["xl/worksheets/sheet1.xml"] = ET.tostring(root, encoding="utf-8")
-    # This is the synthesized fixture, not a production or supplied input.
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in parts.items():
             archive.writestr(name, data)

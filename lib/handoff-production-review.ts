@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import type {BusinessRow} from './handoff-business';
 import {businessEvidenceCurrent} from './handoff-business-evidence';
@@ -8,7 +8,7 @@ import {assertProjectNotTrashed} from './customer-projects';
 export const productionReviewPolicyId='handoff_business_production_review_policy';
 export const productionReviewPolicySchema=z.object({token:z.string().uuid(),expectedVersion:z.number().int().min(0),drawingLeadMemberId:z.string().trim().min(1).max(160),engineeringSupervisorMemberId:z.string().trim().min(1).max(160)}).strict();
 const signSchema=z.object({token:z.string().uuid(),sourceId:z.string().trim().min(1).max(160),expectedVersion:z.number().int().positive(),expectedPolicyVersion:z.number().int().positive(),decision:z.enum(['confirm','return']),note:z.string().trim().min(1).max(6000)}).strict();
-function policy(s:State){return all(s,'handoff_business_policy').find(r=>r.id===productionReviewPolicyId);}
+function policy(s:State){return recordOfKind(s,'handoff_business_policy',productionReviewPolicyId);}
 function role(s:State,m:Member){const p=policy(s);if(!m.active||!p||p.drawingLeadMemberId===p.engineeringSupervisorMemberId)return '';return p.drawingLeadMemberId===m.id?'drawing_lead':p.engineeringSupervisorMemberId===m.id?'engineering_supervisor':'';}
 const active=(s:State,id:string)=>all(s,'member').some(m=>m.id===id&&m.active&&!['supplier','viewer','programmer'].includes(m.role));
 export function productionAdoption(s:State,r:BusinessRow){
@@ -22,7 +22,6 @@ export function productionAdoption(s:State,r:BusinessRow){
 export function productionReviewData(s:State,m:Member){
  const p=policy(s),reviewerRole=role(s,m),sources=reviewerRole?(all(s,'handoff_business_source') as BusinessRow[]).filter(r=>r.type==='engineering_drawing'):[];
  return {reviewerRole,policyVersion:p?.version||0,policy:m.role==='admin'?p||null:null,canConfigure:m.active&&m.role==='admin',members:m.role==='admin'?all(s,'member').filter(r=>active(s,r.id)).map(r=>({id:r.id,name:r.name,role:r.role})):[],
-  // Assigned reviewers receive only drawing identity and evidence. No CRM, prices or finance scope is implied.
   drawings:sources.map(r=>({id:r.id,version:r.version,number:r.number,style:r.fields.style,versionLabel:r.fields.versionLabel,title:r.fields.title,drawingNumber:r.fields.drawingNumber,path:r.fields.path,date:r.fields.date,confirmedBy:r.fields.confirmedBy,customerConfirmation:r.fields.customerConfirmation,attachments:all(s,'handoff_business_attachment').filter(a=>a.recordId===r.id&&a.customerId===r.customerId).map(a=>({id:a.id,filename:a.filename,hash:a.hash,sourceVersion:a.sourceVersion})),...productionAdoption(s,r)}))};
 }
 export async function productionReviewPost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
@@ -30,7 +29,7 @@ export async function productionReviewPost(action:string,req:Request,s:State,m:M
  const isPolicy=action.endsWith('review-policy'),parsed=(isPolicy?productionReviewPolicySchema:signSchema).safeParse(await req.json());if(!parsed.success)throw new AppError(parsed.error.issues[0].message);const input=parsed.data as any;
  if(isPolicy&&m.role!=='admin')throw new AppError('仅管理员可按已核实人员配置双签岗位',403);
  const reviewerRole=role(s,m);if(!isPolicy&&!reviewerRole)throw new AppError('仅已配置画图组长或工程主管可签核，管理员不默认代签',403);
- if(!isPolicy){const source=all(s,'handoff_business_source').find(r=>r.id===input.sourceId&&r.type==='engineering_drawing');if(source?.projectId){const project=all(s,'customer_project').find(p=>p.id===source.projectId);if(project)assertProjectNotTrashed(project);}}
+ if(!isPolicy){const source=all(s,'handoff_business_source').find(r=>r.id===input.sourceId&&r.type==='engineering_drawing');if(source?.projectId){const project=recordOfKind(s,'customer_project',source.projectId);if(project)assertProjectNotTrashed(project);}}
  const fingerprint=JSON.stringify({action,input}),prior=s.records.find(r=>r.id==='handoff_business_request_'+input.token);
  if(prior){if(prior.kind!=='handoff_business_request'||prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('操作编号冲突',409);return json({ok:true,idempotent:true,...productionReviewData(s,m)});}
  const p=policy(s);let updates:Entity[]=[];

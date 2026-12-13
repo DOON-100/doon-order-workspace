@@ -4,7 +4,6 @@ export const IE_DRAFT_IMPORT_MAX_BYTES=8*1024*1024;
 export type IeDraftImportCustomer={id:string;customer:string;customerCode:string};
 const labels:Record<string,string>={customerAccountId:'客户',quoteNo:'报价编号',quoteDate:'报价日期',validUntil:'有效期',batchId:'批次',exchangeRateCnyPerUsd:'汇率',exchangeRateDate:'汇率日期',exchangeRateSource:'汇率来源',lines:'产品',materials:'材料',processes:'工艺',outsourcing:'外发',tooling:'一次性费用',manualAdjustments:'人工调整',basePrice:'基价',unitPrice:'单价',difficulty:'难度系数',usage:'用量',coefficient:'系数',quantityMin:'数量下限',quantityMax:'数量上限',drawingNo:'图纸编号',drawingRevision:'图纸版本',id:'行编号',name:'名称',lossRate:'损耗比例',reason:'原因',value:'金额'};
 
-/** Importing prepares a new local draft only. Identity, versions and permissions never come from a file. */
 export function parseIeQuoteDraftImport(text:string,customers:readonly IeDraftImportCustomer[]):{fields:IeQuoteFields;customer:IeDraftImportCustomer}{
  if(new TextEncoder().encode(text).byteLength>IE_DRAFT_IMPORT_MAX_BYTES)throw new Error('报价草稿文件不能超过 8 MB。');
  let input:unknown;try{input=JSON.parse(text.replace(/^\uFEFF/,''));}catch{throw new Error('无法读取报价草稿文件，请选择按中台报价字段准备的有效草稿资料。');}

@@ -6,20 +6,16 @@ import {ArrowUpRight,Download,RefreshCw,Package,Truck,ClipboardList,Clock3} from
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import {getBusinessTeamScope} from './business-team-client';
-import './kingdee-pending-details.css';
+import './styles/kingdee-pending-details.css';
 import {BusinessTeamDownloadButton} from './business-team-download';
 import {request} from './ui';
 import {dateValue,today} from '@/lib/ledger';
-import {consumePendingDashboardHandoff,matchesPendingDashboardPreset,setPendingDashboardHandoff,type PendingCloseScope,type PendingDashboardPreset,type PendingTimeRange} from '@/lib/kingdee-pending-handoff';
+import {pendingColumns,getPendingSoonCutoff,type SourceRow,type Snapshot,type SourceData,consumePendingDashboardHandoff,matchesPendingDashboardPreset,setPendingDashboardHandoff,type PendingCloseScope,type PendingDashboardPreset,type PendingTimeRange} from '@/lib/kingdee-pending-handoff';
 import {supplierWorkspaceSpaces} from '@/lib/supplier-workspace';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
-import './supplier-workspace.css';
+import './styles/supplier-workspace.css';
 import {KingdeeSyncButton} from './kingdee-sync-button';
 
-type SourceRow={sourceRow:number;values:(string|number|boolean|null)[];displayValues:string[];rowType:'data'|'summary'|'blank'};
-type Metadata={filename:string;sourceAsOf:string;sourceFilter:string;sourceSheet:string;sourceAccount?:string;importedAt:string;rowCount:number;orderCount:number;supplierCount:number;quantityMeaning:string;apiAddedCount?:number;syncMode?:string;fullSyncedAt?:string;scope?:'all'|'authorized';fullSyncPending?:boolean;windowFrom?:string;windowTo?:string};
-type Snapshot={id:string;headers:string[];rows:SourceRow[];metadata:Metadata};
-type SourceData={snapshot:Snapshot|null;canImport:boolean;canDownloadOriginal:boolean;history:Array<{id:string;metadata:Metadata}>};
 const sourceUrl='https://tf.jdy.com/ierp/index.html?formId=home_page';
 const dateText=(value:string)=>value?new Date(value).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'—';
 
@@ -32,15 +28,15 @@ export function KingdeePendingPanel({overview=false,onNavigate,onDirtyChange}:{o
  const [q,setQ]=useState(()=>initialHandoff?.q||''),[supplier,setSupplier]=useState(()=>initialHandoff?.supplier||''),[buyer,setBuyer]=useState(()=>initialHandoff?.buyer||''),[period,setPeriod]=useState<string>(()=>initialHandoff?.period||'all'),[quickInStatus,setQuickInStatus]=useState(''),[page,setPage]=useState(0),[showSummary,setShowSummary]=useState(false);
  const [dashboardFilter,setDashboardFilter]=useState<{label:string;closeScope?:PendingCloseScope;timeRange?:PendingTimeRange;itemName?:string;preset?:PendingDashboardPreset}|null>(()=>initialHandoff?{label:initialHandoff.label,closeScope:initialHandoff.closeScope,timeRange:initialHandoff.timeRange,itemName:initialHandoff.itemName,preset:initialHandoff.preset}:null);
  const sourceRows=useMemo(()=>(snapshot?.rows||[]).filter(row=>row.rowType==='data'),[snapshot]);
- const index=(name:string)=>headers.indexOf(name),cell=(row:SourceRow,name:string)=>String(row.displayValues[index(name)]??'').trim();
+ const {index,cell,receipt}=useMemo(()=>pendingColumns(headers),[headers]);
  const receivedIndex=index('已入库数量'),receivedAuxIndex=index('已入库辅助数量');
  const hasUnverifiedReceipt=sourceRows.some(row=>receivedIndex>=0&&row.values[receivedIndex]==null||receivedAuxIndex>=0&&/^BL/i.test(cell(row,'商品编码'))&&row.values[receivedAuxIndex]==null);
  const suppliers=useMemo(()=>[...new Set(sourceRows.map(row=>cell(row,'供应商')).filter(Boolean))].sort(),[sourceRows,headers]);
  const buyers=useMemo(()=>[...new Set(sourceRows.map(row=>cell(row,'业务员')).filter(Boolean))].sort(),[sourceRows,headers]);
- const currentDate=useMemo(()=>today(),[]),weekEnd=useMemo(()=>new Date(new Date(currentDate+'T00:00:00Z').getTime()+7*86400000).toISOString().slice(0,10),[currentDate]);
+ const currentDate=useMemo(()=>today(),[]),weekEnd=useMemo(()=>getPendingSoonCutoff(currentDate),[currentDate]);
  const dueDate=(row:SourceRow)=>dateValue(cell(row,'预计交货日期'))||dateValue(row.values[index('预计交货日期')]);
  const late=(row:SourceRow)=>{const due=dueDate(row);return !!due&&due<currentDate;};
- const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(!quickInStatus||cell(row,'行入库状态')===quickInStatus)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),itemCode:cell(row,'商品编码'),orderedQuantity:row.values[index('数量')],receivedQuantity:row.values[receivedIndex],auxiliaryUnit:cell(row,'辅助单位'),orderedAuxQuantity:row.values[index('辅助数量')],receivedAuxQuantity:row.values[receivedAuxIndex],receivedAuxUnit:index('已入库辅助单位')>=0?cell(row,'已入库辅助单位'):undefined,closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName,dashboardFilter.timeRange))),[sourceRows,headers,q,supplier,buyer,quickInStatus,period,dashboardFilter,currentDate,weekEnd]);
+ const baseRows=useMemo(()=>sourceRows.filter(row=>(!q||row.displayValues.join(' ').toLowerCase().includes(q.toLowerCase()))&&(!supplier||cell(row,'供应商')===supplier)&&(!buyer||cell(row,'业务员')===buyer)&&(!quickInStatus||cell(row,'行入库状态')===quickInStatus)&&(period==='all'||period==='late'&&late(row)||period==='week'&&dueDate(row)>=currentDate&&dueDate(row)<=weekEnd)&&(!dashboardFilter||matchesPendingDashboardPreset({po:cell(row,'单据编号'),dueIso:dueDate(row),inStatus:cell(row,'行入库状态'),unit:cell(row,'单位'),itemName:cell(row,'商品名称')||cell(row,'商品编码'),...receipt(row),closeStatus:cell(row,'关闭状态'),rowCloseStatus:cell(row,'行关闭状态')},dashboardFilter.preset,dashboardFilter.closeScope,currentDate,dashboardFilter.itemName,dashboardFilter.timeRange))),[sourceRows,headers,q,supplier,buyer,quickInStatus,period,dashboardFilter,currentDate,weekEnd]);
  const metricCounts=useMemo(()=>{
   const pos=new Set<string>();
   let lateN=0,weekN=0,unreceivedN=0;

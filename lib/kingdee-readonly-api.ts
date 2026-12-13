@@ -33,8 +33,6 @@ export function kingdeeDetailRows(detail:Record<string,unknown>,orderId:string,o
   const line=object(raw),lineId=sourceId(line.id);if(lineIds.has(lineId))throw new AppError('金蝶商品行标识重复，本次查询未完成。',409);lineIds.add(lineId);
   if(!orderScope&&line.entry_realio_status==='C'){excludedComplete++;continue;}
   const uncertain=!orderScope&&!['A','Z'].includes(sourceText(line.entry_realio_status));if(uncertain)unknown++;
-  // qty is the source order quantity, never inferred as remaining quantity.
-  // due_date is a settlement date; only delivery_date is shown as delivery date.
   const values=[text(detail.bill_no),text(detail.bill_date),text(detail.supplier_name),text(detail.emp_name),label(detail.bill_close_state,closeLabels),text(line.material_number),text(line.material_name),text(line.material_model),text(line.unit_name),text(line.qty),text(line.delivery_date),label(line.entry_realio_status,stateLabels),label(line.close_state,lineCloseLabels),text(line.comment),orderId,lineId];
   const row:KingdeeQueryRow={id:orderId+':'+lineId,values,uncertain};
   if(orderScope){
@@ -47,7 +45,6 @@ export function kingdeeDetailRows(detail:Record<string,unknown>,orderId:string,o
  return {rows,excludedComplete,unknown};
 }
 
-/** Capture each order once. Optional page verification is for read-only diagnostics. */
 export async function readKingdeePurchasePage(config:KingdeeConfig,page:number,signal:AbortSignal,options:{start?:string;end?:string;verifyPage?:boolean}={}):Promise<KingdeeQueryPage>{
  const startedAt=new Date().toISOString();
  const query={page:String(page),page_size:String(pageSize),bill_status:'C',...(options.start?{start_bill_date:options.start}:{}),...(options.end?{end_bill_date:options.end}:{})};
@@ -66,13 +63,10 @@ export async function readKingdeePurchasePage(config:KingdeeConfig,page:number,s
  return {readOnly:true,page,pages:first.pages,count:first.count,orderIds:first.ids,rows,excludedComplete,unknown,startedAt,finishedAt:new Date().toISOString()};
 }
 
-/** Live read only: no commit(), bucket writes, audit records, import batches or timers. */
 export async function kingdeeReadonlyGet(action:string,req:Request,m:Member):Promise<Response|null>{
  const supplier=await kingdeeSupplierDiagnosticGet(action,req,m);if(supplier)return supplier;
  if(!['kingdee-readonly-status','kingdee-readonly-query'].includes(action))return null;
  if(!m.active||!broad(m))throw new AppError('仅现有 PMC / 采购和管理员可查询金蝶采购原表。',403);
- // The API's customer-order mapping is not verified. Never bypass a selected group
- // by returning company-wide live records to a group-scoped request.
  if(req.headers.get(businessTeamHeader)?.trim())throw new AppError('金蝶实时查询尚未建立业务小组关联，请在有全表权限的全部范围查询。',403);
  const config=kingdeeConfig();
  if(action==='kingdee-readonly-status')return json({readOnly:true,configured:!!config,message:config?'可按单据日期查询金蝶采购订单。':'尚未配置金蝶只读连接，请管理员在服务器私有运行配置中设置应用、正式实例及目标账套。'});

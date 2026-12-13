@@ -22,6 +22,22 @@ for(const action of ['data','data?scope=navigation','business-team-data']){
 }
 console.log('PASS navigation keeps shared lightweight/full identity reads alive and cancels the previous page list');
 
+{
+ const queue=new WorkspaceReadQueue(0);
+ queue.setScope('member-a:all');
+ queue.setPage('imports');
+ let release;
+ const pending=queue.read(':data?includeAudit=0&scope=imports',async()=>{
+  await new Promise(resolve=>release=resolve);
+  return Response.json({imports:[{id:'old-batch'}]});
+ });
+ queue.setScope('member-a:team-b');
+ release();
+ await assert.rejects(pending,error=>error.name==='AbortError');
+ queue.clear();
+}
+console.log('PASS changing teams drops late import history from the previous scope');
+
 const policyBuild=await build({entryPoints:['app/workspace-query-policy.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {workspaceQueryPolicy,refreshWorkspaceQueries}=await import('data:text/javascript;base64,'+Buffer.from(policyBuild.outputFiles[0].text).toString('base64'));
 const client=new QueryClient({defaultOptions:{queries:workspaceQueryPolicy}});

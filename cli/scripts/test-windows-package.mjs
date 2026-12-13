@@ -1,5 +1,3 @@
-// Accept a downloaded distribution, install it in a new private test directory,
-// exercise every supported command against a synthetic local server, then remove all test state.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -37,7 +35,6 @@ Expand-Archive -LiteralPath $Archive -DestinationPath $Destination
   run(shell,['-NoProfile','-NonInteractive','-File',expand,'-Archive',archive,'-Destination',extracted]);
   const manifest=JSON.parse(await fs.readFile(path.join(extracted,'release.json'),'utf8'));
   assert.equal(manifest.commit,expectedCommit);assert.equal(manifest.version,reference.version);assert.equal(manifest.sourceDirty,false);
-  // Independently generated local package is the trust baseline for every shipped byte, not the download service.
   assert.deepEqual(manifest.files,reference.files);assert.deepEqual(await inventory(extracted),manifest.files);
   const environment={...process.env,DOON_CLI_HOME:path.join(acceptance,'config')};delete environment.NODE_PATH;delete environment.NODE_OPTIONS;
   run(shell,['-NoProfile','-NonInteractive','-File',path.join(extracted,'install.ps1'),'-InstallRoot',installed,'-SkipPathUpdate'],environment);
@@ -45,7 +42,7 @@ Expand-Archive -LiteralPath $Archive -DestinationPath $Destination
   run(shell,['-NoProfile','-NonInteractive','-File',path.join(root,'cli/scripts/test-installed.ps1'),'-InstallRoot',installed],environment);
   const output=run(process.execPath,[path.join(root,'cli/tests/integration/sales-api.mjs'),'--cli-root',cliRoot,...(process.argv.includes('--skip-kingdee')?['--skip-kingdee']:[])],environment);
   result=JSON.parse(output.trim().split(/\r?\n/).at(-1));assert(result.testDirectoryRemoved);assert.equal(result.productionRequests,0);assert(result.testedCommands.length>0);
-  assert.deepEqual(await inventory(extracted),manifest.files); // Running and installation did not mutate the original package.
+  assert.deepEqual(await inventory(extracted),manifest.files);
 }finally{
   const base=path.resolve(os.tmpdir()),target=path.resolve(acceptance);
   if(path.dirname(target)!==base||!path.basename(target).startsWith('doon-cli-acceptance-'))throw Error('Unsafe test cleanup target');

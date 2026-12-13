@@ -1,4 +1,3 @@
-// Isolated synthetic records; no production database, files, identities or network.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
@@ -39,16 +38,28 @@ await fail('save',{...body,token:uuid(),number:'WRONG-MAP',originRefs:[{kind:'or
 await fail('save',{...body,token:uuid(),id:mapped.id,expectedVersion:1,number:'MAPPED-PO',originRefs:[]},409);
 put({...order,version:2});assert.equal((await ok('data')).items.find(r=>r.id===mapped.id).sourceChanged,true);await fail('save',{...body,token:uuid(),number:'STALE-MAP',originRefs:[{kind:'order',id:'o1',version:1}]},409);put(order);
 console.log('PASS no GET seeds, strict schema, immutable ownership, version conflict, transaction and UUID replay');
-const pi=(await ok('generate',{token:uuid(),sourceId:po.id,sourceVersion:po.version,type:'pi',number:'PI-1',piId:''})).item;
+const generatePi={token:uuid(),sourceId:po.id,sourceVersion:po.version,type:'pi',number:'PI-1',piId:''};
+const beforeTeam=state();
+await fail('generate',generatePi,403,sales);
+assert.deepEqual(state(),beforeTeam);
+put({id:'team-c1',kind:'customer_project_team',active:true,name:'Synthetic C1',customerIds:[customer.id],leaderIds:[],salesMemberIds:[sales.id,old.id],serviceMemberIds:[service.id]});
+const pi=(await ok('generate',generatePi)).item;
 let pending=(await ok('submit',{token:uuid(),id:pi.id,expectedVersion:pi.version,note:''},service)).item;
+const ordinaryAdmin=member('ordinary-admin','admin');
+put(ordinaryAdmin);
+await fail('confirm',{token:uuid(),id:pi.id,expectedVersion:pending.version,note:''},403,ordinaryAdmin);
+assert.equal((await ok('data',undefined,admin)).items.find(r=>r.id===pi.id).canConfirm,true);
+const readOnly={id:'read-only-admin',kind:'ar_access_grant',memberId:admin.id,readOnly:true,active:true};
+put(readOnly);
 await fail('confirm',{token:uuid(),id:pi.id,expectedVersion:pending.version,note:''},403,admin);
+put({...readOnly,active:false});
 await fail('confirm',{token:uuid(),id:pi.id,expectedVersion:pending.version,note:''},403,service);
 put({id:'cw1',kind:'customer_workflow_state',customerId:'c1',primarySalesMemberId:sales.id});
 await fail('confirm',{token:uuid(),id:pi.id,expectedVersion:pending.version,note:''},403,old);
 const confirmed=(await ok('confirm',{token:uuid(),id:pi.id,expectedVersion:pending.version,note:'Checked source'})).item;assert.equal(confirmed.status,'checked');
 const print=await ok('print?id='+pi.id+'&version='+confirmed.version);assert.ok(print.includes('CONTENTS CHECKED'));assert.ok(!print.includes('sourceSnapshots'));assert.ok(!print.includes(sourceFields.path));
 assert.equal((await ok('history?id='+pi.id)).history.length,3);
-console.log('PASS assigned current sales only; full source version checked; history and safe print');
+console.log('PASS PI team scope, responsible sales and designated finance administrators, read-only denial, history and safe print');
 const shipFields={date:'2026-10-05',shippingAddress:'Synthetic ship',shippingContact:'Synthetic recipient',shippingPhone:'000',courierAccount:'SYNTHETIC',cartonCount:'2',netWeight:'1',grossWeight:'2',cartonDimensions:'10x10x10',cartonDetails:'Synthetic cartons',path:'D:\\synthetic\\batch.pdf',confirmedBy:'Recorded signer',notes:'Synthetic actual list',piId:pi.id};
 const shipment=(await ok('save',{...body,token:uuid(),type:'production_shipment',number:'BATCH-1',fields:shipFields,lines:[{...line,quantity:60,unitPrice:''}],sourceRefs:[]})).item;
 const invoice=(await ok('generate',{token:uuid(),sourceId:shipment.id,sourceVersion:shipment.version,type:'invoice',number:'CI-1',piId:confirmed.id,piVersion:confirmed.version})).item;
@@ -151,7 +162,6 @@ console.log('PASS funding-only exception and deposit statement: current sales on
 
 
 
-// Full single-shipment payment requests use only an explicit original ledger, never sales statements.
 put({id:'cw1',kind:'customer_workflow_state',customerId:'c1',primarySalesMemberId:sales.id});
 const payOrder={...order,id:'pay-order',orderNo:'PAY-ORDER',customerPO:'PAY-PO'},payLine={...line,orderLineId:'pay-order'};
 const payPo={...gateSource,id:'pay-po',orderId:payOrder.id,number:'PAY-PO',lines:[payLine]};
@@ -172,7 +182,6 @@ await fail('confirm',{token:uuid(),id:request.id,expectedVersion:payPending.vers
 await ok('confirm',{token:uuid(),id:request.id,expectedVersion:payPending.version,note:''});
 assert.ok((await ok('print?id='+request.id)).includes('Posted net receipts: 370.20'));
 assert.equal(JSON.stringify(rows().filter(r=>['service_record','service_receipt','project_receipt','project_charge'].includes(r.kind))),financeBeforeRequest);
-// A new real receipt invalidates the old balance; sales assertions alone do not enter this calculation.
 put({...payReceivable,version:2});put({...payReceipt,id:'pay-receipt-2',amountCents:1000});
 assert.equal((await ok('data')).items.find(r=>r.id===request.id).sourceChanged,true);
 assert.ok((await ok('print?id='+request.id)).includes('SOURCE HAS CHANGED'));
@@ -188,7 +197,6 @@ const requestSaved={token:uuid(),id:request.id,expectedVersion:4,kind:'document'
 let alteredRequest=(await ok('save',requestSaved)).item;alteredRequest=(await ok('submit',{token:uuid(),id:request.id,expectedVersion:alteredRequest.version,note:''})).item;await fail('confirm',{token:uuid(),id:request.id,expectedVersion:alteredRequest.version,note:''},409);
 console.log('PASS full single-shipment payment request: exact PI/invoice/ledger linkage, actual receipts only, duplicate prevention, immutable regeneration, balance freshness, partial/multiple/reversal rejection and amount tampering blocked');
 
-// Existing quote/internal grants do not convert current customer-service responsibility into cost access.
 const engineeringQuote={...gateSource,id:'restricted-engineering-quote',type:'engineering_quote',number:'INTERNAL-ENGINEERING',sourceRefs:[],fields:{currency:'USD',salesReferencePrice:'9.99',notes:'SYNTHETIC INTERNAL COST'},lines:[]};
 put(engineeringQuote);put({id:'synthetic-quote-policy',kind:'customer_quote_access',memberIds:[sales.id,service.id],internalMemberIds:[service.id],aliasesByMember:{}});
 put({id:'engineering-quote-history',kind:'handoff_business_history',recordId:engineeringQuote.id,customerId:'c1',version:1,snapshot:engineeringQuote});

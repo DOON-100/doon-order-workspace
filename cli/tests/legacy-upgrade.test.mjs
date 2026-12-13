@@ -1,4 +1,3 @@
-// Synthetic loopback publisher and isolated Windows installation; no employee state.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -71,16 +70,12 @@ test('legacy bootstrap discovers custom installs and authenticates with independ
  for(const [name,value]of Object.entries(preserved))assert.equal(await fs.readFile(path.join(config,name),'utf8'),value);
  assert.equal(await fs.stat(path.join(home,'config.json')).then(()=>true,()=>false),false);
  const repeat=await run(args);assert.equal(repeat.code,0,repeat.output);assert.match(repeat.output,/Already current/);
- // With no CLI on PATH, explicit roots and the normal per-user installation
- // both work. Default config already exists and must survive package placement.
  const systemPath=path.dirname(shell)+path.delimiter+path.join(process.env.SystemRoot,'System32');
  const explicit=await run([...args,'-InstallRoot',home],{Path:systemPath});assert.equal(explicit.code,0,explicit.output);
  await fs.mkdir(path.join(config,'programs'),{recursive:true});
  await fs.cp(path.join(home,'programs/0.43.1-aaaaaaaaaaaa'),path.join(config,'programs/0.43.1-aaaaaaaaaaaa'),{recursive:true});
  await fs.cp(path.join(home,'bin'),path.join(config,'bin'),{recursive:true});
  const fallback=await run(args,{Path:systemPath});assert.equal(fallback.code,0,fallback.output);assert.match(fallback.output,/Already current/);
- // A PATH entry that is not an installed CLI must never cause a silent update
- // of a different default installation or execute that unrelated command.
  const foreign=path.join(dir,'foreign');await fs.mkdir(foreign);await fs.writeFile(path.join(foreign,'doon.cmd'),'@echo should-never-run\r\n');requests.length=0;
  const unsupported=await run(args,{Path:foreign+path.delimiter+systemPath});assert.notEqual(unsupported.code,0);assert.match(unsupported.output,/not an installed bin entry/);assert.equal(requests.length,0);
  for(const [name,value]of Object.entries(preserved))assert.equal(await fs.readFile(path.join(config,name),'utf8'),value);

@@ -1,7 +1,5 @@
 import {z} from 'zod';
 
-// Source evidence only: parsing never normalizes business values or creates
-// production demand, product codes, colour values, dates, or document approvals.
 const text=(max:number)=>z.string().max(max);
 const label=(max:number)=>text(max).min(1).refine(value=>value.trim().length>0,'不能全为空白');
 const identifier=label(160).refine(value=>value===value.trim(),'标识不能带首尾空白');
@@ -39,8 +37,6 @@ export const salesOrderSourceSchema=z.object({
  source.lines.forEach((line,index)=>{
   if(ids.has(line.id))issue(['lines',index,'id'],'来源明细标识重复');ids.add(line.id);
   if(rows.has(line.sourceRow))issue(['lines',index,'sourceRow'],'来源行号重复');rows.add(line.sourceRow);
-  // Separate source slots may share a standard field or label, but a physical
-  // column must remain one slot. Never collapse slots by their translated name.
   for(const key of ['colorFields','rawFields'] as const){
    const columns=new Set<string>();
    line[key].forEach((field,fieldIndex)=>{

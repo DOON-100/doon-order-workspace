@@ -8,7 +8,6 @@ import {canVerifyProjectFinance,projectFinanceTotals,type ProjectCharge,type Pro
 
 export const businessTeamHeader='X-Workspace-Team';
 export const ungroupedBusinessTeam='__ungrouped';
-/** List responses only. Files, direct detail/history and mutations retain their own authorization. */
 const scopedActions=new Set(['acetate-boms','data','service-data','customer-project-data','customer-project-followup-data','customer-quotes','customer-quote-completed','customer-quote-templates','customer-price-archive','customer-workflow-data','customer-workflow-tasks','customer-workflow-transfers','handoff-business-data','handoff-business-review-data','unified-communication-data','factory-orders','factory-order-templates','project-finance-data','drawing-data','sop-data','framework-channels','framework-notices','framework-finance-tasks','finished-supplier-data','pmc-data','purchase-data']);
 const ids=(value:unknown):string[]=>Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[];
 const key=(value:unknown)=>clean(value).toLowerCase();
@@ -41,8 +40,6 @@ function teamIndex(s:State){
    if(resolved.teamId&&!ownTeam){if(teamId&&teamId!==resolved.teamId)return {customerId:'',teamId:'',invalid:true};teamId=teamId||resolved.teamId;}
    if(resolved.linked)linked.push(...resolved.linked);
   }
-  // A whole email / billing document may refer to several business records. It belongs
-  // to a group only when every referenced record fits that group; mixed records stay pending.
   for(const field of ['followupIds','chargeIds','adjustmentIds'])for(const id of ids(row[field])){
    if(next.has(id))continue;const related=byId.get(id);linked.push(related?association(related,next):{customerId:'',teamId:''});
   }
@@ -50,7 +47,6 @@ function teamIndex(s:State){
    const orders=ordersByNumber.get(key(row.customerOrder))||[];
    linked.push(...(orders.length?orders.map(order=>association(order,next)):[{customerId:'',teamId:''}]));
   }
-  // A nonempty explicit customer binding is authoritative, even if its account was removed.
   if(!customerId&&!explicit)customerId=customerByKey.get(key(row.customer||row.customerCode||row.customerName))||'';
   return {customerId,teamId,...(linked.length?{linked}:{})};
  };
@@ -70,7 +66,6 @@ function teamPredicate(index:ReturnType<typeof teamIndex>,teamId:string){
   return teamId===ungroupedBusinessTeam?!matched.size:matched.has(teamId);
  };
 }
-/** Export handlers call this only after obtaining their original authorized rows. */
 export function filterBusinessTeamRows<T extends Row>(s:State,rows:T[],teamId:string):T[]{
  return teamId?rows.filter(teamPredicate(teamIndex(s),teamId)):rows;
 }
@@ -86,7 +81,6 @@ export function businessTeamAuditPredicate(s:State,teamId:string){
  return teamId?auditPredicate(teamPredicate(teamIndex(s),teamId)):()=>true;
 }
 
-/** Safe directory for switching views; group membership itself never grants customer access. */
 export function businessTeamData(s:State,m:Member){
  if(!m.active||m.role==='supplier')throw new AppError('没有业务分组目录访问权限。',403);
  const index=teamIndex(s),visibleIds=new Set<string>();
@@ -100,7 +94,6 @@ export function businessTeamData(s:State,m:Member){
  return {teams,customers,members:all(s,'member').filter(member=>memberIds.has(member.id)).map(member=>({id:member.id,name:member.name}))};
 }
 
-/** Apply a display filter to an already-authorized DTO, never to the State used by an API. */
 export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamId:string,req?:Request):Row{
  const index=teamIndex(s);
  const belongs=teamPredicate(index,teamId);
@@ -119,7 +112,6 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
  };
  const filter=(rows:unknown)=>Array.isArray(rows)?rows.flatMap((row:Row)=>{
   if(!row||typeof row!=='object')return [];
-  // Receipts aggregate independently linked order lines and have no customer on the header.
   if(!associated(row)&&Array.isArray(row.lines)&&row.lines.some(hasRouting)){
    const result=nested(row);return result.lines.length?[result]:[];
   }
@@ -129,15 +121,10 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
  const collections=['customers','customerAccounts','records','items','rows','orders','projects','trashedProjects','rounds','communications','tasks','collaborationTasks','projectTasks','drawings','confirmations','quoteLinks','samples','dispatches','feedback','handovers','attachments','receipts','uploads','events','details','followups','mails','sourceBundles','quotes','selections','charges','allocations','adjustments','creditApplications','documents','notices','cases','costs','refunds','requirements','sends','reversals','pool','handoffs','poolRequests','claims','reports','comments','corrections','outsource','losses','supplierFollowups','factory','service','sourceRequests','availableOrders','shipments','reworks'];
  for(const field of collections)if(Array.isArray(data[field]))data[field]=filter(data[field]);
  if(Array.isArray(data.templates))data.templates=data.templates.filter((row:Row)=>!hasRouting(row)||belongs(row));
- // Service/project team catalogs intentionally retain all authorized choices for switching.
  if(Array.isArray(data.members))data.members=data.members.map(nested);
  if(Array.isArray(data.ownerCandidates))data.ownerCandidates=data.ownerCandidates.map(nested).filter((row:Row)=>row.customerIds.length);
- // Financial grants are complete editable configuration, already admin-only in
- // the source DTO. Cropping customerIds here would revoke hidden customers on save.
- // Keep grants and their separate grantCustomers editor catalog intact.
  if(Array.isArray(data.quoteAuthorizedCustomerIds))data.quoteAuthorizedCustomerIds=data.quoteAuthorizedCustomerIds.filter(customerBelongs);
  if(action==='data'){
-  // Import/export batches and their cached counts can span groups. They are available in the full view.
   for(const field of ['imports','ledgerImports'])data[field]=[];
   data.exports=(payload.exports||[]).filter((row:Row)=>ids(row.orderIds).length&&ids(row.orderIds).every(id=>{const order=index.byId.get(id);return !!order&&belongs(order);}));
   data.audits=(payload.audits||[]).filter(auditPredicate(belongs)).map(nested);
@@ -169,7 +156,6 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
   data.queues={...payload.queues};for(const field of ['drawings','sops','orders','factory','service','quotes'])data.queues[field]=filter(payload.queues[field]);
   data.queues.finance=scopeBusinessTeamPayload('project-finance-data',payload.queues.finance||{},s,teamId,req);
  }
- // A direct customer detail is deliberately not a list filter; its endpoint already authorizes it.
  return {...data,businessTeamScope:{teamId,mode:teamId===ungroupedBusinessTeam?'ungrouped':'team'}};
 }
 

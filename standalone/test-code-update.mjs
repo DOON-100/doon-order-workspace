@@ -1,4 +1,3 @@
-// Synthetic fixtures only; never points at lan-data or a running service.
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
@@ -58,7 +57,6 @@ checks[0].exitCode=1;
 await fs.writeFile(receipt,JSON.stringify({format:'doon-code-update-validation-v1',manifestSha256,checks}));
 await assert.rejects(()=>verifyValidation(receipt,manifestSha256),/Missing successful/);passed++;
 await assert.rejects(()=>verifyStage(project,manifestSha256),/below this project test-output/);passed++;
-// A synthetic build bound to an isolated source tree; no build or service is executed.
 const source=path.join(root,'release-source'),stage=path.join(root,'release-build');
 for(const folder of ['app','lib','components','build','public','scripts','standalone']){
  await fs.mkdir(path.join(source,folder),{recursive:true});
@@ -77,7 +75,6 @@ async function writeEvidenceFrom(directory){
 const isolatedManifest=await writeEvidenceFrom(source);
 assert.equal((await verifyStage(stage,isolatedManifest,source)).sourceRoot,source);
 assert.equal(process.cwd(),originalDirectory);passed++;
-// Default verification remains bound to the main checkout, regardless of caller cwd.
 try{
  process.chdir(source);
  await assert.rejects(()=>verifyStage(stage,isolatedManifest),/Source or build changed/);
@@ -105,7 +102,6 @@ await fs.symlink(source,linkedSource,process.platform==='win32'?'junction':'dir'
 await fs.symlink(stage,linkedStage,process.platform==='win32'?'junction':'dir');
 await assert.rejects(()=>verifyStage(stage,isolatedManifest,linkedSource),/without a link or junction/);
 await assert.rejects(()=>verifyStage(linkedStage,isolatedManifest,source),/without a link or junction/);passed++;
-// An intermediate junction must also fail, not only a linked final directory.
 await assert.rejects(()=>verifyStage(path.join(linkedSource,'app'),isolatedManifest,source),/without a link or junction/);passed++;
 await fs.symlink(path.join(source,'lib'),path.join(source,'app','linked-child'),process.platform==='win32'?'junction':'dir');
 await assert.rejects(()=>verifyStage(stage,isolatedManifest,source),/Links are not allowed/);passed++;

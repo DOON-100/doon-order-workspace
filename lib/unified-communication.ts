@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,canRead,clean,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,all,canRead,clean,optionalDay,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {assignedServiceCustomer,serviceOrderCustomerKeys} from './service-workspace';
 import {canReadProject,isProjectTrashed,projectAccess} from './customer-projects';
 import {matchesCustomerResponsibility} from './customer-responsibility';
@@ -17,7 +17,7 @@ export type Communication=Entity & {
 };
 export type CommunicationLinks={customerId:string;projectId:string;orderId:string;id?:string};
 const id=z.string().trim().min(1).max(160),text=(max:number)=>z.string().max(max).default('');
-const day=text(10).refine(value=>{try{return !value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&strictDate(value)===value;}catch{return false;}},'日期须为有效 YYYY-MM-DD');
+const day=text(10).refine(optionalDay,'日期须为有效 YYYY-MM-DD');
 const actionHashes={expectedSourceHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),expectedContentHash:z.string().regex(/^[a-f0-9]{64}$/).optional()};
 export const communicationFields={
  customerId:id,projectId:text(160),orderId:text(160),channel:z.enum(communicationChannels),
@@ -35,31 +35,29 @@ export const communicationSchemas={
  return:z.object({token:z.string().uuid(),id,expectedVersion:z.number().int().positive(),...actionHashes,comment:z.string().trim().min(1).max(6000)}).strict(),
 };
 
-/** The customer is necessary but never sufficient when project/order links exist. */
 export function communicationAccess(s:State,m:Member,links:CommunicationLinks,write=false){
  if(links.id&&!frameworkChannelAccess(s,m,links.id,write))return false;
- const customer=all(s,'customer_account').find(c=>c.id===links.customerId) as CustomerAccount|undefined;
+ const customer=recordOfKind<CustomerAccount>(s,'customer_account',links.customerId);
  if(!customer||!assignedServiceCustomer(s,m,customer))return false;
  if(write&&(!customer.active||!['admin','sales','clerk','pmc'].includes(m.role)))return false;
  if(links.projectId){
-  const project=all(s,'customer_project').find(p=>p.id===links.projectId);
+  const project=recordOfKind(s,'customer_project',links.projectId);
   if(!project||project.customerId!==customer.id||!canReadProject(s,m,project))return false;
   if(write&&(!projectAccess(s,m,customer.id).write||project.status==='archived'||isProjectTrashed(project)))return false;
  }
  if(links.orderId){
-  const order=all(s,'order').find(o=>o.id===links.orderId) as Order|undefined;
+  const order=recordOfKind<Order>(s,'order',links.orderId);
   if(!order||!canRead(m,order)||!serviceOrderCustomerKeys(s,customer).some(key=>clean(key).toLowerCase()===clean(order.customer).toLowerCase()))return false;
  }
  return true;
 }
 
-/** Internal checking grants no quote approval or sending, including for administrators. */
 export function canReviewCommunication(s:State,m:Member,row:Communication){
  if(!communicationAccess(s,m,row,true))return false;
  if(row.projectId)return all(s,'customer_project').some(p=>p.id===row.projectId&&p.customerId===row.customerId&&p.salesMemberId===m.id);
  const assignedPrimary=all(s,'customer_workflow_state').find(r=>r.customerId===row.customerId)?.primarySalesMemberId;
  if(assignedPrimary)return customerPrimarySalesMemberId(s,row.customerId)===m.id;
- const customer=all(s,'customer_account').find(c=>c.id===row.customerId) as CustomerAccount;
+ const customer=recordOfKind(s,'customer_account',row.customerId) as CustomerAccount;
  const policy=customerQuoteAccessPolicy(s),aliases=policy?.aliasesByMember[m.id]||[];
  return matchesCustomerResponsibility(customer,m,'sales',aliases);
 }

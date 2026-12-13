@@ -3,13 +3,12 @@ import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {workspaceFetch} from './workspace-read-queue';
 import {useCallback,useEffect,useMemo,useState} from 'react';
 import {CustomerDirectoryPanel} from './customer-directory-panel';
-import {ArrowRight,CheckCircle2,Download,FileSpreadsheet,RefreshCw,UploadCloud,UsersRound} from 'lucide-react';
+import {ArrowRight,FileSpreadsheet,RefreshCw,UploadCloud} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input,Empty,type Act} from './ui';
 import {promptAction} from './ui-feedback';
 import type {Data} from './workspace';
 import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
-import {CustomerTeamFields,customerTeamPayload,type CustomerTeamDraft} from './customer-team-fields';
 import {broad,productTypeOf,readsAllOrders,type CustomerAccount,type Order} from '@/lib/domain';
 
 type Side='sales'|'service'|'pmc';

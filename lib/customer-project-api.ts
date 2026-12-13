@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {personnelTypeOf,all,canRead,clean,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,personnelTypeOf,all,canRead,newId,now,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {publishWithNewObjects} from './workspace-object-publication';
 import {sha} from './workbooks';
@@ -61,7 +61,7 @@ function safeTrashedProject(project:CustomerProject){
  const {id,kind,customerId,code,title,teamId,salesMemberId,serviceMemberId,status,version,createdAt,createdBy,updatedAt,updatedBy,trashedAt,trashedBy,trashedById,trashReason}=project;
  return {id,kind,customerId,code,title,teamId,salesMemberId,serviceMemberId,serviceMemberIds:projectServiceMemberIds(project),status,version,createdAt,createdBy,updatedAt,updatedBy,trashedAt,trashedBy,trashedById,trashReason,canWrite:false,canManageAssignments:true,canManageRecycle:true};
 }
-function quoteVisible(s:State,m:Member,link:Entity){if(!link.quoteId)return true;const quote=all(s,'customer_quote').find(q=>q.id===link.quoteId) as CustomerQuote|undefined;return !!quote&&canReadCustomerQuote(s,m,quote);}
+function quoteVisible(s:State,m:Member,link:Entity){if(!link.quoteId)return true;const quote=recordOfKind(s,'customer_quote',link.quoteId) as CustomerQuote|undefined;return !!quote&&canReadCustomerQuote(s,m,quote);}
 function publicLink(s:State,m:Member,link:Entity){return quoteVisible(s,m,link)?safeRecord(link):{id:link.id,kind:link.kind,projectId:link.projectId,roundId:link.roundId,itemIds:link.itemIds,accepted:true,restricted:true};}
 async function replay(s:State,m:Member,action:string,input:any){if(!input.token)return null;const found=s.records.find(r=>r.id==='customer_project_request_'+input.token);if(!found)return null;const hash=await sha(JSON.stringify({action,input}));if(found.kind!=='customer_project_request'||found.actorId!==m.id||found.action!==action||found.hash!==hash)throw new AppError('请求编号已用于其他内容，请刷新核对。',409);const result=s.records.find(r=>r.id===found.resultId);if(!result)throw new AppError('原操作结果待核对。',409);if(result.kind==='customer_project_quote_link'&&!quoteVisible(s,m,result))throw new AppError('当前报价授权已变更，不能通过重放历史请求读取。',403);return json({ok:true,item:result.kind==='customer_project_sample'?safeSample(result):safeRecord(result),idempotent:true});}
 async function persist(s:State,m:Member,action:string,input:any,item:Entity,before:Entity|null=null,extra:Entity[]=[]){const updates=[item,...extra,audit(m,item,before,'客户项目 · '+action,'客户项目',safeRecord(item))];if(input.token)updates.push({id:'customer_project_request_'+input.token,kind:'customer_project_request',projectId:item.projectId||item.id,customerId:item.customerId||'',action,actorId:m.id,hash:await sha(JSON.stringify({action,input})),resultId:item.id,createdAt:now()});await commit(s.revision,updates);return json({ok:true,item:item.kind==='customer_project_sample'?safeSample(item):safeRecord(item)});}
@@ -79,7 +79,6 @@ function previewSignatureMatches(contentType:string,header:Uint8Array){
  return false;
 }
 async function previewStream(body:BodyInit){
- // Inspect only a short header. Return every original chunk, without copying the whole attachment.
  const reader=new Response(body).body!.getReader(),chunks:Uint8Array[]=[],header=new Uint8Array(12);let length=0,ended=false;
  try{while(length<header.length){const next=await reader.read();if(next.done){ended=true;break;}chunks.push(next.value);const count=Math.min(next.value.length,header.length-length);header.set(next.value.subarray(0,count),length);length+=count;}}
  catch(error){try{await reader.cancel(error);}finally{reader.releaseLock();}throw error;}
@@ -106,7 +105,6 @@ export async function customerProjectGet(action:string,req:Request,s:State,m:Mem
   if(preview){
    const {header,stream}=await previewStream(object.body);
    if(!previewSignatureMatches(previewType,header)){await stream.cancel();throw new AppError('文件内容与预览格式不符，请使用下载按钮查看原件。',415);}
-   // The native PDF viewer cannot run in a CSP sandbox. Restrict it to same-origin frames instead.
    const policy="default-src 'none'; script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
    const headers={'Content-Type':previewType,'Content-Disposition':`inline; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer','Content-Security-Policy':previewType==='application/pdf'?policy:policy+'; sandbox'};
    if(req.method==='HEAD'){await stream.cancel();return new Response(null,{headers});}
@@ -118,8 +116,6 @@ export async function customerProjectGet(action:string,req:Request,s:State,m:Mem
   const project=requireProject(s,m,new URL(req.url).searchParams.get('projectId')||'');
   return json({history:all(s,'audit').filter(a=>(a.after?.projectId===project.id||a.after?.id===project.id)&&String(a.after?.kind||'').startsWith('customer_project')&&a.after.kind!=='customer_project_request').filter(a=>a.after.kind!=='customer_project_quote_link'||quoteVisible(s,m,a.after)).map(a=>({id:a.id,action:a.action,actor:a.actor,createdAt:a.createdAt,targetId:a.targetId,before:a.before?safeRecord(a.before):null,after:safeRecord(a.after)})).reverse()});
  }
- // These caches belong only to this data response's immutable snapshot. File,
- // history and subsequent requests perform their own current permission checks.
  const members=all(s,'member') as Member[],accessByMember=new Map<string,Map<string,ReturnType<typeof projectAccess>>>();
  const access=(assigned:Member,customerId:string)=>{let byCustomer=accessByMember.get(assigned.id);if(!byCustomer){byCustomer=new Map();accessByMember.set(assigned.id,byCustomer);}let result=byCustomer.get(customerId);if(!result){result=projectAccess(s,assigned,customerId);byCustomer.set(customerId,result);}return result;};
  const assignmentRoster=customerProjectAssignmentRoster(s),assignableByCustomer=new Map<string,string[]>();
@@ -147,7 +143,6 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
  if(!m.active)throw new AppError('账号已停用。',403);
  const input:any=parse(customerProjectSchemas[name as keyof typeof customerProjectSchemas],await req.json());
  if(name==='trash'||name==='restore'){
-  // Recycling neither changes workflow status nor bypasses current customer/management authorization.
   const before=requireProject(s,m,input.id);
   if(!canManageProjectAssignments(s,m,before))throw new AppError('仅当前客户范围内的项目业务负责人、所属小组组长或管理员可移入回收站或恢复项目。',403);
   const repeated=await replay(s,m,action,input);if(repeated)return repeated;
@@ -159,7 +154,7 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
    const handovers=officialProjectHandovers(s).filter(h=>h.projectId===before.id),sampleIds=new Set(handovers.map(h=>h.sampleId).filter(Boolean));
    if(all(s,'customer_project_sample').some(sample=>sample.projectId===before.id&&sampleIds.has(sample.id)&&!['closed','cancelled'].includes(sample.status)))throw new AppError('已有正式下达且未关闭的内部样办，请先完成或取消样办后再移入回收站。',409);
    const orderIds=new Set(handovers.flatMap(h=>h.orderLinks||[]).map(link=>link.orderId));
-   if([...orderIds].some(orderId=>{const order=all(s,'order').find(row=>row.id===orderId);return !order||order.lifecycle!=='archived'&&order.workflowStatus!=='已完成';}))throw new AppError('已有未完成的正式大货交接订单，请先完成关联订单后再移入回收站。',409);
+   if([...orderIds].some(orderId=>{const order=recordOfKind(s,'order',orderId);return !order||order.lifecycle!=='archived'&&order.workflowStatus!=='已完成';}))throw new AppError('已有未完成的正式大货交接订单，请先完成关联订单后再移入回收站。',409);
    const {projectFinanceOpenReasons}=await import('./customer-project-finance'),reasons=projectFinanceOpenReasons(s,before.id);
    if(reasons.length)throw new AppError('项目还有未结财务事项，暂不能移入回收站：'+reasons.join('；'),409);
   }
@@ -186,7 +181,7 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
   const prior=input.token&&all(s,'customer_project_request').find(r=>r.id==='customer_project_request_'+input.token);if(prior)requireProject(s,m,prior.resultId);
   const repeated=await replay(s,m,action,input);if(repeated)return repeated;
   if(all(s,'customer_account').some(c=>projectKey(c.customer)===projectKey(input.customerName)))throw new AppError('同名客户已建档，请从已有客户中选择，或联系管理员核对归属。',409);
-  const valid=(ids:string[])=>ids.filter(id=>{const row=all(s,'member').find(x=>x.id===id) as Member|undefined;return !!row&&row.active&&personnelTypeOf(row)==='internal';});
+  const valid=(ids:string[])=>ids.filter(id=>{const row=recordOfKind(s,'member',id) as Member|undefined;return !!row&&row.active&&personnelTypeOf(row)==='internal';});
   const sales=valid([...new Set<string>([...(team.salesMemberIds||[]),...(team.leaderIds||[])])]),services=valid(team.serviceMemberIds||[]);
   if(!sales.length&&!services.length)throw new AppError('工作组尚无有效内部负责人，请先配置工作组。');
   const customer={id:newId('customer_account'),kind:'customer_account',customer:input.customerName,customerCode:'',salesName:'',serviceName:'',pmcName:'',salesMemberIds:sales,serviceMemberIds:services,quoteMemberIds:[],active:true,notes:'潜在客户 · 客户开发工作台新建',version:1,createdAt:now(),updatedAt:now(),updatedBy:m.name};
@@ -204,8 +199,7 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
  if(name==='save'){
   if(!projectAccess(s,m,input.customerId).write)throw new AppError('只能建立或维护原客户责任清单中负责的客户项目。',403);
   if(input.id){const existing=requireProject(s,m,input.id);assertProjectNotTrashed(existing);}
-  // A create request replay can point to a project that has since been recycled.
-  if(input.token){const prior=all(s,'customer_project_request').find(row=>row.id==='customer_project_request_'+input.token);const existing=prior&&all(s,'customer_project').find(row=>row.id===prior.resultId);if(existing){requireProject(s,m,existing.id);assertProjectNotTrashed(existing as CustomerProject);}}
+  if(input.token){const prior=all(s,'customer_project_request').find(row=>row.id==='customer_project_request_'+input.token);const existing=prior&&recordOfKind(s,'customer_project',prior.resultId);if(existing){requireProject(s,m,existing.id);assertProjectNotTrashed(existing as CustomerProject);}}
   const repeated=await replay(s,m,action,input);if(repeated)return repeated;const before=existingOrNew(s,m,'customer_project',input) as CustomerProject|null;
   if(before&&input.development!==undefined)throw new AppError('已有项目的开发资料须在项目资料页按独立版本维护，不能由旧主档表单覆盖。',409);
   if(before&&before.customerId!==input.customerId)throw new AppError('项目不能换到另一个客户。');
@@ -214,7 +208,6 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
   const serviceReviewerId=input.serviceReviewerId??before?.serviceReviewerId??'',salesReviewerId=input.salesReviewerId??before?.salesReviewerId??'';
   if(before&&!canManageProjectAssignments(s,m,before)&&(input.teamId!==before.teamId||input.salesMemberId!==before.salesMemberId||serviceReviewerId!==(before.serviceReviewerId||'')||salesReviewerId!==(before.salesReviewerId||'')))throw new AppError('仅项目业务负责人、所属小组组长或管理员可调整业务主责、小组及默认审核人。',403);
   writerOwner(s,p,serviceReviewerId);writerOwner(s,p,salesReviewerId);
-  // Stale single-owner forms may update other fields, but must not silently drop additional staff.
   const priorServices=before?projectServiceMemberIds(before):[];
   if(input.serviceMemberIds===undefined&&priorServices.length>1&&input.serviceMemberId!==undefined&&input.serviceMemberId!==before?.serviceMemberId)throw new AppError('本项目已有多名客服，请刷新页面后在客服多选框中修改。',409);
   const services:string[]=input.serviceMemberIds??(input.serviceMemberId===undefined||before&&input.serviceMemberId===before.serviceMemberId?priorServices:input.serviceMemberId?[input.serviceMemberId]:[]);
@@ -226,7 +219,6 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
    if(input.salesMemberId&&!(sameTeam&&before?.salesMemberId===input.salesMemberId)&&!teamSales.has(input.salesMemberId))throw new AppError('业务负责人须为所选业务客服组的业务成员或组长；切换小组时请重新选择业务。');
    if(salesReviewerId&&!(sameTeam&&before?.salesReviewerId===salesReviewerId)&&!teamSales.has(salesReviewerId))throw new AppError('默认业务审核人须为所选业务客服组的业务成员或组长。');
    if(serviceReviewerId&&!(sameTeam&&before?.serviceReviewerId===serviceReviewerId)&&!teamSales.has(serviceReviewerId)&&!selectedTeam.serviceMemberIds.includes(serviceReviewerId))throw new AppError('默认客服审核人须为所选业务客服组的成员。');
-   // Keep historical assignments on an unchanged team; additions and team changes use its current service roster.
    const retainedServices=new Set(before&&before.teamId===input.teamId?priorServices:[]);
    const teamServices=new Set(Array.isArray(selectedTeam.serviceMemberIds)?selectedTeam.serviceMemberIds:[]);
    if(services.some(serviceId=>!retainedServices.has(serviceId)&&!teamServices.has(serviceId)))throw new AppError('客服负责人须为所选业务客服组的客服成员；切换小组时请重新选择客服。');
@@ -235,12 +227,9 @@ export async function customerProjectPost(action:string,req:Request,s:State,m:Me
   if(input.status==='archived'){
    if(!before)throw new AppError('新项目不能直接归档。');
    const open=s.records.some(r=>r.projectId===before.id&&((r.kind==='customer_project_round'&&['open','partial'].includes(r.status))||(r.kind==='customer_project_task'&&!['done','cancelled'].includes(r.status))||(r.kind==='customer_project_sample'&&!['closed','cancelled'].includes(r.status))));if(open)throw new AppError('尚有开发轮次、样办或待办未完成，不能归档。');
-   // Finance explicitly validates its own customer balances; core must not infer settlement.
    const {projectFinanceOpenReasons}=await import('./customer-project-finance');const reasons=projectFinanceOpenReasons(s,before.id);if(reasons.length)throw new AppError(reasons.join('；'));
-   const orders=officialProjectHandovers(s).filter(h=>h.projectId===before.id).flatMap(h=>h.orderLinks||[]).map(l=>all(s,'order').find(o=>o.id===l.orderId));if(orders.some(o=>!o||o.lifecycle!=='archived'&&o.workflowStatus!=='已完成'))throw new AppError('仍有关联大货订单未交付关闭，不能归档。');
+   const orders=officialProjectHandovers(s).filter(h=>h.projectId===before.id).flatMap(h=>h.orderLinks||[]).map(l=>recordOfKind(s,'order',l.orderId));if(orders.some(o=>!o||o.lifecycle!=='archived'&&o.workflowStatus!=='已完成'))throw new AppError('仍有关联大货订单未交付关闭，不能归档。');
   }
-  // The main form owns these fields; source follow-up links and import metadata
-  // remain server-owned and must survive ordinary project edits.
   const {id:_,version:__,token:___,development,...fields}=input,item={...before,...fields,serviceMemberIds:services,serviceMemberId:services[0]||'',serviceReviewerId,salesReviewerId,id:before?.id||newId('customer_project'),kind:'customer_project',...meta(m,before||undefined)};
   const extra:Entity[]=[];
   if(development){const record={id:newId('customer_workflow_project'),kind:'customer_workflow_project',customerId:input.customerId,projectId:item.id,version:1,...development,updatedBy:m.name,updatedAt:now()};extra.push(record,audit(m,record,null,'新建前期开发资料','前期开发'));}
@@ -319,12 +308,10 @@ function validateTaskRosterAssignments(s:State,p:CustomerProject,task:Pick<Custo
  if(changed.sales&&!candidates.taskSalesReviewerMemberIds.includes(task.salesReviewerId||''))throw new AppError('业务审核人须为当前客户负责组内已授权的业务审核名单成员，请重新指派。',403);
 }
 async function taskAction(s:State,m:Member,p:CustomerProject,action:string,name:string,input:any){
- const before=input.id?all(s,'customer_project_task').find(task=>task.id===input.id) as CustomerProjectTask|undefined:undefined;
+ const before=input.id?recordOfKind(s,'customer_project_task',input.id) as CustomerProjectTask|undefined:undefined;
  if(input.id&&(!before||before.projectId!==p.id||before.customerId!==p.customerId))throw new AppError('待办不存在或不属于当前项目。',403);
- // Current actor and customer authorization always precede idempotent replay; admins do not substitute for a reviewer.
  if(name==='task-save'){
   if(!canManageProjectTasks(s,m,p))throw new AppError('仅项目业务负责人、所属小组组长或管理员可指派或调整待办。',403);
-  // Cancellation and unchanged historical assignees preserve their original configuration.
   if(!(before&&input.status==='cancelled'))validateTaskRosterAssignments(s,p,{ownerId:input.ownerId,serviceReviewerId:input.serviceReviewerId??before?.serviceReviewerId??p.serviceReviewerId??'',salesReviewerId:input.salesReviewerId??before?.salesReviewerId??p.salesReviewerId??''},before);
  }else if(name==='task-submit'){
   if(!before||before.ownerId!==m.id)throw new AppError('仅本事项指定跟进人可提交完成结果。',403);
@@ -382,7 +369,7 @@ function checkScope(s:State,p:CustomerProject,r:CustomerProjectRound,lines:Proje
 function technicalGate(s:State,p:CustomerProject,r:CustomerProjectRound,lines:ProjectScope[],drawingIds:string[],quoteLinkId:string){
  const drawings=drawingIds.map(did=>all(s,'customer_project_drawing').find(d=>d.id===did&&d.projectId===p.id&&d.status!=='withdrawn'));if(drawings.some(d=>!d))throw new AppError('选定图纸不存在或已撤回。');
  for(const line of lines)for(const type of r.requiredDrawingTypes){const applicable=drawings.filter(d=>d?.type===type&&d.itemIds.includes(line.itemId));if(applicable.length!==1)throw new AppError(`款色须选定唯一${type.toUpperCase()}图纸版本。`);const drawing=applicable[0]!;const confirmation=all(s,'customer_project_confirmation').filter(c=>c.drawingId===drawing.id&&c.projectId===p.id&&c.itemIds.includes(line.itemId)).at(-1);if(!confirmation||confirmation.decision!=='approved')throw new AppError('选定图纸版本尚未取得对应款色的无条件确认。');if(type==='3d'&&r.requiredDrawingTypes.includes('2d')&&!drawings.some(d=>!!d&&d.id===drawing.pairedDrawingId&&d.type==='2d'&&d.itemIds.includes(line.itemId)))throw new AppError('3D图纸必须配套本次选定的2D版本。');}
- if(r.requireQuote){const link=all(s,'customer_project_quote_link').find(q=>q.id===quoteLinkId&&q.roundId===r.id&&q.projectId===p.id);if(!link||lines.some(l=>!link.itemIds.includes(l.itemId)))throw new AppError('本轮款色尚未关联准确版本并取得客户接受报价。');const q=all(s,'customer_quote').find(q=>q.id===link.quoteId);if(!q||q.customerAccountId!==p.customerId)throw new AppError('报价客户关系已变更，请重新核对。');}
+ if(r.requireQuote){const link=all(s,'customer_project_quote_link').find(q=>q.id===quoteLinkId&&q.roundId===r.id&&q.projectId===p.id);if(!link||lines.some(l=>!link.itemIds.includes(l.itemId)))throw new AppError('本轮款色尚未关联准确版本并取得客户接受报价。');const q=recordOfKind(s,'customer_quote',link.quoteId);if(!q||q.customerAccountId!==p.customerId)throw new AppError('报价客户关系已变更，请重新核对。');}
  if(r.sampleGateStage==='order'&&(r.requiredSampleIds||[]).length){const samples=r.requiredSampleIds!.map(sampleId=>all(s,'customer_project_sample').find(x=>x.id===sampleId&&x.projectId===p.id&&x.status!=='cancelled'));if(samples.some(sample=>!sample))throw new AppError('必需确认的样办不存在或已取消。');for(const line of lines){const applicable=samples.filter(sample=>sample!.scope.some((x:ProjectScope)=>x.itemId===line.itemId));if(!applicable.length)throw new AppError('必需客批样办尚未覆盖本次下单款色。');for(const sample of applicable){const feedback=all(s,'customer_project_feedback').filter(f=>f.sampleId===sample!.id&&f.itemId===line.itemId).at(-1);if(!feedback||feedback.decision!=='approved')throw new AppError('下单前必须确认的样办款色仍未客批。');}}}
 }
 async function release(s:State,m:Member,p:CustomerProject,r:CustomerProjectRound,action:string,name:string,input:any){
@@ -393,12 +380,12 @@ async function release(s:State,m:Member,p:CustomerProject,r:CustomerProjectRound
  let item:Entity,extra:Entity[]=[];const handover=newRecord('customer_project_handover',p,m,{roundId:r.id,type:name==='sample-release'?'sample':'bulk',scope:lines,drawingIds:input.drawingIds,quoteLinkId:input.quoteLinkId,paymentSnapshot:payment,sampleId:'',orderLinks:[]});
  if(name==='sample-release'){
   const owner=member(s,input.ownerId)!;if(!['admin','pmc','production'].includes(owner.role))throw new AppError('样办内部负责人须为PMC或生产人员。');if(!input.requiredDate)throw new AppError('请填写样办要求日期。');
-  const sampleId=newId('customer_project_sample');item={...newRecord('customer_project_sample',p,m,input),id:sampleId,sampleNo:'SP-'+now().slice(0,10).replace(/-/g,'')+'-'+sampleId.slice(-8).toUpperCase(),plannedDate:'',promisedDate:'',promiseNote:'',status:'pending',paymentSnapshot:payment,itemSnapshot:lines.map(l=>({...all(s,'customer_project_item').find(i=>i.id===l.itemId),quantity:l.quantity})),releasedAt:now(),releasedBy:m.name};handover.sampleId=item.id;extra.push(handover);
+  const sampleId=newId('customer_project_sample');item={...newRecord('customer_project_sample',p,m,input),id:sampleId,sampleNo:'SP-'+now().slice(0,10).replace(/-/g,'')+'-'+sampleId.slice(-8).toUpperCase(),plannedDate:'',promisedDate:'',promiseNote:'',status:'pending',paymentSnapshot:payment,itemSnapshot:lines.map(l=>({...recordOfKind(s,'customer_project_item',l.itemId),quantity:l.quantity})),releasedAt:now(),releasedBy:m.name};handover.sampleId=item.id;extra.push(handover);
  }else{
   const account=projectAccess(s,m,p.customerId).customer!,keys=serviceOrderCustomerKeys(s,account).map(projectKey),seen=new Set<string>();
-  for(const link of input.orderLinks){if(seen.has(link.orderId))throw new AppError('一次转单不能重复绑定同一订单明细。');seen.add(link.orderId);const order=all(s,'order').find(o=>o.id===link.orderId) as Order|undefined;if(!order||!canRead(m,order)||!keys.includes(projectKey(order.customer)))throw new AppError('正式订单不属于当前客户或不可访问。',403);fresh(order,link.orderVersion);
+  for(const link of input.orderLinks){if(seen.has(link.orderId))throw new AppError('一次转单不能重复绑定同一订单明细。');seen.add(link.orderId);const order=recordOfKind(s,'order',link.orderId) as Order|undefined;if(!order||!canRead(m,order)||!keys.includes(projectKey(order.customer)))throw new AppError('正式订单不属于当前客户或不可访问。',403);fresh(order,link.orderVersion);
    if(!order.orderNo||!order.drawing||order.quantity<=0||order.sourceStatus!=='正式订单'||['业务待提交','客服待审核','退回业务补充'].includes(order.workflowStatus||''))throw new AppError('所选订单须经原流程确认来源状态为“正式订单”；草稿、未知来源及取消单不能完成开发交接。');
-   const item=all(s,'customer_project_item').find(i=>i.id===link.itemId)!;if(item.drawing&&projectKey(item.drawing)!==projectKey(order.drawing)||item.color&&projectKey(item.color)!==projectKey(order.color)||item.lens&&projectKey(item.lens)!==projectKey(order.lens))throw new AppError('订单图号、颜色或镜片与项目款色不一致，请核对关联。');
+   const item=recordOfKind(s,'customer_project_item',link.itemId)!;if(item.drawing&&projectKey(item.drawing)!==projectKey(order.drawing)||item.color&&projectKey(item.color)!==projectKey(order.color)||item.lens&&projectKey(item.lens)!==projectKey(order.lens))throw new AppError('订单图号、颜色或镜片与项目款色不一致，请核对关联。');
    const allocated=officialProjectHandovers(s).flatMap(h=>h.orderLinks||[]).filter(l=>l.orderId===order.id).reduce((sum,l)=>sum+l.quantity,0);if(allocated+link.quantity>order.quantity)throw new AppError('关联数量超过正式订单尚未关联数量。',409);
   }
   item={...handover,orderLinks:input.orderLinks};
@@ -409,13 +396,13 @@ async function release(s:State,m:Member,p:CustomerProject,r:CustomerProjectRound
 }
 
 async function updateSample(s:State,m:Member,action:string,input:any,name:string){
- const before=all(s,'customer_project_sample').find(x=>x.id===input.id) as CustomerProjectSample|undefined;if(!before)throw new AppError('样办执行单不存在或无权限。',403);fresh(before,input.version);
+ const before=recordOfKind(s,'customer_project_sample',input.id) as CustomerProjectSample|undefined;if(!before)throw new AppError('样办执行单不存在或无权限。',403);fresh(before,input.version);
  if(name==='sample-promise'){requireProject(s,m,before.projectId,{write:true});if(!input.promisedDate)throw new AppError('请填写已核对的对客回复日期。');return persist(s,m,action,input,{...before,promisedDate:input.promisedDate,promiseNote:input.promiseNote,...meta(m,before)},before);}
  if(!internalSampleAccess(s,m,before))throw new AppError('仅所分配的内部样办负责人或管理员可维护样办执行。',403);
  const parent=all(s,'customer_project').find(project=>project.id===before.projectId&&project.customerId===before.customerId) as CustomerProject|undefined;
  if(!parent)throw new AppError('样办所属项目不存在。',409);assertProjectNotTrashed(parent);
  const transitions:Record<string,string[]>={pending:['accepted','cancelled'],accepted:['making','cancelled'],making:['qc','cancelled'],qc:['making','ready','cancelled'],ready:['closed','making','cancelled'],closed:[],cancelled:[]};if(input.status!==before.status&&!transitions[before.status].includes(input.status))throw new AppError('样办状态不能跳过接单、制作或品质核对。');if(['cancelled','making'].includes(input.status)&&input.status!==before.status&&!input.note)throw new AppError('请记录执行或取消依据。');
- const extra:Entity[]=[];if(input.plannedDate!==before.plannedDate){if(!input.note)throw new AppError('变更内部预计日期须记录原因。');const project=all(s,'customer_project').find(p=>p.id===before.projectId) as CustomerProject;extra.push(newRecord('customer_project_task',project,m,{roundId:before.roundId,title:'样办预计完成期已变，请核对对客复期',description:`原计划${before.plannedDate||'未定'} → ${input.plannedDate||'未定'}；${input.note}`,ownerId:project.serviceMemberId||project.salesMemberId||m.id,waitingFor:'客服',dueDate:input.plannedDate,status:'open',result:'',sampleId:before.id}));}
+ const extra:Entity[]=[];if(input.plannedDate!==before.plannedDate){if(!input.note)throw new AppError('变更内部预计日期须记录原因。');const project=recordOfKind(s,'customer_project',before.projectId) as CustomerProject;extra.push(newRecord('customer_project_task',project,m,{roundId:before.roundId,title:'样办预计完成期已变，请核对对客复期',description:`原计划${before.plannedDate||'未定'} → ${input.plannedDate||'未定'}；${input.note}`,ownerId:project.serviceMemberId||project.salesMemberId||m.id,waitingFor:'客服',dueDate:input.plannedDate,status:'open',result:'',sampleId:before.id}));}
  return persist(s,m,action,input,{...before,status:input.status,plannedDate:input.plannedDate,note:input.note,...meta(m,before)},before,extra);
 }
 async function sampleCustomerEvent(s:State,m:Member,p:CustomerProject,action:string,name:string,input:any){

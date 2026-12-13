@@ -1,10 +1,7 @@
-// Actual HTTP server and API, isolated synthetic data only. The comparison
-// disables the optional native snapshot reader in a temporary baseline build;
-// it does not alter the working tree, deployment build or any production data.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import net from 'node:net';
+import {testHttpPort} from './test-http-port.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -21,7 +18,7 @@ assert(root.startsWith(path.resolve('test-output')+path.sep));
 const directories={};
 for(const mode of ['cooperative','blocking']){
  const dist=path.join(root,mode);directories[mode]=dist;await fs.mkdir(path.join(dist,'client'),{recursive:true});
- for(const name of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs'])await fs.copyFile(path.join('standalone',name),path.join(dist,name));
+ for(const name of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','cli-audit.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','supplier-catalog-job.mjs','fixed-scheduler.mjs','fixed-schedule.mjs'])await fs.copyFile(path.join('standalone',name),path.join(dist,name));
  await fs.writeFile(path.join(dist,'client/index.html'),'<html>测试环境，不含正式业务数据</html>');
  await build({entryPoints:['standalone/agent-schedules.mjs'],outfile:path.join(dist,'agent-schedules.mjs'),bundle:true,platform:'node',format:'esm',packages:'external'});
  await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:path.join(dist,'workspace-api.mjs'),bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'native-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
@@ -51,7 +48,7 @@ const statistics={syntheticOnly:true,payload,rounds:{}};
 const memoryMonitor=path.join(root,'synthetic-memory-monitor.mjs');
 await fs.writeFile(memoryMonitor,"const sample=()=>process.send?.({syntheticMemory:process.memoryUsage()});sample();setInterval(sample,25).unref();");
 async function launch(mode){
- const port=await new Promise((resolve,reject)=>{const socket=net.createServer();socket.on('error',reject);socket.listen(0,'127.0.0.1',()=>{const value=socket.address().port;socket.close(()=>resolve(value));});});assert.notEqual(port,8787);
+ const port=await testHttpPort();
  const origin='http://127.0.0.1:'+port,child=spawn(process.execPath,['--max-old-space-size=768','--import',pathToFileURL(memoryMonitor).href,path.join(directories[mode],'server.mjs')],{env:{...env,DOON_PORT:String(port)},stdio:['ignore','pipe','pipe','ipc'],windowsHide:true});
  const peak={rss:0,heapUsed:0,external:0};child.on('message',message=>{if(message.syntheticMemory)for(const key of Object.keys(peak))peak[key]=Math.max(peak[key],message.syntheticMemory[key]);});
  const exited=new Promise(resolve=>child.once('exit',resolve));let logs='';child.stdout.on('data',v=>logs+=v);child.stderr.on('data',v=>logs+=v);
@@ -66,7 +63,7 @@ for(const [round,mode,workspaceReads] of [['blocking','blocking',3],['cooperativ
   const timing=[];let completed=0;
   const start=performance.now();
   const reads=Array.from({length:workspaceReads},async()=>{const response=await fetch(url+'/api/workspace/data',{headers});assert.equal(response.status,200);const value=await response.json();assert.equal(value.audits.length,250);assert.equal(value.exports.length,exportCount);assert.equal(value.me.id,member.id);completed++;});
-  for(const pending of reads)pending.catch(()=>{}); // Observe early failures; finally still stops the test server.
+  for(const pending of reads)pending.catch(()=>{});
   await delay(15);
   const probes=[];
   let concurrentEnrollment;

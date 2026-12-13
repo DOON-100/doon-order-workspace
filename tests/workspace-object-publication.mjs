@@ -6,7 +6,6 @@ import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 
-// Use the real route and revision CHECK with isolated synthetic records and objects.
 const db=new DatabaseSync(':memory:');
 db.exec(await fs.readFile('drizzle/0000_skinny_maria_hill.sql','utf8'));
 class Statement{

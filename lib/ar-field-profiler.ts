@@ -1,8 +1,7 @@
 import * as XLSX from 'xlsx';
 import {openWorkbook,sha} from './workbooks';
-import {arCanonicalOption,arHeaderKey,arOptionFieldOf,type ArFieldCandidate} from './ar-field-options';
+import {arCanonicalOption,arOptionFieldOf,type ArFieldCandidate} from './ar-field-options';
 type Header={hash:string;sheet:string;column:string;header:string;group:string;field:ReturnType<typeof arOptionFieldOf>|null;role:'choice'|'variable'|'reference'|'unmapped';format:string};
-/** Bounded, deterministic extraction. It never evaluates formulas or opens external links. */
 export async function profileArFieldWorkbooks(inputs:{filename:string;bytes:ArrayBuffer}[]){
  const sources:{filename:string;hash:string;sheets:string[]}[]=[],headers:Header[]=[],groups=new Map<string,ArFieldCandidate>();
  const add=(field:NonNullable<Header['field']>,raw:string,hash:string,sheet:string,column:string,row:number,dictionary=false)=>{
@@ -31,7 +30,6 @@ export async function profileArFieldWorkbooks(inputs:{filename:string;bytes:Arra
   }
   for(const meta of book.Workbook?.Sheets||[])if(meta.Hidden){
    const name=meta.name;if(!name)continue;const sheet=book.Sheets[name];if(!sheet)continue;
-   // Kingdee's named validation dictionaries use the same physical column as their technical main header.
    const named=(book.Workbook?.Names||[]).some(n=>n.Ref?.includes(name));if(!named)continue;
    for(const [a,c] of Object.entries(sheet) as [string,XLSX.CellObject][])if(/^[A-Z]+\d+$/.test(a)&&c?.v!==undefined&&!c.f&&c.t!=='e'){
     const pos=XLSX.utils.decode_cell(a),field=technical.get(pos.c);if(field)add(field,String(c.v),hash,name,XLSX.utils.encode_col(pos.c),pos.r+1,true);

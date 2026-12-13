@@ -5,7 +5,7 @@ import {ArrowRight,ArrowUpRight,ClipboardList,Factory,AlertCircle,FileBarChart2,
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import {PRODUCTION_PLANNING_TITLE,productionPlanningSpaces} from '@/lib/production-planning';
 import type {Data} from './workspace';
-import './production-planning.css';
+import './styles/production-planning.css';
 
 const areas=[
  {name:'订单与排程',detail:'接收订单需求，安排生产计划，跟进负责的订单。',icon:ClipboardList},

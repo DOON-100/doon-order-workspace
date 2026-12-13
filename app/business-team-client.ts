@@ -1,7 +1,6 @@
 'use client';
 import {workspaceFetch} from './workspace-read-queue';
 
-// This is a browser display scope. Every API keeps its existing authorization.
 let selectedBusinessTeam='';
 
 export function setBusinessTeamScope(teamId:string){
@@ -25,7 +24,6 @@ export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,option
  return workspaceFetch(input,{...init,headers},options);
 }
 
-/** Downloads use the same request scope as list reads; ordinary links cannot carry it. */
 export async function downloadBusinessTeamFile(url:string,fallbackName:string){
  const response=await businessTeamFetch(url,{cache:'no-store'});
  if(!response.ok){
@@ -36,6 +34,6 @@ export async function downloadBusinessTeamFile(url:string,fallbackName:string){
  let filename=fallbackName;
  const encoded=response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
  const plain=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/i)?.[1];
- try{filename=encoded?decodeURIComponent(encoded):plain||fallbackName;}catch{/* Keep a usable fallback name. */}
+ try{filename=encoded?decodeURIComponent(encoded):plain||fallbackName;}catch{ }
  anchor.href=objectUrl;anchor.download=filename;anchor.click();setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
 }

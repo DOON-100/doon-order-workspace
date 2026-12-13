@@ -12,7 +12,7 @@ import type {HistoryArchive as Archive, HistoryCell as Cell, HistoryColorGroup a
 import {downloadBusinessTeamFile} from './business-team-client';
 import {ExcelTable, useExcelColumnFilters, type ExcelSortState} from './excel-table';
 import {dateTime, request} from './ui';
-import './ar-history-maintenance.css';
+import './styles/ar-history-maintenance.css';
 
 const queryRoot = 'ar-history-maintenance';
 const dataAction = 'ar-history-maintenance-data';
@@ -91,10 +91,8 @@ function HistoryTable({data, archive}: {data: HistoryData; archive: Archive}) {
     const cells = new Map(row.cells.map(cell => [cell.column, cell]));
     const color = rowColor(row);
     const sourceValues = columns.map(column => workbookFilterValue(cells.get(column.column), data.date1904));
-    // Preserve the source's painted range. Extend a lone status swatch only when it is the whole marking.
     const hasSourceRangeFill = row.cells.some(cell => cell.column >= 2 && cell.column <= 9 && safeColor(cell.fillColor));
     const statusTint = hasSourceRangeFill ? undefined : safeColor(row.colorGroup?.color);
-    // The display-only ordinal takes the first column in the shared table's filter model.
     return {row, cells, color, statusTint, values: [null, ...sourceValues, color.label, kindLabel(row), row.row]};
   }), [columns, data.rows, data.date1904, showHidden]);
   const colorOrder = useMemo(() => new Map(colorGroups.map(({label}, index) => [label, index])), [colorGroups]);

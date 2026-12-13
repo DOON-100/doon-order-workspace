@@ -1,4 +1,3 @@
-// Only synthetic records, an in-memory SQLite database and a disposable bundle.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';

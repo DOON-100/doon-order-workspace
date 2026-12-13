@@ -4,7 +4,6 @@ import {scheduleDelay} from './fixed-schedule.mjs';
 export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable,taskLabel,clock=Date.now,logger=console,timers={setTimeout,clearTimeout}}){
  if(!/^[a-z][a-z0-9_]{0,80}$/.test(leaseTable)||!/^[a-z][a-z0-9_]{0,80}$/.test(statusTable)||typeof taskLabel!=='string'||!taskLabel.trim())throw Error('定时任务定义无效。');
  if(!config||typeof runWorker!=='function')throw Error('固定任务定时配置无效。');
- // New table only on explicitly enabled startup. Never modify existing business tables.
  db.exec(`CREATE TABLE IF NOT EXISTS ${leaseTable}(id TEXT PRIMARY KEY,worker TEXT NOT NULL,fence INTEGER NOT NULL,expires_at INTEGER NOT NULL)`);
  db.exec(`CREATE TABLE IF NOT EXISTS ${statusTable}(id TEXT PRIMARY KEY,binding_hash TEXT NOT NULL,last_attempt_at TEXT NOT NULL,last_result TEXT NOT NULL,last_success_at TEXT NOT NULL)`);
  const registrationTable=statusTable+'_registration';
@@ -13,8 +12,6 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
  if(limited)db.exec(`CREATE TABLE IF NOT EXISTS ${counterTable}(binding_hash TEXT PRIMARY KEY,attempts INTEGER NOT NULL)`);
  let stopped=true,running=false,timer=null,heartbeat=null,active=null,registeredAt=clock()-(config.schedule.kind==='daily'?1:0);
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}}
- // Attempts are scoped to the registered task binding and schedule mode.
- // A restart retains the next due time and coalesces missed slots.
  function delayUntilDue(){
   if(limitReached())return Infinity;
   const row=ensureRegistration();
@@ -31,8 +28,6 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
  function limitReached(){if(!limited)return false;const row=db.prepare(`SELECT attempts FROM ${counterTable} WHERE binding_hash=?`).get(config.bindingHash);return !!row&&row.attempts>=config.schedule.maxRuns;}
  function acquire(workerId,onlyIfDue){
   const now=clock();return transaction(()=>{
-   // Check while holding the same SQLite write lock as lease acquisition: two
-   // processes waking together cannot both start the same scheduled day.
    if(limitReached()||(onlyIfDue&&delayUntilDue()>0))return {notDue:true};
    ensureRegistration();
    db.prepare(`INSERT OR IGNORE INTO ${leaseTable}(id,worker,fence,expires_at) VALUES('scheduler','',0,0)`).run();
@@ -65,7 +60,6 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
   if(stopped)return;let delay;
   try{delay=Math.max(minimumDelay,delayUntilDue());}catch{logger.error(`${taskLabel}状态不可用，请检查服务端配置。`);delay=60000;}
   if(!Number.isFinite(delay))return;
-  // A short startup delay keeps server startup independent of network access.
   timer=timers.setTimeout(async()=>{timer=null;const result=await runOnce(true);schedule(result.status==='busy'?10000:0);},Math.min(2147483647,Math.max(1000,delay)));timer.unref?.();
  }
  function start(){if(!stopped)return;registeredAt=clock()-(config.schedule.kind==='daily'?1:0);stopped=false;schedule();}

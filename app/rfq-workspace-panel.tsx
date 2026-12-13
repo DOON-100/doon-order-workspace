@@ -6,7 +6,6 @@ import type {Data} from './workspace';
 import {ProcessWorkspacePanel} from './process-workspace-panel';
 import {QuoteRequestPanel} from './quote-request-panel';
 
-/** Keep existing process records available without converting their data or permissions. */
 export function RfqWorkspacePanel(props:{data:Data;initialContext?:WorkspaceNavigationContext;onDirtyChange?:(dirty:boolean)=>void;onNavigate?:WorkspaceNavigate}){
  const legacyTarget=!!props.initialContext?.recordId?.startsWith('process_record');
  const [legacy,setLegacy]=useState(legacyTarget),dirty=useRef(false);

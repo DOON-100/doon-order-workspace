@@ -9,7 +9,6 @@ export type DepartmentNavigationItem={
 export type DepartmentNavigationGroup={id:string;label:string;icon:string;phase:string;children:DepartmentNavigationItem[]};
 export type DepartmentNavigationMatch={department:DepartmentNavigationGroup;item:DepartmentNavigationItem};
 
-/** Departments are presentation groups. They never replace a business route or a record type. */
 export const departmentWorkspaceGroups=[
  {id:'overview',label:'工作总览',icon:'home',phase:'全流程与个人事项'},
  {id:'sales',label:'业务部',icon:'business',phase:'客户开发 → 需求与报价'},
@@ -28,11 +27,11 @@ export const departmentWorkspaceGroups=[
 export type WorkspaceDepartmentId=typeof departmentWorkspaceGroups[number]['id'];
 
 const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
- overview:['workbench','business-process','personal-tasks','dashboard','reports'],
- sales:['customers','customer-projects','process-rfq','sales','customer-quotes','customer-price-archive','mail','whatsapp','communications'],
+ overview:['workbench','business-process','personal-tasks','reports'],
+ sales:['customers','customer-projects','process-rfq','sales','customer-quotes','sales-order-entry','customer-price-archive','mail','whatsapp','communications'],
  service:['service','order-confirmations','factory-orders','kingdee-sales','process-complaint','completed'],
  engineering:['ie-quotes','engineering-materials','engineering-drawings','process-sample','process-engineering-change'],
- planning:['production-planning','pmc-handoff','process-material-kit','pmc','pmc-dashboard','planning-control','orders','mine'],
+ planning:['production-planning','pmc-handoff','process-material-kit','pmc','pmc-dashboard','dashboard','planning-control','orders','mine'],
  purchasing:['acetate-materials','supplier-workspace','supplier-pending','supplier-pending-dashboard','supplier-directory','supplier-followup','supplier-samples','supplier-kit','supplier-risk'],
  'semifinished-outsourcing':['supplier-semifinished','supplier-semifinished-plastic','process-packaging','outsourcing-catalog','outsourcing-workbooks'],
  'plating-outsourcing':['supplier-plating'],
@@ -43,7 +42,6 @@ const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
  management:['business-rules','imports','settings','members','maintenance','business-tools'],
 };
 
-/** These destinations already exist inside their original pages; surface them without remapping them. */
 const existingNestedRoutes=[
  {id:'documents',label:'客户与内部单据',icon:'text',parents:['communications']},
  {id:'service-followups',label:'订单事项与跟进',icon:'support',parents:['service','service-workspace']},
@@ -75,10 +73,6 @@ function flatten(items:readonly PlanningNavigationItem[]):PlanningNavigationItem
  return items.flatMap(item=>[item,...flatten(item.children||[])]);
 }
 
-/**
- * The caller's filtered items remain authoritative for quotations, maintenance and owner tools.
- * Grouping is pure: no data fetch, record conversion, local storage, or permission changes.
- */
 export function departmentWorkspaceNavigation(items:readonly PlanningNavigationItem[],member?:Member):DepartmentNavigationGroup[]{
  const original=flatten(items),navigation=supplierWorkspaceNavigation(productionPlanningNavigation(original,member),member);
  const visible=new Map<string,DepartmentNavigationItem>();
@@ -89,20 +83,16 @@ export function departmentWorkspaceNavigation(items:readonly PlanningNavigationI
   if(visible.has('workbench'))visible.set('business-process',{id:'business-process',label:'端到端业务总览',icon:'project',view:'business-process',source:'process'});
   for(const item of departmentProcessEntries)if(item.parents.some(id=>visible.has(id)))visible.set('process-'+item.tab,{id:'process-'+item.tab,label:item.label,icon:item.icon,view:'process-workspace',context:{tab:item.tab},source:'process'});
  }
- // Retired menu entries retain their existing routes and records for historical links.
  for(const id of ['service-workspace','service-followups','production-orders','documents'])visible.delete(id);
  const claimed=new Set<string>();
  const groups=departmentWorkspaceGroups.map(group=>({...group,children:departmentRouteOrder[group.id].flatMap(id=>{const item=visible.get(id);if(!item||claimed.has(id))return [];claimed.add(id);return [item];})}));
- // Preserve newly supplied legacy entries even before a department placement is configured.
  const management=groups.find(group=>group.id==='management')!;
  for(const [id,item] of visible)if(!claimed.has(id)){management.children.push(item);claimed.add(id);}
  return groups.filter(group=>group.children.length>0);
 }
 
-/** Exact route + process tab wins before any legacy parent fallback. */
 export function matchDepartmentWorkspaceNavigation(groups:readonly DepartmentNavigationGroup[],view:string,context:WorkspaceNavigationContext={},activeView?:string):DepartmentNavigationMatch|undefined{
  const resolved=resolveWorkspaceView(view,context);
- // A bare process-workspace renders the inquiry workbench; an explicit unknown tab stays unmatched.
  const processTab=resolved==='process-workspace'&&!context.tab?'rfq':context.tab;
  const match=(candidate:string)=>groups.flatMap(department=>department.children.map(item=>({department,item}))).find(({item})=>item.view===candidate&&(!item.context?.tab||item.context.tab===processTab));
  return match(resolved)||(resolved!=='process-workspace'&&activeView?match(activeView):undefined);
@@ -113,7 +103,6 @@ export function departmentWorkspaceBreadcrumb(groups:readonly DepartmentNavigati
  return matched?{departmentId:matched.department.id,departmentLabel:matched.department.label,label:matched.item.label,view:matched.item.view,context:matched.item.context}:undefined;
 }
 
-/** Carry only customer/project/order scope across stages, never another page's record or tab. */
 export function departmentWorkspaceNavigationContext(item:DepartmentNavigationItem,context:WorkspaceNavigationContext={}):WorkspaceNavigationContext{
  return {...departmentNavigationContext(context),...item.context};
 }

@@ -1,5 +1,3 @@
-// Browser verification of the compiled email entry, using only synthetic local data.
-// The destination is explicitly synthetic; this is not live Chatwoot acceptance.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';

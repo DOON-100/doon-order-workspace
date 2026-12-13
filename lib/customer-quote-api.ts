@@ -1,25 +1,22 @@
 import {z} from 'zod';
 import {adoptIeInput,adoptCustomerQuoteIe,assertCustomerQuoteIeApproval,latestReleasedIeQuotes} from './customer-quote-ie';
 import {canFinalApproveIeSales} from './ie-quote-access';
-import {all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {sha} from './workbooks';
 import {customerQuoteAccessPolicy,canSeeCustomerQuoteInternal,isCustomerQuoteAdministrator,canReadCustomerQuoteHistory,readableCustomerQuoteAccounts,customerQuoteServiceLimited,canMaintainCustomerQuoteAccount} from './customer-quote-access';
 import {assertCustomerQuoteConfirmable,completedCustomerQuoteRows,visibleCompletedCustomerQuotes} from './customer-quote-review';
 import {customerQuoteTemplateGet,customerQuoteTemplatePost,detachChangedQuoteTemplate,assertQuoteTemplateMapping,validateTemplateQuoteArchive} from './customer-quote-template-api';
 import {
- canCreateCustomerQuote,canReadCustomerQuote,canUseCustomerQuotes,customerQuoteInput,eligibleCustomerQuoteAccounts,mayChangeQuoteCustomer,publicCustomerQuote,quoteAccount,
- changedQuoteCustomer,customerQuoteVersion,customerQuoteMedia,publicCustomerQuoteMedia,customerQuoteSentHistory,
- type CustomerQuote,type CustomerQuoteRevision,type CustomerQuoteMedia,type CustomerQuoteSend,
+ canCreateCustomerQuote,canReadCustomerQuote,canUseCustomerQuotes,customerQuoteInput,mayChangeQuoteCustomer,publicCustomerQuote,quoteAccount,changedQuoteCustomer,customerQuoteVersion,customerQuoteMedia,publicCustomerQuoteMedia,customerQuoteSentHistory,type CustomerQuote,type CustomerQuoteRevision,type CustomerQuoteMedia,type CustomerQuoteSend,
 } from './customer-quotes';
 
 function allowed(s:State,m:Member){if(!canUseCustomerQuotes(s,m))throw new AppError('没有客户报价权限，请联系管理员核对报价授权。',403);}
-function quoteFor(s:State,id:string){const q=all(s,'customer_quote').find(v=>v.id===id) as CustomerQuote|undefined;if(!q)throw new AppError('客户报价不存在。',404);return q;}
+function quoteFor(s:State,id:string){const q=recordOfKind(s,'customer_quote',id) as CustomerQuote|undefined;if(!q)throw new AppError('客户报价不存在。',404);return q;}
 function editable(s:State,m:Member,q:CustomerQuote){if(!mayChangeQuoteCustomer(s,m,q))throw new AppError('只能修改客户责任清单中自己跟进客户的报价；未关联客户的报价须由管理员核对。',403);if(q.status!=='draft')throw new AppError('已确认报价不可覆盖，请先创建修订草稿。',409);}
 function current(q:CustomerQuote,version:number){if(q.version!==version)throw new AppError('报价已由其他同事更新，你的输入未覆盖新版本；请刷新核对后再保存。',409);}
 function parse<T extends z.ZodTypeAny>(schema:T,value:unknown):z.output<T>{const result=schema.safeParse(value);if(!result.success)throw new AppError(result.error.issues.map(v=>`${v.path.join('.')}: ${v.message}`).slice(0,4).join('；'));return result.data;}
 export function buildCustomerQuotePersistenceRecords(m:Member,q:CustomerQuote,before:CustomerQuote|null,action:string,additionalRecords:Entity[]=[]):Entity[]{
- // The current pointer may advance, but each snapshot has a new ID and is never overwritten.
  const revision:CustomerQuoteRevision={id:newId('customer_quote_revision'),kind:'customer_quote_revision',quoteId:q.id,version:q.version,action,updatedAt:q.updatedAt,updatedBy:m.name,snapshot:structuredClone(q)};
  const withoutStorageKey=(value:CustomerQuote|null)=>{if(!value)return null;const {sourceFileKey,templateFileKey,templateMapping,...safe}=value;return safe;};
  return [q,revision,audit(m,q,withoutStorageKey(before),action,'客户报价工作台',withoutStorageKey(q)),...additionalRecords];
@@ -57,8 +54,6 @@ export async function customerQuoteGet(action:string,req:Request,s:State,m:Membe
  if(action==='customer-quotes'){
   const quotes=(all(s,'customer_quote') as CustomerQuote[]).filter(q=>canReadCustomerQuote(s,m,q)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
   const accounts=new Map(readableCustomerQuoteAccounts(s,m).map(a=>[a.id,a]));
-  // The IE approver may review linked customer prices without inheriting the
-  // sales write grant or gaining access to unrelated historical quotations.
   if(canFinalApproveIeSales(s,m))for(const q of quotes.filter(q=>q.ieSource)){const a=quoteAccount(s,q.customerAccountId);if(a)accounts.set(a.id,a);}
   return json({quotes:quotes.map(q=>publicCustomerQuote(s,m,q)),customers:[...accounts.values()].map(a=>({id:a.id,customer:a.customer,customerCode:a.customerCode,canWrite:canMaintainCustomerQuoteAccount(s,m,a),canSeeInternal:canSeeCustomerQuoteInternal(s,m,a),canSeeReviewDetails:!customerQuoteServiceLimited(s,m,a)})),canUse:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),canCreate:canCreateCustomerQuote(s,m),canSeeInternal:canSeeCustomerQuoteInternal(s,m),canUseUnbound:isCustomerQuoteAdministrator(m,s)});
  }
@@ -87,8 +82,6 @@ export async function customerQuotePost(action:string,req:Request,s:State,m:Memb
   current(before,input.version);assertCustomerQuoteConfirmable(before);assertQuoteTemplateMapping(before);
   if(all(s,'customer_quote_completed').some(row=>row.quoteId===before.id&&row.quoteVersion===before.version+1))throw new AppError('该确认版本已存在归档，请刷新核对。',409);
   const at=now(),quote:CustomerQuote={...before,status:'confirmed',version:before.version+1,confirmedAt:at,confirmedBy:m.name,confirmedById:m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
-  // Confirmation and immutable completed rows commit atomically under one
-  // optimistic workspace revision; double-clicks cannot create duplicates.
   return persist(s,m,quote,before,'确认英文客户报价',completedCustomerQuoteRows(quote));
  }
  if(action==='customer-quote-revise'){
@@ -108,8 +101,6 @@ export async function customerQuotePost(action:string,req:Request,s:State,m:Memb
   if(!canSeeCustomerQuoteInternal(s,m,account))for(const key of ['internalNotesZh','exchangeRateCnyPerUsd','internalCosts'] as const){if(Object.prototype.hasOwnProperty.call(fields,key)){const value=fields[key],empty=value==null||value===''||(Array.isArray(value)&&!value.length);if(!empty)throw new AppError('当前账号无权读取或修改内部核价字段。',403);delete fields[key];}if(before?.[key]!==undefined)(fields as Record<string,unknown>)[key]=before[key];}
   if(account&&customerQuoteServiceLimited(s,m,account)){
    if(fields.reviewNotes.some(value=>value.trim())||fields.lines.some(line=>line.sourceFormula?.trim())||fields.terms.some(term=>term.reviewNote?.trim()))throw new AppError('当前账号无权读取或修改内部公式与核对说明。',403);
-   // Clients edit the redacted view. Preserve hidden fields by stable row IDs
-   // instead of replacing them with omitted or empty values from that view.
    fields.reviewNotes=before?.reviewNotes||[];
    for(const line of fields.lines){delete line.sourceFormula;const previous=before?.lines.find(value=>value.id===line.id);if(previous?.sourceFormula!==undefined)line.sourceFormula=previous.sourceFormula;}
    for(const term of fields.terms){delete term.reviewNote;const previous=before?.terms.find(value=>value.id===term.id);if(previous?.reviewNote!==undefined)term.reviewNote=previous.reviewNote;}
@@ -117,16 +108,11 @@ export async function customerQuotePost(action:string,req:Request,s:State,m:Memb
   if(!mayChangeQuoteCustomer(s,m,fields))throw new AppError('只能关联客户责任清单中自己跟进的有效客户，未关联客户的报价不能由业务成员保存。',403);
   if(fields.customerAccountId){const account=quoteAccount(s,fields.customerAccountId);if(!account||!account.active)throw new AppError('选定的客户档案不存在或已停用。');if(fields.customerName!==account.customer||(account.customerCode&&fields.customerCode!==account.customerCode))throw new AppError('报价客户名称 / 编号与所选档案不一致，请先核对；系统不会自动修改客户档案。');}
   const at=now(),quote:CustomerQuote={...before,...fields,id:before?.id||newId('customer_quote'),kind:'customer_quote',status:'draft',version:(before?.version||0)+1,createdAt:before?.createdAt||at,createdBy:before?.createdBy||m.name,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
-  // Re-associating an already bound quote must not give the new customer access
-  // to another customer's source. First administrator-confirmed binding retains
-  // its source; immutable snapshots and stored bytes always remain intact.
   if(before?.customerAccountId&&before.customerAccountId!==fields.customerAccountId){delete quote.sourceFileKey;delete quote.sourceFilename;delete quote.sourceHash;delete quote.sourceContentType;}
   detachChangedQuoteTemplate(before,quote);
-  // A new customer's quote must never inherit customer-facing files from the
-  // prior customer, including when an unbound prospect is first reassociated.
   if(before?.mediaIds){
    const lineIds=new Set(quote.lines.map(line=>line.id));
-   quote.mediaIds=changedQuoteCustomer(before,quote)?[]:before.mediaIds.filter(id=>{const media=all(s,'customer_quote_media').find(item=>item.id===id);return !!media&&(!media.lineId||lineIds.has(media.lineId));});
+   quote.mediaIds=changedQuoteCustomer(before,quote)?[]:before.mediaIds.filter(id=>{const media=recordOfKind(s,'customer_quote_media',id);return !!media&&(!media.lineId||lineIds.has(media.lineId));});
   }
   return persist(s,m,quote,before,before?'更新客户报价草稿':'创建客户报价草稿');
  }
@@ -141,7 +127,6 @@ export async function customerQuotePost(action:string,req:Request,s:State,m:Memb
  const contentTypes:Record<string,string>={xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',xls:'application/vnd.ms-excel',pdf:'application/pdf',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'};
  const hash=await sha(bytes),fileKey=newId('customer_quote_source'),at=now();
  const quote:CustomerQuote={...before,version:before.version+1,sourceFileKey:fileKey,sourceFilename:file.name.replace(/[\\/\r\n\u0000-\u001f]/g,'_').slice(0,180),sourceHash:hash,sourceContentType:contentTypes[ext],updatedAt:at,updatedBy:m.name,updatedById:m.id};
- // Write a new immutable object. A failed optimistic commit cannot replace any prior file.
  await bucket().put(fileKey,bytes);
  return persist(s,m,quote,before,'上传客户报价原附件');
 }
@@ -176,8 +161,6 @@ async function uploadQuoteMedia(req:Request,s:State,m:Member){
  const hash=await sha(bytes),filename=file.name.replace(/[\\/\r\n\u0000-\u001f]/g,'_').slice(0,180),existing=customerQuoteMedia(s,m,before).find(item=>item.sha256===hash&&item.filename===filename&&item.lineId===input.lineId&&item.category===input.category&&item.title===input.title&&item.drawingNo===input.drawingNo);
  if(existing)return json({ok:true,alreadyPresent:true,quoteVersion:before.version,...(before.status==='draft'?{quote:publicCustomerQuote(s,m,before)}:{}),media:publicCustomerQuoteMedia(existing)});
  const at=now(),media:CustomerQuoteMedia={id:newId('customer_quote_media'),kind:'customer_quote_media',...archiveIdentity(before),quoteVersion:before.version+(before.status==='draft'?1:0),lineId:input.lineId,category:input.category,supplement:before.status==='confirmed',filename,contentType:ext==='xlsx'?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':ext==='pdf'?'application/pdf':ext==='png'?'image/png':'image/jpeg',size:file.size,sha256:hash,fileKey:newId('customer_quote_media_file'),title:input.title,drawingNo:input.drawingNo,uploadedAt:at,uploadedBy:m.name,uploadedById:m.id};
- // Always write a fresh object; an optimistic conflict can only leave an
- // unreferenced object, never change bytes behind an existing version.
  await bucket().put(media.fileKey,bytes);
  const log=audit(m,{id:media.id,kind:media.kind,quoteId:media.quoteId},null,before.status==='draft'?'添加客户报价款式附件':'补充归档已确认报价附件','客户报价工作台',publicCustomerQuoteMedia(media));
  if(before.status==='draft'){

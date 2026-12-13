@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace DoonPanelPreview {
- // Windows 10/11 system SQLite. Parameters are always bound, never interpolated.
  public sealed partial class PriceStore : IDisposable {
   IntPtr db; public readonly string DirectoryPath;
   [DefaultDllImportSearchPaths(DllImportSearchPath.System32),DllImport("winsqlite3.dll",CallingConvention=CallingConvention.Cdecl,CharSet=CharSet.Unicode)] static extern int sqlite3_open16(string name,out IntPtr db);

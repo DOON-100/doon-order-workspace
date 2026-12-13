@@ -1,5 +1,3 @@
-// Offline operator export. OS access controls apply; this is not an employee-facing API.
-// Explicit scope is mandatory. Authentication/session tables are never queried.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
@@ -53,7 +51,6 @@ export async function exportWorkspace({data, output, scope, customerIds, memberI
   check(inside(directory, database) && (await fs.stat(database)).isFile(), 'Existing workspace.sqlite must be a regular file in data directory');
   const destination = path.resolve(output);
   check(!inside(directory, destination), 'Output must be outside the source data directory');
-  // Check any existing ancestor as well, so an output symlink cannot redirect into source data.
   let ancestor = path.dirname(destination);
   while (true) {
     try { check(!inside(directory, await fs.realpath(ancestor)), 'Output ancestor must be outside source data'); break; }
@@ -102,7 +99,6 @@ export async function exportWorkspace({data, output, scope, customerIds, memberI
     db.exec('ROLLBACK');
   } finally { db.close(); }
   await fs.mkdir(path.dirname(destination), {recursive: true, mode: 0o700});
-  // Exclusive creation prevents overwriting any source, prior export or user file.
   await fs.writeFile(destination, `${JSON.stringify(result, null, 2)}\n`, {flag: 'wx', mode: 0o600});
   return {success: true, scope, ...result.summary};
 }

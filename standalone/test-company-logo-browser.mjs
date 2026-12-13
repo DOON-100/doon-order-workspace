@@ -1,4 +1,3 @@
-// Synthetic, isolated logo regression. Never reads production data or credentials.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
@@ -20,7 +19,6 @@ const sourceBytes=await fs.readFile(path.resolve('public'+asset));
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const checks=[],errors=[],logoEvidence=[];
 const pass=label=>{checks.push(label);console.log('PASS '+label);};
-// manage init is run only after DOON_DATA_DIR points to this newly-created directory.
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
 const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1].trim();
 const personalPassword='Logo-Synthetic-'+randomBytes(18).toString('hex');
@@ -47,7 +45,7 @@ async function checkLogo(page,container,label){
    return{header:rect(header),logo:rect(header.querySelector('img')),company:rect(header.querySelector('.cq-company')),stamp:rect(header.querySelector('.cq-draft-stamp'))};
   });
   for(const key of ['company','stamp']){
-   const box=layout[key],tolerance=key==='stamp'?4:1; // The existing draft stamp has a small decorative rotation.
+   const box=layout[key],tolerance=key==='stamp'?4:1;
    assert(box.width>0&&box.height>0,`${label}: ${key} must remain visible.`);
    assert(box.left>=layout.header.left-tolerance&&box.right<=layout.header.right+tolerance,`${label}: ${key} must not be pushed outside the header.`);
    assert(box.top>=layout.header.top-tolerance&&box.bottom<=layout.header.bottom+tolerance,`${label}: ${key} must fit within the header.`);

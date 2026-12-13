@@ -3,7 +3,7 @@
 import {useMemo,useState} from 'react';
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import type {Catalog} from './ie-quote-panel';
-import './ie-catalog-comparison.css';
+import './styles/ie-catalog-comparison.css';
 
 type PriceItem=Catalog&{supplier?:string;currency?:string;taxBasis?:string;taxRate?:number|null;frameType?:string;processType?:string;color?:string;notes?:string};
 type Reference={catalogId?:string;catalogVersion?:number|null;name?:string;specification?:string;unit?:string};
@@ -15,7 +15,6 @@ const canUse=(item:PriceItem)=>!!item.id&&!!item.version&&item.basePrice!==null&
 const values=(item:PriceItem)=>[item.supplier||'',item.name,item.specification,item.unit,item.basePrice,currency(item),basis(item),item.taxRate??'',item.frameType||'',item.processType||'',item.color||'',item.effectiveDate,item.version,item.priceSource,item.notes||''];
 const labels=['供应商','名称','规格','单位','基价','币种','税口径','加收税点','架型','工艺类别','颜色','生效日期','版本','价格来源','备注'];
 
-/** Each adoption copies a single catalog version; catalog maintenance cannot rewrite this quote. */
 export function IeCatalogComparison({row,category,catalog,onChange,disabled=false}:{row:Reference;category:Catalog['category'];catalog:Catalog[];onChange:(item:Catalog|null)=>void;disabled?:boolean}){
  const [search,setSearch]=useState(''),[matching,setMatching]=useState(true);
  const candidates=useMemo(()=>catalog.filter((item:PriceItem)=>{

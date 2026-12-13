@@ -3,7 +3,6 @@ import {AppError} from './store';
 import {businessAccess,businessSourceState,businessTotal,type BusinessRow} from './handoff-business';
 import {canReadServiceRecord,serviceReceivedCents,type ServiceRecord} from './service-workspace';
 
-/** The handoff supports one full shipment only; partial batches need an allocation ledger. */
 export function paymentRequestBasis(s:State,m:Member,invoice:BusinessRow){
  const same=(r:Entity)=>r.customerId===invoice.customerId&&r.projectId===invoice.projectId&&r.orderId===invoice.orderId;
  if(invoice.kind!=='handoff_business_document'||invoice.type!=='invoice'||invoice.status!=='checked'||!invoice.orderId||!businessAccess(s,m,invoice)||businessSourceState(s,m,invoice).sourceChanged)throw new AppError('请款须由同一订单当前已核对的 Commercial Invoice 生成');

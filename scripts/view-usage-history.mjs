@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Standalone administrator tool: never import runtime.mjs (it initializes/writes data).
 import {DatabaseSync} from 'node:sqlite';
 import {parseArgs} from 'node:util';
 import {resolve} from 'node:path';
@@ -39,14 +38,12 @@ export function readUsageHistory(options, now = Date.now()) {
   try {
     db.exec('PRAGMA query_only=ON; PRAGMA busy_timeout=5000; BEGIN;');
     const hasAccounts = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='local_accounts'").get();
-    // Explicit identity columns only: never fetch password hashes or session tables.
     const accounts = hasAccounts ? db.prepare('SELECT username, member_id FROM local_accounts').all() : [];
     const account = accounts.find(row => row.username === username);
     const names = new Map(accounts.map(row => [row.member_id, row.username]));
     const conditions = ["kind IN ('auth_event','audit')", 'json_valid(data)'];
     const args = [];
     if (kind !== 'all') { conditions.push('kind=?'); args.push(kind === 'login' ? 'auth_event' : 'audit'); }
-    // CASE also prevents malformed historical JSON from being evaluated.
     const data = "CASE WHEN json_valid(data) THEN data ELSE '{}' END";
     const field = name => `json_extract(${data}, '$.${name}')`;
     conditions.push(`julianday(${field('createdAt')}) >= julianday(?)`, `julianday(${field('createdAt')}) <= julianday(?)`);
@@ -54,7 +51,6 @@ export function readUsageHistory(options, now = Date.now()) {
     if (username) {
       conditions.push(`((kind='auth_event' AND ${field('username')}=?) OR (kind='audit' AND ${field('actorId')}=?))`);
       args.push(username, account?.member_id ?? '');
-      // No account match must not associate events with an empty actorId.
       if (!account) { conditions.push("kind='auth_event'"); }
     }
     if (memberId) {
@@ -80,7 +76,6 @@ export function readUsageHistory(options, now = Date.now()) {
   }
 }
 
-// Remove terminal control characters in human-readable output; JSON stays escaped.
 const display = value => String(value ?? '').replace(/[\p{Cc}\p{Cf}]/gu, ' ');
 export function main(args = process.argv.slice(2)) {
   const {values} = parseArgs({args, options: {

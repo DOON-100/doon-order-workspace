@@ -10,7 +10,6 @@ export function paymentRequestLedgerCurrent(s:State,row:Entity){
  return JSON.stringify(entries)===JSON.stringify(summary.entries)&&s.records.filter(r=>r.kind==='handoff_business_document'&&same(r)&&r.type==='invoice').length===1&&s.records.filter(r=>r.kind==='handoff_business_document'&&same(r)&&r.type==='pi'&&r.status==='checked').length===1;
 }
 
-/** Structural freshness only. Callers must apply their own current read/write scope. */
 export function businessEvidenceCurrent(s:State,row:Entity,seen=new Set<string>()):boolean{
  if(!paymentRequestLedgerCurrent(s,row))return false;
  if(seen.has(row.id))return false;

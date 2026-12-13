@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict'
+import {execFileSync,spawn} from 'node:child_process'
+import {randomUUID} from 'node:crypto'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import {setTimeout as delay} from 'node:timers/promises'
+import {pathToFileURL} from 'node:url'
+import * as XLSX from 'xlsx'
+import {testHttpPort} from './test-http-port.mjs'
+
+assert(process.env.DOON_BUILD_DIR,'请先设置 DOON_BUILD_DIR 为 test-output 下的原生联合构建目录。')
+const output=await fs.realpath('test-output'),dist=await fs.realpath(process.env.DOON_BUILD_DIR)
+assert(dist.startsWith(output+path.sep))
+const {chromium}=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright')
+const port=await testHttpPort(),origin='http://127.0.0.1:'+port
+const artifacts=await fs.mkdtemp(path.join(output,'sales-entry-browser-')),dir=path.join(artifacts,'data')
+const env={
+  ...Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(DOON_|SMTP_|IE_MAIL_)/i.test(key))),
+  DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',
+  DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0'
+}
+const secret=()=>randomUUID()+'Ab7!'
+const customerCode='SYNWEB',salesName='合成开单业务'
+let browser,page,server,stopped
+
+async function api(context,route,body) {
+  const response=await context.request.fetch(origin+'/api/'+route,{
+    method:body===undefined?'GET':'POST',headers:{Origin:origin},data:body
+  })
+  assert.equal(response.status(),200,route+' 请求失败，状态码 '+response.status())
+  return response.json()
+}
+
+async function login(context,username,password) {
+  await api(context,'auth/login',{username,password})
+  await api(context,'auth/password',{currentPassword:password,password:secret()})
+}
+
+async function setup(sales) {
+  const admin=await browser.newContext()
+  const initial=(await fs.readFile(path.join(dir,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\r\n]+)/)[1]
+  await login(admin,'admin',initial)
+  const {me}=await api(admin,'workspace/data')
+  const username='synthetic_sales_entry',password=secret()
+  const seller=await api(admin,'auth/accounts',{username,name:salesName,role:'sales',personnelType:'internal',password,customers:[]})
+  const assigned={salesMemberIds:[seller.memberId],serviceMemberIds:[me.id],active:true}
+  await api(admin,'workspace/customer-save',{...assigned,customer:'合成开单客户',customerCode,salesName,
+    serviceName:me.name,pmcName:'',quoteMemberIds:[],notes:''})
+  const account=(await api(admin,'workspace/data')).customerAccounts.find(row=>row.customerCode===customerCode)
+  assert(account)
+  await api(admin,'workspace/customer-project-team-save',{...assigned,token:randomUUID(),name:'合成销售组',
+    leaderIds:[me.id],customerIds:[account.id]})
+  await admin.close()
+  await login(sales,username,password)
+  const data=await api(sales,'workspace/sales-entry')
+  assert.equal(data.customers.length,1)
+  assert.equal(data.customers[0].customerCode,customerCode)
+  assert.equal(data.orders.length,0)
+}
+
+async function pick(label,text) {
+  const input=page.getByRole('combobox',{name:label,exact:true})
+  await input.fill(text)
+  await page.getByRole('option').filter({hasText:text}).first().waitFor()
+  await input.press('Enter')
+}
+
+async function paste(input,text) {
+  await input.click()
+  await input.evaluate((node,value)=>{
+    const data=new DataTransfer()
+    data.setData('text/plain',value)
+    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+  },text)
+}
+
+async function workbook(button,po) {
+  const [download]=await Promise.all([page.waitForEvent('download'),button.click()])
+  assert(download.suggestedFilename().includes(po))
+  assert.match(download.suggestedFilename(),/\.xlsx$/)
+  assert.equal(await download.failure(),null)
+  const data=XLSX.read(await fs.readFile(await download.path()),{type:'buffer'})
+  assert.equal(data.SheetNames.length,1)
+  const sheet=data.Sheets[data.SheetNames[0]]
+  if(download.suggestedFilename().includes('金蝶')){
+    assert.deepEqual(['E4','F4','G4','J4','K4','L4','J5','K5'].map(ref=>sheet[ref].v),['人民币',1,'赊销',1224,7.7875,13,8,8.3171])
+    const date=new Date(sheet.B4.v+'T00:00:00Z')
+    date.setUTCDate(date.getUTCDate()+105)
+    assert.equal(sheet.N4.v,date.toISOString().slice(0,10))
+  }
+  return XLSX.utils.sheet_to_json(sheet,{header:1,raw:true}).flat()
+}
+
+try {
+  execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,windowsHide:true,stdio:'pipe'})
+  server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,windowsHide:true,stdio:'ignore'})
+  stopped=new Promise(resolve=>server.once('exit',resolve))
+  let ready=false
+  for (let i=0;i<120 && server.exitCode===null;i++) {
+    ready=await fetch(origin+'/health').then(response=>response.ok,()=>false)
+    if (ready) break
+    await delay(100)
+  }
+  assert(ready,'临时服务未启动')
+  browser=await chromium.launch({headless:true,args:['--no-proxy-server'],
+    ...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:'chrome'})})
+  const sales=await browser.newContext({viewport:{width:1536,height:1024},acceptDownloads:true})
+  await setup(sales)
+  page=await sales.newPage()
+  page.setDefaultTimeout(15000)
+  const errors=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.goto(origin+'/sales-order-entry')
+  const panel=page.locator('.sales-order-entry.soe-page')
+  const button=name=>panel.getByRole('button',{name,exact:true})
+  const start=button('开始填表'),editor=panel.locator('.soe-editor'),proof=panel.locator('.soe-proof')
+  const review=button('一键审核'),download=panel.getByRole('button',{name:/^下载.*\.xlsx/})
+  const cell=(row,field)=>editor.locator('[data-soe-row="'+row+'"] [data-field="'+field+'"] input[aria-label]')
+  await start.waitFor()
+  await page.locator('[data-nav-view="sales-order-entry"][aria-current="page"]').first().waitFor()
+  assert(await start.isDisabled())
+  assert.equal(await editor.count(),0)
+  assert.equal(await proof.count(),0)
+  await page.screenshot({path:path.join(artifacts,'initial.png'),animations:'disabled'})
+  await page.setViewportSize({width:412,height:890})
+  await page.waitForTimeout(250)
+  await page.screenshot({path:path.join(artifacts,'mobile.png'),fullPage:true,animations:'disabled'})
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await page.setViewportSize({width:1536,height:1024})
+  await pick('客户',customerCode)
+  await pick('订单类别','大货单')
+  assert.equal(await panel.getByLabel('业务员',{exact:true}).inputValue(),salesName)
+  await panel.getByLabel('客户原 PO',{exact:true}).fill('SYN-PO-01')
+  const dateField=key=>panel.locator('[data-field="'+key+'"] .doon-datepicker')
+  const calendar=page.locator('.doon-datepicker-popover[data-state="open"]')
+  const day=n=>calendar.locator('.doon-dp-day').filter({hasText:new RegExp('^'+n+'$')})
+  const openDate=async key=>{
+    await dateField(key).getByRole('button',{name:'打开日历选择日期'}).click()
+    await calendar.getByText('2090年 1月',{exact:true}).waitFor()
+  }
+  const bill=dateField('billDate').locator('input'), requested=dateField('deliveryDate')
+  await bill.fill('2090/1/15')
+  await bill.press('Tab')
+  assert.equal(await bill.inputValue(),'2090-01-15')
+  await openDate('billDate')
+  await day(16).click()
+  assert.equal(await bill.inputValue(),'2090-01-16')
+  await openDate('deliveryDate')
+  assert(await day(15).isDisabled())
+  assert(await day(16).isEnabled())
+  assert(await calendar.getByRole('button',{name:'今天'}).isDisabled())
+  await page.screenshot({path:path.join(artifacts,'calendar.png'),animations:'disabled'})
+  await day(17).click()
+  assert.equal(await requested.locator('input').inputValue(),'2090-01-17')
+  await panel.getByLabel('TBC 待复',{exact:true}).check()
+  assert(await requested.locator('input').isDisabled())
+  assert(await requested.locator('button').isDisabled())
+  await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
+  assert.equal(await editor.count(),0)
+  assert.equal(await proof.count(),0)
+  await start.click()
+  await editor.waitFor()
+  await proof.waitFor()
+  assert.equal(await editor.locator('thead tr').count(),3)
+  assert.equal(await editor.locator('tbody [data-soe-row]').count(),8)
+  assert.equal(await editor.locator('thead tr:first-child th').first().textContent(),'Item')
+  assert.equal(await editor.locator('thead tr:last-child th').filter({hasText:'P10'}).count(),1)
+  assert.equal(await download.count(),0)
+  await review.click()
+  await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.dataset.field==='drawing')
+  console.log('PASS 合成销售员进入销售开单，抬头、表头门控、空行和审核错误定位正常')
+
+  await editor.getByRole('tab',{name:'逐行填写'}).click()
+  const lineDate=dateField('requestedDelivery')
+  await openDate('requestedDelivery')
+  assert(await day(15).isDisabled())
+  await day(18).click()
+  assert.equal(await lineDate.locator('input').inputValue(),'2090-01-18')
+  const urgent=editor.getByLabel('加急',{exact:true})
+  await urgent.check()
+  assert(await lineDate.locator('input').isDisabled())
+  assert(await lineDate.locator('button').isDisabled())
+  await urgent.uncheck()
+  await openDate('requestedDelivery')
+  await calendar.getByRole('button',{name:'清空'}).click()
+  assert.equal(await lineDate.locator('input').inputValue(),'')
+  await editor.getByRole('tab',{name:'在线表格'}).click()
+  await openDate('billDate')
+  await calendar.getByRole('button',{name:'今天'}).click()
+  assert.notEqual(await bill.inputValue(),'2090-01-16')
+  console.log('PASS 单据日期、默认与本行交期复用日历，手输、禁用早期、今天、清空、待复和加急正常')
+
+  await paste(cell(0,'drawing'),'D001\tM001\tAC\tDemo Lens\tC01\tPCS\tBlack\t1,200\tUS$1.25\r\nD002\tM002\tTI/Sun\t\tC02\tPRS\tTBC\t3\t$1.335')
+  assert.equal(await cell(0,'quantity').inputValue(),'1200')
+  assert.equal(await cell(1,'sourcePrice').inputValue(),'1.335')
+  assert.match(await cell(1,'lensType').inputValue(),/太阳片/)
+  await cell(0,'drawing').click()
+  await cell(1,'drawing').click({modifiers:['Shift']})
+  await page.keyboard.press('Control+d')
+  assert.equal(await cell(1,'drawing').inputValue(),'D001')
+  await cell(1,'drawing').fill('D002')
+  assert.equal(await proof.locator('tbody tr').count(),2)
+  assert.equal(await proof.locator('th').filter({hasText:/^(Image|Remark)$/}).count(),0)
+  assert.equal(await review.count(),1)
+  await review.click()
+  const dialog=page.getByRole('dialog',{name:'开单自动审核'})
+  await dialog.waitFor()
+  for (const text of ['英文单规范','PMC 中文转译','金蝶商品编码','交期完整性']) {
+    assert.equal(await dialog.getByText(text,{exact:true}).count(),1)
+  }
+  await page.screenshot({path:path.join(artifacts,'review.png'),animations:'disabled'})
+  const [approval]=await Promise.all([
+    page.waitForResponse(response=>response.url()===origin+'/api/workspace/sales-entry-approve' && response.request().method()==='POST'),
+    dialog.getByRole('button',{name:'审核通过并完成开单',exact:true}).click()
+  ])
+  assert.equal(approval.status(),200)
+  const {row}=await approval.json()
+  assert.match(row.po,/^\d{4}-SYNWEB-WEB-001$/)
+  assert.equal(row.reviewedBy,salesName)
+  assert.equal(row.total,1504.01)
+  assert.equal(row.lineCount,2)
+  await download.waitFor()
+  assert.equal(await review.count(),0)
+  assert.equal(await panel.getByLabel('生产单号',{exact:true}).inputValue(),row.po)
+  console.log('PASS Excel 粘贴、别名归一、金额按行舍入、实际审核发号和单按钮切换')
+
+  const exports=[
+    ['客户确认单（英文）','客户确认单',['D001','Black','TBC','PCS']],
+    ['PMC 生产单（中文）','PMC 生产单',['D001','黑','待复','生产数量']],
+    ['金蝶模板','金蝶模板',['CP-AC-SYNWEB-D001-M001-黑-C01','SYN-PO-01']]
+  ]
+  for (const [label,title,values] of exports) {
+    await panel.getByRole('tab',{name:label,exact:true}).click()
+    assert.equal(await download.count(),1)
+    assert((await download.innerText()).includes(title))
+    const cells=await workbook(download,row.po)
+    for (const value of values) assert(cells.includes(value),label+' 缺少预期合成单元格 '+value)
+  }
+  await page.screenshot({path:path.join(artifacts,'approved.png'),fullPage:true})
+  await cell(0,'quantity').fill('25')
+  await review.waitFor()
+  assert.equal(await download.count(),0)
+  const saved=await api(sales,'workspace/sales-entry')
+  assert.equal(saved.orders.length,1)
+  assert.equal(saved.orders[0].total,row.total)
+  await page.getByRole('tab',{name:'客户确认单（英文）'}).click()
+  await button('上传第 1 行产品图').click()
+  await editor.locator('input[type=file]').setInputFiles({name:'example.png',mimeType:'image/png',buffer:await page.screenshot({clip:{x:0,y:0,width:128,height:80}})})
+  const image=editor.getByRole('button',{name:'查看第 1 行产品图'})
+  await image.click()
+  await page.getByRole('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({state:'hidden'})
+  assert(await image.evaluate(el=>document.activeElement===el))
+  await panel.getByRole('tab',{name:'PMC 生产单（中文）'}).click()
+  const translation=proof.getByRole('textbox',{name:'第 1 行 P10 中文译文'})
+  await translation.fill('亮黑')
+  await translation.press('Enter')
+  await panel.getByText(/译文已记入/).waitFor()
+  await review.click()
+  await dialog.getByRole('button',{name:'审核通过并完成开单'}).click()
+  await download.waitFor()
+  const latest=await api(sales,'workspace/sales-entry')
+  assert.equal(latest.orders[0].version,2)
+  assert.equal(latest.orders[0].po,row.po)
+  assert.equal(latest.glossary.black,'亮黑')
+  await panel.getByRole('tab',{name:'历史订单 (1)'}).click()
+  await page.screenshot({path:path.join(artifacts,'history.png'),animations:'disabled'})
+  await button(row.po).click()
+  const modal=page.getByRole('dialog')
+  await modal.getByRole('button',{name:'v1'}).click()
+  await modal.getByRole('button',{name:'v2'}).waitFor()
+  await page.waitForFunction(()=>document.querySelector('[role=dialog] h2')?.textContent.includes('v1'))
+  const original=await workbook(modal.getByRole('button',{name:'PMC 生产单（中文）'}),row.po)
+  assert(original.includes('黑')&&!original.includes('亮黑'))
+  await page.keyboard.press('Escape')
+  await modal.waitFor({state:'hidden'})
+  for(const verb of ['作废','恢复']){
+    await button(verb).click()
+    await modal.getByRole('button',{name:'确认'+verb}).click()
+    await modal.waitFor({state:'hidden'})
+  }
+  await button('复制翻单').click()
+  await editor.waitFor()
+  assert.equal(await panel.getByLabel('生产单号',{exact:true}).inputValue(),'')
+  assert.equal(await panel.getByRole('combobox',{name:'订单类别',exact:true}).inputValue(),'大货单-翻单')
+  assert.equal(await image.count(),1)
+  await review.click()
+  await dialog.getByRole('button',{name:'审核通过并完成开单'}).click()
+  await download.waitFor()
+  const copy=await api(sales,'workspace/sales-entry')
+  assert.equal(copy.orders.length,2)
+  assert.notEqual(copy.orders[0].po,row.po)
+  assert.equal(copy.orders[0].version,1)
+  console.log('PASS 图片原件预览、词库改译、保号修订、旧版重导、作废与恢复、带图翻单')
+  assert.deepEqual(errors,[])
+  console.log('PASS 三张工作簿可读且内容匹配，编辑后须重新审核，已归档金额未被草稿修改')
+  console.log('合成浏览器验收目录',artifacts)
+} catch (error) {
+  if (page) await page.screenshot({path:path.join(artifacts,'failure.png'),fullPage:true}).catch(()=>{})
+  console.error('合成浏览器验收失败目录',artifacts)
+  throw error
+} finally {
+  if (browser) await browser.close()
+  if (server && server.exitCode===null) server.kill()
+  await stopped
+  assert(path.dirname(dir)===artifacts && path.dirname(artifacts)===output)
+  await fs.rm(dir,{recursive:true,force:true,maxRetries:3})
+}

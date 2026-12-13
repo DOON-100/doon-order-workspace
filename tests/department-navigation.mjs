@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const module=await build({entryPoints:['lib/handoff-navigation.ts'],bundle:true,platform:'node',format:'esm',write:false});
 const nav=await import('data:text/javascript;base64,'+Buffer.from(module.outputFiles[0].text).toString('base64'));
-// A workbench link may address a legacy stage inside the new department.
 const incoming={customerId:'synthetic-customer',projectId:'synthetic-project',orderId:'synthetic-order',recordId:'synthetic-pmc-record',tab:'pmc'};
 assert.equal(nav.resolveWorkspaceView('production-orders',incoming),'pmc');
 const next=nav.departmentNavigationContext(incoming);
@@ -10,7 +9,7 @@ assert.deepEqual(next,{customerId:incoming.customerId,projectId:incoming.project
 assert.equal(nav.resolveWorkspaceView('factory-orders',next),'factory-orders');
 assert.equal(nav.resolveWorkspaceView('production-orders',next),'production-orders');
 assert.equal(nav.resolveWorkspaceView('factory-orders',incoming),'factory-orders');
-assert.equal(nav.workspacePrimaryView('factory-orders'),'production-orders');
+assert.equal(nav.workspacePrimaryView('factory-orders'),'service', '生产订单保留客服与单证主入口');
 assert.equal(nav.resolveWorkspaceView('documents',{tab:'customer-quotes'}),'customer-quotes');
 assert.equal(nav.resolveWorkspaceView('documents',nav.departmentNavigationContext({recordId:'synthetic-message',tab:'customer-quotes'})),'documents');
 assert.equal(nav.resolveWorkspaceView('customers',{recordId:'synthetic-task',tab:'tasks'}),'customers');

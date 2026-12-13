@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,newId,now,type Member,type State} from './domain';
+import {recordOfKind,newId,now,type Member,type State} from './domain';
 import {AppError,bucket,commit,json} from './store';
 import {canFillIeQuote,canReadIeQuote} from './ie-quote-access';
 import {currentIeQuote,ieQuotePreparedByIds,ieQuoteVersion,publicIeQuote,type IeQuote} from './ie-quotes';
@@ -20,7 +20,7 @@ export async function ieAttachmentGet(action:string,url:URL,s:State,m:Member):Pr
  if(action!=='ie-quote-attachment')return null;
  const quoteId=url.searchParams.get('id')||'',version=Number(url.searchParams.get('version')),attachmentId=url.searchParams.get('attachmentId')||'';
  if(!Number.isSafeInteger(version)||version<1)throw new AppError('附件读取必须指定工程报价版本。');
- const q=ieQuoteVersion(s,quoteId,version),current=currentIeQuote(s,quoteId),ref=q?.attachmentRefs?.find(r=>r.attachmentId===attachmentId),a=all(s,'ie_quote_attachment').find(a=>a.id===attachmentId) as IeQuoteAttachment|undefined;
+ const q=ieQuoteVersion(s,quoteId,version),current=currentIeQuote(s,quoteId),ref=q?.attachmentRefs?.find(r=>r.attachmentId===attachmentId),a=recordOfKind(s,'ie_quote_attachment',attachmentId) as IeQuoteAttachment|undefined;
  if(!q||!current||!ref||!a||q.customerAccountId!==current.customerAccountId||a.customerAccountId!==q.customerAccountId||a.quoteId!==q.id||a.lineId!==ref.lineId||a.sha256!==ref.sha256||!canReadIeQuote(s,m,q)||!canReadIeQuote(s,m,current))throw new AppError('附件不属于此报价版本或当前无权访问。',403);
  const stored=await bucket().get(a.fileKey);if(!stored)throw new AppError('附件原件暂不可用。',404);
  const bytes=new Uint8Array(await new Response(stored.body).arrayBuffer());if(bytes.length!==a.size||await ieAttachmentHash(bytes)!==a.sha256)throw new AppError('附件完整性校验失败，已阻止下载。',409);
@@ -46,7 +46,7 @@ export async function ieAttachmentPost(action:string,req:Request,s:State,m:Membe
  const schema=action==='ie-quote-attachment-bind'?change.extend({acknowledgeDrawingRevision:z.literal(true)}).strict():change,parsed=schema.safeParse(await req.json());if(!parsed.success)throw new AppError('附件操作须明确当前报价、款式及版本；重新绑定需明确确认图纸版本。');
  const input=parsed.data,q=editable(s,m,input.id,input.version,input.lineId),refs=q.attachmentRefs||[],existing=refs.find(r=>r.attachmentId===input.attachmentId&&r.lineId===input.lineId);
  if(action==='ie-quote-attachment-remove'){if(!existing)throw new AppError('附件引用已移除或不属于当前款式。',409);return persistRefs(s,m,q,refs.filter(r=>r!==existing),'移除款式附件引用（保留历史原件）');}
- const a=all(s,'ie_quote_attachment').find(a=>a.id===input.attachmentId) as IeQuoteAttachment|undefined,line=q.lines.find(l=>l.id===input.lineId)!;
+ const a=recordOfKind(s,'ie_quote_attachment',input.attachmentId) as IeQuoteAttachment|undefined,line=q.lines.find(l=>l.id===input.lineId)!;
  if(!a||a.quoteId!==q.id||a.customerAccountId!==q.customerAccountId||a.lineId!==line.id)throw new AppError('只能重新绑定该报价原款式上传的文件。',403);
  if(!existing&&(refs.length>=100||refs.filter(r=>r.lineId===line.id).length>=10))throw new AppError('当前款式或报价附件数量已达上限。');
  const ref:IeAttachmentRef={attachmentId:a.id,lineId:line.id,drawingNo:line.drawingNo,drawingRevision:line.drawingRevision,filename:a.filename,sha256:a.sha256};

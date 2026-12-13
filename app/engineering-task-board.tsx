@@ -2,7 +2,7 @@
 
 import {useEffect,useMemo,useState} from 'react';
 import {ArrowUpRight,ClipboardList,FileCheck2,Search} from 'lucide-react';
-import './engineering-task-board.css';
+import './styles/engineering-task-board.css';
 
 export type EngineeringTaskCard={id:string;kind:'drawing'|'sop';title:string;customerCode:string;category:string;status:string;assignee:string;deadline:string;summary:string;updatedAt:string;attention?:boolean};
 type GroupBy='category'|'status'|'assignee';

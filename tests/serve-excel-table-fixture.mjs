@@ -4,7 +4,6 @@ import path from 'node:path';
 import http from 'node:http';
 import {fileURLToPath} from 'node:url';
 
-// Only serves synthetic UI fixtures; never imports the business server or database.
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const output=path.join(root,'test-output','excel-table-fixture');
 const port=Number(process.env.DOON_EXCEL_FIXTURE_PORT||18879);

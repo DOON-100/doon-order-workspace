@@ -38,8 +38,6 @@ namespace DoonPanelPreview {
      string formula=((string)validation.Element(N+"formula1")??"").TrimStart('=');var options=new List<string>();
      if(formula.StartsWith("\"")&&formula.EndsWith("\""))options=formula.Trim('"').Split(',').ToList();
      else if(names.ContainsKey(formula)){var m=Regex.Match(names[formula],@"^'?([^'!]+)'?!\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$");if(!m.Success)throw new InvalidDataException("模板字典范围不支持："+formula);var dict=sheets.SingleOrDefault(s=>s.Name==m.Groups[1].Value);if(dict==null)throw new InvalidDataException("模板字典工作表缺失。");int begin=int.Parse(m.Groups[3].Value),end=int.Parse(m.Groups[5].Value),col=XlsxSource.Col(m.Groups[2].Value);if(end<begin||end-begin>10000||m.Groups[2].Value!=m.Groups[4].Value)throw new InvalidDataException("模板字典范围过大或不是单列。");for(int r=begin;r<=end;r++){string v=dict.Get(r,col).Value;if(v!="")options.Add(v);}
-      // Some Kingdee templates point at A while storing the sole dictionary in the field's column.
-      // Repair only this provable case: empty named range, one populated column, complete row coverage.
       if(options.Count==0){int expected=XlsxSource.Col(((string)validation.Attribute("sqref")??"").Split(' ')[0]);var populated=dict.Cells.Values.Where(c=>c.Value!="").ToList();var columns=populated.Select(c=>XlsxSource.Col(c.Address)).Distinct().ToList();
        if(dict.Hidden&&columns.Count==1&&columns[0]==expected&&Enumerable.Range(begin,end-begin+1).All(r=>dict.Get(r,expected).Value!="")&&populated.Count==end-begin+1){for(int r=begin;r<=end;r++)options.Add(dict.Get(r,expected).Value);string letter=Regex.Match(XlsxSource.Address(1,expected),"^[A-Z]+").Value;info.RangeRepairs[formula]="'"+dict.Name.Replace("'","''")+"'!$"+letter+"$"+begin+":$"+letter+"$"+end;}
       }
@@ -82,7 +80,6 @@ namespace DoonPanelPreview {
      }data.Add(row);
     }
     var dimension=xml.Root.Element(N+"dimension");if(dimension!=null)dimension.SetAttributeValue("ref","A1:"+XlsxSource.Address(values.Count+3,width));
-    // Repeat all required headers per line. No data merges: each row remains an importable record.
     var workbook=Xml(zip,"xl/workbook.xml");foreach(var name in workbook.Descendants(N+"definedName")){string replacement;if(info.RangeRepairs.TryGetValue((string)name.Attribute("name"),out replacement))name.Value=replacement;}
     using(var target=new ZipArchive(output,ZipArchiveMode.Create,true)){foreach(var entry in zip.Entries){var copy=target.CreateEntry(entry.FullName,CompressionLevel.Optimal);using(var stream=copy.Open()){if(entry.FullName==info.SheetPath){var bytes=XmlBytes(xml);stream.Write(bytes,0,bytes.Length);}else if(entry.FullName=="xl/styles.xml"){var bytes=XmlBytes(styleXml);stream.Write(bytes,0,bytes.Length);}else if(entry.FullName=="xl/workbook.xml"&&info.RangeRepairs.Count>0){var bytes=XmlBytes(workbook);stream.Write(bytes,0,bytes.Length);}else using(var original=entry.Open())original.CopyTo(stream);}}}
     var result=output.ToArray();Verify(result,info,values);return result;

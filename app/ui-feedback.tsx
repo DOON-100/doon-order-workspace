@@ -246,12 +246,6 @@ function ConfirmDialogHost() {
   );
 }
 
-/**
- * 带三层反馈动效的保存按钮：
- * 1. 加载中保持宽度不抖动；
- * 2. 服务端返回成功后播放 SVG 对勾描边 + 短暂成功绿 + 可选顶部居中提醒；
- * 3. 失败时按钮轻微水平抖动 + 常驻错误提醒。
- */
 export interface SaveButtonProps extends Omit<React.ComponentProps<typeof Button>, 'onClick'> {
   onSave: () => Promise<void> | void;
   savingLabel?: string;
@@ -333,10 +327,6 @@ export function SaveButton({
   );
 }
 
-/**
- * 监听各业务面板在用户操作后新渲染的 .success 提示条，自动在顶部居中同步弹出轻提示，
- * 无需逐个改写 100+ 处既有面板代码，同时完全保留原有内联提示。
- */
 function LegacyNoticeToastBridge() {
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof MutationObserver === 'undefined') return;
@@ -382,12 +372,6 @@ function LegacyNoticeToastBridge() {
   return null;
 }
 
-/**
- * 全局滚动条自动隐藏：
- * 1. 滚动时显示滚动条，停止后 1200ms 自动隐藏；
- * 2. 鼠标移近任意可滚动容器（含整页）的右侧/底部滚动条区域（22px 内）时立即显示，
- *    鼠标停留或按住拖拽期间保持常显，移开后再延迟隐藏。
- */
 function GlobalAutoHideScrollbars() {
   React.useEffect(() => {
     if (typeof window === 'undefined') return;

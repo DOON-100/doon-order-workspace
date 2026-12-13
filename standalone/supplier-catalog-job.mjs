@@ -2,7 +2,6 @@ import {createHash} from 'node:crypto';
 import {dailySchedule,intervalSchedule} from './fixed-schedule.mjs';
 import {createFixedScheduler} from './fixed-scheduler.mjs';
 
-// This configuration never starts a task unless explicitly enabled.
 export function supplierCatalogScheduleConfig(env=process.env){
  if(env.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED!=='1')return null;
  const integer=(key,fallback)=>{const v=env[key]??String(fallback);if(typeof v!=='string'||!/^\d{1,7}$/.test(v))throw Error('金蝶供应商定时配置无效。');return Number(v);};

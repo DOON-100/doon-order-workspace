@@ -28,7 +28,6 @@ export function matchesKingdeePendingBillDate(value:unknown,window:KingdeePendin
  catch{return false;}
 }
 
-/** The tracking report's inbound and execution filters both apply to the order. */
 export function kingdeePendingOrderCandidates(summaries:Record<string,unknown>[],window:KingdeePendingWindow){
  const candidates:{summary:Record<string,unknown>;scope:KingdeePendingOrderScope}[]=[];
  let unknownOrders=0;

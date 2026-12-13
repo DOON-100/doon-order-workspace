@@ -1,4 +1,3 @@
-// Reviewed per-customer invoice selection. Dry-run never loads the writable runtime.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';

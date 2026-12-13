@@ -1,5 +1,3 @@
-// Component event checks for document identity and asynchronous reads; browser
-// visibility, native downloads and PDF rendering need separate browser checks.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const H={slots:[],effects:[],index:0,changed:false};globalThis.__ieDocumentHooks=H;

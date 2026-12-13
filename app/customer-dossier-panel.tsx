@@ -11,7 +11,7 @@ import {dateTime} from './ui';
 import {CustomerWorkflowTasks} from './customer-workflow-tasks';
 import {CustomerWorkflowPanel} from './customer-workflow-panel';
 import {CustomerWorkflowFiles} from './customer-workflow-files';
-import './customer-dossier.css';
+import './styles/customer-dossier.css';
 
 type Props={data:Data;customerId:string;onClose:()=>void;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void;initialTaskId?:string};
 type Row=Record<string,unknown>;
@@ -48,11 +48,9 @@ async function readSection<T>(action:string,field:string,customerId:string,decod
  if(!response.ok)throw new SectionError('此模块暂时读取失败，请重试或进入对应功能核对。');
  const result:unknown=await response.json();
  if(!object(result)||!Array.isArray(result.customers)||!result.customers.every(row=>object(row)&&typeof row.id==='string')||!Array.isArray(result[field]))throw new SectionError('此模块返回的数据不完整，请进入对应功能核对。');
- // An omitted customer means access is unavailable, never a successful empty result.
  if(!result.customers.some(row=>object(row)&&row.id===customerId))throw new SectionError('此模块未返回当前客户的访问范围，请在对应功能核对权限。',true);
  const rows=result[field] as unknown[];
  if(!rows.every(row=>object(row)&&typeof row.id==='string'&&typeof row.customerId==='string'))throw new SectionError('此模块的客户关联信息不完整，请进入对应功能核对。');
- // Do not associate orders, amounts or records using names, codes or neighbouring rows.
  return (rows as Row[]).filter(row=>row.customerId===customerId).sort((a,b)=>text(b.updatedAt).localeCompare(text(a.updatedAt))).map(decode);
 }
 
@@ -114,6 +112,5 @@ function DossierContent({data,customer,onClose,onNavigate,onDirtyChange,initialT
 export function CustomerDossierPanel({data,customerId,onClose,onNavigate,onDirtyChange,initialTaskId}:Props){
  const customer=data.customerAccounts?.find(row=>row.id===customerId);
  if(!customer||!data.me.active)return <section className="panel dossier-section"><Button type="button" variant="outline" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><p className="dossier-state">当前客户不在可见清单内，或登录账号已停用。请刷新客户清单后核对。</p></section>;
- // Identity/customer remount clears drafts; revision-aware feeds hide cached scope while preserving unsaved input.
  return <DossierContent key={`${data.me.id}:${customer.id}`} data={data} customer={customer} onClose={onClose} onNavigate={onNavigate} onDirtyChange={onDirtyChange} initialTaskId={initialTaskId}/>;
 }

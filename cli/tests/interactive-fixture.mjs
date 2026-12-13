@@ -1,4 +1,3 @@
-// Manual PTY smoke test. Only the explicitly named synthetic password is accepted.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';

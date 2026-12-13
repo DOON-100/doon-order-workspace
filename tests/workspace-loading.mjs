@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {setTimeout as delay} from 'node:timers/promises';
-await build({entryPoints:['app/workspace-read-queue.ts','lib/domain.ts'],outdir:'test-output/loading-tests',bundle:true,platform:'node',format:'esm',alias:{'@':process.cwd()}});
+await build({entryPoints:['app/workspace-read-queue.ts','lib/domain.ts','lib/metric-details.ts'],outdir:'test-output/loading-tests',bundle:true,platform:'node',format:'esm',alias:{'@':process.cwd()}});
 const {WorkspaceReadQueue}=await import('../test-output/loading-tests/app/workspace-read-queue.js');
 const {all,indexReadState}=await import('../test-output/loading-tests/lib/domain.js');
+const {metricCardValues,metricRows,metricValue}=await import('../test-output/loading-tests/lib/metric-details.js');
+{
+ const order={orderNo:'SYN-1',quantity:10,drawing:'drawing',lens:'lens',ownerUsername:'tester',extra:{}};
+ const source={
+  orders:[{...order,id:'a'},{...order,id:'b',ledger:{columns:{BF:'4'},issues:[]}},{...order,id:'c',orderNo:'SYN-2',ledger:{columns:{BF:'invalid'},issues:[]}},{...order,id:'d',orderNo:'SYN-3',lifecycle:'archived'},{...order,id:'e',orderNo:'SYN-4',sourceStatus:'已取消'}],
+  reports:[{lineId:'a',approval:'已审批',quantity:6},{lineId:'a',approval:'审批完成',quantity:4},{lineId:'a',approval:'待审批',quantity:3},{lineId:'b',approval:'已审批',quantity:10},{lineId:'',id:'unmatched'}],
+  comments:[],corrections:[{lineId:'a',status:'已驳回'},{lineId:'b',status:'导出回读已核验'},{lineId:'d',id:'correction'},{lineId:'missing'}],
+ };
+ const cards=metricCardValues(source);
+ assert.deepEqual(cards,{orders:2,progress:2,warehouse:4,review:5});
+ for(const kind of Object.keys(cards))assert.equal(cards[kind],metricValue(kind,metricRows(kind,source)),kind+' card must match detail');
+ assert.deepEqual(metricRows('orders',source).map(row=>row.values['出货欠数']),[0,6,null]);
+}
 const response=(value={ok:true},status=200)=>Response.json(value,{status});
 const tick=()=>delay(0);
 function controlled(){

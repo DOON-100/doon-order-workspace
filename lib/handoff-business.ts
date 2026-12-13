@@ -1,6 +1,6 @@
 import {arModuleAccess,arModuleCustomerAllowed,arModuleActor,arModuleAdmin,arModuleRecordAllowed} from './ar-module-access';
 import {z} from 'zod';
-import {all,canRead,clean,strictDate,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {recordOfKind,canRead,clean,optionalDay,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {communicationAccess,canReviewCommunication,type Communication,type CommunicationLinks} from './unified-communication';
 import {serviceOrderCustomerKeys} from './service-workspace';
 import {canReadServiceRecord,type ServiceRecord} from './service-workspace';
@@ -15,7 +15,7 @@ export type BusinessLine={orderLineId:string;description:string;quantity:number;
 export type BusinessOrigin={id:string;kind:'order'|'engineering_drawing'|'service_record';version:number};
 const text=(max=3000)=>z.string().trim().max(max).default('');
 const id=z.string().trim().min(1).max(160);
-const day=text(10).refine(value=>{try{return !value||/^\d{4}-\d{2}-\d{2}$/.test(value)&&strictDate(value)===value;}catch{return false;}},'日期须为有效 YYYY-MM-DD');
+const day=text(10).refine(optionalDay,'日期须为有效 YYYY-MM-DD');
 const currency=z.enum(['','CNY','USD','EUR','GBP','HKD']).default('');
 const depositPercent=text(30).refine(v=>!v||/^(?:0|[1-9]\d?|100)(?:\.\d{1,2})?$/.test(v)&&Number(v)>0&&Number(v)<=100,'约定定金比例须大于0且不超过100，最多两位小数');
 const money=text(30).refine(v=>!v||/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(v),'金额须非负、最多两位小数；未知请留空');
@@ -54,16 +54,15 @@ export function businessAccess(s:State,m:Member,row:CommunicationLinks&{type?:st
  if(financial&&(!arModuleCustomerAllowed(s,m,row.customerId)||!arModuleRecordAllowed(s,m,{...row,kind:'handoff_business_document',id:''})||write&&arModuleAccess(s,m).readOnly))return false;
  if(!communicationAccess(s,financial?arModuleActor(s,m):m,row,write))return false;
  if(row.type==='engineering_quote'){
-  const account=all(s,'customer_account').find(c=>c.id===row.customerId) as CustomerAccount|undefined;
+  const account=recordOfKind<CustomerAccount>(s,'customer_account',row.customerId);
   return !!account&&canUseCustomerQuotes(s,m)&&assignedCustomerQuoteAccount(s,m,account)&&!customerQuoteServiceReadOnly(s,m,account);
  }
  return true;
 }
 export function businessOrder(s:State,m:Member,customerId:string,id:string){
- const account=all(s,'customer_account').find(c=>c.id===customerId) as CustomerAccount|undefined,order=all(s,'order').find(o=>o.id===id) as Order|undefined;
+ const account=recordOfKind<CustomerAccount>(s,'customer_account',customerId),order=recordOfKind<Order>(s,'order',id);
  return account&&order&&canRead(m,order)&&serviceOrderCustomerKeys(s,account).some(k=>clean(k).toLowerCase()===clean(order.customer).toLowerCase())?order:null;
 }
-/** Reuse exact existing identities; no number or fuzzy-name migration. Return only needed evidence fields. */
 export function businessOrigin(s:State,m:Member,owner:CommunicationLinks,ref:BusinessOrigin):Entity|null{
  const r=s.records.find(r=>r.id===ref.id&&r.kind===ref.kind);if(!r)return null;
  if(ref.kind==='order'){

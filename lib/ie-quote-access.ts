@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount} from './customer-quote-access';
 
 export type IeQuotePolicy=Entity & {kind:'ie_quote_policy';version:number;engineerMemberId:string;reviewerMemberId:string;finalApproverMemberId:string;updatedAt:string;updatedBy:string};
@@ -22,7 +22,7 @@ export function canReadIeAccount(s:State,m:Member,a:CustomerAccount){
  return !!m.active&&(canConfigureIeQuotes(m)||isIeEngineeringMember(s,m)||canFinalApproveIeSales(s,m)||canMaintainCustomerQuoteAccount(s,m,a));
 }
 export function canReadIeQuote(s:State,m:Member,q:{customerAccountId:string}){
- const a=all(s,'customer_account').find(a=>a.id===q.customerAccountId) as CustomerAccount|undefined;return !!a&&canReadIeAccount(s,m,a);
+ const a=recordOfKind<CustomerAccount>(s,'customer_account',q.customerAccountId);return !!a&&canReadIeAccount(s,m,a);
 }
 export const readAccess=canReadIeQuote;
 export function canUseIeQuotes(s:State,m:Member){return !!m.active&&(canConfigureIeQuotes(m)||isIeEngineeringMember(s,m)||canFinalApproveIeSales(s,m)||(all(s,'customer_account') as CustomerAccount[]).some(a=>canMaintainCustomerQuoteAccount(s,m,a)));}

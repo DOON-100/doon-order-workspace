@@ -5,7 +5,6 @@ import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
 type ThumbnailProps={url:string;filename:string;contentType:string;onError:(cause:unknown)=>void;onPreview:()=>void;disabled:boolean};
 type ThumbnailState={key:string;phase:'loading'|'ready'|'failed';objectUrl?:string};
 
-/** Thumbnails use the same authenticated team scope as opening the original. */
 export function IeDocumentThumbnail({url,filename,contentType,onError,onPreview,disabled}:ThumbnailProps){
  const teamScope=getBusinessTeamScope(),image=['image/png','image/jpeg','image/webp'].includes(contentType),pdf=contentType==='application/pdf';
  const key=JSON.stringify([teamScope,url,contentType]);

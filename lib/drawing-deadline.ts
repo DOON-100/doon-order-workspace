@@ -1,4 +1,3 @@
-/** Business days after the written request date. Monday–Saturday count; Sunday is skipped. */
 export function drawingDeadline(drawingType:string,requestedDate:string):string{
  if(!/^\d{4}-\d{2}-\d{2}$/.test(requestedDate))throw new Error('无效的需求发出时间。');
  const cursor=new Date(requestedDate+'T00:00:00Z');

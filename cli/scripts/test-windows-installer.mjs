@@ -1,4 +1,3 @@
-// Exercise the employee's CMD entry point without installing for the real user.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -21,8 +20,6 @@ const shell = path.join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0
 const environment = {...process.env, LOCALAPPDATA: path.join(temporary, 'local-app-data'), DOON_CLI_HOME: path.join(temporary, 'synthetic-config')};
 delete environment.NODE_PATH;
 delete environment.NODE_OPTIONS;
-// A PowerShell 7 host can put its incompatible modules ahead of Windows PS 5.1.
-// Restrict only these child processes to Windows PowerShell's bundled modules.
 for (const name of Object.keys(environment)) if (name.toLowerCase() === 'psmodulepath') delete environment[name];
 environment.PSModulePath = path.join(path.dirname(shell), 'Modules');
 const run = (command, extra = {}, restricted = false) => {
@@ -52,8 +49,6 @@ try {
   await fs.cp(source, packageRoot, {recursive: true});
   assert.deepEqual(await inventory(packageRoot), manifest.files);
 
-  // Probe argument forwarding first. A broken wrapper must never reach the real
-  // installer without -SkipPathUpdate; this probe cannot write the user's PATH.
   const probe = path.join(temporary, '入口参数探针 with spaces');
   await fs.mkdir(probe);
   const launcher = await fs.readFile(path.join(packageRoot, 'install.cmd'));

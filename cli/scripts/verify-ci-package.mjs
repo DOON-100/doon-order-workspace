@@ -1,5 +1,3 @@
-// Compare a downloaded public Actions artifact with an independently accepted local package.
-// Only line endings in documentation may differ; never executes unverified downloaded code.
 import fs from 'node:fs/promises';import path from 'node:path';import os from 'node:os';import assert from 'node:assert/strict';import {createHash} from 'node:crypto';import {execFileSync} from 'node:child_process';import {fileURLToPath} from 'node:url';import {unzipSync} from 'fflate';import {inventory} from './package-windows.mjs';
 const argument=name=>{const i=process.argv.indexOf(name);if(i<0||!process.argv[i+1])throw Error('Missing '+name);return process.argv[i+1];},sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 if(process.platform!=='win32')throw Error('Windows package verification requires Windows');

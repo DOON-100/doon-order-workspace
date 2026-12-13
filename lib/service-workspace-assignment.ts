@@ -17,7 +17,6 @@ function assignmentTeam(s:State,customerId:string,teamId:string){
   &&stringIds(team.serviceMemberIds)&&stringIds(team.salesMemberIds)&&stringIds(team.leaderIds)?team:null;
 }
 
-/** Team and roster membership narrow existing customer authority; neither grants access. */
 export function serviceAssignmentOptions(s:State,customerId:string,teamId=''):ServiceAssignmentOptions{
  const empty={customerId,teamId,ownerIds:[],serviceReviewerIds:[],salesReviewerIds:[]};
  const accounts=all(s,'customer_account').filter(account=>account.id===customerId),account=accounts[0] as CustomerAccount|undefined;
@@ -42,7 +41,6 @@ export function serviceAssignmentOptions(s:State,customerId:string,teamId=''):Se
   salesReviewerIds:permitted(salesIds).filter(id=>!roster.configured||roster.salesReviewerIds.includes(id))};
 }
 
-/** Old clients omit these keys; unchanged historical assignments do not block unrelated edits. */
 export function validateServiceAssignment(s:State,customerId:string,input:ServiceAssignment,before:ServiceRecord|null){
  const merged:ServiceAssignment={};
  for(const key of assignmentKeys)merged[key]=input[key]===undefined?before?.[key]:input[key];

@@ -24,7 +24,6 @@ type SheetSource = {name: string; state: 'visible' | 'hidden' | 'veryHidden'; de
 function fail(message: string): never { throw new AppError(message); }
 function invalid(): never { return fail('XLSX 压缩包已损坏或使用不支持的格式。'); }
 
-// Bound actual inflation, not only attacker-controlled ZIP directory sizes.
 const crcTable = Uint32Array.from({length: 256}, (_, n) => {
  let crc = n; for (let i = 0; i < 8; i++) crc = crc & 1 ? 0xedb88320 ^ (crc >>> 1) : crc >>> 1; return crc >>> 0;
 });
@@ -81,7 +80,6 @@ function archive(bytes: Uint8Array, checkTime: () => void, zipEntries: number = 
   if (entry.method === 0) receive(bytes.slice(entry.dataStart, entry.dataEnd));
   else {
    const inflater = new Inflate(receive);
-   // A small compressed chunk bounds work before each actual-size check.
    for (let pos = entry.dataStart; pos < entry.dataEnd; pos += 512) {
     checkTime();
     inflater.push(bytes.subarray(pos, Math.min(pos + 512, entry.dataEnd)), pos + 512 >= entry.dataEnd);
@@ -137,7 +135,6 @@ function xmlPart(bytes: Uint8Array, checkTime: () => void) {
 function requireXlsxType(types: string, files: Map<string, Uint8Array>) {
  const overrides = [...types.matchAll(/<(?:\w+:)?Override\b[^>]*>/g)].map(tag => attributes(tag[0]));
  const workbookType = overrides.find(type => type.PartName === '/xl/workbook.xml')?.ContentType;
- // SheetJS declares a default .bin MIME type even in ordinary XLSX files.
  if (workbookType !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml' || overrides.some(type => /macroEnabled|vbaProject|sheet\.binary/i.test(type.ContentType || '')) || [...files.keys()].some(name => /(?:vbaProject\.bin|workbook\.bin)$/i.test(name))) fail('只支持未加密、无宏的 XLSX 工作簿。');
 }
 function xmlFiles(files: Map<string, Uint8Array>, checkTime: () => void) {
@@ -215,7 +212,6 @@ type SheetColor = {rgb?: string; theme?: number};
 const cssColor = (value: string | undefined) => value && /^(?:[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value)
  ? '#' + value.slice(-6).toUpperCase() : null;
 
-/** Bounded field extraction for a single tab of an archived, unmodified XLSX. */
 export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
  const deadline = Date.now() + fixedWorkbookLimits.parseBudgetMs;
  const checkTime = () => { if (Date.now() > deadline) fail('工作簿处理超时，未导入任何记录。'); };
@@ -231,7 +227,6 @@ export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
   requireXlsxType(parts.get('[Content_Types].xml') || '', files);
   if (!parts.has('xl/workbook.xml') || !parts.has('xl/_rels/workbook.xml.rels')) invalid();
   const [source] = sheetSources(parts, checkTime, sheetName);
-  // Validate inspected dependencies without decoding unrelated worksheet XML.
   for (const name of files.keys()) if (/^(?:xl\/(?:sharedStrings|styles)\.xml|xl\/theme\/[^/]+\.xml)$/.test(name)) parts.get(name);
   if (!source.dimension) fail('工作表没有可导入的单元格。');
   const box = limitedRange(source.dimension);
@@ -239,8 +234,6 @@ export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
    const end = rangeBox(source.declaredDimension).e.r;
    const width = box.e.c - box.s.c + 1;
    const height = end - box.s.r + 1;
-   // Some workbooks advertise an entire sheet. Extend the original row span
-   // only when it fits the same bounded field projection.
    if(end > box.e.r && height <= fixedWorkbookLimits.rows && height * width <= fixedWorkbookLimits.cells)box.e.r = end;
   }
   const book = XLSX.read(data, {type: 'array', sheets: [sheetName], cellFormula: true, cellNF: true,
@@ -264,7 +257,7 @@ export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
     const value = cell.cacheStatus === 'not-formula' ? cell.value : cell.cachedValue;
     let sourceDisplay = value;
     if(typeof value === 'number' && cell.numberFormat){
-     try {sourceDisplay=XLSX.SSF.format(cell.numberFormat,value,{date1904});} catch { /* Raw value and native format are retained. */ }
+     try {sourceDisplay=XLSX.SSF.format(cell.numberFormat,value,{date1904});} catch {  }
     }
     const display = cell.cacheStatus === 'missing' ? '〔公式缓存缺失〕' : String(sourceDisplay ?? '');
     for (const value of Object.values(cell)) if (typeof value === 'string') textSize += value.length;
@@ -283,10 +276,8 @@ export function readFixedWorkbookSheet(bytes: ArrayBuffer, sheetName: string) {
  }
 }
 
-/** Pure in-memory read: no paths, filesystem, business records or formula evaluation. */
 export function inspectFixedWorkbook(bytes: ArrayBuffer, input: FixedWorkbookInput) {
  const deadline = Date.now() + fixedWorkbookLimits.parseBudgetMs;
- // Cooperative only: a synchronous library call cannot be interrupted mid-call.
  const checkTime = () => { if (Date.now() > deadline) fail('工作簿处理超过 10 秒预算，未返回结果；请拆分文件或缩小范围。'); };
  if (!(bytes instanceof ArrayBuffer) || !bytes.byteLength || bytes.byteLength > fixedWorkbookLimits.inputBytes) fail('请提供非空、最多 10 MiB 的 XLSX 文件内容。');
  if (!input || !['inspect', 'rows'].includes(input.operation)) fail('操作仅支持 inspect 或 rows。');
@@ -301,7 +292,6 @@ export function inspectFixedWorkbook(bytes: ArrayBuffer, input: FixedWorkbookInp
  try {
   checkTime();
   const sourceBytes = new Uint8Array(bytes), texts = xmlFiles(archive(sourceBytes, checkTime), checkTime), sources = sheetSources(texts, checkTime);
-  // No sheetRows cap: limits reject the request rather than silently truncating it.
   checkTime();
   const book = XLSX.read(sourceBytes, {type: 'array', cellFormula: true, cellNF: true, cellDates: false, cellText: false, cellHTML: false, sheetStubs: true, dense: false, nodim: true, xlfn: true, WTF: true});
   checkTime();
@@ -317,10 +307,6 @@ export function inspectFixedWorkbook(bytes: ArrayBuffer, input: FixedWorkbookInp
     if (!sheet[address]) fail('解析器遗漏原件单元格，未返回不完整结果。');
     if (raw.hasFormula || sheet[address]?.F) { formulaCells++; if (!raw.hasCache) missingFormulaCaches++; }
     if (raw.type === 'e') errorCells++;
-    // A distant format-only cell must not turn a small field query into XFD-wide
-    // data. Keep stored dimensions unchanged and publish a separate content box.
-    // Empty-string formula results, missing caches, zero, false and error cells
-    // still count as content. No stored cell or original byte is removed.
     const cell = reportCell(sheet, source, cellPosition(address).r + 1, cellPosition(address).c + 1);
     if (cell.cacheStatus !== 'not-formula' || cell.value !== null || cell.unknownReason === 'error' || cell.unknownReason === 'unsupported-value') {
      const pos = cellPosition(address);

@@ -1,3 +1,4 @@
+import {sha256Hex} from './sha256';
 import * as XLSX from 'xlsx';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 
@@ -19,7 +20,6 @@ export type CustomerQuoteTemplateMetadata={quoteNo:string;quoteDate:string;valid
 export type CustomerQuoteTemplateExportInput={template:CustomerQuoteTemplate;prices:CustomerQuoteTemplatePrice[];metadata:CustomerQuoteTemplateMetadata};
 
 const MAX_INPUT=10*1024*1024,MAX_EXPANDED=24*1024*1024,MAX_ENTRY=8*1024*1024,MAX_ROWS=5000,MAX_ITEMS=1000;
-// SheetJS emits this empty dynamic-array manifest even for plain scalar sheets.
 const SAFE_METADATA='<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/richdata" xmlns:xda="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"><metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes><futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xda:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata></metadata>';
 const xml=(value:string)=>value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
 const unxml=(value:string)=>value.replace(/&#(x[0-9a-f]+|[0-9]+);|&(amp|lt|gt|quot|apos);/gi,(_,n:string,k:string)=>n?String.fromCodePoint(n[0].toLowerCase()==='x'?parseInt(n.slice(1),16):Number(n)):({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"} as Record<string,string>)[k.toLowerCase()]);
@@ -28,9 +28,8 @@ const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 function text(value:unknown,max=4000){if(typeof value!=='string'||value.length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value))fail('模板文本包含不支持的内容或超过长度限制。');return value as string;}
 function attrs(tag:string){const result:Record<string,string>={};for(const m of tag.matchAll(/([\w:.-]+)\s*=\s*(["'])([\s\S]*?)\2/g))result[m[1]]=unxml(m[3]);return result;}
 function bytesOf(value:Uint8Array|ArrayBuffer){const bytes=value instanceof Uint8Array?value:new Uint8Array(value);if(!bytes.length||bytes.length>MAX_INPUT)fail('请使用不超过 10 MB 的 XLSX 文件。');return bytes;}
-async function digest(bytes:Uint8Array){return [...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes.slice().buffer))].map(v=>v.toString(16).padStart(2,'0')).join('');}
+async function digest(bytes:Uint8Array){return sha256Hex(bytes.slice().buffer);}
 
-// Read ZIP sizes before inflation; declared and actual sizes must agree afterwards.
 function archive(value:Uint8Array|ArrayBuffer){
  const bytes=bytesOf(value),v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let end=-1;
  for(let p=bytes.length-22;p>=Math.max(0,bytes.length-65557);p--)if(v.getUint32(p,true)===0x06054b50&&p+22+v.getUint16(p+20,true)===bytes.length){end=p;break;}

@@ -1,6 +1,7 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {clientId} from '@/lib/client-id';
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import {Empty,Field,Grid,Input,request,dateTime} from './ui';
@@ -11,7 +12,7 @@ type Inventory={policy:{canFinalize:boolean};members:{id:string;name:string;role
 export function FrameworkOffboardingPanel({data,onDirtyChange}:{data:Data;onDirtyChange?:(dirty:boolean)=>void}){
  const [memberId,setMemberId]=useState(''),[selected,setSelected]=useState<OffboardingPlan|null>(null),[reason,setReason]=useState(''),[assignments,setAssignments]=useState<Record<string,string>>({}),[dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),cache=useQueryClient();
  const query=useQuery<Inventory>({queryKey:['framework-offboarding',data.me.id,memberId],queryFn:()=>request('framework-offboarding'+(memberId?'?memberId='+encodeURIComponent(memberId):'')),enabled:data.me.role==='admin',retry:false});
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  const records=query.isError?undefined:query.data,items=records?.items||[],closed=!!selected&&selected.status!=='draft';
  const currentPlan=records?.plans.find(p=>p.id===selected?.id)||selected,canFinalize=!!currentPlan&&currentPlan.version===selected?.version&&!dirty&&currentPlan.status==='draft'&&currentPlan.items.every(i=>i.recipientId&&i.acceptedBy===i.recipientId&&i.acceptedAt&&!i.blocker);
  async function choose(member:string,plan?:OffboardingPlan){if(dirty&&!(await confirmAction({title:'放弃未保存的交接草稿？',description:'当前尚未保存的输入将丢失，已保存的版本不受影响。',confirmLabel:'放弃修改'})))return;setMemberId(member);setSelected(plan||null);setReason(plan?.reason||'');setAssignments(Object.fromEntries((plan?.items||[]).map(i=>[i.key,i.recipientId])));setDirty(false);setError('');setNotice('');}
@@ -30,7 +31,6 @@ export function FrameworkOffboardingPanel({data,onDirtyChange}:{data:Data;onDirt
  </section>;
 }
 
-/** Receivers see only the minimal duties explicitly assigned to themselves; no peer assignments or private source snapshots. */
 export function FrameworkOffboardingInbox({data}:{data:Data}){
  const query=useQuery<{plans:OffboardingPlan[]}>({queryKey:['framework-offboarding-incoming',data.me.id,data.revision],queryFn:()=>request('framework-offboarding-incoming'),enabled:data.me.active&&data.me.role!=='supplier',retry:false}),cache=useQueryClient(),[selected,setSelected]=useState<Record<string,string[]>>({}),[versions,setVersions]=useState<Record<string,number>>({}),[notes,setNotes]=useState<Record<string,string>>({}),[busy,setBusy]=useState(''),[error,setError]=useState('');
  const plans=query.isError?[]:query.data?.plans||[];

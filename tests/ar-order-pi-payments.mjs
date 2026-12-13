@@ -1,4 +1,3 @@
-// All records and identities are synthetic; the real API runs against a temporary in-memory SQLite database.
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
 import {AsyncLocalStorage} from 'node:async_hooks';

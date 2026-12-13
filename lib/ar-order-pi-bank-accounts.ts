@@ -4,7 +4,6 @@ import {sha} from './workbooks';
 
 type Source={kind:string;id:string;version:number;customerId:string;receivingEntity:string;currency:string;account:string};
 const key=(account:string)=>clean(account).normalize('NFKC').toLowerCase();
-/** Only structured beneficiary fields and final-confirmed bank facts are eligible. */
 export function orderPiBankAccountResolver(s:State){
  const sources:Source[]=[];
  const add=(r:Entity,entity:string,currency:string)=>{const account=clean(r.account);if(!account||!entity||!currency)return;sources.push({kind:r.kind,id:r.id,version:r.version||1,customerId:r.customerId||'',receivingEntity:entity,currency,account});};
@@ -22,7 +21,6 @@ export function orderPiBankAccountResolver(s:State){
  };
 }
 
-/** Payer accounts never come from the company's beneficiary/account field. */
 export function customerPayerAccounts(s:State,customerId:string,currency:string){
  const values=new Map<string,{account:string;payer:string;basis:string}>();
  const take=(r:Entity)=>{if(r.customerId!==customerId||r.currency!==currency||r.payerAccountOwner!=='customer'||!clean(r.payerAccount))return;const account=clean(r.payerAccount);const prior=values.get(key(account)),payer=clean(r.payer);values.set(key(account),{account:prior?.account||account,payer:prior&&prior.payer!==payer?'':payer,basis:'已确认客户付款账号'});};

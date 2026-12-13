@@ -1,4 +1,3 @@
-# Code-only release. Private grant and pending-ledger import is a separate action.
 param([string]$ReleaseSourceRoot = '')
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path -LiteralPath (Split-Path $PSScriptRoot -Parent)).Path
@@ -76,7 +75,6 @@ try {
     $before = & $nodePath 'scripts/verify-customer-quote-deployment.mjs' before $checkpoint
     if ($LASTEXITCODE -ne 0) { throw 'Read-only preservation checkpoint failed.' }
     $codeTouched = $true
-    # Only code is replaced. Existing hashed assets remain usable in open browser tabs.
     Get-ChildItem -LiteralPath $stage | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $live -Recurse -Force }
     $after = & $nodePath 'scripts/verify-customer-quote-deployment.mjs' after $checkpoint --unchanged
     if ($LASTEXITCODE -ne 0) { throw 'Code replacement changed protected business data.' }

@@ -1,12 +1,10 @@
-// Benchmark: full-snapshot read latency before vs after the snapshot cache.
-// Synthetic data that mimics production proportions (audit dominates by size).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 
 const N_AUDIT=Number(process.env.BENCH_AUDIT||20000);
-const AUDIT_BYTES=Number(process.env.BENCH_AUDIT_BYTES||3200); // ~3.2 KB per audit record
+const AUDIT_BYTES=Number(process.env.BENCH_AUDIT_BYTES||3200);
 
 await fs.mkdir('test-output',{recursive:true});
 const dir=await fs.mkdtemp(path.resolve('test-output/snapshot-bench-'));
@@ -20,7 +18,6 @@ await build({entryPoints:['lib/store.ts'],outdir:path.join(dir,'build'),bundle:t
 }}]});
 const store=await import(pathToFileURL(path.join(dir,'build/store.js')).href);
 const payload='x'.repeat(AUDIT_BYTES);
-// Seed: a few members, some orders, and a large audit tail that mirrors production.
 const insert=db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)');
 insert.run('member','member',JSON.stringify({id:'member',kind:'member',userId:'synthetic-user',active:true,role:'admin'}));
 for(let i=0;i<100;i++)insert.run('order-'+i,'order',JSON.stringify({id:'order-'+i,kind:'order',n:i}));
@@ -30,14 +27,10 @@ console.log(`Seeded ${N_AUDIT} audit records (~${(dbBytes/1048576).toFixed(1)} M
 
 const time=async(fn)=>{const t=process.hrtime.bigint();await fn();return Number(process.hrtime.bigint()-t)/1e6;};
 
-// Baseline: cold full snapshot.
 const cold=await time(()=>store.snapshot());
-// Warm full snapshot (cache hit).
 const warm=await time(()=>store.snapshot());
-// Warm scoped read (the progress-view path).
 const scoped=await time(()=>store.snapshot(['member','service_record','service_revision','customer_account','customer_quote_access']));
 
-// Compare against the pre-cache path by bypassing the cache for one full read.
 store.invalidateSnapshotCache();
 const cold2=await time(()=>store.snapshot());
 

@@ -1,11 +1,11 @@
 import {z} from 'zod';
-import {all,newId,now,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {canUseIeQuotes} from './ie-quote-access';
 import {publicIeQuote,releasedIeSnapshot} from './ie-quotes';
 import {canPushIeToBusiness,canReadIeHandoff,ieHandoffCandidates,publicIeHandoff,validIeHandoffSource,type IeSalesHandoff} from './ie-quote-handoffs';
 const id=z.string().trim().min(1).max(120),change=z.object({id,version:z.number().int().positive()}).strict();
-function accessible(s:State,m:Member,id:string){const h=all(s,'ie_quote_sales_handoff').find(r=>r.id===id) as IeSalesHandoff|undefined;if(!h||!canReadIeHandoff(s,m,h))throw new AppError('业务下推记录不存在或当前无权查看。',403);return h;}
+function accessible(s:State,m:Member,id:string){const h=recordOfKind(s,'ie_quote_sales_handoff',id) as IeSalesHandoff|undefined;if(!h||!canReadIeHandoff(s,m,h))throw new AppError('业务下推记录不存在或当前无权查看。',403);return h;}
 export function ieHandoffGet(action:string,url:URL,s:State,m:Member):Response|null{
  if(!['ie-quote-handoffs','ie-quote-handoff'].includes(action))return null;
  if(!canUseIeQuotes(s,m))throw new AppError('没有工程报价访问权限。',403);

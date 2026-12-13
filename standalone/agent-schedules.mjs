@@ -16,8 +16,6 @@ export async function scheduleBridgeConfig(env=process.env){
  return{token};
 }
 
-// Enabled explicitly. These append-only grants and the worker lease are separate
-// tables; original records, accounts, sessions and workspace revision never change.
 export function createScheduleBridge({db,config,currentForOwner,readView,now=Date.now}){
  db.exec(`CREATE TABLE IF NOT EXISTS studio_schedule_grants(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,owner_id TEXT NOT NULL,workflow_id TEXT NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS idx_studio_schedule_grants_owner ON studio_schedule_grants(owner_id,workflow_id,seq);
@@ -61,7 +59,6 @@ export function createScheduleBridge({db,config,currentForOwner,readView,now=Dat
   if(action==='lease'){
    strict(input,['workerId','fence','release']);if(!word(input.workerId)||input.fence!==undefined&&!Number.isSafeInteger(input.fence))fail('执行租约参数无效。',400);
    if(input.release){db.prepare("UPDATE studio_schedule_lease SET expires_at=0 WHERE id='scheduler' AND worker=? AND fence=?").run(input.workerId,input.fence??-1);return Response.json({released:true});}
-   // One atomic SQLite statement fences other processes, even after a restart.
    const row=db.prepare("INSERT INTO studio_schedule_lease VALUES('scheduler',?,1,?) ON CONFLICT(id) DO UPDATE SET worker=excluded.worker,fence=CASE WHEN studio_schedule_lease.worker=excluded.worker AND studio_schedule_lease.expires_at>? THEN studio_schedule_lease.fence ELSE studio_schedule_lease.fence+1 END,expires_at=excluded.expires_at WHERE studio_schedule_lease.expires_at<=? OR (studio_schedule_lease.worker=excluded.worker AND studio_schedule_lease.fence=?) RETURNING fence,expires_at").get(input.workerId,now()+90000,now(),now(),input.fence??-1);
    return Response.json(row?{acquired:true,fence:row.fence,expiresAt:row.expires_at}:{acquired:false});
   }

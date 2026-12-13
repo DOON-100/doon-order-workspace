@@ -1,9 +1,8 @@
 'use client';
 
-import {useCallback,useEffect,useMemo,useRef,useState,type DragEvent,type MouseEvent as ReactMouseEvent,type ReactNode} from 'react';
-import {ArrowLeft,ArrowUpRight,EyeOff,LayoutGrid,MoreHorizontal,RefreshCw,RotateCcw,Search,X} from 'lucide-react';
-import {Popover as PopoverPrimitive} from 'radix-ui';
-import {Popover,PopoverTrigger} from '@/components/ui/popover';
+import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {ArrowLeft,ArrowUpRight,RefreshCw,Search,X} from 'lucide-react';
+import {DashboardGrid, HealthChart, Kpi, useDashboardLayout, dashboardWidgets} from './dashboard-grid';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
@@ -13,6 +12,7 @@ import {
   mesAndonColumns,
   mesComplishColumns,
   mesErrorColumns,
+  mesFinished,
   mesMachineColumns,
   mesMaterialUseColumns,
   mesOeeColumns,
@@ -24,6 +24,7 @@ import {
   mesValue,
   type MesColumn,
   type MesDashboardData,
+  type MesPmcData,
   type MesRow,
   type MesSourceStatus,
 } from '@/lib/mes-dashboard';
@@ -38,81 +39,52 @@ import {
 import {ExcelTable,useExcelColumnFilters} from './excel-table';
 import {getBusinessTeamScope} from './business-team-client';
 import {request,dateTime,Field} from './ui';
-import './metric-details.css';
-import './mes-dashboard.css';
+import './styles/metric-details.css';
+import './styles/mes-dashboard.css';
 
 type MesViewMode = 'orders' | 'workshop' | 'plan' | 'machines' | 'ledger';
-type OtdBucket = MesOrderGroup['otdBucket'];
-type OrderWallFilter = 'producing' | 'wip' | 'overdue' | 'soon' | 'waiting' | 'done' | 'all' | OtdBucket;
+type OrderWallFilter = 'producing' | 'wip' | 'overdue' | 'soon' | 'waiting' | 'done' | 'all' | typeof overdueBands[number]['key'];
 type OrderWallSort = 'overdue' | 'shortage' | 'due' | 'cycle';
-type WidgetId =
-  | 'kpis'
-  | 'otdDonut'
-  | 'cycleDist'
-  | 'orderProgress'
-  | 'deptCards'
-  | 'dailyOutput'
-  | 'shortageRank'
-  | 'reportQuality'
-  | 'planKpis'
-  | 'planChart'
-  | 'orderFunnel'
-  | 'kitHealth'
-  | 'materialFeeding'
-  | 'machineBoard'
-  | 'efficiency';
+type WidgetId = keyof typeof widgets.labels;
+const overdueBands = [
+  {key: 'lateWeek', label: '逾期 1–7 天', through: 7, color: 'var(--pmc-chart-main)'},
+  {key: 'lateMonth', label: '逾期 8–30 天', through: 30, color: 'var(--pmc-chart-warn)'},
+  {key: 'lateLong', label: '逾期 31 天及以上', through: Infinity, color: 'var(--pmc-chart-late)'},
+] as const;
 
-type WidgetLayout = {
-  id: WidgetId;
-  span: number;
-  height?: number;
-  hidden?: boolean;
-};
+function overdueBandIndex(days: number) {
+  return days > 0 ? overdueBands.findIndex(band => days <= band.through) : -1;
+}
 
-const WIDGET_LABELS: Record<WidgetId, string> = {
-  kpis: '核心生产指标 KPI（按订单合并）',
-  otdDonut: '订单 OTD 准时率分布',
-  cycleDist: '在制订单周期分布',
-  orderProgress: '生产订单进度追踪墙（按订单号合并 · 支持搜单号）',
-  deptCards: '生产部门绩效卡片（一级车间 → 下属产线分层）',
-  dailyOutput: '每日产量与欠数达成趋势',
-  shortageRank: '产线 / 工序 / 客户待完成排行',
-  reportQuality: '报工审批与良率',
-  planKpis: '计划与齐套核心指标 KPI',
-  planChart: '月 / 周 / 日 生产计划概览',
-  orderFunnel: '订单投产与流转漏斗图',
-  kitHealth: '投产齐套与过程配套健康状态',
-  materialFeeding: '投料记录与物料消耗',
-  machineBoard: '设备三色灯状态快照（按车间 / 产线分组）',
-  efficiency: '设备实效管理（三色灯稼动构成 / 停机原因 / 安灯）',
-};
+const widgets = dashboardWidgets({
+  kpis: ['核心生产指标 KPI（按订单合并）', 12],
+  pmcInbound: ['PMC 总表 · 入仓与齐料', 12],
+  otdDonut: ['未完工订单逾期天数分布', 5],
+  cycleDist: ['在制订单周期分布', 7],
+  orderProgress: ['生产订单进度追踪墙（按订单号合并 · 支持搜单号）', 12],
+  deptCards: ['生产部门绩效卡片（一级车间 → 下属产线分层）', 12],
+  dailyOutput: ['每日产量与欠数达成趋势', 7],
+  shortageRank: ['产线 / 工序 / 客户待完成排行', 5],
+  reportQuality: ['报工审批与良率', 12],
+  planKpis: ['计划与齐套核心指标 KPI', 12],
+  planChart: ['月 / 周 / 日 生产计划概览', 12],
+  orderFunnel: ['订单投产与流转漏斗图', 6],
+  kitHealth: ['投产齐套与过程配套健康状态', 6],
+  materialFeeding: ['投料记录与物料消耗', 12],
+  machineBoard: ['设备三色灯状态快照（按车间 / 产线分组）', 12],
+  efficiency: ['设备实效管理（三色灯稼动构成 / 停机原因 / 安灯）', 12],
+});
 
 const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger'>, Set<WidgetId>> = {
-  orders: new Set(['kpis', 'otdDonut', 'cycleDist', 'orderProgress']),
+  orders: new Set(['kpis', 'pmcInbound', 'otdDonut', 'cycleDist', 'orderProgress']),
   workshop: new Set(['deptCards', 'dailyOutput', 'shortageRank', 'reportQuality']),
-  plan: new Set(['planKpis', 'planChart', 'orderFunnel', 'kitHealth', 'materialFeeding']),
+  plan: new Set(['pmcInbound', 'planKpis', 'planChart', 'orderFunnel', 'kitHealth', 'materialFeeding']),
   machines: new Set(['machineBoard', 'efficiency']),
 };
 
-const DEFAULT_LAYOUT: WidgetLayout[] = [
-  {id: 'kpis', span: 12},
-  {id: 'otdDonut', span: 5},
-  {id: 'cycleDist', span: 7},
-  {id: 'orderProgress', span: 12},
-  {id: 'deptCards', span: 12},
-  {id: 'dailyOutput', span: 7},
-  {id: 'shortageRank', span: 5},
-  {id: 'reportQuality', span: 12},
-  {id: 'planKpis', span: 12},
-  {id: 'planChart', span: 12},
-  {id: 'orderFunnel', span: 6},
-  {id: 'kitHealth', span: 6},
-  {id: 'materialFeeding', span: 12},
-  {id: 'machineBoard', span: 12},
-  {id: 'efficiency', span: 12},
-];
 
 const LAYOUT_STORAGE_PREFIX = 'doon:mes-dashboard-layout:v8:';
+const ORDER_WALL_LIMIT = 48;
 const MISSING_CUSTOMER = '␀';
 const empty: MesRow[] = [];
 const TIME_RANGE_LABELS: Record<MesTimeRange, string> = {'30d': '近30天', '90d': '近90天', '180d': '近半年', all: '全部'};
@@ -127,6 +99,59 @@ function quantity(n: number | null | undefined, unit: string): string {
 
 function rate(n: number | null | undefined): string {
   return n == null ? '—' : `${fmt(n)}%`;
+}
+
+function metric(label: string, value: string, detail?: string) {
+  return (
+    <div className="mes-eff-kpi">
+      <span>{label}</span>
+      <strong>{value}{detail !== undefined && <small>{detail}</small>}</strong>
+    </div>
+  );
+}
+
+function pmcOrderKey(pmc: MesPmcData | undefined, workorder: MesRow): string | undefined {
+  const number = mesText(workorder.workorderNo);
+  return pmc && Object.hasOwn(pmc.links, number) ? pmc.links[number] : undefined;
+}
+
+function PlanStat({label, value, color, children}: {label: string; value: string; color?: string; children?: ReactNode}) {
+  return (
+    <div className="mes-plan-stat">
+      <span>{label}</span>
+      <strong style={color ? {color} : undefined}>{value}</strong>
+      {children}
+    </div>
+  );
+}
+
+function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workorders: readonly MesRow[]}) {
+  const keys = new Set(workorders.map(workorder => pmcOrderKey(pmc, workorder)));
+  const match = keys.size === 1 ? pmc?.orders.find(item => keys.has(item.key)) : undefined;
+  const timing = match?.inboundTimeliness;
+  const kitRecorded = match && !match.lineConflict && match.kitRecordedLines === match.lineCount;
+
+  return (
+    <section className="space-y-2" aria-label="PMC 排期总表订单指标">
+      <h3 className="section-title">PMC 排期总表 · 整单指标</h3>
+      <p className="subtitle break-words">
+        {match ? `订单 ${match.orderNo} · 厂内 ${fmt(match.lineCount)} 条明细（含归档）` : '当前工单组未能唯一关联到可查看的 PMC 订单。'}
+      </p>
+      {match?.lineConflict && <p className="muted">在制与归档记录的明细身份重复，整单指标待核实。</p>}
+      <div className="mes-order-banner">
+        <PlanStat label="入仓欠数" value={quantity(match?.inboundShortage, '副')}>
+          <span>{match?.inboundShortage === null ? '需核对订单数量、BF 包装入仓数量和单位' : '逐条用订单数量减 BF 包装入仓数量，再汇总各条余欠'}</span>
+        </PlanStat>
+        <PlanStat label="入仓准时" value={timing === 'on_time' ? '按期入仓' : timing === 'late' ? '逾期入仓' : '待核实'}>
+          <span>{match && !timing ? '需核对足量入仓记录、BG 入仓日期和 U 排期' : '全部明细足量入仓后，用 BG 入仓日期与 U 排期逐条比较'}</span>
+        </PlanStat>
+        <PlanStat label="齐料进度" value={kitRecorded ? '已登记' : '待核实'}>
+          {match && !match.lineConflict && <span>{fmt(match.kitRecordedLines)} / {fmt(match.lineCount)} 条明细已登记</span>}
+          <span>按 AC 配件、AD 板料、AE 配套齐料日期或不适用记录</span>
+        </PlanStat>
+      </div>
+    </section>
+  );
 }
 
 const SOURCE_LABELS = {
@@ -251,40 +276,6 @@ type DetailRequest = {
   phase: 'loading' | 'ready' | 'error';
   error?: string;
 };
-
-function loadLayout(key: string): WidgetLayout[] {
-  if (typeof window === 'undefined') return DEFAULT_LAYOUT;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return DEFAULT_LAYOUT;
-    const parsed = JSON.parse(raw) as WidgetLayout[];
-    if (!Array.isArray(parsed)) return DEFAULT_LAYOUT;
-    const validIds = new Set<WidgetId>(DEFAULT_LAYOUT.map(w => w.id));
-    const seen = new Set<WidgetId>();
-    const merged: WidgetLayout[] = [];
-    for (const item of parsed) {
-      if (!item || !validIds.has(item.id) || seen.has(item.id)) continue;
-      seen.add(item.id);
-      const def = DEFAULT_LAYOUT.find(d => d.id === item.id)!;
-      merged.push({
-        id: item.id,
-        span: typeof item.span === 'number' ? Math.max(4, Math.min(12, Math.round(item.span))) : def.span,
-        height: typeof item.height === 'number' && item.height >= 160 && item.height <= 1200 ? Math.round(item.height) : undefined,
-        hidden: Boolean(item.hidden),
-      });
-    }
-    for (const def of DEFAULT_LAYOUT) {
-      if (!seen.has(def.id)) merged.push({...def});
-    }
-    return merged;
-  } catch {
-    return DEFAULT_LAYOUT;
-  }
-}
-
-function isDefaultLayout(layout: WidgetLayout[]): boolean {
-  return JSON.stringify(layout) === JSON.stringify(DEFAULT_LAYOUT);
-}
 
 function MiniRing({pct, color}: {pct: number | null; color: string}) {
   const r = 22;
@@ -527,7 +518,6 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
 
-  // Visual dashboard state
   const [viewMode, setViewMode] = useState<MesViewMode>('orders');
   const [dept, setDept] = useState('');
   const [timeRange, setTimeRange] = useState<MesTimeRange>('90d');
@@ -536,53 +526,26 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const [selectedPlanKey, setSelectedPlanKey] = useState('');
   const [rankTab, setRankTab] = useState<'dept' | 'procedure' | 'customer'>('dept');
 
-  // Order-centric progress wall controls
   const [orderWallFilter, setOrderWallFilter] = useState<OrderWallFilter>('producing');
+  const orderToolbar = useRef<HTMLDivElement>(null);
   const [orderWallSort, setOrderWallSort] = useState<OrderWallSort>('overdue');
   const [orderQuery, setOrderQuery] = useState('');
   const [showAllOrders, setShowAllOrders] = useState(false);
 
   const [detail, setDetail] = useState<DetailRequest | null>(null);
 
-  // Ledger state (isolated in "明细台账与设备" tab)
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('all');
   const [customerFilter, setCustomerFilter] = useState('');
   const [syncDate, setSyncDate] = useState(() => new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}));
   const [ledgerTab, setLedgerTab] = useState('orders');
 
-  // Free 12-col layout
-  const [layout, setLayout] = useState<WidgetLayout[]>(() => loadLayout(storageKey));
-  const [draggingId, setDraggingId] = useState<WidgetId | null>(null);
-  const [dragOverId, setDragOverId] = useState<WidgetId | null>(null);
-  const [resizingId, setResizingId] = useState<WidgetId | null>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const dragAllowedRef = useRef(false);
+  const dashboard = useDashboardLayout(storageKey, widgets.defaults, widgets.labels, 'mes');
 
   const generation = useRef(0);
   const detailTrigger = useRef<HTMLElement | null>(null);
   const detailRead = useRef<AbortController | null>(null);
   const syncLock = useRef(false);
-
-  useEffect(() => {
-    setLayout(loadLayout(storageKey));
-  }, [storageKey]);
-
-  const updateLayout = useCallback(
-    (updater: (prev: WidgetLayout[]) => WidgetLayout[]) => {
-      setLayout(prev => {
-        const next = updater(prev);
-        try {
-          if (isDefaultLayout(next)) window.localStorage.removeItem(storageKey);
-          else window.localStorage.setItem(storageKey, JSON.stringify(next));
-        } catch {
-          // Ignore storage quota errors.
-        }
-        return next;
-      });
-    },
-    [storageKey],
-  );
 
   const load = useCallback(async (signal?: AbortSignal) => {
     const sequence = ++generation.current;
@@ -631,14 +594,27 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const departmentLine = analytics?.deptMatrix.find(line => line.departmentKey === dept);
   const departmentLabel = departmentLine ? `${departmentLine.workshop} / ${departmentLine.dept}` : dept;
 
+  const overdue = useMemo(() => {
+    const buckets = overdueBands.map(band => ({...band, value: 0}));
+    let missing = 0;
+    for (const order of analytics?.wipOrders ?? []) {
+      const index = overdueBandIndex(order.overdueDays);
+      if (index >= 0) buckets[index].value++;
+      else if (order.workorders.some(row => !row.dueDate && !mesFinished(row))) missing++;
+    }
+    return {buckets, missing};
+  }, [analytics]);
+
+  const ledger = viewMode === 'ledger' ? analytics : null;
   const customers = useMemo(
-    () => (analytics ? [...new Set(analytics.workordersScoped.map(row => mesText(row.customerNo)))].sort() : []),
-    [analytics],
+    () => (ledger ? [...new Set(ledger.workordersScoped.map(row => mesText(row.customerNo)))].sort() : []),
+    [ledger],
   );
 
   const filteredWorkorders = useMemo(() => {
-    if (!analytics) return empty;
-    return analytics.workordersScoped.filter(
+    if (!ledger) return empty;
+    const query = search.trim().toLowerCase();
+    return ledger.workordersScoped.filter(
       row =>
         (!customerFilter || mesText(row.customerNo) === (customerFilter === MISSING_CUSTOMER ? '' : customerFilter)) &&
         (stateFilter === 'all' ||
@@ -651,22 +627,21 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 : stateFilter === 'mismatch'
                   ? row.matchingState === 'lagging' || row.matchingState === 'pending_schedule'
                   : row.productionState === stateFilter)) &&
-        (!search ||
-          row.derivedOrderNo.toLowerCase().includes(search.trim().toLowerCase()) ||
-          mesOrderColumns.some(col => mesText(row[col.key]).toLowerCase().includes(search.trim().toLowerCase()))),
+        (!query ||
+          row.derivedOrderNo.toLowerCase().includes(query) ||
+          mesOrderColumns.some(col => mesText(row[col.key]).toLowerCase().includes(query))),
     );
-  }, [analytics, customerFilter, stateFilter, search]);
+  }, [ledger, customerFilter, stateFilter, search]);
 
   const filteredNumbers = useMemo(() => new Set(filteredWorkorders.map(r => r.workorderNo)), [filteredWorkorders]);
-  const filteredProcedures = useMemo(() => analytics?.proceduresScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [analytics, filteredNumbers]);
-  const filteredSchedules = useMemo(() => analytics?.schedulesScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [analytics, filteredNumbers]);
-  const filteredReports = useMemo(() => analytics?.reportsScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [analytics, filteredNumbers]);
+  const filteredProcedures = useMemo(() => ledger?.proceduresScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
+  const filteredSchedules = useMemo(() => ledger?.schedulesScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
+  const filteredReports = useMemo(() => ledger?.reportsScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
 
-  // Order-centric filtered list
   const visibleOrderGroups = useMemo(() => {
-    if (!analytics) return {total: 0, items: [] as MesOrderGroup[]};
+    if (viewMode !== 'orders' || !analytics) return {total: 0, items: [] as MesOrderGroup[]};
     const q = orderQuery.trim().toLowerCase();
-    const base = analytics.ordersForCharts.filter(o => {
+    const sorted = analytics.ordersForCharts.filter(o => {
       if (q) {
         const hit =
           o.orderNo.toLowerCase().includes(q) ||
@@ -675,25 +650,21 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
           o.activeProcedures.some(p => p.toLowerCase().includes(q));
         if (!hit) return false;
       }
-      if (orderWallFilter === 'producing') return o.runState === 'producing';
       if (orderWallFilter === 'wip') return o.runState !== 'done';
-      if (orderWallFilter === 'overdue') return o.otdBucket === 'overdueWip';
+      if (orderWallFilter === 'overdue') return o.overdueDays > 0;
       if (orderWallFilter === 'soon') return o.otdBucket === 'soonWip';
-      if (orderWallFilter === 'waiting') return o.runState === 'waiting';
-      if (orderWallFilter === 'done') return o.runState === 'done';
-      return orderWallFilter === 'all' || o.otdBucket === orderWallFilter;
-    });
-    const sorted = [...base].sort((a, b) =>
+      return orderWallFilter === 'all' || o.runState === orderWallFilter ||
+        overdueBands[overdueBandIndex(o.overdueDays)]?.key === orderWallFilter;
+    }).sort((a, b) =>
       orderWallSort === 'overdue'
           ? b.overdueDays - a.overdueDays || (b.shortageQty ?? -1) - (a.shortageQty ?? -1)
         : orderWallSort === 'shortage'
           ? (b.shortageQty ?? -1) - (a.shortageQty ?? -1) || b.overdueDays - a.overdueDays
           : orderWallSort === 'due'
             ? (a.earliestDueDate || '9999').localeCompare(b.earliestDueDate || '9999')
-            : b.cycleDays - a.cycleDays,
+            : (b.cycleDays ?? -1) - (a.cycleDays ?? -1),
     );
-    const limit = viewMode === 'orders' ? 48 : 12;
-    return {total: sorted.length, items: showAllOrders || q ? sorted : sorted.slice(0, limit)};
+    return {total: sorted.length, items: showAllOrders || q ? sorted : sorted.slice(0, ORDER_WALL_LIMIT)};
   }, [analytics, orderQuery, orderWallFilter, orderWallSort, showAllOrders, viewMode]);
 
   const activeDetail = detail?.scope === scope ? detail : null;
@@ -713,12 +684,18 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   }, [visible, recordTarget]);
   const detailMissing = Boolean(target && (target.kind === 'record' ? !selectedRecord : !selectedOrderGroup || target.workorderId && !selectedSubWo));
 
-  function openLedgerTab(nextTab: string, opts?: {state?: string; customer?: string; q?: string}) {
+  function openLedgerTab(nextTab: string) {
     setLedgerTab(nextTab);
-    if (opts?.state !== undefined) setStateFilter(opts.state);
-    if (opts?.customer !== undefined) setCustomerFilter(opts.customer);
-    if (opts?.q !== undefined) setSearch(opts.q);
     setViewMode('ledger');
+  }
+
+  function ledgerHeading(title: string, tab: string, link: string) {
+    return (
+      <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
+        <strong className="text-foreground">{title}</strong>
+        <button type="button" className="text-link" onClick={() => openLedgerTab(tab)}>{link}</button>
+      </div>
+    );
   }
 
   function jumpToOrdersWall(filter: OrderWallFilter, query = '') {
@@ -726,6 +703,13 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     setOrderQuery(query);
     setShowAllOrders(false);
     setViewMode('orders');
+    if (dashboard.layout.some(widget => widget.id === 'orderProgress' && widget.hidden)) {
+      dashboard.updateLayout(layout => layout.map(widget => widget.id === 'orderProgress' ? {...widget, hidden: false} : widget));
+    }
+    requestAnimationFrame(() => {
+      orderToolbar.current?.focus({preventScroll: true});
+      orderToolbar.current?.scrollIntoView({block: 'center'});
+    });
   }
 
   async function openDetail(targetToOpen: DetailTarget, trigger: HTMLElement) {
@@ -802,198 +786,117 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     }
   }
 
-  // Drag & resize handlers
-  function onDragStart(id: WidgetId, event: DragEvent) {
-    if (!dragAllowedRef.current) {
-      event.preventDefault();
-      return;
-    }
-    setDraggingId(id);
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', id);
-  }
-  function onDragOver(id: WidgetId, event: DragEvent) {
-    if (!draggingId || draggingId === id) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    if (dragOverId !== id) setDragOverId(id);
-  }
-  function onDrop(targetId: WidgetId, event: DragEvent) {
-    event.preventDefault();
-    if (!draggingId || draggingId === targetId) {
-      setDraggingId(null);
-      setDragOverId(null);
-      return;
-    }
-    updateLayout(prev => {
-      const from = prev.findIndex(w => w.id === draggingId);
-      const to = prev.findIndex(w => w.id === targetId);
-      if (from < 0 || to < 0) return prev;
-      const next = [...prev];
-      const [moved] = next.splice(from, 1);
-      next.splice(to, 0, moved);
-      return next;
-    });
-    setDraggingId(null);
-    setDragOverId(null);
-  }
-  function startResize(widget: WidgetLayout, mode: 'x' | 'y' | 'xy', event: ReactMouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-    const cardEl = (event.currentTarget as HTMLElement).closest('.pmc-dash-widget') as HTMLElement | null;
-    const gridEl = gridRef.current;
-    if (!cardEl || !gridEl) return;
-    const startX = event.clientX;
-    const startY = event.clientY;
-    const startRect = cardEl.getBoundingClientRect();
-    const gridW = Math.max(360, gridEl.getBoundingClientRect().width);
-    const colW = gridW / 12;
-    let latestSpan = widget.span;
-    let latestHeight = widget.height ?? Math.round(startRect.height);
-    setResizingId(widget.id);
-    const onMove = (e: MouseEvent) => {
-      if (mode === 'x' || mode === 'xy') {
-        const nextW = Math.max(colW * 4, startRect.width + (e.clientX - startX));
-        latestSpan = Math.max(4, Math.min(12, Math.round(nextW / colW)));
-      }
-      if (mode === 'y' || mode === 'xy') {
-        latestHeight = Math.max(180, Math.min(1100, Math.round(startRect.height + (e.clientY - startY))));
-      }
-      updateLayout(prev =>
-        prev.map(w =>
-          w.id === widget.id
-            ? {...w, span: mode === 'y' ? w.span : latestSpan, height: mode === 'x' ? w.height : latestHeight}
-            : w,
-        ),
-      );
-    };
-    const onUp = () => {
-      setResizingId(null);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }
-
-  const hiddenCount = layout.filter(w => w.hidden).length;
-  const customized = !isDefaultLayout(layout);
 
   function renderWidgetBody(id: WidgetId): ReactNode {
     if (!visible || !analytics) return null;
     const {kpis} = analytics;
+    const orderPeriod = visible.lastSuccessAt ? `${TIME_RANGE_LABELS[timeRange]} · 基准日 ${analytics.asOf}` : '尚无成功同步快照';
+    const overdueRule = '按最早工单交期筛选，交期不全的订单保留。每单按未完工子工单的最长逾期天数计一次。';
+    const overdueCount = visible.lastSuccessAt && (!kpis.wipOrderCount || overdue.missing < kpis.wipOrderCount)
+      ? kpis.overdueOrderCount : null;
     const sources = visible.sourceStatus;
     const hasComplish = sourceHasRows(sources?.complish);
     const hasErrors = sourceHasRows(sources?.errors);
     const hasAndon = sourceHasRows(sources?.andon);
 
+    if (id === 'pmcInbound') {
+      const workorders = analytics.ordersForCharts.flatMap(order => order.workorders);
+      const links = workorders.map(workorder => pmcOrderKey(visible.pmc, workorder));
+      const keys = new Set(links);
+      const orders = visible.pmc?.orders.filter(order => keys.has(order.key)) ?? [];
+      const shortages = orders.flatMap(order => order.inboundShortage === null ? [] : [order.inboundShortage]);
+      const shortageSum = shortages.reduce((sum, value) => sum + value, 0);
+      const shortageTotal = orders.length > 0 && shortages.length === orders.length && Number.isSafeInteger(shortageSum)
+        ? shortageSum : null;
+      const onTime = orders.filter(order => order.inboundTimeliness === 'on_time').length;
+      const late = orders.filter(order => order.inboundTimeliness === 'late').length;
+      const kitCount = orders.filter(order => !order.lineConflict && order.kitRecordedLines === order.lineCount).length;
+      const unmatched = links.filter(key => key === undefined).length;
+      return (
+        <section className="space-y-2" aria-label="PMC 排期总表汇总指标">
+          <p className="subtitle">
+            来源 · PMC 排期总表 · 已关联 {fmt(orders.length)} 单 · {fmt(unmatched)} 张 MES 工单关联待核实
+          </p>
+          <div className="mes-order-banner">
+            <PlanStat label="入仓欠数" value={quantity(shortageTotal, '副')}>
+              <span>{fmt(shortages.length)} / {fmt(orders.length)} 单可计算入仓欠数</span>
+            </PlanStat>
+            <PlanStat label="入仓准时" value={onTime + late > 0 ? `${fmt(onTime)} 单按期 · ${fmt(late)} 单逾期` : '待核实'}>
+              <span>{fmt(orders.length - onTime - late)} 单待核实</span>
+            </PlanStat>
+            <PlanStat label="齐料进度" value={kitCount > 0 ? `${fmt(kitCount)} 单已登记` : '待核实'}>
+              <span>{fmt(orders.length - kitCount)} 单待核实</span>
+            </PlanStat>
+          </div>
+          <p className="subtitle">按关联的 PMC 厂内订单去重，含归档明细。打开 MES 订单详情查看整单指标及取数依据。</p>
+        </section>
+      );
+    }
+
     if (id === 'kpis') {
+      const hasSnapshot = Boolean(visible.lastSuccessAt);
+      const primary = hasSnapshot && kpis.wipShortageQty === null ? kpis.wipUnitBreakdown[0] : undefined;
+      const others = primary ? kpis.wipUnitBreakdown.slice(1) : [];
+      const plan = primary
+        ? `主单位计划 ${quantity(primary.planQty, primary.unit)}${others.length ? ` · 另含 ${others.map(u => `${fmt(u.shortageQty)}${u.unit}`).join(' / ')}` : ''}`
+        : `总计划 ${quantity(kpis.wipPlanQty, kpis.wipUnit)}`;
+      const dailyQty = hasComplish && kpis.avgDailyOutput !== null;
+      const dailyTasks = hasComplish && !dailyQty && kpis.avgDailyTasks !== null;
       return (
         <div className="pmc-dash-kpis">
-          <button type="button" className="pmc-dash-kpi is-brand" onClick={() => jumpToOrdersWall('producing')}>
-            <span className="pmc-dash-kpi-label">正在生产订单</span>
-            <strong className="pmc-dash-kpi-val">{visible.lastSuccessAt ? fmt(kpis.producingCount) : '—'}<small>单</small></strong>
-            <span className="pmc-dash-kpi-sub">在制共 {fmt(kpis.wipOrderCount)} 订单（含 {fmt(kpis.totalWorkorders)} 工单）</span>
-          </button>
-          <button type="button" className={`pmc-dash-kpi ${kpis.overdueOrderCount > 0 ? 'is-danger' : 'is-safe'}`} onClick={() => jumpToOrdersWall('overdue')}>
-            <span className="pmc-dash-kpi-label">订单 OTD 准时率</span>
-            <strong className="pmc-dash-kpi-val">{rate(kpis.otdRatePct)}</strong>
-            <span className="pmc-dash-kpi-sub">纳入 {fmt(kpis.otdSampleCount)} 单 · 逾期未完工 {fmt(kpis.overdueOrderCount)} 单</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-warn" onClick={() => jumpToOrdersWall('wip')}>
-            <span className="pmc-dash-kpi-label">订单总欠数</span>
-            {(() => {
-              if (!visible.lastSuccessAt) return <strong className="pmc-dash-kpi-val">—</strong>;
-              if (kpis.wipShortageQty !== null) {
-                return (
-                  <>
-                    <strong className="pmc-dash-kpi-val">{quantity(kpis.wipShortageQty, kpis.wipUnit)}</strong>
-                    <span className="pmc-dash-kpi-sub">总计划 {quantity(kpis.wipPlanQty, kpis.wipUnit)}</span>
-                  </>
-                );
-              }
-              const primary = kpis.wipUnitBreakdown[0];
-              const others = kpis.wipUnitBreakdown.slice(1);
-              if (primary) {
-                return (
-                  <>
-                    <strong className="pmc-dash-kpi-val">{quantity(primary.shortageQty, primary.unit)}</strong>
-                    <span className="pmc-dash-kpi-sub" title="不同单位不混加，主值展示主单位汇总">
-                      主单位计划 {quantity(primary.planQty, primary.unit)}{others.length ? ` · 另含 ${others.map(u => `${fmt(u.shortageQty)}${u.unit}`).join(' / ')}` : ''}
-                    </span>
-                  </>
-                );
-              }
-              return (
-                <>
-                  <strong className="pmc-dash-kpi-val">待核实</strong>
-                  <span className="pmc-dash-kpi-sub">总计划 {quantity(kpis.wipPlanQty, kpis.wipUnit)}</span>
-                </>
-              );
-            })()}
-          </button>
-          <button type="button" className="pmc-dash-kpi" onClick={() => jumpToOrdersWall('wip')}>
-            <span className="pmc-dash-kpi-label">订单平均周期</span>
-            <strong className="pmc-dash-kpi-val">{fmt(kpis.avgCycleDays)}{kpis.avgCycleDays != null && <small>天</small>}</strong>
-            <span className="pmc-dash-kpi-sub">建单至基准日 {analytics.asOf}</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-safe" onClick={() => openLedgerTab('complish')}>
-            <span className="pmc-dash-kpi-label">车间日均产出</span>
-            {hasComplish && kpis.avgDailyOutput !== null ? (
-              <>
-                <strong className="pmc-dash-kpi-val">{quantity(kpis.avgDailyOutput, kpis.deptOutputUnit && `${kpis.deptOutputUnit}/日`)}</strong>
-                <span className="pmc-dash-kpi-sub">{STATUS_LABELS[sources?.complish.state ?? 'unavailable']}</span>
-              </>
-            ) : hasComplish && kpis.avgDailyTasks !== null ? (
-              <>
-                <strong className="pmc-dash-kpi-val">{fmt(kpis.avgDailyTasks)}<small>项/日</small></strong>
-                <span className="pmc-dash-kpi-sub">按任务项（08 未提供数量单位）· 欠 {fmt(kpis.deptShortageTasks)} 项</span>
-              </>
-            ) : (
-              <>
-                <strong className="pmc-dash-kpi-val">—</strong>
-                <span className="pmc-dash-kpi-sub">{STATUS_LABELS[sources?.complish.state ?? 'unavailable']}</span>
-              </>
+          <Kpi label="正在生产订单" tone="brand" value={hasSnapshot ? fmt(kpis.producingCount) : '—'} unit="单"
+            onClick={() => jumpToOrdersWall('producing')}
+            summary={`在制共 ${fmt(kpis.wipOrderCount)} 订单（含 ${fmt(kpis.totalWorkorders)} 工单）`}>
+            {visible.lastSuccessAt && (
+              <span className="pmc-dash-kpi-sub" title={
+                kpis.customerOrderUnlinkedWorkorderCount > 0
+                  ? `MES 订单数按生产工单归并。客户订单号来自 remark 等字段，覆盖 ${fmt(kpis.customerOrderLinkedWorkorderCount)}/${fmt(kpis.totalWorkorders)} 工单，已识别 ${fmt(kpis.knownCustomerOrderCount)} 个客户订单；另有 ${fmt(kpis.customerOrderUnlinkedWorkorderCount)} 工单未关联，不强行归并，因此无法给出准确销售订单数。`
+                  : `MES 订单数按生产工单归并。客户订单号已覆盖全部 ${fmt(kpis.totalWorkorders)} 工单，共 ${fmt(kpis.knownCustomerOrderCount)} 个客户订单，销售订单数据此统计。`
+              }>
+                客户订单关联 {fmt(kpis.customerOrderLinkedWorkorderCount)}/{fmt(kpis.totalWorkorders)} · 已知 {fmt(kpis.knownCustomerOrderCount)} 单
+              </span>
             )}
-          </button>
-          <button type="button" className="pmc-dash-kpi" onClick={() => setViewMode('machines')}>
-            <span className="pmc-dash-kpi-label">设备实效 OEE</span>
-            <strong className="pmc-dash-kpi-val">{rate(kpis.avgOee)}</strong>
-            <span className="pmc-dash-kpi-sub">{STATUS_LABELS[sources?.oee.state ?? 'unavailable']} · 绿灯 {rate(kpis.avgGreenRate)}</span>
-          </button>
+          </Kpi>
+          <Kpi label="逾期未完工订单" tone={overdueCount ? 'danger' : overdue.missing ? 'warn' : undefined}
+            value={fmt(overdueCount)} unit={overdueCount === null ? undefined : '单'} onClick={() => jumpToOrdersWall('overdue')}
+            hint={overdueRule} summary={orderPeriod}>
+            {overdue.missing > 0 && <span className="pmc-dash-kpi-sub">另有 {fmt(overdue.missing)} 单缺少工单交期</span>}
+          </Kpi>
+          <Kpi label="订单总欠数" tone="warn" onClick={() => jumpToOrdersWall('wip')}
+            value={!hasSnapshot ? '—' : primary ? quantity(primary.shortageQty, primary.unit) : quantity(kpis.wipShortageQty, kpis.wipUnit)}
+            title={primary && '不同单位不混加，主值展示主单位汇总'} summary={hasSnapshot ? plan : undefined} />
+          <Kpi label="订单平均周期" value={fmt(kpis.avgCycleDays)} unit={kpis.avgCycleDays != null ? '天' : undefined}
+            onClick={() => jumpToOrdersWall('wip')} summary={`建单至基准日 ${analytics.asOf}`} />
+          <Kpi label="车间日均产出" tone="safe" onClick={() => openLedgerTab('complish')}
+            value={dailyQty ? quantity(kpis.avgDailyOutput, kpis.deptOutputUnit && `${kpis.deptOutputUnit}/日`) : dailyTasks ? fmt(kpis.avgDailyTasks) : '—'}
+            unit={dailyTasks ? '项/日' : undefined}
+            summary={dailyTasks ? `按任务项（08 未提供数量单位）· 欠 ${fmt(kpis.deptShortageTasks)} 项` : STATUS_LABELS[sources?.complish?.state ?? 'unavailable']} />
+          <Kpi label="设备实效 OEE" value={rate(kpis.avgOee)} onClick={() => setViewMode('machines')}
+            summary={`${STATUS_LABELS[sources?.oee?.state ?? 'unavailable']} · 绿灯 ${rate(kpis.avgGreenRate)}`} />
         </div>
       );
     }
 
     if (id === 'orderProgress') {
-      const counts = {
-        producing: analytics.ordersForCharts.filter(o => o.runState === 'producing').length,
-        wip: analytics.ordersForCharts.filter(o => o.runState !== 'done').length,
-        overdue: analytics.ordersForCharts.filter(o => o.otdBucket === 'overdueWip').length,
-        soon: analytics.ordersForCharts.filter(o => o.otdBucket === 'soonWip').length,
-        waiting: analytics.ordersForCharts.filter(o => o.runState === 'waiting').length,
-        done: analytics.ordersForCharts.filter(o => o.runState === 'done').length,
-        all: analytics.ordersForCharts.length,
-      };
-      const otdFilter = analytics.otdBuckets.find(bucket => bucket.key === orderWallFilter);
+      const band = overdue.buckets.find(bucket => bucket.key === orderWallFilter);
       return (
         <div>
-          <div className="mes-order-toolbar">
+          <div className="mes-order-toolbar" ref={orderToolbar} tabIndex={-1}>
             <div className="pmc-dash-seg" role="group" aria-label="订单状态筛选">
               {([
-                ['producing', `正在生产 (${counts.producing})`],
-                ['wip', `全部在制 (${counts.wip})`],
-                ['overdue', `已逾期 (${counts.overdue})`],
-                ['soon', `7天内 (${counts.soon})`],
-                ['waiting', `待投产 (${counts.waiting})`],
-                ['done', `已完工 (${counts.done})`],
-                ['all', `全部 (${counts.all})`],
+                ['producing', `正在生产 (${kpis.producingCount})`],
+                ['wip', `全部在制 (${kpis.wipOrderCount})`],
+                ['overdue', `逾期未完工 (${overdueCount ?? '—'})`],
+                ['soon', `7天内 (${kpis.soonOrderCount})`],
+                ['waiting', `待投产 (${kpis.waitingCount})`],
+                ['done', `已完工 (${kpis.totalOrders - kpis.wipOrderCount})`],
+                ['all', `全部 (${kpis.totalOrders})`],
               ] as Array<[OrderWallFilter, string]>).map(([k, lbl]) => (
-                <button key={k} type="button" className={orderWallFilter === k ? 'is-active' : ''} onClick={() => {setOrderWallFilter(k); setShowAllOrders(false);}}>
+                <button key={k} type="button" aria-pressed={orderWallFilter === k} className={orderWallFilter === k ? 'is-active' : ''} onClick={() => {setOrderWallFilter(k); setShowAllOrders(false);}}>
                   {lbl}
                 </button>
               ))}
-              {otdFilter && <button type="button" className="is-active" aria-pressed="true" onClick={() => jumpToOrdersWall('all')}>{otdFilter.label} ({otdFilter.count})</button>}
+              {band && <button type="button" className="is-active" aria-pressed="true" onClick={() => jumpToOrdersWall('overdue')}>{band.label} ({band.value})</button>}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1017,11 +920,15 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             </div>
           </div>
 
+          {(band || orderWallFilter === 'overdue') && (
+            <p className="subtitle mb-2">{orderPeriod} · 匹配 {fmt(visibleOrderGroups.total)} 单。{overdueRule}</p>
+          )}
           {visibleOrderGroups.items.length ? (
             <>
               <div className="mes-order-wall">
                 {visibleOrderGroups.items.map(o => {
                   const st = RUN_STATE_LABEL[o.runState];
+                  const overdueDate = o.overdueDays > 0 && o.workorders.find(wo => wo.overdueDays === o.overdueDays)?.dueDate;
                   const showPct = o.qtyPct ?? (o.totalSteps > 0 ? o.stepPct : null);
                   const cardCls = [
                     'mes-order-card',
@@ -1045,7 +952,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
                       <div className="mes-order-meta">
                         <span>客户 <strong>{o.customerNo}</strong> · 含 <strong>{o.workorderCount}</strong> 张工单</span>
-                        <span>交期 {o.earliestDueDate || '未填'}</span>
+                        <span>{overdueDate ? `逾期工单交期 ${overdueDate}` : `交期 ${o.earliestDueDate || '未填'}`}</span>
                       </div>
 
                       <div>
@@ -1060,7 +967,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
                       <div className="mes-order-meta">
                         <span>欠数 <strong className={o.shortageQty == null ? 'muted' : (o.shortageQty > 0 ? 'is-danger' : 'is-safe')}>{quantity(o.shortageQty, o.unit)}</strong></span>
-                        <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · 在制 {o.cycleDays}天</span>
+                        <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · 在制 {fmt(o.cycleDays)}天</span>
                       </div>
 
                       <div className="mes-order-tags">
@@ -1081,7 +988,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                   </Button>
                 </div>
               )}
-              {showAllOrders && visibleOrderGroups.total > (viewMode === 'orders' ? 48 : 12) && (
+              {showAllOrders && visibleOrderGroups.total > ORDER_WALL_LIMIT && (
                 <div className="pmc-dash-wall-more">
                   <Button size="sm" variant="outline" onClick={() => setShowAllOrders(false)}>收起列表</Button>
                 </div>
@@ -1213,12 +1120,12 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     if (id === 'dailyOutput') {
       const known = analytics.outputTrend.filter(point => point.unit && point.doneQty != null && point.shortageQty != null);
       const units = new Set(known.map(point => point.unit));
-      const useQtyMode = hasComplish && known.length > 0 && units.size === 1;
-      const taskPoints = analytics.outputTrend.filter(point => point.planTasks > 0 || point.doneTasks > 0 || point.shortageTasks > 0);
-      const useTaskMode = !useQtyMode && hasComplish && taskPoints.length > 0;
+      const useQtyMode = hasComplish && units.size === 1;
+      const points = useQtyMode ? analytics.outputTrend : analytics.outputTrend.filter(p => p.planTasks > 0 || p.doneTasks > 0 || p.shortageTasks > 0);
+      const useTaskMode = !useQtyMode && hasComplish && points.length > 0;
       const maxVal = useQtyMode
-        ? Math.max(...known.map(point => (point.doneQty ?? 0) + (point.shortageQty ?? 0)), 1)
-        : Math.max(...taskPoints.map(point => point.doneTasks + point.shortageTasks), 1);
+        ? Math.max(...known.map(p => (p.doneQty ?? 0) + (p.shortageQty ?? 0)), 1)
+        : Math.max(...points.map(p => p.doneTasks + p.shortageTasks), 1);
       return (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1232,23 +1139,28 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             </span>
           </div>
           <SourceStatus source="complish" status={sources?.complish} />
-          {useQtyMode ? (
+          {useQtyMode || useTaskMode ? (
             <>
-              <div className="pmc-dash-bars mes-bars-chart" style={{gridTemplateColumns: `repeat(${analytics.outputTrend.length}, minmax(0, 1fr))`}}>
-                {analytics.outputTrend.map(p => {
-                  const total = p.doneQty === null || p.shortageQty === null ? null : p.doneQty + p.shortageQty;
-                  const h = Math.round(((total ?? 0) / maxVal) * 130);
-                  const okH = total ? Math.round(((p.doneQty ?? 0) / total) * h) : 0;
+              <div className="pmc-dash-bars mes-bars-chart" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))`}}>
+                {points.map(p => {
+                  const done = useQtyMode ? p.doneQty : p.doneTasks;
+                  const shortage = useQtyMode ? p.shortageQty : p.shortageTasks;
+                  const total = done === null || shortage === null ? null : done + shortage;
+                  const height = Math.round(((total ?? 0) / maxVal) * 130);
+                  const h = useQtyMode ? height : Math.max(10, height);
+                  const okH = total ? Math.round(((done ?? 0) / total) * h) : 0;
                   const lateH = Math.max(0, h - okH);
                   return (
                     <button
                       key={p.key}
                       type="button"
                       className="pmc-dash-bar-col"
-                      title={`${p.key} · 计划 ${quantity(p.planQty, p.unit)} · 完成 ${quantity(p.doneQty, p.unit)} · 欠数 ${quantity(p.shortageQty, p.unit)} · 达成率 ${rate(p.ratePct)}`}
+                      title={useQtyMode
+                        ? `${p.key} · 计划 ${quantity(p.planQty, p.unit)} · 完成 ${quantity(p.doneQty, p.unit)} · 欠数 ${quantity(p.shortageQty, p.unit)} · 达成率 ${rate(p.ratePct)}`
+                        : `${p.key} · 计划任务 ${fmt(p.planTasks)} 项 · 完成 ${fmt(p.doneTasks)} 项 · 欠数 ${fmt(p.shortageTasks)} 项 · 任务达成率 ${rate(p.taskRatePct)}`}
                       onClick={() => openLedgerTab('complish')}
                     >
-                      <span className="pmc-dash-bar-val">{quantity(total, p.unit)}</span>
+                      <span className="pmc-dash-bar-val">{useQtyMode ? quantity(total, p.unit) : `${fmt(total)} 项`}</span>
                       <span className="pmc-dash-bar-stack" style={{height: h}}>
                         <span className="seg-ok" style={{height: okH}} />
                         <span className="seg-late" style={{height: lateH}} />
@@ -1259,39 +1171,8 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 })}
               </div>
               <div className="pmc-dash-legend mes-bars-legend">
-                <span><i className="seg-ok" />已完成产量</span>
-                <span><i className="seg-late" />未完成欠数</span>
-              </div>
-            </>
-          ) : useTaskMode ? (
-            <>
-              <div className="pmc-dash-bars mes-bars-chart" style={{gridTemplateColumns: `repeat(${taskPoints.length}, minmax(0, 1fr))`}}>
-                {taskPoints.map(p => {
-                  const total = p.doneTasks + p.shortageTasks;
-                  const h = Math.max(10, Math.round((total / maxVal) * 130));
-                  const okH = total ? Math.round((p.doneTasks / total) * h) : 0;
-                  const lateH = Math.max(0, h - okH);
-                  return (
-                    <button
-                      key={p.key}
-                      type="button"
-                      className="pmc-dash-bar-col"
-                      title={`${p.key} · 计划任务 ${fmt(p.planTasks)} 项 · 完成 ${fmt(p.doneTasks)} 项 · 欠数 ${fmt(p.shortageTasks)} 项 · 任务达成率 ${rate(p.taskRatePct)}`}
-                      onClick={() => openLedgerTab('complish')}
-                    >
-                      <span className="pmc-dash-bar-val">{fmt(total)} 项</span>
-                      <span className="pmc-dash-bar-stack" style={{height: h}}>
-                        <span className="seg-ok" style={{height: okH}} />
-                        <span className="seg-late" style={{height: lateH}} />
-                      </span>
-                      <span className="pmc-dash-bar-lbl">{p.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="pmc-dash-legend mes-bars-legend">
-                <span><i className="seg-ok" />已完成任务（项）</span>
-                <span><i className="seg-late" />未完成欠数任务（项）</span>
+                <span><i className="seg-ok" />{useQtyMode ? '已完成产量' : '已完成任务（项）'}</span>
+                <span><i className="seg-late" />{useQtyMode ? '未完成欠数' : '未完成欠数任务（项）'}</span>
               </div>
             </>
           ) : (
@@ -1302,69 +1183,32 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     }
 
     if (id === 'otdDonut') {
-      const totalOtd = analytics.otdBuckets.reduce((s, b) => s + b.count, 0) || 1;
-      const r = 56;
-      const circ = 2 * Math.PI * r;
+      if (!visible.lastSuccessAt) return <p className="pmc-dash-empty">尚无成功同步快照</p>;
+      const buckets = overdue.buckets.filter(bucket => bucket.value > 0);
       return (
-        <div className="pmc-dash-donut-wrap mes-otd-donut">
-          <div className="pmc-dash-donut-box">
-            <svg viewBox="0 0 148 148" width="144" height="144" role="img" aria-label="订单 OTD 准时交付分布">
-              {(() => {
-                let offset = 0;
-                return analytics.otdBuckets.map(b => {
-                  const len = (b.count / totalOtd) * circ;
-                  const el = (
-                    <circle
-                      key={b.key}
-                      cx="74"
-                      cy="74"
-                      r={r}
-                      fill="none"
-                      stroke={b.color}
-                      strokeWidth="17"
-                      strokeDasharray={`${len} ${Math.max(0, circ - len)}`}
-                      strokeDashoffset={-offset}
-                      transform="rotate(-90 74 74)"
-                      className="pmc-dash-donut-seg"
-                      onClick={() => jumpToOrdersWall(b.key)}
-                    >
-                      <title>{`${b.label}：${b.count} 订单`}</title>
-                    </circle>
-                  );
-                  offset += len;
-                  return el;
-                });
-              })()}
-            </svg>
-            <div className="pmc-dash-donut-center">
-              <strong>{rate(kpis.otdRatePct)}</strong>
-              <small>OTD 样本 {fmt(kpis.otdSampleCount)} 单</small>
-            </div>
-          </div>
-          <div className="pmc-dash-donut-list">
-            {analytics.otdBuckets.map(b => (
-              <button
-                key={b.key}
-                type="button"
-                className="pmc-dash-donut-item"
-                onClick={() => jumpToOrdersWall(b.key)}
-              >
-                <span className="pmc-dash-donut-left"><i style={{background: b.color}} />{b.label}</span>
-                <span className="pmc-dash-donut-right">{fmt(b.count)} 订单<em>{((b.count / totalOtd) * 100).toFixed(1)}%</em></span>
-              </button>
-            ))}
-          </div>
+        <div className="mes-overdue-donut">
+          <p className="subtitle mb-2">{orderPeriod} · 按订单统计</p>
+          {overdueCount ? (
+            <HealthChart buckets={buckets} total={overdueCount} unit="单" totalLabel="逾期未完工（单）"
+              ariaLabel={widgets.labels.otdDonut} radius={56} format={fmt}
+              onSelect={bucket => jumpToOrdersWall(bucket.key)} />
+          ) : (
+            <p className="pmc-dash-empty">
+              {overdueCount === null ? '未完工工单缺少交期，无法判断是否逾期' : '当前范围暂无逾期未完工订单'}
+            </p>
+          )}
+          <p className="subtitle mt-2">{overdueRule}</p>
         </div>
       );
     }
 
     if (id === 'cycleDist') {
-      const maxCycle = Math.max(...analytics.cycleBuckets.map(c => c.count), 1);
+      const maxCycle = Math.max(...analytics.cycleBuckets.map(c => c.count ?? 0), 1);
       return (
         <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>统计范围：当前在制订单（{fmt(kpis.wipOrderCount)} 单）</span>
-            <span>平均在制周期 <strong className="text-foreground">{kpis.avgCycleDays} 天</strong></span>
+            <span>平均在制周期 <strong className="text-foreground">{fmt(kpis.avgCycleDays)} 天</strong></span>
           </div>
           <div className="pmc-dash-hbars is-stacked">
             {analytics.cycleBuckets.map(c => (
@@ -1379,7 +1223,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
               >
                 <span className="pmc-dash-hbar-name">{c.label}</span>
                 <span className="pmc-dash-hbar-track">
-                  <span className={c.tone === 'late' ? 'seg-late' : c.tone === 'warn' ? 'seg-soon' : 'seg-ok'} style={{width: `${(c.count / maxCycle) * 100}%`}} />
+                  <span className={c.tone === 'late' ? 'seg-late' : c.tone === 'warn' ? 'seg-soon' : 'seg-ok'} style={{width: c.count === null ? '0%' : `${(c.count / maxCycle) * 100}%`}} />
                 </span>
                 <span className="pmc-dash-hbar-val">{fmt(c.count)} 订单</span>
               </button>
@@ -1394,18 +1238,9 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
       return (
         <div className="space-y-4">
           <div className="mes-eff-kpis">
-            <div className="mes-eff-kpi">
-              <span>设备 OEE / 绿灯率</span>
-              <strong>{rate(kpis.avgOee)}<small>/ {rate(kpis.avgGreenRate)}</small></strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>停机异常累计</span>
-              <strong>{hasErrors ? fmt(kpis.errorCount) : '—'}{hasErrors && <small>次 · {Math.round(kpis.totalErrorMinutes / 60)}h</small>}</strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>安灯呼叫 / 超时</span>
-              <strong>{hasAndon ? fmt(analytics.andonSummary.total) : '—'}{hasAndon && <small>次 · 超时 {analytics.andonSummary.processingTimeout}</small>}</strong>
-            </div>
+            {metric('设备 OEE / 绿灯率', rate(kpis.avgOee), `/ ${rate(kpis.avgGreenRate)}`)}
+            {metric('停机异常累计', hasErrors ? fmt(kpis.errorCount) : '—', hasErrors ? `次 · ${Math.round(kpis.totalErrorMinutes / 60)}h` : undefined)}
+            {metric('安灯呼叫 / 超时', hasAndon ? fmt(analytics.andonSummary.total) : '—', hasAndon ? `次 · 超时 ${analytics.andonSummary.processingTimeout}` : undefined)}
           </div>
           <div className="mes-source-grid">
             <SourceStatus source="oee" status={sources?.oee} />
@@ -1415,10 +1250,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
           {analytics.oeeDeptBars.length > 0 && (
             <div>
-              <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-                <strong className="text-foreground">各产线三色灯时间构成（15 OEE 报表）</strong>
-                <button type="button" className="text-link" onClick={() => openLedgerTab('oee')}>OEE 明细</button>
-              </div>
+              {ledgerHeading('各产线三色灯时间构成（15 OEE 报表）', 'oee', 'OEE 明细')}
               <div className="mes-oee-list">
                 {analytics.oeeDeptBars.map(line => (
                   <div key={line.dept} className="mes-oee-row" title={`${line.dept}：OEE ${line.oee}% · 绿灯 ${line.rawGreen}% · 关机/无信号 ${line.closePct}%`}>
@@ -1445,10 +1277,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
           )}
 
           <div className="border-t pt-3">
-            <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-              <strong className="text-foreground">停机 / 异常原因 Top 6</strong>
-              <button type="button" className="text-link" onClick={() => openLedgerTab('errors')}>异常明细</button>
-            </div>
+            {ledgerHeading('停机 / 异常原因 Top 6', 'errors', '异常明细')}
             {analytics.errorReasons.length ? (
               <div className="pmc-dash-hbars is-stacked">
                 {analytics.errorReasons.slice(0, 6).map(r => (
@@ -1522,42 +1351,25 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     }
 
     if (id === 'planKpis') {
-      const confirmed = analytics.launchKitMetrics.find(k => k.key === 'confirmed');
-      const arranged = analytics.launchKitMetrics.find(k => k.key === 'arranged');
-      const lagging = analytics.processKitMetrics.find(k => k.key === 'lagging');
-      const done = analytics.processKitMetrics.find(k => k.key === 'done');
+      const {confirmed, arranged} = Object.fromEntries(analytics.launchKitMetrics.map(k => [k.key, k]));
+      const {lagging, done} = Object.fromEntries(analytics.processKitMetrics.map(k => [k.key, k]));
+      const andonCount = (n: number) => hasAndon ? fmt(n) : '—';
       return (
         <div className="pmc-dash-kpis">
-          <button type="button" className="pmc-dash-kpi is-brand" onClick={() => jumpToOrdersWall('wip')}>
-            <span className="pmc-dash-kpi-label">在制计划订单</span>
-            <strong className="pmc-dash-kpi-val">{fmt(kpis.wipOrderCount)}<small>单</small></strong>
-            <span className="pmc-dash-kpi-sub">总计划 {quantity(kpis.wipPlanQty, kpis.wipUnit)} · 总欠数 {quantity(kpis.wipShortageQty, kpis.wipUnit)}</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi" onClick={() => jumpToOrdersWall('producing')}>
-            <span className="pmc-dash-kpi-label">确认投产率</span>
-            <strong className="pmc-dash-kpi-val">{rate(confirmed?.pct)}</strong>
-            <span className="pmc-dash-kpi-sub">已确认 {fmt(confirmed?.ready ?? 0)} · 待投产 {fmt(confirmed?.missing ?? 0)}</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi" onClick={() => openLedgerTab('schedules')}>
-            <span className="pmc-dash-kpi-label">工序排产下发率</span>
-            <strong className="pmc-dash-kpi-val">{rate(arranged?.pct)}</strong>
-            <span className="pmc-dash-kpi-sub">已下发 {fmt(arranged?.ready ?? 0)} 订单 · 排产 {fmt(analytics.schedulesScoped.length)} 项</span>
-          </button>
-          <button type="button" className={`pmc-dash-kpi ${(lagging?.ready ?? 0) > 0 ? 'is-danger' : 'is-safe'}`} onClick={() => jumpToOrdersWall('overdue')}>
-            <span className="pmc-dash-kpi-label">过程滞后 / 不配套</span>
-            <strong className="pmc-dash-kpi-val">{fmt(lagging?.ready ?? 0)}<small>单</small></strong>
-            <span className="pmc-dash-kpi-sub">占比 {lagging?.pct ?? 0}% · 逾期 {fmt(kpis.overdueOrderCount)} 单</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-safe" onClick={() => jumpToOrdersWall('done')}>
-            <span className="pmc-dash-kpi-label">已完工订单</span>
-            <strong className="pmc-dash-kpi-val">{fmt(done?.ready ?? 0)}<small>单</small></strong>
-            <span className="pmc-dash-kpi-sub">完工率 {done?.pct ?? 0}%</span>
-          </button>
-          <button type="button" className="pmc-dash-kpi is-warn" onClick={() => openLedgerTab('andon')}>
-            <span className="pmc-dash-kpi-label">安灯待料呼叫</span>
-            <strong className="pmc-dash-kpi-val">{hasAndon ? fmt(analytics.andonSummary.materialWait) : '—'}{hasAndon && <small>次</small>}</strong>
-            <span className="pmc-dash-kpi-sub">安灯共 {hasAndon ? fmt(analytics.andonSummary.total) : '—'} 次 · 响应超时 {hasAndon ? fmt(analytics.andonSummary.responseTimeout) : '—'} 次</span>
-          </button>
+          <Kpi label="在制计划订单" tone="brand" value={fmt(kpis.wipOrderCount)} unit="单" onClick={() => jumpToOrdersWall('wip')}
+            summary={`总计划 ${quantity(kpis.wipPlanQty, kpis.wipUnit)} · 总欠数 ${quantity(kpis.wipShortageQty, kpis.wipUnit)}`} />
+          <Kpi label="确认投产率" value={rate(confirmed.pct)} onClick={() => jumpToOrdersWall('producing')}
+            summary={`已确认 ${fmt(confirmed.ready)} · 待投产 ${fmt(confirmed.missing)}`} />
+          <Kpi label="工序排产下发率" value={rate(arranged.pct)} onClick={() => openLedgerTab('schedules')}
+            summary={`已下发 ${fmt(arranged.ready)} 订单 · 排产 ${fmt(analytics.schedulesScoped.length)} 项`} />
+          <Kpi label="过程滞后 / 不配套" tone={lagging.ready > 0 ? 'danger' : 'safe'}
+            value={fmt(lagging.ready)} unit="单" onClick={() => jumpToOrdersWall('overdue')}
+            summary={`占比 ${lagging.pct}% · 逾期 ${fmt(kpis.overdueOrderCount)} 单`} />
+          <Kpi label="已完工订单" tone="safe" value={fmt(done.ready)} unit="单" onClick={() => jumpToOrdersWall('done')}
+            summary={`完工率 ${done.pct}%`} />
+          <Kpi label="安灯待料呼叫" tone="warn" onClick={() => openLedgerTab('andon')}
+            value={andonCount(analytics.andonSummary.materialWait)} unit={hasAndon ? '次' : undefined}
+            summary={`安灯共 ${andonCount(analytics.andonSummary.total)} 次 · 响应超时 ${andonCount(analytics.andonSummary.responseTimeout)} 次`} />
         </div>
       );
     }
@@ -1565,7 +1377,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
     if (id === 'planChart') {
       const rows = analytics.planRows;
       const maxPlan = Math.max(...rows.map(row => row.orderCount), 1);
-      const activePlan = rows.find(r => r.key === selectedPlanKey) || rows[0] || null;
+      const activePlan = rows.find(r => r.key === selectedPlanKey) ?? rows[0];
       return (
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1576,13 +1388,13 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             </div>
             <span className="text-xs text-muted-foreground">柱高按订单数显示 · 点击周期查看数量和排产</span>
           </div>
-          {rows.length ? (
+          {activePlan ? (
             <>
               <div className="pmc-dash-bars mes-bars-chart mes-plan-bars" style={{gridTemplateColumns: `repeat(${rows.length}, minmax(52px, 1fr))`}}>
                 {rows.map(row => {
                   const h = Math.round((row.orderCount / maxPlan) * 130);
                   const lateH = row.orderCount ? Math.round((row.overdueCount / row.orderCount) * h) : 0;
-                  const isActive = activePlan?.key === row.key;
+                  const isActive = activePlan.key === row.key;
                   return (
                     <button
                       key={row.key}
@@ -1606,21 +1418,19 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 <span><i className="seg-ok" />其他订单</span>
                 <span><i className="seg-late" />逾期未完工订单</span>
               </div>
-              {activePlan && (
-                <div className="mes-plan-detail-strip">
-                  <div className="mes-plan-stats">
-                    <div className="mes-plan-stat"><span>选中周期</span><strong>{activePlan.label}</strong></div>
-                    <div className="mes-plan-stat"><span>合并订单 / 子工单</span><strong>{fmt(activePlan.orderCount)} 订单 · {fmt(activePlan.workorderCount)} 工单</strong></div>
-                    <div className="mes-plan-stat"><span>计划 / 欠数</span><strong>{quantity(activePlan.planQty, activePlan.unit)} / {quantity(activePlan.shortageQty, activePlan.unit)}</strong></div>
-                    <div className="mes-plan-stat"><span>排产</span><strong>{fmt(activePlan.scheduleCount)} 项</strong></div>
-                    <div className="mes-plan-stat"><span>逾期订单</span><strong style={{color: activePlan.overdueCount > 0 ? '#dc2626' : '#059669'}}>{activePlan.overdueCount} 单</strong></div>
-                    <div className="mes-plan-stat"><span>涉及部门</span><strong>{activePlan.depts.length ? activePlan.depts.join('、') : '待排产分配'}</strong></div>
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => openLedgerTab(planGranularity === 'day' ? 'schedules' : 'orders')}>
-                    查看排产台账 <ArrowUpRight size={14} />
-                  </Button>
+              <div className="mes-plan-detail-strip">
+                <div className="mes-plan-stats">
+                  <PlanStat label="选中周期" value={activePlan.label} />
+                  <PlanStat label="合并订单 / 子工单" value={`${fmt(activePlan.orderCount)} 订单 · ${fmt(activePlan.workorderCount)} 工单`} />
+                  <PlanStat label="计划 / 欠数" value={`${quantity(activePlan.planQty, activePlan.unit)} / ${quantity(activePlan.shortageQty, activePlan.unit)}`} />
+                  <PlanStat label="排产" value={`${fmt(activePlan.scheduleCount)} 项`} />
+                  <PlanStat label="逾期订单" value={`${activePlan.overdueCount} 单`} color={activePlan.overdueCount > 0 ? '#dc2626' : '#059669'} />
+                  <PlanStat label="涉及部门" value={activePlan.depts.length ? activePlan.depts.join('、') : '待排产分配'} />
                 </div>
-              )}
+                <Button size="sm" variant="outline" onClick={() => openLedgerTab(planGranularity === 'day' ? 'schedules' : 'orders')}>
+                  查看排产台账 <ArrowUpRight size={14} />
+                </Button>
+              </div>
             </>
           ) : (
             <p className="pmc-dash-empty">当前筛选范围暂无计划数据</p>
@@ -1631,7 +1441,6 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
     if (id === 'orderFunnel') {
       const steps = analytics.pipelineSteps;
-      // Compute step-to-step conversion & locate biggest bottleneck
       let maxDrop = -1;
       let bottleneck: {from: string; to: string; dropped: number; convPct: number} | null = null;
       const transitions = steps.map((node, i) => {
@@ -1646,7 +1455,6 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
         return {dropped, convPct};
       });
 
-      // SVG geometry: left labels (0..130), centered curved funnel (140..420, center=280, maxW=260), right drop-off metrics (432..560)
       const centerX = 280;
       const maxW = 256;
       const minW = 54;
@@ -1684,7 +1492,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
           <div className="mes-funnel-svg-box">
             <svg viewBox={`0 0 568 ${totalH}`} className="mes-funnel-svg" role="img" aria-label="订单投产与流转漏斗图">
-              {/* Smooth cubic Bézier flow connectors between stages */}
+
               {steps.map((node, i) => {
                 if (i >= steps.length - 1) return null;
                 const y1 = topPad + i * (barH + gapH) + barH;
@@ -1703,7 +1511,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                       fill={isSevere ? '#fee2e2' : '#dbeafe'}
                       opacity={isSevere ? 0.72 : 0.65}
                     />
-                    {/* Step-to-step conversion pill on right */}
+
                     <rect
                       x={436}
                       y={ym - 9}
@@ -1727,7 +1535,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 );
               })}
 
-              {/* Stage bars + left labels + right volume */}
+
               {steps.map((node, i) => {
                 const y = topPad + i * (barH + gapH);
                 const w = widths[i];
@@ -1740,7 +1548,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                     onClick={() => handleNodeClick(node.key)}
                   >
                     <title>{`${node.label}：${fmt(node.count)} 订单（占总订单 ${node.pct}%）· ${node.sub}`}</title>
-                    {/* Left aligned stage label */}
+
                     <text x={4} y={y + 15} fontSize="12.5" fontWeight="700" fill="#111827">
                       {node.step} {node.label}
                     </text>
@@ -1748,7 +1556,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                       {node.sub}
                     </text>
 
-                    {/* Centered funnel stage bar */}
+
                     <rect x={x} y={y} width={w} height={barH} rx={7} fill={fill} />
                     <text
                       x={centerX}
@@ -1761,7 +1569,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                       {fmt(node.count)} 单
                     </text>
 
-                    {/* Right overall percentage */}
+
                     <text x={436} y={y + 21} fontSize="12" fontWeight="700" fill="#1e293b">
                       {node.pct}%
                     </text>
@@ -1783,18 +1591,9 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
       return (
         <div className="space-y-4">
           <div className="mes-eff-kpis">
-            <div className="mes-eff-kpi">
-              <span>窗口报工笔数</span>
-              <strong>{fmt(rq.totalRecords)}<small>笔</small></strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>审批完成率</span>
-              <strong>{rate(rq.approvalPct)}<small>{fmt(rq.approvedCount)}/{fmt(rq.totalRecords)}</small></strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>已审批报工良率</span>
-              <strong>{rate(primary?.yieldPct)}<small>{primary?.unit || ''}</small></strong>
-            </div>
+            {metric('窗口报工笔数', fmt(rq.totalRecords), '笔')}
+            {metric('审批完成率', rate(rq.approvalPct), `${fmt(rq.approvedCount)}/${fmt(rq.totalRecords)}`)}
+            {metric('已审批报工良率', rate(primary?.yieldPct), primary?.unit || '')}
           </div>
 
           {rq.byUnit.length > 0 && (
@@ -1822,10 +1621,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
           {rq.byProcedure.length > 0 && (
             <div className="border-t pt-3">
-              <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-                <strong className="text-foreground">已审批工序报工与不良占比</strong>
-                <button type="button" className="text-link" onClick={() => openLedgerTab('reports')}>查看报工明细</button>
-              </div>
+              {ledgerHeading('已审批工序报工与不良占比', 'reports', '查看报工明细')}
               <div className="pmc-dash-hbars is-stacked">
                 {rq.byProcedure.map(p => {
                   const total = p.good === null || p.bad === null ? 0 : p.good + p.bad;
@@ -1856,25 +1652,13 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
         <div className="space-y-4">
           <SourceStatus source="materialUses" status={sources?.materialUses} />
           <div className="mes-eff-kpis">
-            <div className="mes-eff-kpi">
-              <span>投料记录总数</span>
-              <strong>{fmt(mf.totalRecords)}<small>条</small></strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>有投料记录的订单</span>
-              <strong>{rate(mf.orderCoveragePct)}<small>{fmt(mf.coveredOrders)} 订单</small></strong>
-            </div>
-            <div className="mes-eff-kpi">
-              <span>涉及物料种类</span>
-              <strong>{fmt(mf.materialTypes)}<small>种</small></strong>
-            </div>
+            {metric('投料记录总数', fmt(mf.totalRecords), '条')}
+            {metric('有投料记录的订单', rate(mf.orderCoveragePct), `${fmt(mf.coveredOrders)} 订单`)}
+            {metric('涉及物料种类', fmt(mf.materialTypes), '种')}
           </div>
           {mf.topMaterials.length > 0 && (
             <div className="border-t pt-3">
-              <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-                <strong className="text-foreground">高频投料物料 Top 6（07 投料明细）</strong>
-                <button type="button" className="text-link" onClick={() => openLedgerTab('materialUses')}>查看投料明细</button>
-              </div>
+              {ledgerHeading('高频投料物料 Top 6（07 投料明细）', 'materialUses', '查看投料明细')}
               <div className="pmc-dash-hbars is-stacked">
                 {mf.topMaterials.map(m => (
                   <button key={m.code} type="button" className="pmc-dash-hbar" onClick={() => openLedgerTab('materialUses')}>
@@ -1894,67 +1678,52 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
       );
     }
 
-    // kitHealth
+    const kitSection = (stage: 'launch' | 'process') => {
+      const launch = stage === 'launch';
+      const metrics = launch ? analytics.launchKitMetrics.filter(k => k.key !== 'material') : analytics.processKitMetrics;
+      return (
+        <div className={launch ? 'space-y-2.5' : 'space-y-2.5 border-t pt-3'}>
+          <div className="flex items-center justify-between text-xs">
+            <strong className="text-sm text-foreground">{launch ? '投产就绪状态管理' : '查询窗口内工序状态'}</strong>
+            <span className="text-muted-foreground">
+              {launch ? '基于工单确认、工艺完备与排产下发' : `合并追踪 ${fmt(visible.procedures?.length ?? 0)} 条工序`}
+            </span>
+          </div>
+          <div className="pmc-dash-kits">
+            {metrics.map(k => {
+              const segment = k.pct === null ? null : launch
+                ? k.pct >= 80 ? 'seg-ok' : k.pct >= 50 ? 'seg-soon' : 'seg-late'
+                : k.key === 'lagging' ? 'seg-late' : k.key === 'pending' ? 'seg-soon' : 'seg-ok';
+              const filter = k.key === 'done' ? 'done' : k.key === 'pending' ? 'waiting' : 'wip';
+              return (
+                <button key={k.key} type="button" className="pmc-dash-kit" onClick={() => jumpToOrdersWall(filter)}>
+                  <div className="pmc-dash-kit-top">
+                    <span>{k.label}</span>
+                    <strong>{k.pct === null ? '待核实' : launch ? rate(k.pct) : `${k.pct}%`}
+                      <small>{launch ? `已核得 ${fmt(k.ready)} · 待核对 ${fmt(k.missing)} 单` : `${fmt(k.ready)} 订单`}</small>
+                    </strong>
+                  </div>
+                  {segment && <div className="pmc-dash-hbar-track">
+                    <span className={segment} style={{width: `${k.pct}%`}} />
+                  </div>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      );
+    };
     return (
       <div className="space-y-4">
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <strong className="text-sm text-foreground">投产就绪状态管理</strong>
-            <span className="text-muted-foreground">基于工单确认、工艺完备与排产下发</span>
-          </div>
-          <div className="pmc-dash-kits">
-            {analytics.launchKitMetrics.filter(k => k.key !== 'material').map(k => (
-              <button
-                key={k.key}
-                type="button"
-                className="pmc-dash-kit"
-                onClick={() => (k.key === 'material' ? openLedgerTab('errors') : jumpToOrdersWall('wip'))}
-              >
-                <div className="pmc-dash-kit-top">
-                  <span>{k.label}</span>
-                  <strong>{k.pct === null ? '待核实' : rate(k.pct)}
-                    <small>{k.key === 'material'
-                      ? hasErrors ? `已记录断料预警 ${fmt(k.missing)} 单` : '异常数据暂无可用记录'
-                      : `已核得 ${fmt(k.ready)} · 待核对 ${fmt(k.missing)} 单`}</small>
-                  </strong>
-                </div>
-                {k.pct !== null && <div className="pmc-dash-hbar-track"><span className={k.pct >= 80 ? 'seg-ok' : k.pct >= 50 ? 'seg-soon' : 'seg-late'} style={{width: `${k.pct}%`}} /></div>}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="space-y-2.5 border-t pt-3">
-          <div className="flex items-center justify-between text-xs">
-            <strong className="text-sm text-foreground">查询窗口内工序状态</strong>
-            <span className="text-muted-foreground">合并追踪 {fmt((visible.procedures || []).length)} 条工序</span>
-          </div>
-          <div className="pmc-dash-kits">
-            {analytics.processKitMetrics.map(k => (
-              <button
-                key={k.key}
-                type="button"
-                className="pmc-dash-kit"
-                onClick={() => jumpToOrdersWall(k.key === 'done' ? 'done' : k.key === 'pending' ? 'waiting' : 'wip')}
-              >
-                <div className="pmc-dash-kit-top">
-                  <span>{k.label}</span>
-                  <strong>{k.pct}%<small>{fmt(k.ready)} 订单</small></strong>
-                </div>
-                <div className="pmc-dash-hbar-track">
-                  <span className={k.key === 'lagging' ? 'seg-late' : k.key === 'pending' ? 'seg-soon' : 'seg-ok'} style={{width: `${k.pct}%`}} />
-                </div>
-              </button>
-            ))}
-          </div>
-        </div>
+        {kitSection('launch')}
+        {kitSection('process')}
       </div>
     );
   }
 
   return (
     <div className="pmc-dash" data-mes-dashboard>
-      {/* Top control bar */}
+
       <section className="pmc-dash-bar" aria-label="MES 看板控制栏">
         <div className="pmc-dash-bar-left">
           <div className="pmc-dash-seg" role="group" aria-label="看板分屏切换">
@@ -1990,42 +1759,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             </select>
           )}
 
-          {viewMode !== 'ledger' && (
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="outline">
-                  <LayoutGrid size={13} />看板模块{hiddenCount > 0 ? ` (${layout.length - hiddenCount}/${layout.length})` : ''}
-                </Button>
-              </PopoverTrigger>
-              <PopoverPrimitive.Portal>
-                <PopoverPrimitive.Content className="excel-view-popover" align="start" sideOffset={6} collisionPadding={12}>
-                  <div className="excel-view-popover-head">
-                    <strong>显示看板模块</strong>
-                    {hiddenCount > 0 && <button type="button" onClick={() => updateLayout(prev => prev.map(w => ({...w, hidden: false})))}>全部显示</button>}
-                  </div>
-                  <div className="excel-view-col-list">
-                    {layout.map(w => (
-                      <label key={w.id}>
-                        <input
-                          type="checkbox"
-                          checked={!w.hidden}
-                          onChange={() => updateLayout(prev => prev.map(item => (item.id === w.id ? {...item, hidden: !item.hidden} : item)))}
-                        />
-                        <span>{WIDGET_LABELS[w.id]}</span>
-                      </label>
-                    ))}
-                  </div>
-                  <small className="excel-filter-hint">拖动标题栏可换位；拖动右侧或右下角可调整大小，布局自动记忆。</small>
-                </PopoverPrimitive.Content>
-              </PopoverPrimitive.Portal>
-            </Popover>
-          )}
-
-          {viewMode !== 'ledger' && customized && (
-            <Button size="sm" variant="outline" onClick={() => updateLayout(() => DEFAULT_LAYOUT)}>
-              <RotateCcw size={13} />恢复默认
-            </Button>
-          )}
+          {viewMode !== 'ledger' && dashboard.controls}
         </div>
 
         <div className="pmc-dash-bar-right">
@@ -2143,97 +1877,10 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
               </Tabs>
             </article>
           ) : (
-            <div ref={gridRef} className="pmc-dash-grid">
-              {layout
-                .filter(
-                  w =>
-                    !w.hidden &&
-                    VIEW_WIDGETS[viewMode].has(w.id) &&
-                    (w.id !== 'reportQuality' || analytics.reportQuality.totalRecords > 0) &&
-                    (w.id !== 'materialFeeding' || analytics.materialFeeding.totalRecords > 0),
-                )
-                .map(widget => (
-                  <article
-                    key={widget.id}
-                    draggable
-                    onDragStart={e => onDragStart(widget.id, e)}
-                    onDragOver={e => onDragOver(widget.id, e)}
-                    onDragLeave={() => {if (dragOverId === widget.id) setDragOverId(null);}}
-                    onDrop={e => onDrop(widget.id, e)}
-                    onDragEnd={() => {dragAllowedRef.current = false; setDraggingId(null); setDragOverId(null);}}
-                    className={[
-                      'pmc-dash-card',
-                      'pmc-dash-widget',
-                      draggingId === widget.id && 'is-dragging',
-                      dragOverId === widget.id && 'is-drag-over',
-                      resizingId === widget.id && 'is-resizing',
-                    ].filter(Boolean).join(' ')}
-                    style={{
-                      gridColumn: `span ${widget.span} / span ${widget.span}`,
-                      height: widget.height ? `${widget.height}px` : undefined,
-                    }}
-                  >
-                    <header className="pmc-dash-widget-head" onMouseDown={() => {dragAllowedRef.current = true;}}>
-                      <h3 className="pmc-dash-drag-handle" title="按住拖动调整模块位置">{WIDGET_LABELS[widget.id]}</h3>
-                      <Popover>
-                        <PopoverTrigger asChild>
-                          <button
-                            type="button"
-                            className="pmc-dash-more-btn"
-                            title="调整宽度或隐藏此模块"
-                            aria-label={WIDGET_LABELS[widget.id] + ' 菜单'}
-                            onClick={e => e.stopPropagation()}
-                          >
-                            <MoreHorizontal size={15} />
-                          </button>
-                        </PopoverTrigger>
-                        <PopoverPrimitive.Portal>
-                          <PopoverPrimitive.Content className="pmc-dash-widget-menu" align="end" sideOffset={4} collisionPadding={12} onClick={e => e.stopPropagation()}>
-                            <div className="pmc-dash-menu-label">模块宽度</div>
-                            <div className="pmc-dash-span-pills" role="group" aria-label="快捷宽度">
-                              {([[4, '1/3'], [6, '1/2'], [8, '2/3'], [12, '全宽']] as Array<[number, string]>).map(([sp, lbl]) => (
-                                <button
-                                  key={sp}
-                                  type="button"
-                                  className={widget.span === sp ? 'is-active' : ''}
-                                  onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, span: sp} : w)))}
-                                >
-                                  {lbl}
-                                </button>
-                              ))}
-                            </div>
-                            {widget.height && (
-                              <button
-                                type="button"
-                                className="pmc-dash-menu-item"
-                                onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, height: undefined} : w)))}
-                              >
-                                <RotateCcw size={13} /><span>恢复自适应高度</span>
-                              </button>
-                            )}
-                            <div className="pmc-dash-menu-sep" />
-                            <button
-                              type="button"
-                              className="pmc-dash-menu-item is-danger"
-                              onClick={() => updateLayout(prev => prev.map(w => (w.id === widget.id ? {...w, hidden: true} : w)))}
-                            >
-                              <EyeOff size={13} /><span>隐藏此模块</span>
-                            </button>
-                          </PopoverPrimitive.Content>
-                        </PopoverPrimitive.Portal>
-                      </Popover>
-                    </header>
-
-                    <div className="pmc-dash-widget-body" onMouseDown={() => {dragAllowedRef.current = false;}}>
-                      {renderWidgetBody(widget.id)}
-                    </div>
-
-                    <span className="pmc-dash-resize-e" title="拖动调整宽度" onMouseDown={e => startResize(widget, 'x', e)} />
-                    <span className="pmc-dash-resize-s" title="拖动调整高度" onMouseDown={e => startResize(widget, 'y', e)} />
-                    <span className="pmc-dash-resize-se" title="拖动自由调整宽高" onMouseDown={e => startResize(widget, 'xy', e)} />
-                  </article>
-                ))}
-            </div>
+            <DashboardGrid key={storageKey} dashboard={dashboard} renderWidgetBody={renderWidgetBody}
+              visible={id => VIEW_WIDGETS[viewMode].has(id) &&
+                (id !== 'reportQuality' || analytics.reportQuality.totalRecords > 0) &&
+                (id !== 'materialFeeding' || analytics.materialFeeding.totalRecords > 0)} />
           )}
         </>
       )}
@@ -2299,6 +1946,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 {visible?.sourceLabel} · 工序、排产及报工查询窗口 {visible?.windowStart ? sourceWindow(visible.windowStart, visible.windowEnd) : '未提供'}
               </p>
               <MesFields row={selectedSubWo} columns={mesOrderColumns} />
+              <PmcOrderMetrics pmc={visible?.pmc} workorders={[selectedSubWo]} />
               <h3 className="section-title">查询窗口内有变化的工序</h3>
               <MesTable rows={visible?.procedures.filter(r => r.workorderNo === selectedSubWo.workorderNo) || empty} columns={mesProcedureColumns} label="子工单工序详情" wrapValues />
               <h3 className="section-title">查询窗口内排产</h3>
@@ -2314,17 +1962,19 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
             </div>
           ) : selectedOrderGroup && (
             <div className="min-h-0 overflow-auto space-y-5">
-              {/* Order Summary Banner */}
+
               <div className="mes-order-banner">
-                <div className="mes-plan-stat"><span>订单状态</span><strong>{RUN_STATE_LABEL[selectedOrderGroup.runState].text}</strong></div>
-                <div className="mes-plan-stat"><span>子工单投产</span><strong>{selectedOrderGroup.confirmedWos} / {selectedOrderGroup.workorderCount} 张</strong></div>
-                <div className="mes-plan-stat"><span>总计划 / 已完工</span><strong>{quantity(selectedOrderGroup.planQty, selectedOrderGroup.unit)} / {quantity(selectedOrderGroup.doneQty, selectedOrderGroup.unit)}</strong></div>
-                <div className="mes-plan-stat"><span>总欠数</span><strong>{quantity(selectedOrderGroup.shortageQty, selectedOrderGroup.unit)}</strong></div>
-                <div className="mes-plan-stat"><span>窗口内工序进度</span><strong>{selectedOrderGroup.completedSteps} / {selectedOrderGroup.totalSteps || '—'}</strong></div>
-                <div className="mes-plan-stat"><span>交期 / 在制周期</span><strong>{selectedOrderGroup.earliestDueDate || '未填'} · {selectedOrderGroup.cycleDays}天</strong></div>
+                <PlanStat label="订单状态" value={RUN_STATE_LABEL[selectedOrderGroup.runState].text} />
+                <PlanStat label="子工单投产" value={`${selectedOrderGroup.confirmedWos} / ${selectedOrderGroup.workorderCount} 张`} />
+                <PlanStat label="总计划 / 已完工" value={`${quantity(selectedOrderGroup.planQty, selectedOrderGroup.unit)} / ${quantity(selectedOrderGroup.doneQty, selectedOrderGroup.unit)}`} />
+                <PlanStat label="总欠数" value={quantity(selectedOrderGroup.shortageQty, selectedOrderGroup.unit)} />
+                <PlanStat label="窗口内工序进度" value={`${selectedOrderGroup.completedSteps} / ${selectedOrderGroup.totalSteps || '—'}`} />
+                <PlanStat label="交期 / 在制周期" value={`${selectedOrderGroup.earliestDueDate || '未填'} · ${fmt(selectedOrderGroup.cycleDays)}天`} />
               </div>
 
-              {/* Visual Sub-workorder Cards */}
+              <PmcOrderMetrics pmc={visible?.pmc} workorders={selectedOrderGroup.workorders} />
+
+
               <div>
                 <h3 className="section-title" style={{marginBottom: 10}}>下属 MES 子工单进度</h3>
                 <div className="mes-subwo-list">

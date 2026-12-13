@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {UploadCloud,FileSpreadsheet,Check,ArrowRight,Download} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Checkbox} from '@/components/ui/checkbox';
@@ -7,7 +7,7 @@ import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs';
 import {Textarea} from '@/components/ui/textarea';
 import {Input,Field,Choice,Grid,request,dateTime,type Act} from './ui';
 import type {Data} from './workspace';
-import {fields,fieldLabels,broad,type PreviewRow} from '@/lib/domain';
+import {fields,fieldLabels,broad,countPreviewRows,type PreviewRow} from '@/lib/domain';
 import {LedgerImport} from './ledger-panels';
 import {AccessNotice} from './access-notice';
 export function ImportsPanel(props:{data:Data;act:Act;busy:boolean}){
@@ -16,8 +16,10 @@ export function ImportsPanel(props:{data:Data;act:Act;busy:boolean}){
  return <><LedgerImport {...props} initialFile={originalFile} onWorkingFile={file=>{setWorkingFile(file);document.getElementById('working-import')?.scrollIntoView({behavior:'smooth',block:'start'});}}/><ImportPanel {...props} initialFile={workingFile} onOriginalFile={file=>{setOriginalFile(file);document.getElementById('ledger-import')?.scrollIntoView({behavior:'smooth',block:'start'});}}/></>;
 }
 const labels={new:'新增',update:'可合并',conflict:'需核对',skip:'无变化',error:'不能导入'};
+const statuses=Object.keys(labels) as PreviewRow['status'][];
 export function ImportPanel({data,act,busy,onOriginalFile,initialFile}:{initialFile?:File|null;data:Data;act:Act;busy:boolean;onOriginalFile?:(file:File)=>void}){
  const [type,setType]=useState('orders'),[file,setFile]=useState<File|null>(null),[sheet,setSheet]=useState(''),[header,setHeader]=useState(''),[info,setInfo]=useState<any>(null),[mapping,setMapping]=useState<Record<string,string>>({}),[lensMapping,setLensMapping]=useState<Record<string,string>>({}),[job,setJob]=useState<any>(null),[selected,setSelected]=useState<number[]>([]),[reason,setReason]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+ const counts=useMemo(()=>countPreviewRows(job?.rows||[]),[job?.rows]);
  useEffect(()=>{if(initialFile){setType('orders');setSheet('');setHeader('');void inspect(initialFile,'','','orders');}},[initialFile]);
  const canOrders=['admin','pmc','clerk'].includes(data.me.role),canMES=['admin','pmc'].includes(data.me.role);
  function form(f=file,sh=sheet,hr=header){const form=new FormData();if(f)form.set('file',f);form.set('sheet',sh);form.set('header',hr);form.set('type',type);form.set('mapping',JSON.stringify(mapping));form.set('lensMapping',JSON.stringify(lensMapping));return form;}
@@ -35,7 +37,7 @@ export function ImportPanel({data,act,busy,onOriginalFile,initialFile}:{initialF
  <div className="action-row"><Button onClick={preview} disabled={busy||loading||!file||info.rowCount>(type==='orders'?5000:200)}><ArrowRight/>生成差异预览</Button></div></>}
  </>}
  </section>
- {job&&<section className="panel"><div className="section-pad"><div className="flex justify-between items-center"><div><h2 className="section-title">差异预览 · {job.filename}</h2><p className="subtitle">{job.status==='已提交'?`已提交 ${job.applied||0} 条；重复提交不会再计数。`:'逐行选择要合并的记录。冲突行默认不选中，核对后才能提交。'}</p></div><span className={'pill '+(job.status==='已提交'?'green':'amber')}>{job.status}</span></div><div className="toolbar">{Object.entries(labels).map(([k,label])=><span key={k} className={'pill '+(k==='error'?'red':k==='conflict'?'amber':'')}>{label} {(job.rows as PreviewRow[]).filter(r=>r.status===k).length}</span>)}</div></div>
+ {job&&<section className="panel"><div className="section-pad"><div className="flex justify-between items-center"><div><h2 className="section-title">差异预览 · {job.filename}</h2><p className="subtitle">{job.status==='已提交'?`已提交 ${job.applied||0} 条；重复提交不会再计数。`:'逐行选择要合并的记录。冲突行默认不选中，核对后才能提交。'}</p></div><span className={'pill '+(job.status==='已提交'?'green':'amber')}>{job.status}</span></div><div className="toolbar">{statuses.map(k=><span key={k} className={'pill '+(k==='error'?'red':k==='conflict'?'amber':'')}>{labels[k]} {counts[k]}</span>)}</div></div>
  <Grid headers={['选择','原表行','结果','明细 / 报工','变更内容与核对事项']} rows={(job.rows as PreviewRow[]).map(r=>[
  <Checkbox aria-label={'选择第'+r.index+'行'} disabled={job.status==='已提交'||!!job.offset||['error','skip'].includes(r.status)||busy||loading} checked={selected.includes(r.index)} onCheckedChange={v=>setSelected(v?[...new Set([...selected,r.index])]:selected.filter(i=>i!==r.index))}/>,r.index,<span className={'pill '+(r.status==='error'?'red':r.status==='conflict'?'amber':'green')}>{labels[r.status]}</span>,<div><b>{r.after?.orderNo||'—'}</b><span className="subline">{r.after?.drawing} · {r.after?.color} · {r.after?.lens||'镜片待确认'}</span></div>,<div className="wrap diff-cell">{r.reason&&<p className={r.status==='error'?'text-red-700':'text-amber-800'}>{r.reason}</p>}{r.status!=='error'&&r.changes?.filter(k=>k!=='extra'&&(r.before||r.after?.[k]!=='')).map(k=><div key={k}><span>{fieldLabels[k]||({approval:'审批状态',lineId:'订单关联',reportedAt:'报工时间'} as any)[k]||k}：</span><del>{String(r.before?.[k]??'空')}</del> → <b>{String(r.after?.[k]??'空')}</b></div>)}{r.changes?.includes('extra')&&<p>补充字段将保留。</p>}</div>])}/>
  {job.status!=='已提交'&&<div className="section-pad"><Field label="冲突核对依据（选择冲突行时必填）"><Textarea disabled={loading||!!job.offset} aria-label="冲突核对依据" value={reason} onChange={e=>setReason(e.target.value)} placeholder="例如：已核对金蝶最新订单导出，以本批交期为准。"/></Field><div className="action-row"><Button variant="outline" disabled={loading||!!job.offset} onClick={()=>setSelected(job.rows.filter((r:PreviewRow)=>['new','update'].includes(r.status)).map((r:PreviewRow)=>r.index))}>仅选择新增与可合并</Button><Button disabled={busy||loading||!selected.length} onClick={submit}><Check/>{job.offset?`继续合并（已完成 ${job.offset} / ${selected.length}）`:`确认合并 ${selected.length} 条`}</Button></div></div>}</section>}

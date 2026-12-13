@@ -3,8 +3,6 @@ import {isCustomerQuoteAdministrator} from './customer-quote-access';
 import {canReadCustomerQuote,mayChangeQuoteCustomer,customerQuoteInput,customerQuoteLineDetails,customerQuoteVersion,customerQuoteMedia,publicCustomerQuoteMedia,customerQuoteSentHistory,type CustomerQuote,type CustomerQuoteCompleted,type CustomerQuoteRevision} from './customer-quotes';
 import {AppError} from './store';
 
-// Confirm the stored draft, never a second payload which has not been saved and
-// reviewed. Internal estimates are deliberately not a source of selling prices.
 export function assertCustomerQuoteConfirmable(q:CustomerQuote){
  const {id,version,companyEn,companyZh,collectionEn,collectionZh,customerCode,customerName,customerAccountId,contactName,quoteNo,quoteDate,validUntil,currency,lines,terms,reviewNotes,internalNotesZh,exchangeRateCnyPerUsd,internalCosts,customerCharges,brand,businessType,quoteMode,pricingBasis,currencyReviewed}=q;
  const check=customerQuoteInput.safeParse({id,version,companyEn,companyZh,collectionEn,collectionZh,customerCode,customerName,customerAccountId,contactName,quoteNo,quoteDate,validUntil,currency,lines,terms,reviewNotes,internalNotesZh,exchangeRateCnyPerUsd,internalCosts,customerCharges,brand,businessType,quoteMode,pricingBasis,currencyReviewed});
@@ -39,7 +37,6 @@ export function assertCustomerQuoteConfirmable(q:CustomerQuote){
 }
 
 export function completedCustomerQuoteRows(q:CustomerQuote):CustomerQuoteCompleted[]{
- // Only the confirmation transaction invokes this after validating every field.
  return q.lines.map(line=>({
   id:newId('customer_quote_completed'),kind:'customer_quote_completed',quoteId:q.id,quoteVersion:q.version,lineId:line.id,
   quoteNo:q.quoteNo,customerAccountId:q.customerAccountId,customerCode:q.customerCode,customerName:q.customerName,contactName:q.contactName||'',
@@ -63,8 +60,6 @@ export function visibleCompletedCustomerQuotes(s:State,m:Member){
   if(candidates.length!==1)return false;
   const snapshot=candidates[0].snapshot;
   if(!snapshot||snapshot.status!=='confirmed'||snapshot.id!==q.id||snapshot.version!==row.quoteVersion||snapshot.customerAccountId!==row.customerAccountId||!canReadCustomerQuote(s,m,snapshot))return false;
-  // Even a member who happens to follow both customers must not see a prior
-  // customer's archive mixed into a quote that was reassociated by an admin.
   return isCustomerQuoteAdministrator(m,s)||q.customerAccountId===snapshot.customerAccountId;
  }).sort((a,b)=>b.confirmedAt.localeCompare(a.confirmedAt)||b.quoteVersion-a.quoteVersion).flatMap(row=>{
   const snapshot=customerQuoteVersion(s,m,row.quoteId,row.quoteVersion);if(!snapshot)return [];

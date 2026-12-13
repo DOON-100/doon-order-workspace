@@ -1,4 +1,3 @@
-// Deployment safety gate: every pre-deployment record and local account must survive unchanged.
 import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';

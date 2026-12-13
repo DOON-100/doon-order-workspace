@@ -1,8 +1,9 @@
+import {sha256Hex} from './sha256';
 import * as XLSX from 'xlsx';
 import * as cptable from 'xlsx/dist/cpexcel.full.mjs';
 XLSX.set_cptable(cptable);
 import {AppError} from './store';
-import {all,clean,email,fields,fieldLabels,normalizeField,businessKey,canRead,allowedFields,broad,mergeFields,newId,now,strictDate,type State,type Member,type Order,type Report,type PreviewRow} from './domain';
+import {all,clean,fields,fieldLabels,normalizeField,businessKey,canRead,allowedFields,broad,mergeFields,newId,now,strictDate,type State,type Member,type Order,type Report,type PreviewRow} from './domain';
 import {isPmcScheduleHeader,pmcImportDate} from './pmc-import-dates';
 import {colLabels} from './ledger';
 import {isLedgerDrawingExtra,matchesOrderIdentity,sameOrderIdentity} from './order-identity';
@@ -32,7 +33,7 @@ export function detectHeader(book:XLSX.WorkBook,sheetName:string){
  rows.forEach((row,i)=>{const headers=row.map(clean),mapped=suggestMapping(headers);const n=Object.values(mapped).filter(Boolean).length+(headers.includes('工序名称')?4:0)+(headers.includes('报工时间')?3:0)+(headers.includes('_明细编号')?4:0);if(n>score){best=i+1;score=n;}});
  return best;
 }
-export async function sha(value:string|ArrayBuffer){const bytes=typeof value==='string'?new TextEncoder().encode(value):value;return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(b=>b.toString(16).padStart(2,'0')).join('');}
+export const sha=sha256Hex;
 function rawCell(row:unknown[],headers:string[],name:string){const idx=headers.indexOf(name);if(idx<0)return '';return row[idx]??'';}
 export async function previewOrders(s:State,m:Member,book:XLSX.WorkBook,sheetName:string,header:number,mapping:Record<string,string>,filename:string):Promise<PreviewRow[]>{
  const {headers,body,sheet}=sheetRows(book,sheetName,header);if(body.length>5000)throw new AppError('订单工作表最多 5000 条明细，系统会自动分批合并。');
@@ -101,8 +102,6 @@ export async function previewReports(s:State,m:Member,book:XLSX.WorkBook,sheetNa
   const id='mes_'+await sha(JSON.stringify(identity));const before=reports.find(r=>r.id===id);
   const candidates=lens?(all(s,'order') as Order[]).filter(o=>matchesOrderIdentity(o,{orderNo,drawing,color,lens},{ignoreBatch:true})):[];
   const resolvedLineId=candidates.length===1?candidates[0].id:'',productionBatch=get('生产批号');
-  // A corrected drawing still identifies the same report when another export
-  // format changes its report ID. Never resolve ambiguous order identities.
   if(!before&&reports.some(r=>r.reportedAt===reportedAt&&r.workOrder===get('工单号')&&r.orderNo===orderNo&&r.color===color&&r.identityType!==(official?'本地复合标识（非原生报工编号）':'MES 报工编号')&&(r.drawing===drawing||!!resolvedLineId&&r.lineId===resolvedLineId&&clean(r.lens).toUpperCase()===clean(lens).toUpperCase()&&(!r.batch||!productionBatch||clean(r.batch).toUpperCase()===productionBatch.toUpperCase()))))throw new Error('另一种导出格式中已有相同订单/工单/报工时间，请沿用原来源格式，避免同笔报工重复计数。');
   const after:Report={id,kind:'report',version:before?.version||0,lineId:before?.lineId||resolvedLineId,orderNo,drawing,color,lens,workOrder:get('工单号'),task:get('生产任务号'),process,batch:productionBatch,startedAt,reportedAt,quantity:normalizeField('quantity',get(official?'产出良品数':'良品数')),approval:get('审批状态'),nativeId,identityType:official?'本地复合标识（非原生报工编号）':'MES 报工编号',source:filename,updatedAt:now(),updatedBy:m.name};
   if(!['审批完成','已审批','待审批','未审批','已撤销','已作废','已驳回','已反审核'].includes(after.approval))throw new Error('审批状态无法识别，请核对后按支持状态映射。');

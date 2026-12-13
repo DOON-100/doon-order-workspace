@@ -1,5 +1,3 @@
-// Exercise the real component handlers with synthetic hooks, server replies and files.
-// This test never reads a production service, account, attachment or database.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 

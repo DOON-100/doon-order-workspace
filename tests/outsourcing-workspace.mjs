@@ -1,4 +1,3 @@
-// Synthetic records only. Exercise the rendered workspaces and real export handler without a database.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';

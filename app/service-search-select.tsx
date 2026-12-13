@@ -2,7 +2,7 @@
 import {Children,isValidElement,useEffect,useRef,useState,type ReactNode} from 'react';
 import {Combobox} from '@base-ui/react';
 import {Check,ChevronDown} from 'lucide-react';
-import './customer-project-search-select.css';
+import './styles/customer-project-search-select.css';
 
 type Option={value:string;label:string;disabled?:boolean};
 function text(node:ReactNode):string{
@@ -22,10 +22,7 @@ function optionsFrom(children:ReactNode):Option[]{
 }
 const normalized=(value:string)=>value.normalize('NFKC').trim().toLocaleLowerCase();
 
-// Search text only filters existing options. Only selecting an item emits a value.
 export function ServiceSearchSelect({value,children,onChange,required,disabled,placeholder,allowCustom=false,'aria-label':label}:{value:string;children:ReactNode;onChange:(event:{target:{value:string}})=>void;required?:boolean;disabled?:boolean;placeholder?:string;allowCustom?:boolean;'aria-label':string}){
- // A placeholder is a hint, not a choice: an empty-valued option stays out of the
- // list so required fields cannot be "answered" with 请选择客户 itself.
  const options=optionsFrom(children),selectable=placeholder?options.filter(option=>option.value!==''):options,known=selectable.find(option=>option.value===value),selected=known||(allowCustom&&value?{value,label:value}:null);
  const [query,setQuery]=useState(selected?.label||''),[open,setOpen]=useState(false);
  const input=useRef<HTMLInputElement>(null);

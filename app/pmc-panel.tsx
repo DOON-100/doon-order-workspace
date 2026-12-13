@@ -11,7 +11,7 @@ import {factoryName,inProductionScope,type ProductionScope} from '@/lib/manufact
 import {active,balance,colLabels,currentStage,ownerLabel,today,warehouse} from '@/lib/ledger';
 import {broad,canCorrectDrawing,canEditDeliveryMonth,productTypeOf,type Order} from '@/lib/domain';
 import {pmcColumns,pmcOrder,pmcOrderColumnRestriction,pmcValue,reviewLabels,reviewState,type PmcColumn,type PmcReview,type PmcRound} from '@/lib/pmc';
-import {matchesPmcColumnFilters,pmcFilterColumns,pmcFilterLabels,pmcFilterValue,type PmcColumnFilters,type PmcFilterColumn} from '@/lib/pmc-column-filters';
+import {matchesPmcColumnFilters,pmcFilterLabels,pmcFilterValue,type PmcColumnFilters,type PmcFilterColumn} from '@/lib/pmc-column-filters';
 import {consumePmcDashboardHandoff,matchesPmcDashboardPreset,type PmcDashboardPreset,type PmcTimeRange} from '@/lib/pmc-dashboard-handoff';
 import {PmcColumnFilter} from './pmc-column-filter';
 import {clientId} from '@/lib/client-id';

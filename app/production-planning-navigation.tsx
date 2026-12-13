@@ -6,7 +6,7 @@ import {isHandoffDocumentView,type WorkspaceNavigate} from '@/lib/handoff-naviga
 import {productionPlanningNavigation,isProductionPlanningView,PRODUCTION_PLANNING_ID,type PlanningNavigationItem} from '@/lib/production-planning';
 import {supplierWorkspaceNavigation,isSupplierWorkspaceView,SUPPLIER_WORKSPACE_ID} from '@/lib/supplier-workspace';
 import type {Member} from '@/lib/domain';
-import './production-planning-navigation.css';
+import './styles/production-planning-navigation.css';
 
 export function ProductionPlanningNavigation({items,member,view,activeView,icons,onNavigate}:{items:readonly PlanningNavigationItem[];member?:Member;view:string;activeView:string;icons:Record<string,LucideIcon>;onNavigate:WorkspaceNavigate}){
  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>({[PRODUCTION_PLANNING_ID]:isProductionPlanningView(view),[SUPPLIER_WORKSPACE_ID]:isSupplierWorkspaceView(view)}));

@@ -1,7 +1,6 @@
 import {AppError,database} from './store';
 import type {State} from './domain';
 
-/** Read only the records this sync needs, not every order, attachment and audit. */
 export async function kingdeeSyncState():Promise<State>{
  const db=database();
  for(let retry=0;retry<3;retry++){

@@ -6,7 +6,6 @@ const norm=(s:string)=>s.trim().normalize('NFKC').toUpperCase();
 const key=(r:{jobNo:string;orderNo:string;style:string;process:string;unit:string;currency:string})=>JSON.stringify([r.jobNo,r.orderNo,r.style,r.process,r.unit,r.currency].map(norm));
 const cents=(n:number)=>Math.round(n*100);
 
-/** Preview only. Matching never creates receipts, prices, settlements or payments. */
 export function reconcileMetalStatement(data:MetalData,rows:StatementRow[],supplierId:string,period:string):StatementCheck[]{
  if(!data.permissions.price||!data.permissions.settle)throw new Error('没有供应商金额核对权限。');
  if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(period))throw new Error('请选择明确的对账月份。');

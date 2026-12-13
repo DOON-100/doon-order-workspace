@@ -1,4 +1,3 @@
-// Real browser acceptance against a temporary SQLite database and synthetic orders only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

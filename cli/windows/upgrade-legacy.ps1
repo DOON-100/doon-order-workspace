@@ -1,8 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$ExpectedOrigin,[string]$InstallRoot='',[switch]$DownloadOnly)
 $ErrorActionPreference='Stop'
 $env:PSModulePath=[IO.Path]::Combine($PSHOME,'Modules')
-# Locate the installed command without executing any PATH entry. An explicit
-# root still works when the installation has not been added to PATH.
 if(-not $InstallRoot){
  $Command=Get-Command doon.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
  if($Command){
@@ -40,8 +38,6 @@ const fs=require('node:fs/promises'),path=require('node:path'),{pathToFileURL}=r
 const [program,stage,expectedOrigin,currentVersion]=process.argv.slice(2);
 async function run(){
  const {StateStore}=await import(pathToFileURL(path.join(program,'dist/state.js')).href);
- // Use exactly the same per-user location (including DOON_CLI_HOME) as doon.
- // The installation directory and encrypted account directory are independent.
  const store=new StateStore(),config=await store.config();
  if(config.origin!==expectedOrigin)throw Error('The configured company server differs from the requested upgrade server.');
  const session=await store.session(config);if(!session)throw Error('Run doon login with your own account, then retry this command.');

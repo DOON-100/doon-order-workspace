@@ -1,4 +1,3 @@
-// Isolated synthetic server only. Never reads production passwords or sessions.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -36,7 +35,7 @@ try{
   try{
    if(hold&&!held&&request.method()==='GET'&&!['data','business-team-data','project-collaboration-data'].includes(action)){held=action;await gate;}
    const result=await route.fetch();await delay(80);await route.fulfill({response:result});event.done=Date.now();
-  }catch{/* Navigation intentionally aborts speculative requests. */}
+  }catch{ }
  });
  await page.goto(origin+'/personal-tasks');
  await page.waitForResponse(r=>r.url().includes('/api/workspace/project-collaboration-data')&&r.ok());

@@ -5,7 +5,6 @@ const finiteCents=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInt
 const day=(v:unknown)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 function money(value:unknown){if(typeof value!=='string'||!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(value))return null;const [whole,fraction='']=value.split('.');const cents=BigInt(whole)*BigInt(100)+BigInt(fraction.padEnd(2,'0'));return cents<=BigInt(Number.MAX_SAFE_INTEGER)?Number(cents):null;}
 function total(lines:Entity[]){if(!lines.length)return null;let sum=BigInt(0);for(const l of lines){const price=money(l.unitPrice);if(price===null||!Number.isSafeInteger(l.quantity)||l.quantity<=0)return null;sum+=BigInt(price)*BigInt(l.quantity);}return sum<=BigInt(Number.MAX_SAFE_INTEGER)?Number(sum):null;}
-/** Only explicit, current PI -> production -> receivable identities. Project money, text evidence and matching numbers are never payment evidence. */
 export function buildFrameworkFinancialQuery(data:FrameworkDepartmentData|undefined,today:string):FrameworkFinancialAnswer[]{
  const items=data?.items||[],receivables=(data?.queues?.service||[]).filter(r=>r.type==='receivable');
  return items.filter(p=>p.kind==='handoff_business_document'&&p.type==='pi').map(pi=>{

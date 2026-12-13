@@ -1,3 +1,4 @@
+import {sha256Hex} from './sha256';
 import {arModuleAdmin} from './ar-module-access';
 import {z} from 'zod';
 import {type State,type Member,newId,now} from './domain';
@@ -38,7 +39,7 @@ export async function proofInboxPost(action:string,req:Request,s:State,m:Member)
  const bytes=new Uint8Array(await file.arrayBuffer());
  const mime=bytes[0]===255&&bytes[1]===216&&bytes[2]===255?'image/jpeg':bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10'?'image/png':new TextDecoder().decode(bytes.slice(0,8)).match(/^%PDF-[12]\.\d/)?'application/pdf':'';
  if(!mime)throw new AppError('当前收件箱仅接收 JPEG / PNG 图片及 PDF 原件。');
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(v=>v.toString(16).padStart(2,'0')).join('');
+ const hash=await sha256Hex(bytes);
  const existing=s.records.find(r=>r.kind===kind&&r.hash===hash);
  if(existing){const {fileKey,...item}=existing;return json({item,duplicate:true});}
  const row={id:newId(kind),kind,version:1,...parsed.data,status:'待核对',customerId:'',receivableId:'',hash,filename:file.name.replace(/[\\/\u0000-\u001f]/g,'_').slice(0,240),mime,size:file.size,fileKey:newId('payment_proof_file'),createdAt:now(),actorId:m.id};

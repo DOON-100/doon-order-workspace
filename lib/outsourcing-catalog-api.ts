@@ -1,5 +1,6 @@
+import {sha256Json as hash} from './sha256';
 import {z} from 'zod';
-import {all,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {catalogDepartments,catalogEntries,catalogEntryInput,catalogGrants,catalogIdentity,catalogImportPlan,catalogMappingStatus,canConfigureCatalogDepartment,canMaintainCatalog,canReadCatalog,type CatalogEntry,type CatalogGrant,type CatalogSetting} from './outsourcing-catalog';
 
@@ -11,7 +12,7 @@ const settingSchema=z.object({token,entryId:id,department,version,enabled:z.bool
 const grantSchema=z.object({token,memberId:id,version,departments:z.array(department).max(40),entryIds:z.array(id).max(1000),active:z.boolean(),reason}).strict();
 const importSchema=z.object({token,entries:z.array(catalogEntryInput).min(1).max(2000),planHash:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict();
 async function body<T>(req:Request,schema:z.ZodType<T>):Promise<T>{let raw:unknown;try{const text=await req.text();if(text.length>8000000)throw new Error();raw=JSON.parse(text);}catch{throw new AppError('资料内容无效或超出大小限制。');}const result=schema.safeParse(raw);if(!result.success)throw new AppError(result.error.issues[0]?.message||'请检查字段内容。');return result.data;}
-async function hash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value))))).map(n=>n.toString(16).padStart(2,'0')).join('');}
+
 function requireReader(m:Member){if(!canReadCatalog(m))throw new AppError('没有外发基础资料访问权限。',403);}
 function requireAdmin(m:Member){if(m.role!=='admin')throw new AppError('此操作需要管理员权限。',403);}
 function revision(m:Member,item:Entity,before:Entity|null,why:string){return {id:newId('outsourcing_catalog_revision'),kind:'outsourcing_catalog_revision',entryId:item.id,version:item.version,snapshot:item,before,reason:why,actorId:m.id,actor:m.name,createdAt:now()};}
@@ -19,7 +20,7 @@ function publicEntry(s:State,m:Member,item:CatalogEntry){return {...item,canEdit
 export async function outsourcingCatalogGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(![prefix,prefix+'-history'].includes(action))return null;requireReader(m);
  if(action===prefix+'-history'){
-  const target=new URL(req.url).searchParams.get('id'),entry=all(s,'outsourcing_catalog_entry').find(e=>e.id===target),setting=all(s,'outsourcing_catalog_setting').find(e=>e.id===target),grant=all(s,'outsourcing_catalog_grant').find(e=>e.id===target);
+  const target=new URL(req.url).searchParams.get('id'),entry=recordOfKind(s,'outsourcing_catalog_entry',target),setting=recordOfKind(s,'outsourcing_catalog_setting',target),grant=recordOfKind(s,'outsourcing_catalog_grant',target);
   if(!entry&&!setting&&!(grant&&m.role==='admin'))throw new AppError('资料不存在或无权查看。',404);
   return json({rows:all(s,'outsourcing_catalog_revision').filter(r=>r.entryId===target).sort((a,b)=>b.version-a.version)});
  }
@@ -33,7 +34,7 @@ export async function outsourcingCatalogPost(action:string,req:Request,s:State,m
  if(![prefix+'-save',prefix+'-department-setting',prefix+'-grant',prefix+'-import-preview',prefix+'-import-commit'].includes(action))return null;requireReader(m);
  const input=action.endsWith('-save')?await body(req,saveSchema):action.endsWith('-department-setting')?await body(req,settingSchema):action.endsWith('-grant')?await body(req,grantSchema):await body(req,importSchema);
  const fingerprint=await hash({action,input}),requestId='outsourcing_catalog_request_'+input.token;
- const prior=all(s,'outsourcing_catalog_request').find(e=>e.id===requestId);
+ const prior=recordOfKind(s,'outsourcing_catalog_request',requestId);
  if(prior){if(prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('请求编号已用于其他操作，请刷新核对。',409);return json(prior.result);}
  const records:Entity[]=[];let result:Record<string,unknown>;
  if(action===prefix+'-save'){

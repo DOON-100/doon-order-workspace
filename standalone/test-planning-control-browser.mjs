@@ -1,4 +1,3 @@
-// Browser acceptance uses a fresh synthetic account/database and an isolated port only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -48,7 +47,6 @@ try{
   sessions[key]=session;
  }
  const data=await api('workspace/data'),adminId=data.me.id,memberId=key=>data.members.find(m=>m.name==='合成计划'+key).id;
- // Explicit synthetic fixtures in this test's isolated database, never the live store.
  const fixtureDb=new DatabaseSync(path.join(root,'workspace.sqlite'));
  const at=new Date().toISOString();
  fixtureDb.exec('BEGIN');
@@ -61,7 +59,6 @@ try{
  const originalRecords=originalDb.prepare('SELECT id,kind,data FROM records ORDER BY id').all();originalDb.close();
  const {chromium}=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
  browser=await chromium.launch({headless:true,...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:'chrome'}),args:['--no-proxy-server']});
- // Acceptance flow is kept below, separate from account setup and preservation checks.
  const desktop=await signedPage(admin),page=desktop.page;
  await page.getByRole('heading',{name:'计划分析与协调',level:1,exact:true}).waitFor();
  assert.equal((await api('workspace/planning-control-data')).records.length,0,'No demonstration records are inserted.');

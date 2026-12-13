@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 
-// Synthetic hooks exercise form state and submit guards without any real account,
-// quote, workbook or network. Browser acceptance covers the actual saved record.
 const built=await build({stdin:{contents:"export * from './app/ie-offline-confirmation-panel';export * from './app/ie-quote-confirmation';export * from './app/ie-source-formula-panel';export {startRender,flushEffects,resetHooks} from 'react';",resolveDir:process.cwd(),loader:'tsx'},bundle:true,platform:'node',format:'esm',write:false,loader:{'.css':'empty'},plugins:[{name:'offline-confirmation-ui-harness',setup(b){
  b.onResolve({filter:/^react\/jsx-runtime$/},()=>({path:'jsx',namespace:'synthetic'}));
  b.onResolve({filter:/^react$/},()=>({path:'hooks',namespace:'synthetic'}));

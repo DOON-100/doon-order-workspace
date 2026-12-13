@@ -1,6 +1,4 @@
 import {validateSchedule} from './workflow-schedule.mjs';
-// Pure, deterministic conditions. Inputs must already be projected by the source
-// module's authorization code. Never pass raw database rows to this evaluator.
 export const triggerOperators={eq:'等于',ne:'不等于',gt:'大于 / 晚于',gte:'大于等于',lt:'小于 / 早于',lte:'小于等于',contains:'包含',empty:'为空',notEmpty:'不为空',changed:'发生变化',unchanged:'没有变化',becameEmpty:'从有值变为空',becameSet:'从空变为有值'};
 const empty=v=>v===null||v===undefined||v===''||Array.isArray(v)&&v.length===0;
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;

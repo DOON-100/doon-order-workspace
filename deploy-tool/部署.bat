@@ -1,13 +1,10 @@
 @echo off
-REM DOON 一键部署工具启动脚本
-REM 双击本文件即可启动交互式部署向导
 
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 set "NODE="
 
-REM 1) 优先用 WorkBuddy 自带 Node（读取 current 文件得到版本目录）
 if exist "%USERPROFILE%\.workbuddy\binaries\node\versions\current" (
   set /p VER=<"%USERPROFILE%\.workbuddy\binaries\node\versions\current"
   if exist "%USERPROFILE%\.workbuddy\binaries\node\versions\!VER!\node.exe" (
@@ -15,7 +12,6 @@ if exist "%USERPROFILE%\.workbuddy\binaries\node\versions\current" (
   )
 )
 
-REM 2) 其次尝试系统 PATH 里的 node
 if not defined NODE (
   where node >nul 2>nul && set "NODE=node"
 )

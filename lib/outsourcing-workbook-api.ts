@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import * as XLSX from 'xlsx';
-import {all,newId,now,personnelTypeOf,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,personnelTypeOf,type Entity,type Member,type State} from './domain';
 import {AppError,bucket,commit,json} from './store';
 import {inspectFixedWorkbook,type FixedWorkbookCell} from './fixed-tool-workbook';
 import {fixedToolBytesHash,readFixedToolBody,readFixedToolJson,parseFixedTool} from './fixed-data-tools-common';
@@ -17,12 +17,11 @@ function manage(m:Member){if(!admin(m))throw new AppError('仅管理员可以归
 function mayRead(m:Member,r:OutsourcingWorkbookArchive){return internal(m)&&(admin(m)||r.viewMemberIds.includes(m.id));}
 function selected(s:State,m:Member,id:string|null){const r=archives(s).find(row=>row.id===id);if(!r||!mayRead(m,r))throw new AppError('工作簿不存在或当前账号没有原件查看权限。',403);return r;}
 function publicRow(r:OutsourcingWorkbookArchive,m:Member){const {fileKey,viewMemberIds,...value}=r;return {...value,...(admin(m)?{viewMemberIds}:{})};}
-function viewers(s:State,values:string[]){for(const id of values){const m=all(s,'member').find(row=>row.id===id) as Member|undefined;if(!m||!internal(m))throw new AppError('查看授权只能分配给有效的内部成员。');}return [...values].sort();}
+function viewers(s:State,values:string[]){for(const id of values){const m=recordOfKind(s,'member',id) as Member|undefined;if(!m||!internal(m))throw new AppError('查看授权只能分配给有效的内部成员。');}return [...values].sort();}
 function auditRow(m:Member,r:OutsourcingWorkbookArchive,action:string,before?:OutsourcingWorkbookArchive){return {id:newId('outsourcing_workbook_audit'),kind:'outsourcing_workbook_audit',archiveId:r.id,action,actorId:m.id,createdAt:now(),before:before?{version:before.version,viewMemberIds:before.viewMemberIds}:null,after:{version:r.version,sha256:r.sha256,viewMemberIds:r.viewMemberIds}};}
 async function original(r:OutsourcingWorkbookArchive){const object=await bucket().get(r.fileKey);if(!object)throw new AppError('原件文件缺失，请联系管理员核查。',503);const bytes=await readFixedToolBody(new Response(object.body),bytesLimit);if(bytes.byteLength!==r.size||await fixedToolBytesHash(bytes)!==r.sha256)throw new AppError('原件完整性核对未通过，已停止读取。',409);return bytes;}
-function display(cell:FixedWorkbookCell,date1904:boolean){const value=cell.cacheStatus==='not-formula'?cell.value:cell.cachedValue;if(cell.cacheStatus==='missing')return '〔公式缓存缺失〕';if(value===null)return '';if(typeof value==='number'&&cell.numberFormat){try{return XLSX.SSF.format(cell.numberFormat,value,{date1904});}catch{/* Preserve the stored scalar when its number format cannot be rendered. */}}return typeof value==='boolean'?(value?'TRUE':'FALSE'):String(value);}
+function display(cell:FixedWorkbookCell,date1904:boolean){const value=cell.cacheStatus==='not-formula'?cell.value:cell.cachedValue;if(cell.cacheStatus==='missing')return '〔公式缓存缺失〕';if(value===null)return '';if(typeof value==='number'&&cell.numberFormat){try{return XLSX.SSF.format(cell.numberFormat,value,{date1904});}catch{ }}return typeof value==='boolean'?(value?'TRUE':'FALSE'):String(value);}
 
-/** Field query only. The validated original remains the authority for native Excel features. */
 export function outsourcingWorkbookSheet(bytes:ArrayBuffer,sheetName:string,headerRow=0){
  const inspection=inspectFixedWorkbook(bytes,{operation:'inspect'}),meta=inspection.sheets.find(sheet=>sheet.name===sheetName);
  if(!meta)throw new AppError('原件中不存在所选工作表。',404);
@@ -31,8 +30,6 @@ export function outsourcingWorkbookSheet(bytes:ArrayBuffer,sheetName:string,head
  if(!queriedRange)return {sheet:meta,headerRow,queriedRange,omittedFormattingOnly,columns:[],rows:[],total:0,formulaCachesRecalculated:false,date1904:inspection.date1904};
  const range=XLSX.utils.decode_range(queriedRange),width=range.e.c-range.s.c+1,height=range.e.r-range.s.r+1;
  if(width>200||height>5000||width*height>100000)throw new AppError('该表范围超过字段查询上限（5000行、200列、100000格）。原件已完整保留，请下载原件查看；未返回截断数据。',413);
- // The shared reader has already bounded inflation, XML and stored cells. This
- // second parse reads only presentation metadata; it never evaluates a formula.
  const workbook=XLSX.read(new Uint8Array(bytes),{type:'array',cellStyles:true,cellFormula:true,cellNF:true,cellDates:false,cellText:false,cellHTML:false,sheetStubs:true,nodim:true});
  const sheet=workbook.Sheets[sheetName],map=new Map<number,FixedWorkbookCell[]>();
  for(let startColumn=range.s.c;startColumn<=range.e.c;startColumn+=100){
@@ -82,8 +79,6 @@ export async function outsourcingWorkbookPost(action:string,req:Request,s:State,
  const filename=(file.name.split(/[\\/]/).pop()||'外发原件.xlsx').replace(/[\u0000-\u001f\u007f]/g,'_').slice(0,180);
  const archive:OutsourcingWorkbookArchive={id,kind,version:1,title,filename,sha256,size:bytes.byteLength,fileKey:newId('outsourcing_workbook_object'),viewMemberIds,sheets:info.sheets,date1904:info.date1904,warnings:info.warnings,createdAt:timestamp,createdBy:m.id,updatedAt:timestamp,updatedBy:m.id};
  await bucket().put(archive.fileKey,bytes);await original(archive);
- // Publish only the archive and its isolated audit. No orders, receipts,
- // inspections, settlement or production-progress records are generated.
  await commit(s.revision,[archive,auditRow(m,archive,'归档外发原工作簿（未导入业务事实）')]);
  return json({ok:true,alreadyPresent:false,archive:publicRow(archive,m)});
 }

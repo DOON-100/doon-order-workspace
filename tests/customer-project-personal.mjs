@@ -1,4 +1,3 @@
-// Read-only personal queue projection and navigation, using synthetic records only.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import fs from 'node:fs/promises';

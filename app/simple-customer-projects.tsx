@@ -1,6 +1,6 @@
 'use client';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import './customer-project-responsibility.css';
+import './styles/customer-project-responsibility.css';
 import {CustomerProjectTableScroll} from './customer-project-table-scroll';
 import {Button} from '@/components/ui/button';
 import {matchesProjectListFilters,projectListFilterValues,projectListOwnerNames,projectListPendingTasks} from '@/lib/customer-project-list';
@@ -23,7 +23,6 @@ export function SimpleCustomerProjects({projects,communications,tasks,teams,foll
   return {project,progress,latest,ownerNames,serviceNames,values};
  }),[projects,communications,tasks,teams,customerName,memberName,statusFor]);
  const visible=useMemo(()=>prepared.filter(row=>matchesProjectListFilters(row,filters)),[prepared,filters]);
- // Filter the full authorized list before limiting the rendered rows.
  const scope=JSON.stringify([preferenceKey,projects.map(project=>project.id),filters]);
  const [windowed,setWindowed]=useState({scope,count:projectBatchSize});
  const shownCount=Math.min(visible.length,windowed.scope===scope?windowed.count:projectBatchSize);

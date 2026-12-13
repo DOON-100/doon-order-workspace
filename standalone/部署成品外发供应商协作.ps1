@@ -93,8 +93,6 @@ function Wait-Healthy {
     throw "The company service did not become healthy on 8787 within $HealthTimeoutSeconds seconds."
 }
 function Replace-Code([string]$SourceDirectory) {
-    # The only recursive deletion is the checked build-output client directory.
-    # lan-data, SQLite, accounts, attachments and backups are never moved or removed.
     $client = Join-Path $live 'client'
     if ((Normalize-LocalPath $live) -ne (Normalize-LocalPath (Join-Path $projectRoot 'lan-dist')) -or (Normalize-LocalPath $client) -ne (Normalize-LocalPath (Join-Path $projectRoot 'lan-dist\client'))) { throw 'Unexpected code replacement target.' }
     if (Test-Path -LiteralPath $client) {
@@ -121,7 +119,6 @@ foreach ($filename in @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs
 $allowedBuildEntries = @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','supplier-gateway.mjs','client','customer-price-build-evidence.json')
 foreach ($entry in (Get-ChildItem -LiteralPath $stage -Force)) { if ($entry.Name -notin $allowedBuildEntries) { throw "Unexpected file in code-only build: $($entry.Name)" } }
 foreach ($directory in @($stage,$live)) { if ((Get-Item -LiteralPath $directory -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Build directories must not be links or junctions.' } }
-# A saved JS bridge avoids PowerShell 5 native-argument quote rewriting.
 $verifyBridge = Join-Path $testRoot ('finished-supplier-verify-' + [Guid]::NewGuid().ToString('N') + '.mjs')
 $verifySource = @'
 import path from 'node:path';
@@ -151,7 +148,6 @@ $onlineBackup = $onlineBackupText | ConvertFrom-Json
 $maintenanceStarted = $false
 $stoppedBackup = $null
 try {
-    # Only company 8787 is controlled. This script never opens 8788 or changes tasks.
     $maintenanceStarted = $true
     Stop-OwnedService
     $stoppedBackupText = & $nodePath (Join-Path $live 'manage.mjs') backup

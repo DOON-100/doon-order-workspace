@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 
-// Runs only in tests/run.mjs's in-memory database and injected identity context.
 export async function testProcessWorkspace({api,identity,admin,rawInsert,rawRecords,pass}){
  const prefix='synthetic_process_',id=name=>prefix+name,at='2026-10-18T00:00:00.000Z';
  const user=(name,role,extra={})=>({id:id(name),kind:'member',userId:id(name+'_user'),username:name,email:name+'@process.test.invalid',name:'Synthetic '+name,role,customers:[],active:true,createdAt:at,...extra});
@@ -85,7 +84,6 @@ export async function testProcessWorkspace({api,identity,admin,rawInsert,rawReco
  pass('单笔订单访问不会升级为整个客户范围：客户级作业和同客户其他订单仍拒绝，仅可维护本人具体订单');
  pass('流程种类按现有角色和部门写入；只读成员、程序员及显式只读授权全部拒绝写入，工程与财务范围独立验证');
 
- // Two records for one customer are still distinct when explicitly linked to different teams.
  const sharedOne=(await save({...draft,customerId:shared.id,orderId:os.id},admin,t1.id)).record;
  const sharedTwo=(await save({...draft,customerId:shared.id,orderId:os.id,teamId:t2.id},admin,t2.id)).record;
  const grouped=await read('process-data',admin,t1.id);

@@ -1,4 +1,3 @@
-// Isolated template/UI regression: synthetic records, temporary DB and port 18796 only.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';

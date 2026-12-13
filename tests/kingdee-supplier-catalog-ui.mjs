@@ -1,4 +1,3 @@
-// Synthetic interactions only. No business data or network access.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {renderToStaticMarkup} from 'react-dom/server';

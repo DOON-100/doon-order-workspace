@@ -1,4 +1,3 @@
-// Synthetic database only; no running service, production files or credentials.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,15 +30,19 @@ try{
  assert.deepEqual((await store.snapshot([])).records,[]);
  assert.deepEqual(db.prepare('SELECT CAST(rowid AS TEXT) rowid,id,kind,data FROM records ORDER BY rowid').all(),before);
  console.log('PASS Complete snapshots preserve ordering, bytes, negative/zero/full 64-bit rowids and explicit member-only reads.');
- const prepare=db.prepare;let bulkStarts=0;
- db.prepare=function(sql){if(sql.startsWith('SELECT CAST(rowid AS TEXT) AS cursor,data FROM records ORDER BY rowid'))bulkStarts++;return prepare.call(this,sql);};
+ const proto=Object.getPrototypeOf(db),prepare=proto.prepare;let bulkStarts=0;
+ proto.prepare=function(sql){if(this!==db&&sql==='SELECT data FROM records ORDER BY rowid')bulkStarts++;return prepare.call(this,sql);};
  try{
   let completed=0;
   const pending=Array.from({length:20},()=>read().then(value=>{completed++;assert.deepEqual(value,rows());}));
   await new Promise(resolve=>setImmediate(resolve));assert.equal(bulkStarts,2,'Only two bulk snapshots may start while others wait');
   const members=await read(['member']);assert.equal(members.length,1);assert.equal(completed,0,'Member-only reads must bypass the bulk queue');
   await Promise.all(pending);assert.equal(bulkStarts,20);
- }finally{db.prepare=prepare;}
+ }finally{proto.prepare=prepare;}
+ put('audit-between','audit',{action:'synthetic'},151n);
+ assert.deepEqual(await read(['member','synthetic','member']),rows().filter(row=>row.kind!=='audit'));
+ assert.deepEqual(await read(undefined,true),rows().filter(row=>row.kind!=='audit'));
+ db.prepare("DELETE FROM records WHERE id='audit-between'").run();
  db.prepare("INSERT INTO records(id,kind,data) VALUES('malformed-synthetic','synthetic','{')").run();
  const rejected=await Promise.allSettled(Array.from({length:5},()=>read()));assert(rejected.every(value=>value.status==='rejected'));
  db.prepare("DELETE FROM records WHERE id='malformed-synthetic'").run();assert.deepEqual(await read(),rows());
@@ -86,6 +89,13 @@ try{
  console.log('PASS A queued snapshot revalidates concurrent changes after admission and still rejects stale writes.');
  const state=domain.indexReadState({revision:1,records:rows()}),record=domain.recordById(state,'row-1');
  assert.equal(record.id,'row-1');assert.equal(domain.recordById(state,'row-1','member'),undefined);
+ const shared={revision:1,records:[{kind:'other',id:'x'},{kind:'member',id:'x'},{kind:'member',id:'x'}]};
+ for(const lookup of [shared,domain.indexReadState({...shared})]){
+  assert.equal(domain.recordOfKind(lookup,'member','x'),shared.records[1]);
+  assert.equal(domain.recordOfKind(lookup,'order','x'),undefined);
+  assert.equal(domain.recordOfKind(lookup,'member',null),undefined);
+  assert.equal(domain.recordById(lookup,'x','member'),undefined);
+ }
  const derived={...state,records:[{id:'row-1',kind:'replacement'}]};assert.equal(domain.recordById(derived,'row-1').kind,'replacement');
  const mutable={revision:0,records:[{id:'row-1',kind:'old'}]};mutable.records[0]={id:'row-1',kind:'new'};assert.equal(domain.recordById(mutable,'row-1').kind,'new');
  const audits=Array.from({length:2000},(_,i)=>({id:'a'+i,kind:'audit',allowed:i<1400&&i%3!==0}));

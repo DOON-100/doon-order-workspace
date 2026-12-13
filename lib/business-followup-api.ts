@@ -57,8 +57,6 @@ export async function businessFollowupPost(action:string,req:Request,s:State,m:M
   return json({ok:true,idempotent:true,target:publicFollowupTarget(target),entry:entryDto(s,entry,target)});
  }
  const stamp=now(),scope={...key(target),...followupTargetScope(target)},entry:Entity={id:newId(ENTRY),kind:ENTRY,...scope,note:input.note,createdById:m.id,createdByName:m.name,createdAt:stamp};
- // Deterministic immutable keys let a failed transaction retry reuse its own bytes.
- // Do not delete on an unknown commit result: it might already reference the files.
  const attachments:Entity[]=prepared.map((file,index)=>({id:newId(ATTACHMENT),kind:ATTACHMENT,...scope,entryId:entry.id,originalName:file.originalName,size:file.file.size,sha256:file.sha256,fileKey:'business_followup_file_'+input.token+'_'+index+'_'+file.sha256,createdAt:stamp,createdById:m.id,createdByName:m.name}));
  for(let index=0;index<prepared.length;index++)await bucket().put(attachments[index].fileKey,prepared[index].bytes);
  const request:Entity={id:requestId,kind:REQUEST,...scope,entryId:entry.id,actorId:m.id,fingerprint,createdAt:stamp};

@@ -1,5 +1,3 @@
-// Cross-module regression: private handoff snapshots must never leak through
-// the legacy order audit feed, including dangling historical target records.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';

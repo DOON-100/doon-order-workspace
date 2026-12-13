@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {actor,AppError,audit,bucket,commit,json,snapshot} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
 import {canReadIeQuote,iePolicyMember,ieQuotePolicy} from './ie-quote-access';
@@ -13,7 +13,7 @@ const change=z.object({id:quoteRequestId,version:z.number().int().positive(),tok
 const parse=<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>=>{const parsed=schema.safeParse(input);if(!parsed.success)throw new AppError(parsed.error.issues.slice(0,4).map(i=>`${i.path.join('.')}：${i.message}`).join('；'));return parsed.data;};
 const merge=(s:State,rows:Entity[]):State=>{const ids=new Set(rows.map(r=>r.id));return {...s,records:[...s.records.filter(r=>!ids.has(r.id)),...rows]};};
 function internal(m:Member){if(!m.active||m.role==='supplier')throw new AppError('没有报价需求访问权限。',403);}
-function read(s:State,m:Member,id:string){const r=all(s,'quote_request').find(r=>r.id===id) as QuoteRequest|undefined;if(!r||!canReadQuoteRequest(s,m,r))throw new AppError('报价需求不存在或没有当前客户访问权限。',403);return r;}
+function read(s:State,m:Member,id:string){const r=recordOfKind(s,'quote_request',id) as QuoteRequest|undefined;if(!r||!canReadQuoteRequest(s,m,r))throw new AppError('报价需求不存在或没有当前客户访问权限。',403);return r;}
 function editable(s:State,m:Member,r:QuoteRequest){if(!canEditQuoteRequest(s,m,r))throw new AppError('只有需求发起人或管理员可以编辑尚未发送的需求草稿。',403);}
 function current(r:QuoteRequest,version:number|undefined){if(r.version!==version)throw new AppError('需求版本已更新，本次未覆盖；请重新读取后核对。',409);}
 async function fingerprint(value:unknown){return ieAttachmentHash(new TextEncoder().encode(JSON.stringify(value)));}
@@ -76,7 +76,7 @@ export async function quoteRequestPost(action:string,req:Request,s:State,m:Membe
  }
  if(action==='quote-request-save'){
   const input=parse(quoteRequestSaveSchema,await req.json()),memo=await replay(s,m,action,input);if(memo.response)return memo.response;
-  const before=input.id?read(s,m,input.id):null,a=all(s,'customer_account').find(a=>a.id===input.customerAccountId) as CustomerAccount|undefined;
+  const before=input.id?read(s,m,input.id):null,a=recordOfKind(s,'customer_account',input.customerAccountId) as CustomerAccount|undefined;
   if(!a||!canCreateQuoteRequestFor(s,m,a))throw new AppError('不能为此客户维护报价需求。',403);
   if(before){editable(s,m,before);current(before,input.version);if(before.customerAccountId!==input.customerAccountId)throw new AppError('保存后不能改换客户，请另建需求。');}else if(input.version!==undefined)throw new AppError('新需求不能指定已有版本。');
   const {id,version,token,...fields}=input,at=now(),requestId=before?.id||newId('quote_request');
@@ -102,7 +102,6 @@ export async function quoteRequestPost(action:string,req:Request,s:State,m:Membe
  if(!ieQuotePolicy(s)||!iePolicyMember(s,'engineer')||!iePolicyMember(s,'reviewer')||!iePolicyMember(s,'finalApprover'))throw new AppError('请管理员先核对工程师、复核人与最终批准人的账号绑定。',409);
  const checklist=materialPartChecklist(latestIeMaterialNameCatalog(s)).slice(0,200);
  const a=requestAccount(s,r)!,fields=ieQuoteInput.parse({customerAccountId:r.customerAccountId,materialPricingMode:'checklist',quoteNo:'IE-'+r.requestNo,quoteDate:new Date(at).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),validUntil:'',batchId:r.requestNo,exchangeRateCnyPerUsd:null,exchangeRateDate:'',exchangeRateSource:'',notes:`来源需求：${r.requestNo}\n${r.title}\n报价截止：${r.dueDate||'未指定'}\n完整要求与附件请查看报价需求单。`,lines:r.lines.map(l=>({id:l.id,model:l.model,customerModel:l.customerModel,color:l.color,drawingNo:l.drawingNo,drawingRevision:l.drawingRevision,quantityMin:l.quantity,quantityMax:l.quantity,structureNotes:l.material?`材料要求：${l.material}`:'',scopeNotes:l.requirements,materials:checklist.map(item=>({id:newId('ie_material'),name:item.name,nameReference:{catalogId:item.catalogId,catalogVersion:item.version,entryId:item.id,nameUsage:'part-v1'},specification:'',unit:'',basePrice:null,usage:1,coefficient:1,lossRate:0.1,lossAdjustmentReason:'',notApplicable:false,priceSource:'',notes:''})),processes:[],outsourcing:[]})),tooling:[]});
- // Preserve the full source in its immutable request; notes carry a bounded excerpt.
  fields.notes+='\n'+r.requirementText.slice(0,7000);
  const q:IeQuote={...fields,id:newId('ie_quote'),kind:'ie_quote',version:1,revision:1,status:'draft',customerName:a.customer,customerCode:a.customerCode,preparedByIds:[m.id],policyVersion:ieQuotePolicy(s)!.version,requiredReviewMemberId:'',costs:calculateIeQuote(fields),createdAt:at,createdBy:m.name,createdById:m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
  return persist(s,m,{...next,status:'quoting',ieQuoteId:q.id,startedAt:at},r,'从需求开始 IE 工程报价',input.token,memo.hash,buildIeQuotePersistenceRecords(m,q,null,'根据报价需求创建工程报价草稿'));

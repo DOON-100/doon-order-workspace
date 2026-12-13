@@ -7,7 +7,7 @@ import {Button} from '@/components/ui/button';
 import {Input,dateTime} from './ui';
 import type {Data} from './workspace';
 import type {Communication} from '@/lib/unified-communication';
-import './upgrade-workspace.css';
+import './styles/upgrade-workspace.css';
 
 type Item=Communication&{canWrite:boolean;canSubmit:boolean;canReturn:boolean;canCompleteReview:boolean};
 type Payload={customerId:string;projectId:string;orderId:string;channel:Communication['channel'];title:string;sourceText:string;sourceReference:string;occurredAt:string;draftText:string;internalNote:string};
@@ -59,7 +59,6 @@ export function UnifiedCommunicationPanel({data,onDirtyChange,initialContext}:{d
   const operation=retry||{action,body:action==='save'?{...form,...(selected?{id:selected.id,expectedVersion:selected.version}:{})}:{id:selected!.id,expectedVersion:selected!.version,comment:reviewNote},token:uuid(),uncertain:false};
   busyRef.current=true;setBusy(true);setPending(operation);setError('');setNotice('');
   try{
-   // Cancel old list reads before writing, so their older response cannot replace the saved version.
    await cache.cancelQueries({queryKey});
    const result=await communicationRequest(action,{...operation.body,token:operation.token});
    if(!result.item?.id||!Number.isInteger(result.item.version))throw new CommunicationRequestError('服务器未返回完整的已保存版本。');
@@ -68,7 +67,6 @@ export function UnifiedCommunicationPanel({data,onDirtyChange,initialContext}:{d
    cache.setQueryData<Feed>(queryKey,previous=>previous?{...previous,items:[previous.items.find(r=>r.id===item.id&&r.version>item.version)||item,...previous.items.filter(r=>r.id!==item.id)]}:previous);
    setSelected(item);const value=fields(item);setForm(value);setSaved(JSON.stringify(value));if(action!=='save')setReviewNote('');setPending(null);
    setNotice((result.idempotent?'已核实原请求，未重复创建记录。':'')+(action==='save'?'沟通记录已保存，版本历史已保留。':action==='submit'?'已标记待人工核对。请由负责销售按现有业务流程核对。':action==='return'?'已退回，并保留原因。':'本版本内部核对已完成；此操作不代表正式报价批准或对外发送。'));
-   // A subsequent refresh failure is not a failed mutation and must not invite another save.
    await Promise.allSettled([cache.invalidateQueries({queryKey}),cache.invalidateQueries({queryKey:['unified-communication-history',data.me.id,item.id]}),cache.invalidateQueries({queryKey:['workspace']})]);
   }catch(e){
    const failure=e as CommunicationRequestError,uncertain=!failure.definitive||operation.uncertain&&[401,403].includes(failure.status);

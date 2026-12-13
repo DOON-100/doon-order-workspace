@@ -1,4 +1,3 @@
-/** Per-browser, in-memory scheduling. Never caches writes, files or failed reads. */
 type ReadJob={key:string;page:string;background:boolean;controller:AbortController;run:(signal:AbortSignal)=>Promise<Response>;resolve:(value:Response)=>void;reject:(reason:unknown)=>void;detach:()=>void;generation:number};
 type WarmRead={response:Response;expires:number;bytes:number};
 const cancelled=()=>new DOMException('请求已取消。','AbortError');
@@ -68,7 +67,6 @@ export class WorkspaceReadQueue{
   void (async()=>{
    try{
     const response=await job.run(job.controller.signal);
-    // Keep the slot until the JSON body arrives, not just its response headers.
     const json=(response.headers.get('Content-Type')||'').includes('application/json');
     const bytes=json?await response.arrayBuffer():null;
     if(job.controller.signal.aborted)throw cancelled();

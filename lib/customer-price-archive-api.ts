@@ -1,17 +1,17 @@
 import {z} from 'zod';
 import * as XLSX from 'xlsx';
-import {all,clean,newId,now,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,clean,newId,now,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,json} from './store';
 import {sha,makeWorkbook} from './workbooks';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
-import {canUseCustomerQuotes,canSeeCustomerQuoteInternal,eligibleCustomerQuoteAccounts,isCustomerQuoteAdministrator,canReadCustomerQuoteHistory,readableCustomerQuoteAccounts} from './customer-quote-access';
+import {canSeeCustomerQuoteInternal,eligibleCustomerQuoteAccounts,isCustomerQuoteAdministrator,canReadCustomerQuoteHistory,readableCustomerQuoteAccounts} from './customer-quote-access';
 import {canonicalPriceJson,canReadPriceArchive,customerInvoiceSkuRows,customerPriceArchiveRows,customerPriceDatasetSchema,customerPriceSelection,type CustomerPriceSelection,type PriceArchive} from './customer-price-archive';
 
 const hashText=(value:string)=>sha(new TextEncoder().encode(value).buffer);
 function allowed(s:State,m:Member){if(!canReadCustomerQuoteHistory(s,m))throw new AppError('当前账号没有客户报价档案权限。',403);}
 function admin(s:State,m:Member){if(!isCustomerQuoteAdministrator(m,s))throw new AppError('仅报价管理员可导入历史档案和归档原件。',403);}
-function archiveFor(s:State,id:string){const value=all(s,'customer_price_archive').find(v=>v.id===id) as PriceArchive|undefined;if(!value)throw new AppError('报价档案不存在。',404);return value;}
+function archiveFor(s:State,id:string){const value=recordOfKind(s,'customer_price_archive',id) as PriceArchive|undefined;if(!value)throw new AppError('报价档案不存在。',404);return value;}
 async function filtered(s:State,m:Member,url:URL){
  const customerId=url.searchParams.get('customerId')||'',customers=readableCustomerQuoteAccounts(s,m);
  if(customerId&&!customers.some(a=>a.id===customerId))throw new AppError('无权查询该客户报价档案。',403);
@@ -59,10 +59,9 @@ export async function customerPriceArchivePost(action:string,req:Request,s:State
  if(action==='customer-price-archive-import'){
   const input=z.object({customerAccountId:z.string().min(1),dataset:z.unknown(),datasetSha256:z.string().regex(/^[a-f0-9]{64}$/)}).strict().parse(await req.json());
   const actual=await hashText(canonicalPriceJson(input.dataset));if(actual!==input.datasetSha256)throw new AppError('导入内容与核对摘要不一致。');const parsed=customerPriceDatasetSchema.safeParse(input.dataset);if(!parsed.success)throw new AppError(parsed.error.issues.slice(0,4).map(i=>i.path.join('.')+':'+i.message).join('；'));
-  const account=all(s,'customer_account').find(a=>a.id===input.customerAccountId);if(!account?.active)throw new AppError('须明确关联有效客户档案。');if(account.customerCode&&account.customerCode!==parsed.data.customer.code)throw new AppError('客户编码与明确关联的客户档案不一致。');
-  const id='customer_price_archive_'+await hashText(input.customerAccountId+'|'+actual),existing=all(s,'customer_price_archive').find(a=>a.id===id) as PriceArchive|undefined;
+  const account=recordOfKind(s,'customer_account',input.customerAccountId);if(!account?.active)throw new AppError('须明确关联有效客户档案。');if(account.customerCode&&account.customerCode!==parsed.data.customer.code)throw new AppError('客户编码与明确关联的客户档案不一致。');
+  const id='customer_price_archive_'+await hashText(input.customerAccountId+'|'+actual),existing=recordOfKind(s,'customer_price_archive',id) as PriceArchive|undefined;
   if(existing){if(existing.datasetSha256!==actual||existing.customerAccountId!==input.customerAccountId)throw new AppError('已有档案摘要不一致。',409);return json({ok:true,id,alreadyPresent:true,products:existing.dataset.products.length,prices:existing.dataset.prices.length});}
-  // Keep private filesystem paths outside the database. Source locations are relative metadata only.
   const dataset=parsed.data;dataset.files=dataset.files.map(({path,...file})=>file as typeof dataset.files[number]);
   const archive:PriceArchive={id,kind:'customer_price_archive',customerAccountId:input.customerAccountId,datasetSha256:actual,dataset,createdAt:now(),createdById:m.id,files:{}};
   const summary={id,kind:'customer_price_archive',customerAccountId:archive.customerAccountId,datasetSha256:actual,products:dataset.products.length,prices:dataset.prices.length,files:dataset.files.length};

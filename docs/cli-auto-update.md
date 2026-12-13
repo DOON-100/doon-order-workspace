@@ -23,7 +23,7 @@ CLI 0.43 增加 `doon update check --json`、`doon update install --json`。两�
 
 `latest.json` 格式：`format: doon-cli-update-v1`、`version`、`commit`、`file`、`bytes`、`sha256`、`sourceDirty: false`。Windows 打包流程在干净源码上自动生成。更新包及清单只通过原公司 HTTPS 地址提供；服务器必须使用受信任的 TLS 证书和原员工入口。发布权限由服务器管理员控制，员工会话仅获得读取权限。此版本采用 HTTPS 与服务端文件摘要校验，尚未加入离线数字签名；若将发布目录交由第三方托管，应先增加签名验证。
 
-## 0.43.2 登录保存修复
+## 登录与升级兼容性
 
 CLI 与原生服务器共同支持独立的 90 天登录。客户端先通过现有身份接口探测 `cliSessionSupported`，只在支持时调用 `/api/auth/cli-login`；旧服务器保留原登录流程并提示短会话。旧有效会话在升级后继续复用，不自动延长；服务器更新后，员工本人退出再登录可切换。
 

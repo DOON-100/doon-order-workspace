@@ -5,7 +5,6 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 
-// Synthetic, in-memory database only. No runtime, production paths or HTTP server.
 const output=path.resolve('test-output','fixed-tool-fees-'+process.pid);
 await fs.mkdir(output,{recursive:true});
 const db=new DatabaseSync(':memory:');

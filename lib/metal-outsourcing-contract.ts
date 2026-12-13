@@ -1,4 +1,3 @@
-/** Metal component outsourcing v1. Sources are references, never legacy ledger writes. */
 export type MetalBase = {id:string;kind:string;version:number;createdAt:string;updatedAt:string;createdBy:string;updatedBy:string;voided?:boolean;voidReason?:string};
 export type MetalSourceLine = {lineId:string;version:number;quantity:number;color:string;batch:string;pmcPlannedDate?:string;pmcRequestedDate?:string};
 export type MetalSourceGroup = {key:string;customer:string;orderNo:string;style:string;quantity:number;plannedQuantity:number;availableQuantity:number;lines:MetalSourceLine[];productionReady:boolean;productionBlockers:string[];legacyOutsourceCount:number;historyNote:string};
@@ -28,11 +27,6 @@ export type MetalPermissions = {read:boolean;master:boolean;plan:boolean;operate
 export type MetalDemandBalance = {demandId:string;reserved:number;dispatched:number;received:number;pendingQc:number;billableGood:number;freeGood:number;bad:number;issued:number;availableGood:number;stockAvailable:number;inTransit:number;unallocatedCost:number|null;unallocatedCostsByCurrency:{currency:string;amountIncTax:number}[]};
 export type MetalData = {protocol:'doon-metal-outsourcing-v1';revision:number;teamId:string;permissions:MetalPermissions;sourceGroups:MetalSourceGroup[];parts:MetalPart[];processes:MetalProcess[];suppliers:{id:string;name:string}[];boms:MetalBom[];plans:MetalPlan[];demands:MetalDemand[];quotes:MetalQuote[];jobs:MetalJob[];releases:MetalJobRelease[];stock:MetalStock[];deliveries:MetalDelivery[];receipts:MetalReceipt[];quality:MetalQc[];issues:MetalIssue[];settlements:MetalSettlement[];payments:MetalPayment[];adjustments:MetalAdjustment[];dispositions:MetalDisposition[];corrections:MetalCorrection[];evidenceFiles:{id:string;lineId:string;filename:string}[];balances:MetalDemandBalance[];limitations:string[]};
 
-/** Every POST requires a fresh UUID token. Update actions require the entity's version.
- * Price-bearing fields are removed at runtime when permissions.price=false.
- * GET metal-outsourcing returns all authorized rows (filter before pagination in UI).
- * No server mutation is performed for print/export; print the complete returned document.
- */
 export type MetalPostInputs = {
  'metal-part-save':{id?:string;version:number;part:{code:string;name:string;specification:string;material:string;side:string;unit:string;revision:string;active:boolean;note:string}};
  'metal-bom-create':{groupKey:string;revision:string;reference:string;lines:{partId:string;partVersion:number;processId:string;processVersion:number;unitsPerProduct:number;requirements:string}[]};

@@ -1,12 +1,11 @@
 'use client';
 
 import {useEffect, useRef, useState} from 'react';
-import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {Download, FileText, Upload} from 'lucide-react';
+import {type UseQueryResult, useQueryClient} from '@tanstack/react-query';
+import {Download, FileText} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Textarea} from '@/components/ui/textarea';
 import {CustomerProjectRecordDialog} from './customer-project-record-dialog';
-import {ExcelTable, useExcelColumnFilters} from './excel-table';
 import {MoneyInput} from './money-input';
 import {ServiceSearchSelect} from './service-search-select';
 import {Field, Input, request, dateTime} from './ui';
@@ -14,7 +13,7 @@ import {useBusinessTeamScope} from './business-team-context';
 import {clientId} from '@/lib/client-id';
 import {notify} from './ui-feedback';
 import {downloadCustomerStatementPdf} from './ar-statement-pdf-export';
-import {LocalFilePickedCard, RemoteArFilePreviewDialog, renameFileToDocNumber, type RemoteArAttachmentRef} from './ar-file-preview';
+import {AttachmentPicker, clipboardFile, uploadPiAttachment, RemoteArFilePreviewDialog, renameFileToDocNumber, type RemoteArAttachmentRef} from './ar-file-preview';
 
 type Row = Record<string, any>;
 
@@ -44,28 +43,29 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   CAD: '$',
 };
 
-function fmtMoney(cents: number, currency = ''): string {
-  const num = ((cents || 0) / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const decimals = new Intl.NumberFormat('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+export function fmtMoney(cents: unknown, currency = '') {
+  if (typeof cents !== 'number' || !Number.isFinite(cents)) return '—';
+  const num = decimals.format(cents / 100);
   if (!currency) return num;
   const code = currency.toUpperCase();
-  const sym = CURRENCY_SYMBOLS[code] || '';
-  return sym ? `${code} ${sym}${num}` : `${code} ${num}`;
+  return `${code} ${CURRENCY_SYMBOLS[code] || ''}${num}`;
 }
 
-const amount = (n: number) => (n / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const values = (r: Row) => [r.number, r.customerName, r.date, r.currency, r.totalCents / 100, STATUS_LABELS[r.status] || r.status, r.createdBy, r.createdAt, r.version];
-const headers = ['Statement 编号', '客户', '出单日期', '币种', '本次收款金额', '状态', '制单人', '生成时间', '版本'];
+function canMerge(pi: Row, first: Row) {
+  return pi.status === 'registered' && pi.balanceCents > 0 && pi.customerId === first.customerId &&
+    pi.currency === first.currency && pi.receivingEntity === first.receivingEntity;
+}
 
 export function ArPiStatementsPanel({
   data,
   pis,
   selectedIds = [],
   onClear,
-  review = false,
+  statements: q,
+  piMap,
   onDirtyChange,
-  autoCreateTick = 0,
   extraActions,
-  hideList = false,
   openStatementRequest = null,
   onGoToIvy,
 }: {
@@ -73,26 +73,18 @@ export function ArPiStatementsPanel({
   pis: Row[];
   selectedIds?: string[];
   onClear?: () => void;
-  review?: boolean;
+  statements: UseQueryResult<{items: Row[]}>;
+  piMap: Map<string, Row>;
   onDirtyChange?: (dirty: boolean) => void;
-  autoCreateTick?: number;
   extraActions?: React.ReactNode;
-  hideList?: boolean;
   openStatementRequest?: {id: string; tick: number; focusUpload?: boolean; editMode?: boolean} | null;
   onGoToIvy?: (statementId: string) => void;
 }) {
   const team = useBusinessTeamScope()?.teamId || '';
   const scope = JSON.stringify([data.me.id, data.arModuleAccess?.scopeKey, team]);
   const cache = useQueryClient();
-  const q = useQuery({
-    queryKey: ['ar-pi-statements', scope, data.revision],
-    queryFn: ({signal}) => request('ar-pi-statements' + (team ? '?teamId=' + encodeURIComponent(team) : ''), undefined, {signal}),
-    retry: false,
-  });
-
   const allRows: Row[] = q.data?.items || [];
   const rows = allRows.filter(r => r.status !== 'cancelled');
-  const model = useExcelColumnFilters(rows, values);
   const canWrite = !data.arModuleAccess?.readOnly && !!data.arModuleAccess?.allowed;
 
   const [form, setForm] = useState<Row | null>(null);
@@ -105,13 +97,12 @@ export function ArPiStatementsPanel({
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [windowScope, setWindowScope] = useState('');
   const [slipFile, setSlipFile] = useState<File | null>(null);
-  const [slipDragOver, setSlipDragOver] = useState(false);
   const [remittanceNote, setRemittanceNote] = useState('');
   const [previewTarget, setPreviewTarget] = useState<RemoteArAttachmentRef | null>(null);
   const uploadSectionRef = useRef<HTMLDivElement>(null);
 
-  const visiblePiIds = useRef(new Set<string>());
-  visiblePiIds.current = new Set(pis.map(p => p.id));
+  const visiblePiIds = useRef(piMap);
+  visiblePiIds.current = piMap;
   const root = useRef<HTMLElement>(null);
   const closeRef = useRef(() => {});
   const scopeRef = useRef(scope);
@@ -197,20 +188,7 @@ export function ArPiStatementsPanel({
   useEffect(() => {
     if (!item || form || item.status !== 'draft' || !item.canWrite || busy) return;
     const onPaste = (e: ClipboardEvent) => {
-      const cd = e.clipboardData;
-      if (!cd) return;
-      let f: File | null = cd.files && cd.files.length > 0 ? cd.files[0] : null;
-      if (!f && cd.items) {
-        for (const it of Array.from(cd.items)) {
-          if (it.kind === 'file') {
-            const got = it.getAsFile();
-            if (got) {
-              f = got;
-              break;
-            }
-          }
-        }
-      }
+      const f = clipboardFile(e.clipboardData);
       if (!f) return;
       if (!(f.type.startsWith('image/') || f.type === 'application/pdf' || /\.(pdf|png|jpe?g)$/i.test(f.name))) return;
       if (f.size > 10 * 1024 * 1024) {
@@ -226,11 +204,14 @@ export function ArPiStatementsPanel({
     return () => window.removeEventListener('paste', onPaste);
   }, [item?.id, item?.number, item?.status, item?.canWrite, form, busy]);
 
+  function matchingBanks(first?: Row) {
+    return allRows.filter(r => r.bank?.accountNumber && r.receivingEntity === first?.receivingEntity && r.currency === first?.currency);
+  }
+
   function create(existing?: Row) {
-    const chosen = existing
-      ? existing.lines.map((l: Row) => pis.find(p => p.id === l.piId)).filter(Boolean)
-      : selectedIds.map(id => pis.find(p => p.id === id)).filter(Boolean);
-    if (chosen.length !== (existing ? existing.lines.length : selectedIds.length)) {
+    const ids: string[] = existing ? existing.lines.map((line: Row) => line.piId) : selectedIds;
+    const chosen = ids.map(id => piMap.get(id)).filter((pi): pi is Row => !!pi);
+    if (!chosen.length || chosen.length !== ids.length) {
       notify.error('所选 PI 的可见范围已变化，请重新勾选。');
       return;
     }
@@ -239,23 +220,8 @@ export function ArPiStatementsPanel({
       return;
     }
     const first = chosen[0];
-    const previousBanks = [
-      ...new Map(
-        allRows
-          .filter(r => r.bank?.accountNumber && r.receivingEntity === first.receivingEntity && r.currency === first.currency)
-          .map(r => [JSON.stringify(r.bank), r.bank]),
-      ).values(),
-    ];
-    if (
-      chosen.some(
-        (p: Row) =>
-          p.status !== 'registered' ||
-          !(p.balanceCents > 0) ||
-          p.customerId !== first.customerId ||
-          p.currency !== first.currency ||
-          p.receivingEntity !== first.receivingEntity,
-      )
-    ) {
+    const previousBanks = [...new Map(matchingBanks(first).map(r => [JSON.stringify(r.bank), r.bank])).values()];
+    if (chosen.some(pi => !canMerge(pi, first))) {
       notify.error('请勾选同一客户、同币种、同收款主体的「已审核生效」且未结清的 PI。');
       return;
     }
@@ -279,10 +245,10 @@ export function ArPiStatementsPanel({
         accountNumber: first.receivingAccount || '',
         swift: '',
       },
-      lines: chosen.map((p: Row) => ({
+      lines: chosen.map((p, index) => ({
         piId: p.id,
         piVersion: p.version,
-        amount: ((existing?.lines.find((l: Row) => l.piId === p.id)?.requestedCents ?? p.balanceCents) / 100).toFixed(2),
+        amount: ((existing?.lines[index].requestedCents ?? p.balanceCents) / 100).toFixed(2),
       })),
     });
   }
@@ -326,129 +292,63 @@ export function ArPiStatementsPanel({
     return d;
   }
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (!form || inflight.current) return;
-    inflight.current = true;
-    setBusy(true);
-    setError('');
-    const at = scope;
-    try {
-      const d = await send('ar-pi-statement-save', form);
-      if (at !== scopeRef.current) return;
-      setForm(null);
-      setItem(d.item);
-      onClear?.();
-      await refreshAll();
-      notify.success(`已合并生成 ${d.item.number}，可直接点击「下载 Statement」发给客户`);
-    } catch (e) {
-      if (at === scopeRef.current) setError((e as Error).message);
-    } finally {
-      inflight.current = false;
-      setBusy(false);
-    }
-  }
+  type Action = 'ar-pi-statement-save' | 'ar-pi-statement-submit' | 'ar-pi-statement-approve' | 'ar-pi-statement-reject' | 'ar-pi-statement-cancel';
 
-  async function submitCustomerRemittance() {
-    if (!item || inflight.current) return;
-    inflight.current = true;
-    setBusy(true);
-    setError('');
-    const at = scope;
-    try {
-      const payload: Row = {id: item.id, version: item.version, reason: ''};
-      const proofIds: string[] = [];
-      const firstLine = item.lines?.[0];
-      if (slipFile && firstLine?.piId) {
-        const livePi = pis.find(p => p.id === firstLine.piId);
-        const fd = new FormData();
-        fd.append('token', clientId());
-        fd.append('piId', firstLine.piId);
-        fd.append('piVersion', String(livePi?.version || firstLine.piVersion || 1));
-        fd.append('category', 'customer_proof');
-        fd.append('note', remittanceNote.trim() || `${item.number} 客户汇款水单`);
-        fd.append('file', slipFile);
-        const up = await request(api('ar-order-pi-attachment'), fd);
-        if (up?.item?.id) proofIds.push(up.item.id);
-      }
-      if (proofIds.length) payload.proofIds = proofIds;
-      if (remittanceNote.trim()) payload.remittanceNote = remittanceNote.trim();
-      const d = await send('ar-pi-statement-submit', payload);
-      if (at !== scopeRef.current) return;
-      setItem(d.item);
-      setSlipFile(null);
-      setRemittanceNote('');
-      await refreshAll();
-      notify.success(proofIds.length ? '已连同客户水单提交 Ivy 审核／查账' : 'Statement 已提交审核');
-    } catch (e) {
-      if (at === scopeRef.current) setError((e as Error).message);
-    } finally {
-      inflight.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function approveStatement() {
-    if (!item || inflight.current) return;
-    inflight.current = true;
-    setBusy(true);
-    setError('');
-    const at = scope;
-    try {
-      const d = await send('ar-pi-statement-approve', {id: item.id, version: item.version, reason: ''});
-      if (at !== scopeRef.current) return;
-      setItem(d.item);
-      await refreshAll();
-      notify.success(`Statement ${d.item.number} 已审核通过`);
-    } catch (e) {
-      if (at === scopeRef.current) setError((e as Error).message);
-    } finally {
-      inflight.current = false;
-      setBusy(false);
-    }
-  }
-
-  async function rejectToDraft() {
-    if (!item || inflight.current) return;
-    if (reason.trim().length < 2) {
+  async function mutate(action: Action, target: Row) {
+    if (inflight.current) return;
+    if (action === 'ar-pi-statement-reject' && reason.trim().length < 2) {
       setError('请填写退回原因（至少 2 个字）。');
       return;
     }
-    inflight.current = true;
-    setBusy(true);
-    setError('');
-    const at = scope;
-    try {
-      const d = await send('ar-pi-statement-reject', {id: item.id, version: item.version, reason: reason.trim()});
-      if (at !== scopeRef.current) return;
-      setItem(d.item);
-      setReason('');
-      setShowRejectBox(false);
-      await refreshAll();
-      notify.info('已退回待打款状态，跟单可重新上传客水单或修改草稿');
-    } catch (e) {
-      if (at === scopeRef.current) setError((e as Error).message);
-    } finally {
-      inflight.current = false;
-      setBusy(false);
-    }
-  }
+    const cancel = action === 'ar-pi-statement-cancel';
+    if (cancel && !window.confirm(form
+      ? `确定解绑 ${target.number} 吗？所有包含的 PI 将退出并恢复独立状态。`
+      : `确定解绑 ${target.number} 吗？解绑后里面包含的 ${target.lines.length} 张 PI 将恢复可勾选状态，原 PI 金额保持不变。`)) return;
 
-  async function cancelDraft() {
-    if (!item || inflight.current) return;
-    if (!window.confirm(`确定解绑 ${item.number} 吗？解绑后里面包含的 ${item.lines?.length || 0} 张 PI 将恢复可勾选状态，原 PI 金额保持不变。`)) return;
     inflight.current = true;
     setBusy(true);
     setError('');
-    const at = scope;
     try {
-      await send('ar-pi-statement-cancel', {id: item.id, version: item.version, reason: '解绑重选 PI'});
-      if (at !== scopeRef.current) return;
-      setItem(null);
+      const payload: Row = action === 'ar-pi-statement-save' ? target : {id: target.id, version: target.version, reason: ''};
+      if (cancel) payload.reason = '解绑重选 PI';
+      if (action === 'ar-pi-statement-reject') payload.reason = reason.trim();
+      if (action === 'ar-pi-statement-submit') {
+        const first = target.lines[0];
+        const note = remittanceNote.trim();
+        if (slipFile && first?.piId) {
+          const version = piMap.get(first.piId)?.version || first.piVersion;
+          const up = await uploadPiAttachment({id: first.piId, version}, slipFile, 'customer_proof',
+            note || `${target.number} 客户汇款水单`, {action: api('ar-order-pi-attachment')});
+          if (scope !== scopeRef.current) return;
+          if (up?.item?.id) payload.proofIds = [up.item.id];
+        }
+        if (note) payload.remittanceNote = note;
+      }
+
+      const {item: next} = await send(action, payload);
+      if (scope !== scopeRef.current) return;
+      setItem(cancel ? null : next);
+      if (cancel || action === 'ar-pi-statement-save') setForm(null);
+      if (action === 'ar-pi-statement-save') onClear?.();
+      if (action === 'ar-pi-statement-submit') {
+        setSlipFile(null);
+        setRemittanceNote('');
+      }
+      if (action === 'ar-pi-statement-reject') {
+        setReason('');
+        setShowRejectBox(false);
+      }
       await refreshAll();
-      notify.info(`已解绑 ${item.number}，关联 PI 已恢复可重新选择`);
+      if (scope !== scopeRef.current) return;
+      switch (action) {
+        case 'ar-pi-statement-save': return notify.success(`已合并生成 ${next.number}，可直接点击「下载 Statement」发给客户`);
+        case 'ar-pi-statement-submit': return notify.success(payload.proofIds ? '已连同客户水单提交 Ivy 审核／查账' : 'Statement 已提交审核');
+        case 'ar-pi-statement-approve': return notify.success(`Statement ${next.number} 已审核通过`);
+        case 'ar-pi-statement-reject': return notify.info('已退回待打款状态，跟单可重新上传客水单或修改草稿');
+        case 'ar-pi-statement-cancel': return notify.info(`已解绑 ${target.number}，${form ? '所有 PI 已退出' : '关联 PI 已恢复可重新选择'}`);
+      }
     } catch (e) {
-      if (at === scopeRef.current) setError((e as Error).message);
+      if (scope === scopeRef.current) setError((e as Error).message);
     } finally {
       inflight.current = false;
       setBusy(false);
@@ -468,14 +368,6 @@ export function ArPiStatementsPanel({
       setBusy(false);
     }
   }
-
-  const lastAutoTick = useRef(autoCreateTick);
-  useEffect(() => {
-    if (autoCreateTick > 0 && autoCreateTick !== lastAutoTick.current && selectedIds.length >= 2 && !review && canWrite) {
-      lastAutoTick.current = autoCreateTick;
-      create();
-    }
-  }, [autoCreateTick, selectedIds, review, canWrite]);
 
   const lastOpenTick = useRef(0);
   useEffect(() => {
@@ -497,10 +389,23 @@ export function ArPiStatementsPanel({
       Array.isArray(item.lines) &&
       item.lines.length > 0 &&
       item.lines.every((l: Row) => {
-        const live = pis.find(p => p.id === l.piId);
+        const live = piMap.get(l.piId);
         return (live ? live.balanceCents : l.balanceCents) <= 0;
       }),
   );
+
+  const firstFormPi = form ? piMap.get(form.lines[0]?.piId) : undefined;
+  const editTarget = form?.id && rows.find(r => r.id === form.id);
+  function availablePis(draft: Row) {
+    if (!firstFormPi) return [];
+    const bound = new Set(draft.lines.map((l: Row) => l.piId));
+    for (const row of rows) {
+      if (row.id === draft.id || !row.lines?.some((l: Row) => (piMap.get(l.piId)?.balanceCents ?? l.balanceCents) > 0)) continue;
+      for (const line of row.lines) bound.add(line.piId);
+    }
+    return pis.filter(pi => !bound.has(pi.id) && canMerge(pi, firstFormPi));
+  }
+  const addablePis = form ? availablePis(form) : [];
 
   const createBtnTip =
     selectedIds.length === 0
@@ -510,9 +415,9 @@ export function ArPiStatementsPanel({
         : `将已选的 ${selectedIds.length} 张 PI 合并绑定为一份对客 Statement`;
 
   return (
-    <section ref={root} className="space-y-3" aria-label={review ? 'Statement 审核' : '客户版 Statement'}>
+    <section ref={root} className="space-y-3" aria-label="客户版 Statement">
       <div className="row-actions" style={{alignItems: 'center'}}>
-        {!review && canWrite && (
+        {canWrite && (
           <>
             {extraActions}
             <span title={createBtnTip} style={{display: 'inline-flex'}}>
@@ -529,7 +434,6 @@ export function ArPiStatementsPanel({
         )}
       </div>
 
-      {q.isPending && !hideList && <p role="status">正在读取 Statement…</p>}
       {q.isError && (
         <p role="alert">
           {(q.error as Error).message}
@@ -537,40 +441,6 @@ export function ArPiStatementsPanel({
             重试
           </Button>
         </p>
-      )}
-
-      {!hideList && rows.length > 0 && (
-        <details open={review}>
-          <summary>已生成的 Statement（{rows.length}）</summary>
-          <ExcelTable filterModel={model}>
-            <thead>
-              <tr>
-                {headers.map(h => (
-                  <th key={h}>{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {model.rows.map(r => (
-                <tr key={r.id}>
-                  {values(r).map((v, i) => (
-                    <td key={i}>
-                      {i === 0 ? (
-                        <Button variant="link" onClick={() => void show(r.id)}>
-                          {r.number}
-                        </Button>
-                      ) : i === 4 ? (
-                        amount(r.totalCents)
-                      ) : (
-                        String(v ?? '')
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </ExcelTable>
-        </details>
       )}
 
       {windowScope === scope && (form || item || loading || error) && (
@@ -588,7 +458,10 @@ export function ArPiStatementsPanel({
           {loading && <p role="status">正在载入客户版 Statement…</p>}
 
           {form && (
-            <form onSubmit={e => void save(e)}>
+            <form onSubmit={e => {
+              e.preventDefault();
+              void mutate('ar-pi-statement-save', form);
+            }}>
               <fieldset disabled={busy}>
                 <div className="form-grid">
                   {(
@@ -615,14 +488,7 @@ export function ArPiStatementsPanel({
                       }}
                     >
                       <option value="">选择已有收款资料（也可下方直接填写）</option>
-                      {allRows
-                        .filter(
-                          r =>
-                            r.bank?.accountNumber &&
-                            r.currency === pis.find(p => p.id === form.lines[0]?.piId)?.currency &&
-                            r.receivingEntity === pis.find(p => p.id === form.lines[0]?.piId)?.receivingEntity,
-                        )
-                        .map(r => (
+                      {matchingBanks(firstFormPi).map(r => (
                           <option key={r.id} value={r.id}>
                             {r.bank.bankName} · {r.bank.accountNumber} · {r.bank.beneficiary}
                           </option>
@@ -646,117 +512,68 @@ export function ArPiStatementsPanel({
                   </Field>
                 </div>
 
-                {(() => {
-                  const firstFormPi = pis.find(x => x.id === form.lines[0]?.piId);
-                  const boundOtherPiIds = new Set(
-                    rows
-                      .filter(r => r.id !== form.id && r.lines?.some((l: Row) => (pis.find(p => p.id === l.piId)?.balanceCents ?? l.balanceCents) > 0))
-                      .flatMap(r => (r.lines || []).map((l: Row) => l.piId)),
-                  );
-                  const currentLineIds = new Set(form.lines.map((l: Row) => l.piId));
-                  const addablePis = firstFormPi
-                    ? pis.filter(
-                        p =>
-                          p.status === 'registered' &&
-                          p.balanceCents > 0 &&
-                          !currentLineIds.has(p.id) &&
-                          !boundOtherPiIds.has(p.id) &&
-                          p.customerId === firstFormPi.customerId &&
-                          p.currency === firstFormPi.currency &&
-                          p.receivingEntity === firstFormPi.receivingEntity,
-                      )
-                    : [];
-                  return (
-                    <>
-                      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 14, marginBottom: 8}}>
-                        <h3 style={{margin: 0, fontSize: 14, fontWeight: 700}}>本次合并请款 PI（共 {form.lines.length} 张）</h3>
-                        {addablePis.length > 0 && (
-                          <div style={{minWidth: 220}}>
-                            <ServiceSearchSelect
-                              aria-label="添加同客户未绑定 PI"
-                              value=""
-                              onChange={e => {
-                                const target = addablePis.find(p => p.id === e.target.value);
-                                if (!target) return;
-                                patch('lines', [...form.lines, {piId: target.id, piVersion: target.version, amount: (target.balanceCents / 100).toFixed(2)}]);
-                              }}
-                            >
-                              <option value="">+ 添加同客户未绑定 PI（{addablePis.length}）</option>
-                              {addablePis.map(p => (
-                                <option key={p.id} value={p.id}>
-                                  {p.piNo} · 待收 {fmtMoney(p.balanceCents, p.currency)}
-                                </option>
-                              ))}
-                            </ServiceSearchSelect>
+                <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 14, marginBottom: 8}}>
+                  <h3 style={{margin: 0, fontSize: 14, fontWeight: 700}}>本次合并请款 PI（共 {form.lines.length} 张）</h3>
+                  {addablePis.length > 0 && (
+                    <div style={{minWidth: 220}}>
+                      <ServiceSearchSelect
+                        aria-label="添加同客户未绑定 PI"
+                        value=""
+                        onChange={e => {
+                          const target = addablePis.find(p => p.id === e.target.value);
+                          if (!target) return;
+                          patch('lines', [...form.lines, {piId: target.id, piVersion: target.version, amount: (target.balanceCents / 100).toFixed(2)}]);
+                        }}
+                      >
+                        <option value="">+ 添加同客户未绑定 PI（{addablePis.length}）</option>
+                        {addablePis.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.piNo} · 待收 {fmtMoney(p.balanceCents, p.currency)}
+                          </option>
+                        ))}
+                      </ServiceSearchSelect>
+                    </div>
+                  )}
+                </div>
+                <div className="form-grid">
+                  {form.lines.map((l: Row) => {
+                    const p = piMap.get(l.piId);
+                    const canRemove = form.lines.length > 1;
+                    return (
+                      <Field key={l.piId} label={`${p?.piNo || l.piId} · 待收 ${fmtMoney(p?.balanceCents || 0, p?.currency || '')}`}>
+                        <div style={{display: 'flex', gap: 6, alignItems: 'center'}}>
+                          <div style={{flex: 1, minWidth: 0}}>
+                            <MoneyInput
+                              aria-label={'Statement 本次金额 ' + p?.piNo}
+                              currency={p?.currency}
+                              value={l.amount}
+                              onChange={e => patch('lines', form.lines.map((line: Row) => (line.piId === l.piId ? {...line, amount: e.target.value} : line)))}
+                            />
                           </div>
-                        )}
-                      </div>
-                      <div className="form-grid">
-                        {form.lines.map((l: Row) => {
-                          const p = pis.find(x => x.id === l.piId);
-                          const canRemove = form.lines.length > 1;
-                          return (
-                            <Field key={l.piId} label={`${p?.piNo || l.piId} · 待收 ${fmtMoney(p?.balanceCents || 0, p?.currency || '')}`}>
-                              <div style={{display: 'flex', gap: 6, alignItems: 'center'}}>
-                                <div style={{flex: 1, minWidth: 0}}>
-                                  <MoneyInput
-                                    aria-label={'Statement 本次金额 ' + p?.piNo}
-                                    currency={p?.currency}
-                                    value={l.amount}
-                                    onChange={e => patch('lines', form.lines.map((line: Row) => (line.piId === l.piId ? {...line, amount: e.target.value} : line)))}
-                                  />
-                                </div>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={!canRemove}
-                                  title={canRemove ? `将 ${p?.piNo || '此 PI'} 移出本 Statement，恢复为独立 PI` : '至少需保留 1 张 PI；如需整单取消请点左下角「解绑整单」'}
-                                  onClick={() => patch('lines', form.lines.filter((line: Row) => line.piId !== l.piId))}
-                                >
-                                  移出
-                                </Button>
-                              </div>
-                            </Field>
-                          );
-                        })}
-                      </div>
-                    </>
-                  );
-                })()}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!canRemove}
+                            title={canRemove ? `将 ${p?.piNo || '此 PI'} 移出本 Statement，恢复为独立 PI` : '至少需保留 1 张 PI；如需整单取消请点左下角「解绑整单」'}
+                            onClick={() => patch('lines', form.lines.filter((line: Row) => line.piId !== l.piId))}
+                          >
+                            移出
+                          </Button>
+                        </div>
+                      </Field>
+                    );
+                  })}
+                </div>
                 <div className="row-actions" style={{justifyContent: 'space-between', marginTop: 14}}>
                   <div>
-                    {form.id && (() => {
-                      const target = rows.find(r => r.id === form.id);
-                      return target ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={busy}
-                          title="作废本草稿 Statement，所有包含的 PI 全部退出并恢复独立可勾选状态"
-                          onClick={async () => {
-                            if (!window.confirm(`确定解绑 ${target.number} 吗？所有包含的 PI 将退出并恢复独立状态。`)) return;
-                            inflight.current = true;
-                            setBusy(true);
-                            setError('');
-                            try {
-                              await send('ar-pi-statement-cancel', {id: target.id, version: target.version, reason: '解绑重选 PI'});
-                              setForm(null);
-                              setItem(null);
-                              await refreshAll();
-                              notify.info(`已解绑 ${target.number}，所有 PI 已退出`);
-                            } catch (err) {
-                              setError((err as Error).message);
-                            } finally {
-                              inflight.current = false;
-                              setBusy(false);
-                            }
-                          }}
-                        >
-                          解绑整单
-                        </Button>
-                      ) : null;
-                    })()}
+                    {editTarget && (
+                      <Button type="button" variant="outline" disabled={busy}
+                        title="作废本草稿 Statement，所有包含的 PI 全部退出并恢复独立可勾选状态"
+                        onClick={() => void mutate('ar-pi-statement-cancel', editTarget)}>
+                        解绑整单
+                      </Button>
+                    )}
                   </div>
                   <div style={{display: 'flex', gap: 8}}>
                     <Button type="button" variant="outline" onClick={close}>
@@ -771,7 +588,7 @@ export function ArPiStatementsPanel({
 
           {item && !form && (
             <div className="space-y-3">
-              {/* Top Action Bar: Summary on Left, Single Download + Edit/Unbind on Right */}
+
               <div
                 style={{
                   display: 'flex',
@@ -802,13 +619,13 @@ export function ArPiStatementsPanel({
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => create(item)}>
                         修改收款资料
                       </Button>
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void cancelDraft()} title="解绑后这几张 PI 恢复独立可勾选状态">
+                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void mutate('ar-pi-statement-cancel', item)} title="解绑后这几张 PI 恢复独立可勾选状态">
                         解绑草稿
                       </Button>
                     </>
                   )}
                   {!isItemSettled && item.status === 'pending_review' && item.canReview && (
-                    <Button size="sm" disabled={busy} title="审核通过该 Statement 正式版" onClick={() => void approveStatement()}>
+                    <Button size="sm" disabled={busy} title="审核通过该 Statement 正式版" onClick={() => void mutate('ar-pi-statement-approve', item)}>
                       审核通过
                     </Button>
                   )}
@@ -856,14 +673,14 @@ export function ArPiStatementsPanel({
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => setShowRejectBox(false)}>
                       取消
                     </Button>
-                    <Button size="sm" disabled={busy || reason.trim().length < 2} onClick={() => void rejectToDraft()}>
+                    <Button size="sm" disabled={busy || reason.trim().length < 2} onClick={() => void mutate('ar-pi-statement-reject', item)}>
                       确认退回
                     </Button>
                   </div>
                 </div>
               )}
 
-              {/* Already uploaded customer remittance proofs */}
+
               {(item.remittanceProofs?.length > 0 || item.remittanceNote) && (
                 <div className="ar-auto-strip" style={{marginTop: 0, justifyContent: 'space-between'}}>
                   <div style={{display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap'}}>
@@ -885,50 +702,12 @@ export function ArPiStatementsPanel({
                 </div>
               )}
 
-              {/* Customer Remittance Upload & Submit Step (for Draft / Unsettled Statements) */}
+
               {item.status === 'draft' && item.canWrite && !isItemSettled && (
                 <div ref={uploadSectionRef} className="ar-step-card" style={{marginTop: 0}}>
                   <div className="ar-step-title">提交审核 / 上传客户水单</div>
                   <div style={{display: 'grid', gap: 8}}>
-                    {slipFile ? (
-                      <LocalFilePickedCard
-                        file={slipFile}
-                        clearLabel="移除客户水单"
-                        onReplace={f => setSlipFile(renameFileToDocNumber(f, `${item.number}-客水单`))}
-                        onClear={() => setSlipFile(null)}
-                      />
-                    ) : (
-                      <label
-                        className={`ar-upload-dropzone${slipDragOver ? ' is-drag-over' : ''}`}
-                        onDragOver={e => {
-                          e.preventDefault();
-                          setSlipDragOver(true);
-                        }}
-                        onDragLeave={() => setSlipDragOver(false)}
-                        onDrop={e => {
-                          e.preventDefault();
-                          setSlipDragOver(false);
-                          const f = e.dataTransfer.files?.[0];
-                          if (f) setSlipFile(renameFileToDocNumber(f, `${item.number}-客水单`));
-                        }}
-                      >
-                        <Upload size={18} />
-                        <div>
-                          <b>点击、拖拽或 Ctrl+V 粘贴客户水单（选传）</b>
-                          <span>PDF / PNG / JPG，10 MB 以内；也可不传水单直接提交审核</span>
-                        </div>
-                        <input
-                          type="file"
-                          accept=".pdf,.png,.jpg,.jpeg,image/png,image/jpeg,application/pdf"
-                          style={{display: 'none'}}
-                          onChange={e => {
-                            const f = e.target.files?.[0];
-                            e.target.value = '';
-                            if (f) setSlipFile(renameFileToDocNumber(f, `${item.number}-客水单`));
-                          }}
-                        />
-                      </label>
-                    )}
+                    <AttachmentPicker kind="statement" file={slipFile} docNumber={`${item.number}-客水单`} onChange={setSlipFile} />
                     <div style={{display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap'}}>
                       <div style={{flex: 1, minWidth: 220}}>
                         <Input
@@ -941,7 +720,7 @@ export function ArPiStatementsPanel({
                       <Button
                         disabled={busy || !!item.sourceWarning}
                         title="提交给 Ivy 审核或查账核销（如已上传客户水单将一并附带）"
-                        onClick={() => void submitCustomerRemittance()}
+                        onClick={() => void mutate('ar-pi-statement-submit', item)}
                       >
                         {busy ? '提交中…' : slipFile ? '附水单提交审核' : '提交审核'}
                       </Button>

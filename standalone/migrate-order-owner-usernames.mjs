@@ -1,4 +1,3 @@
-// Explicit offline maintenance. No default database and no automatic startup write.
 import {DatabaseSync,backup} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';

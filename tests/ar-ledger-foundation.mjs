@@ -1,4 +1,3 @@
-// All parties, amounts, workbooks and bank evidence are synthetic. No live runtime is imported.
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';

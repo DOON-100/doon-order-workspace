@@ -6,12 +6,14 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {deploymentPaths,pythonCommand,reserveReleaseProgram,snapshotProgram,writeDropinProgram,effectiveReleaseProgram,verifyReleaseProgram} from './safety.mjs';
+import {deploymentPaths,pythonCommand,reserveReleaseProgram,snapshotProgram,writeDropinProgram,effectiveReleaseProgram,verifyReleaseProgram,switchFrontendProgram} from './safety.mjs';
 import {loadConfig,validateConfig} from './config.mjs';
+import {syntheticClient} from '../scripts/package-native-release.mjs';
+import {API_VERSION,verifyActiveFrontend} from '../standalone/frontend-release.mjs';
 
 async function python(program,cfg){
  const command=pythonCommand(program,cfg),source=Buffer.from(command.split(' ')[1],'base64').toString();
- return new Promise((resolve,reject)=>{const child=spawn('python',['-c',source],{windowsHide:true,stdio:['ignore','pipe','pipe']});let out='',err='';child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);child.on('error',reject);child.on('exit',code=>resolve({code,out,err}));});
+ return new Promise((resolve,reject)=>{const child=spawn(process.platform==='win32'?'python':'python3',['-c',source],{windowsHide:true,stdio:['ignore','pipe','pipe']});let out='',err='';child.stdout.on('data',b=>out+=b);child.stderr.on('data',b=>err+=b);child.on('error',reject);child.on('close',code=>resolve({code,out,err}));});
 }
 async function fixture(t){const base=path.resolve('test-output');await fs.mkdir(base,{recursive:true});const dir=await fs.mkdtemp(path.join(base,'deployment-safety-'));t.after(async()=>{assert.equal(path.dirname(dir),base);await fs.rm(dir,{recursive:true,force:true});});return dir;}
 test('private target configuration is explicit and rejects unsafe or missing values',async t=>{
@@ -74,4 +76,56 @@ test('HTTPS gateway health probes preserve trusted loopback proxy headers',async
  const server=createServer((req,res)=>{const ok=req.headers.host==='gateway.test.invalid'&&req.headers['x-forwarded-host']==='gateway.test.invalid'&&req.headers['x-forwarded-proto']==='https'&&req.headers['x-forwarded-for']==='127.0.0.1';res.statusCode=ok?200:403;res.end(JSON.stringify({ok}));});await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
  const config={origin:'http://127.0.0.1:'+server.address().port,host:'gateway.test.invalid',attempts:1};const program='import urllib.request,time\n'+verifyReleaseProgram.slice(verifyReleaseProgram.indexOf('opener='));
  assert.notEqual((await python(program,config)).code,0);assert.equal((await python(program,{...config,proxyHttps:true})).code,0);
+});
+
+test('combined installs, frontend hot switch and rollback, backend reuse and incompatible rejection',async t=>{
+ const root=await fixture(t),commit='c'.repeat(40);
+ const original=path.join(root,'original');
+ await fs.mkdir(original);
+ const stub=String.raw`import sys,os,shutil,subprocess,types
+from pathlib import Path
+sys.modules['pwd']=types.SimpleNamespace(getpwnam=lambda name:types.SimpleNamespace(pw_uid=1,pw_gid=1))
+os.setgroups=os.setgid=os.setuid=lambda *args: None
+shutil.chown=lambda *args,**kwargs:None
+subprocess.check_output=lambda args,**kw:'123' if '--property=MainPID' in args else cfg['active']
+resolve=Path.resolve
+Path.resolve=lambda self,*args,**kw: resolve(Path(cfg['active']) if str(self).replace(chr(92),'/')=='/proc/123/cwd' else self,*args,**kw)
+`;
+ const install=async(name,mode,active)=>{
+  const releaseDir=path.join(root,name),dist=path.join(releaseDir,'lan-dist');
+  await fs.mkdir(dist,{recursive:true});
+  await fs.writeFile(path.join(releaseDir,'release.json'),JSON.stringify({commit,mode,apiVersion:API_VERSION}));
+  if(mode!=='frontend')await fs.copyFile(new URL('../standalone/frontend-release.mjs',import.meta.url),path.join(dist,'frontend-release.mjs'));
+  if(mode!=='backend')await syntheticClient(path.join(dist,'client'));
+  return {root,releaseDir,mode,active,service:'synthetic',apiVersion:API_VERSION,node:process.execPath};
+ };
+ const switchVersion=async(config,success=true)=>{
+  const {code,out,err}=await python(stub+switchFrontendProgram,config);
+  if(!success){assert.notEqual(code,0);return;}
+  assert.equal(code,0,err);
+  return out.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+ };
+ const full=await install('release-A','combined',original);
+ const front=await install('release-B','frontend',full.releaseDir);
+ await switchVersion(front,false);
+ await switchVersion(full);
+ const read=async name=>(await verifyActiveFrontend(path.join(root,'frontend-release-'+name))).version;
+ assert.equal(await read('A'),'release-a');
+ const [{prior}]=await switchVersion(front);
+ assert.equal(prior.pid,123);
+ assert.equal(await read('A'),'release-b');
+ await switchVersion({...front,restore:prior});
+ assert.equal(await read('A'),'release-a');
+ const next=await install('release-C','frontend',full.releaseDir);
+ await switchVersion({...next,apiVersion:API_VERSION+1},false);
+ await switchVersion(next);
+ await switchVersion({...front,restore:prior},false);
+ const back=await install('release-D','backend',full.releaseDir);
+ await switchVersion({...back,apiVersion:API_VERSION+1},false);
+ await switchVersion(back);
+ assert.equal(await read('D'),'release-c');
+ const last=await install('release-E','frontend',back.releaseDir);
+ await switchVersion(last);
+ assert.equal(await read('D'),'release-e');
+ assert.equal(await read('A'),'release-c');
 });

@@ -1,4 +1,3 @@
-// Synthetic component events only. No server calls, syncs or business writes.
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const H={slots:[],effects:[],index:0,changed:false};globalThis.__pendingDetailHooks=H;

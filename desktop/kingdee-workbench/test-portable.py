@@ -1,4 +1,3 @@
-"""Synthetic regression checks for seeded portable packages and release rollback."""
 from contextlib import closing
 import hashlib
 import importlib.util

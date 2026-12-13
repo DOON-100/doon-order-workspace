@@ -1,5 +1,6 @@
+import {sha256Hex} from './sha256';
 import {z} from 'zod';
-import {all,email,newId,now,personnelTypeOf,roles,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,email,newId,now,personnelTypeOf,roles,type Entity,type Member,type State} from './domain';
 import {AppError,audit,commit,json} from './store';
 import {canonicalPriceJson} from './customer-price-archive';
 import {assertFrameworkMemberDisableAllowed} from './framework-offboarding';
@@ -19,7 +20,7 @@ const fields:Record<string,string>={
  'service-location':'id drawingRoot quoteRoot leadDays version',
 };
 const kinds:Record<string,string>={member:'member',team:'customer_project_team','project-roster':'customer_project_assignment_roster','ar-grant':'ar_access_grant','project-finance-grant':'project_finance_grant','payment-authorizers':'payment_term_authority','ie-policy':'ie_quote_policy','quote-policy':'customer_quote_access','drawing-policy':'handoff_business_policy','framework-config':'framework_configuration','service-location':'handoff_business_settings'};
-export async function adminManagementHash(value:unknown){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonicalPriceJson(value))))).map(n=>n.toString(16).padStart(2,'0')).join('');}
+export async function adminManagementHash(value:unknown){return sha256Hex(canonicalPriceJson(value));}
 const dto=(type:string,row:Entity)=>Object.fromEntries((fields[type]+' updatedAt updatedBy updatedById').split(' ').filter(key=>Object.hasOwn(row,key)).map(key=>[key,row[key]]));
 function permitted(m:Member,type:string){if(!m.active||!(type==='framework-config'?['admin','programmer'].includes(m.role):m.role==='admin'))throw new AppError('没有此管理资料的维护权限。',403);}
 function sourceRows(s:State,type:string){let rows=all(s,kinds[type]);if(type==='drawing-policy')rows=rows.filter(r=>r.id==='handoff_business_production_review_policy');if(type==='service-location')rows=rows.filter(r=>r.id==='handoff_business_service_config');return rows;}
@@ -33,7 +34,7 @@ const memberSchema=z.object({token:z.string().uuid(),expectedSha256:z.string().r
 export async function adminManagementPost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(action!=='admin-member-save')return null;permitted(m,'member');const parsed=memberSchema.safeParse(await req.json());if(!parsed.success)throw new AppError(parsed.error.issues[0].message);const input=parsed.data,requestId='admin_management_request_'+input.token,fingerprint=await adminManagementHash({action,input}),prior=s.records.find(r=>r.id===requestId);
  if(prior){if(prior.kind!=='admin_management_request'||prior.actorId!==m.id||prior.fingerprint!==fingerprint)throw new AppError('请求编号已用于其他资料。',409);return json({ok:true,id:prior.targetId,idempotent:true});}
- const existing=input.id?all(s,'member').find(r=>r.id===input.id):undefined;if(input.id&&!existing)throw new AppError('原成员不存在。',404);if((existing?await adminManagementHash(existing):null)!==input.expectedSha256)throw new AppError('成员资料已变化，本次未覆盖。',409);
+ const existing=input.id?recordOfKind(s,'member',input.id):undefined;if(input.id&&!existing)throw new AppError('原成员不存在。',404);if((existing?await adminManagementHash(existing):null)!==input.expectedSha256)throw new AppError('成员资料已变化，本次未覆盖。',409);
  const {token:_,expectedSha256:__,...fields}=input;
  if(existing?.active&&!fields.active)await assertFrameworkMemberDisableAllowed(s,existing as Member);
  if(existing&&(existing.role==='supplier')!==(fields.role==='supplier'))throw new AppError('供应商和员工账号不能互换角色。',403);

@@ -1,5 +1,4 @@
-﻿# Code-only release. Ivy data is imported separately by the reviewed additive CLI.
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'lan-access-config.ps1')
 $lanOrigin = Resolve-DoonLanOrigin -Value $env:DOON_LAN_URL
 $projectRoot=(Resolve-Path -LiteralPath (Split-Path $PSScriptRoot -Parent)).Path
@@ -59,12 +58,10 @@ $codeTouched=$false
 try {
  $maintenance=$true
  Stop-VerifiedService
- # Include legitimate employee edits made during the online backup.
  $stoppedBackup=& $nodePath 'lan-dist/manage.mjs' backup
  if ($LASTEXITCODE -ne 0) { throw 'Stopped-service backup failed.' }
  $before=& $nodePath 'scripts/verify-customer-quote-deployment.mjs' before $checkpoint
  if ($LASTEXITCODE -ne 0) { throw 'Preservation checkpoint failed.' }
- # Copy code only; never replace lan-data. Keep old hashed assets for open tabs.
  $codeTouched=$true
  Get-ChildItem -LiteralPath $stage | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $live -Recurse -Force }
  $after=& $nodePath 'scripts/verify-customer-quote-deployment.mjs' after $checkpoint --unchanged
@@ -81,8 +78,6 @@ try {
  $recoveryFailure=$null
  if ($maintenance) {
   try {
-   # A failed initial stop has not changed code: resume the original supervisor
-   # directly, rather than retrying the same failing stop and leaving it disabled.
    if ($codeTouched) {
     Stop-VerifiedService
     Get-ChildItem -LiteralPath $rollback | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $live -Recurse -Force }

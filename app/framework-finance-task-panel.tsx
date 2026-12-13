@@ -1,4 +1,5 @@
 'use client';
+import {useDirtyChange} from './use-dirty-change';
 import {clientId} from '@/lib/client-id';
 import {workspaceFetch} from './workspace-read-queue';
 import {useEffect,useRef,useState} from 'react';
@@ -23,7 +24,7 @@ export function FrameworkFinanceTaskPanel({data,onDirtyChange,initialContext}:{d
  const scopeRef=useRef(scope);scopeRef.current=scope;const locked=busy||outstanding?.scope===scope;
  const task=feed?.tasks.find(t=>t.id===selected),editing=editor?.scope===scope&&feed&&(editor.form.id?feed.tasks.some(t=>t.id===editor.form.id&&t.canEdit):feed.canCreate)?editor:null,confirming=pending?.scope===scope&&feed?.tasks.some(t=>t.id===pending.task.id)?pending:null;
  const dirty=editor?.scope===scope||pending?.scope===scope||outstanding?.scope===scope||busy;
- useEffect(()=>{onDirtyChange?.(dirty);return()=>onDirtyChange?.(false);},[dirty,onDirtyChange]);
+ useDirtyChange(dirty,onDirtyChange);
  useEffect(()=>{if(!dirty)return;const prevent=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};window.addEventListener('beforeunload',prevent);return()=>window.removeEventListener('beforeunload',prevent);},[dirty]);
  useEffect(()=>{setQueuedContext(initialContext?.recordId||'');},[initialContext?.recordId]);
  useEffect(()=>{if(queuedContext!==null&&!dirty){setSelected(queuedContext);setHistory(null);setQueuedContext(null);}},[queuedContext,dirty]);

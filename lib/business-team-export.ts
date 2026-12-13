@@ -2,7 +2,6 @@ import type {Member,State} from './domain';
 import {AppError} from './store';
 import {businessTeamData,businessTeamHeader,ungroupedBusinessTeam} from './business-team-scope';
 
-/** Validate an optional export display scope after the export's normal authorization. */
 export function requestedExportBusinessTeam(s:State,m:Member,req:Request){
  const teamId=(req.headers.get(businessTeamHeader)||'').trim();
  if(!teamId)return '';

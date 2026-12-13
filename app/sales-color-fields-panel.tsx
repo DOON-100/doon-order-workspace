@@ -9,7 +9,7 @@ import {businessTeamFetch} from './business-team-client';
 import {useBusinessTeamScope} from './business-team-context';
 import {Input} from './ui';
 import type {Data} from './workspace';
-import './sales-color-fields-panel.css';
+import './styles/sales-color-fields-panel.css';
 
 type ColorField=SalesColorField;
 type CatalogResponse={catalog:SalesColorCatalog|null;version:number;canConfigure:boolean;error?:string};
@@ -21,7 +21,6 @@ const pageSize=20;
 
 export function SalesColorFieldsPanel({data}:{data:Data}){
  const teamId=useBusinessTeamScope()?.teamId||'';
- // Remount before rendering another account or team, including copy fallbacks.
  const scopeKey=JSON.stringify([data.me.id,data.me.role,teamId]);
  return <SalesColorFieldsLibrary key={scopeKey} revision={data.revision}/>;
 }
