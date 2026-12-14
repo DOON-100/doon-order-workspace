@@ -1,9 +1,11 @@
 import {getSoonCutoff as getPendingSoonCutoff} from './business-date';
 export type PendingCloseScope = 'open' | 'closed' | 'all';
 export type PendingTimeRange = '3m' | '6m' | '1y' | 'all';
-export type PendingHealthBucket = 'complete' | 'severe' | 'warn' | 'soon' | 'normal' | 'noDate';
+export type PendingHealthBucket = 'complete' | 'closed' | 'severe' | 'warn' | 'soon' | 'normal' | 'noDate';
 export type PendingReceiptProgress = {
   inStatus: string;
+  closeStatus?: string;
+  rowCloseStatus?: string;
   itemCode?: string;
   orderedQuantity?: unknown;
   receivedQuantity?: unknown;
@@ -101,8 +103,16 @@ export function isPendingReceiptComplete(progress: PendingReceiptProgress): bool
   return progress.inStatus === '全部入库' || reachesPendingReceiptThreshold(progress.orderedQuantity, progress.receivedQuantity);
 }
 
+export function isPendingOverdue(health: PendingHealthBucket): boolean {
+  return health === 'severe' || health === 'warn';
+}
+
 export function isPendingHealthAlert(health: PendingHealthBucket): boolean {
-  return health === 'severe' || health === 'warn' || health === 'soon';
+  return isPendingOverdue(health) || health === 'soon';
+}
+
+export function isPendingOutstanding(health: PendingHealthBucket): boolean {
+  return health !== 'complete' && health !== 'closed';
 }
 
 export function classifyPendingHealth(
@@ -111,6 +121,7 @@ export function classifyPendingHealth(
   progress?: PendingReceiptProgress,
 ): PendingHealthBucket {
   if (progress && isPendingReceiptComplete(progress)) return 'complete';
+  if (progress && matchesPendingCloseScope(progress.closeStatus || '', progress.rowCloseStatus || '', 'closed')) return 'closed';
   if (!ISO_DATE_RE.test(dueIso)) return 'noDate';
   if (dueIso < todayStr) {
     const days = Math.round((Date.parse(`${todayStr}T12:00:00Z`) - Date.parse(`${dueIso}T12:00:00Z`)) / 86400000);
@@ -180,9 +191,9 @@ export function matchesPendingDashboardPreset(
     case 'health':
       return classifyPendingHealth(fields.dueIso, todayStr, fields) === preset.bucket;
     case 'inStatus':
-      return (fields.inStatus || '未标注') === preset.status && (!preset.incompleteOnly || !isPendingReceiptComplete(fields));
+      return (fields.inStatus || '未标注') === preset.status && (!preset.incompleteOnly || isPendingOutstanding(classifyPendingHealth(fields.dueIso, todayStr, fields)));
     case 'incomplete':
-      return !isPendingReceiptComplete(fields);
+      return isPendingOutstanding(classifyPendingHealth(fields.dueIso, todayStr, fields));
     case 'alert':
       return isPendingHealthAlert(classifyPendingHealth(fields.dueIso, todayStr, fields));
     case 'unit':
@@ -219,5 +230,11 @@ export function pendingColumns(headers: string[]) {
     auxiliaryUnit: cell(row, '辅助单位'),
     receivedAuxUnit: positions.has('已入库辅助单位') ? cell(row, '已入库辅助单位') : undefined,
   });
-  return {index, cell, receipt};
+  const progress = (row: SourceRow) => ({
+    ...receipt(row),
+    inStatus: cell(row, '行入库状态') || '未标注',
+    closeStatus: cell(row, '关闭状态'),
+    rowCloseStatus: cell(row, '行关闭状态'),
+  });
+  return {index, cell, receipt, progress};
 }

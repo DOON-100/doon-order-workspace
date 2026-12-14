@@ -9,7 +9,7 @@ import {dateValue,today} from '@/lib/ledger';
 import {
   classifyPendingHealth, pendingColumns, type SourceData,
   getPendingSoonCutoff,
-  isPendingHealthAlert,
+  isPendingHealthAlert, isPendingOutstanding, isPendingOverdue,
   matchesPendingCloseScope,
   matchesPendingTimeRange,
   setPendingDashboardHandoff,
@@ -141,31 +141,29 @@ export function KingdeePendingDashboardPanel({
 
   const enriched = useMemo<EnrichedPending[]>(() => {
     if (!snapshot) return [];
-    const {index, cell, receipt} = pendingColumns(snapshot.headers || []);
+    const {index, cell, progress} = pendingColumns(snapshot.headers || []);
     const iDue = index('预计交货日期');
     const list: EnrichedPending[] = [];
 
     for (const row of snapshot.rows) {
       if (row.rowType !== 'data') continue;
-      const closeStatus = cell(row, '关闭状态');
-      const rowCloseStatus = cell(row, '行关闭状态');
+      const fields = progress(row);
+      const {closeStatus, rowCloseStatus, inStatus} = fields;
       if (!matchesPendingCloseScope(closeStatus, rowCloseStatus, closeScope)) continue;
 
       const rawDue = cell(row, '预计交货日期');
       const dueIso = dateValue(rawDue) || (iDue >= 0 ? dateValue(row.values[iDue]) : '');
       if (!matchesPendingTimeRange(dueIso, timeRange, todayStr)) continue;
-      const inStatus = cell(row, '行入库状态') || '未标注';
-      const progress = receipt(row);
-      const health = classifyPendingHealth(dueIso, todayStr, {...progress, inStatus});
-      const overdueDays = health !== 'complete' && ISO_DATE_RE.test(dueIso) ? diffDays(dueIso, todayStr) : 0;
+      const health = classifyPendingHealth(dueIso, todayStr, fields);
+      const overdueDays = isPendingHealthAlert(health) ? diffDays(dueIso, todayStr) : 0;
 
       list.push({
         sourceRow: row.sourceRow,
         po: cell(row, '单据编号') || '未标注单号',
         supplier: cell(row, '供应商') || '未标注供应商',
         buyer: cell(row, '业务员') || '未分配',
-        itemName: cell(row, '商品名称') || progress.itemCode || '未标注物料',
-        itemCode: progress.itemCode,
+        itemName: cell(row, '商品名称') || fields.itemCode || '未标注物料',
+        itemCode: fields.itemCode,
         spec: cell(row, '商品规格'),
         unit: cell(row, '单位') || '未填',
         qty: cell(row, '数量'),
@@ -180,7 +178,7 @@ export function KingdeePendingDashboardPanel({
   }, [snapshot, closeScope, timeRange, todayStr]);
 
   const kpiStats = useMemo(() => {
-    const incomplete = enriched.filter(x => x.health !== 'complete');
+    const incomplete = enriched.filter(x => isPendingOutstanding(x.health));
     const complete = enriched.filter(x => x.health === 'complete');
     const severe = enriched.filter(x => x.health === 'severe');
     const warn = enriched.filter(x => x.health === 'warn');
@@ -206,7 +204,7 @@ export function KingdeePendingDashboardPanel({
         map.set(bucket, b);
       }
       b.all.push(x);
-      if (x.health === 'severe' || x.health === 'warn') b.lateList.push(x);
+      if (isPendingOverdue(x.health)) b.lateList.push(x);
       else if (x.health === 'soon') b.soonList.push(x);
       else if (x.health === 'complete') b.completeList.push(x);
       else b.okList.push(x);
@@ -236,6 +234,7 @@ export function KingdeePendingDashboardPanel({
   const healthBuckets = useMemo(() => {
     const defs: Array<{key: PendingHealthBucket; label: string; color: string}> = [
       {key: 'complete', label: '上货完成', color: COMPLETE_COLOR},
+      {key: 'closed', label: '已关闭未达标', color: 'var(--text-3)'},
       {key: 'normal', label: '正常在期', color: 'var(--pmc-chart-main)'},
       {key: 'soon', label: '7天内到期（安全期）', color: 'var(--pmc-chart-safe)'},
       {key: 'warn', label: '一般逾期 (1~29天)', color: 'var(--pmc-chart-warn)'},
@@ -260,7 +259,7 @@ export function KingdeePendingDashboardPanel({
         map.set(k, b);
       }
       b.all.push(x);
-      if (x.health === 'severe' || x.health === 'warn') b.late.push(x);
+      if (isPendingOverdue(x.health)) b.late.push(x);
     }
     return [...map.values()]
       .map(b => ({label: b.label, total: countMetric(b.all, metric), late: countMetric(b.late, metric)}))
@@ -270,7 +269,7 @@ export function KingdeePendingDashboardPanel({
 
   const supplierRank = useMemo(() => buildRank(kpiStats.incomplete, x => x.supplier, 10), [kpiStats.incomplete, metric]);
   const buyerRank = useMemo(() => buildRank(enriched, x => x.buyer, 8), [enriched, metric]);
-  const inStatusRank = useMemo(() => buildRank(enriched, x => x.health === 'complete' ? '上货完成' : x.inStatus, 6), [enriched, metric]);
+  const inStatusRank = useMemo(() => buildRank(enriched, x => x.health === 'complete' ? '上货完成' : x.health === 'closed' ? '已关闭未达标' : x.inStatus, 6), [enriched, metric]);
   const unitRank = useMemo(() => buildRank(enriched, x => x.unit, 8), [enriched, metric]);
 
   const alertLines = useMemo(() => {
@@ -300,7 +299,7 @@ export function KingdeePendingDashboardPanel({
       const itemNames = new Set<string>();
       const statuses = new Set<string>();
       for (const it of items) {
-        if (it.health === 'severe' || it.health === 'warn') lateLines++;
+        if (isPendingOverdue(it.health)) lateLines++;
         if (it.overdueDays > maxDays) maxDays = it.overdueDays;
         if (it.itemName) itemNames.add(it.itemName);
         if (it.inStatus) statuses.add(it.inStatus);
@@ -373,6 +372,7 @@ export function KingdeePendingDashboardPanel({
 
     if (id === 'month') {
       return <MonthChart buckets={monthBuckets} unit={unit} completeColor={COMPLETE_COLOR}
+        okLabel={closeScope === 'open' ? '正常在期' : '其他（含已关闭未达标）'}
         onSelect={month => jumpToTable({label: `预计交货月：${month}`, preset: {kind: 'month', month, earlierCutoff}})} />;
     }
 
@@ -390,6 +390,7 @@ export function KingdeePendingDashboardPanel({
     if (id === 'inStatus') {
       return renderRankList(inStatusRank, label => jumpToTable(label === '上货完成'
         ? {label, preset: {kind: 'health', bucket: 'complete'}}
+        : label === '已关闭未达标' ? {label, preset: {kind: 'health', bucket: 'closed'}}
         : {label: `行入库状态：${label}`, preset: {kind: 'inStatus', status: label, incompleteOnly: true}}));
     }
     if (id === 'unit') {
