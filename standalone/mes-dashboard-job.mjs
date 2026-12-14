@@ -1,7 +1,29 @@
 import {createHash} from 'node:crypto';
+import {Worker,workerData,parentPort} from 'node:worker_threads';
+import {resolve} from 'node:path';
 import {mesConfigurationFor,mesSyncIntervalFor} from './mes-configuration.mjs';
 import {intervalSchedule} from './fixed-schedule.mjs';
 import {createFixedScheduler} from './fixed-scheduler.mjs';
+
+if(parentPort&&workerData?.mesTask){
+ const {db}=await import('./runtime.mjs');
+ try{
+  const {runMesDashboardWorker}=await import('./workspace-api.mjs');
+  parentPort.postMessage(await runMesDashboardWorker(workerData.mesTask));
+ }finally{db.close();}
+}
+
+export function runMesThread(input){
+ const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>name.startsWith('DOON_MES_')||name==='TZ'));
+ env.DOON_DATA_DIR=resolve(process.env.DOON_DATA_DIR||'lan-data');
+ return new Promise((done,fail)=>{
+  const worker=new Worker(new URL(import.meta.url),{env,execArgv:[],workerData:{mesTask:input}});
+  let result;
+  worker.once('message',value=>{result=value;});
+  worker.once('error',fail);
+  worker.once('exit',code=>code===0&&result?.completedAt?done(result):fail(Error('MES 后台同步未完成。')));
+ });
+}
 
 export function mesDashboardScheduleConfig(env=process.env){
  if(env.DOON_MES_SYNC_ENABLED!=='1')return null;

@@ -28,6 +28,26 @@ export function revokeInactiveSessions(){
  const rows=db.prepare("SELECT a.id,r.data FROM local_accounts a LEFT JOIN records r ON r.id=a.member_id AND r.kind='member'").all();
  for(const row of rows){let member;try{member=row.data?JSON.parse(row.data):null;}catch{member=null;}if(!member?.active||!activeSupplier(member))db.prepare('DELETE FROM local_sessions WHERE account_id=?').run(row.id);}
 }
+const sessionActivity=new Map();
+let activityTimer;
+function scheduleActivityFlush(){
+ if(activityTimer)return;
+ activityTimer=setTimeout(()=>{
+  try{flushSessionActivity();}
+  catch{console.error('会话活动时间暂未写入，稍后重试。');scheduleActivityFlush();}
+ },10000).unref();
+}
+const activityUpdate='UPDATE local_sessions SET last_seen=max(last_seen,?) WHERE token_hash=?';
+export function flushSessionActivity(){
+ clearTimeout(activityTimer);
+ activityTimer=undefined;
+ if(!sessionActivity.size)return;
+ transaction(()=>{
+  const update=db.prepare(activityUpdate);
+  for(const [digest,seen] of sessionActivity)update.run(seen,digest);
+ });
+ sessionActivity.clear();
+}
 export function session(request,options={}){
  const cookies=(request.headers.get('cookie')||'').split(';').map(x=>x.trim());
  let name=cookieName(options),match=cookies.find(x=>x.startsWith(name+'='));
@@ -41,7 +61,12 @@ export function session(request,options={}){
  const account=db.prepare('SELECT * FROM local_accounts WHERE id=?').get(row.account_id),member=memberFor(account);
  if(!member?.active||!activeSupplier(member)){db.prepare('DELETE FROM local_sessions WHERE account_id=?').run(row.account_id);return null;}
  if(options.supplierOnly&&member.role!=='supplier'||options.employeeOnly&&member.role==='supplier')return null;
- db.prepare('UPDATE local_sessions SET last_seen=? WHERE token_hash=?').run(now,digest);return {account,member,digest,sessionCookieName:name,identity:{userId:member.userId,email:member.email,displayName:member.name,fullName:member.name,username:account.username}};
+ if(now-row.last_seen>=3600000)db.prepare(activityUpdate).run(now,digest);
+ else{
+  sessionActivity.set(digest,now);
+  scheduleActivityFlush();
+ }
+ return {account,member,digest,sessionCookieName:name,identity:{userId:member.userId,email:member.email,displayName:member.name,fullName:member.name,username:account.username}};
 }
 export function publicSession(s){return s?{username:s.account.username,mustChange:!!s.account.must_change,role:s.member.role,personnelType:personnelTypeOf(s.member),...(s.member.role==='supplier'?{supplierId:s.member.supplierId}:{}),identity:{id:s.member.userId,name:s.member.name,email:s.member.email}}:null;}
 function maxAge(options){return isCliSession(options)?cliSessionPolicy.maxAgeSeconds:43200;}

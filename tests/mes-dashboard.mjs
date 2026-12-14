@@ -53,6 +53,7 @@ const before=original();let calls=[],mode='',blockedResolve;
 const deniedSources=new Set(),removedErrors=new Set();
 const realNow=Date.now;
 const workorders=Array.from({length:131},(_,i)=>({woid:i===0?'BIG_ID':String(i+100),workorderNo:'SYN-MES-'+String(i).padStart(3,'0'),customerNo:i===10?'B':'A',materialNo:'MAT-'+i,materialDesc:'Synthetic product '+i,materialSpec:'Synthetic spec',unit:i===2?'PCS':'副',planQty:i===1?null:100,completedQty:i===1?0:i===2?100:12,status:i===2?9:i===3?2:3,currentProcedure:i===2?'':'包装',endTime:'2020-01-01 00:00:00',actualCompleteTime:i===2?'2026-12-01 12:00:00':null,remark:i===130?'ONLY-LAST-PAGE '+('完整备注\n'.repeat(80)):'Synthetic note',customerRequirement:'Synthetic requirement',errorInfo:i===3?'Synthetic exception':'',allProcedure:'焊接 → 包装'}));
+workorders[0].createTime=' 2026-12-05T19:02:03Z ';
 workorders[0].planFollowWordNo='SYN-FOLLOW-000';
 for(const [i,row] of workorders.entries()){
   if(i===1){row.workorderNo='2026-A-001-01-1';row.remark='2026-A-001-01';continue;}
@@ -120,6 +121,7 @@ try{
  assert.deepEqual(partial.complishReports,[]);assert(!JSON.stringify(partial).includes('synthetic upstream text'));
  deniedSources.clear();calls=[];pass('Missing optional permissions preserve the core snapshot and mark individual sources unavailable.');
  let data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
+ assert.equal(data.workorders[0].createTime,'2026-12-06 03:02:03');
  assert.equal(data.workorders.length,131);assert.equal(data.workorders[0].woid,'9223372036854775806');assert.equal(data.workorders[1].planQty,null);assert.equal(data.workorders[1].completedQty,0);assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);assert.equal(data.reports.length,2);
  assert.equal(data.machines.length,3);assert.equal(data.machines[0].statusLabel,'启用');assert.equal(data.machines[0].lightLabel,'绿灯');assert.equal(data.machines[0].onlineLabel,'在线');assert.equal(data.machines[1].lightLabel,'红灯');assert.equal(data.machines[1].onlineLabel,'离线');assert.equal(data.machines[2].lightLabel,'未绑定三色灯');assert.equal(data.machines[2].statusLabel,'停用');assert(data.machines.every(r=>!('customerNo' in r)));assert(calls.some(r=>r.name==='getMachineList'));assert(calls.some(r=>r.name==='getTrilightCurrentColorList'));
  assert.equal(data.complishReports.length,2);assert.equal(data.oeeReports.length,1);assert.equal(data.errorReports.length,4);assert.equal(data.andonReports.length,1);assert.equal(data.craftHours.length,1);assert.equal(data.complishReports[0].workDate,'2026-12-06');assert.equal(data.complishReports[0].unit,'副');assert.equal(data.oeeReports[0].simDate,'2026-12-06');assert.equal(data.oeeReports[0].waitCount,null);assert.equal(data.oeeReports[0].faultCount,0);assert.equal(data.andonReports[0].responseTimeout,'正常');
@@ -215,7 +217,28 @@ try{
  pass('Repeated revision conflicts preserve the previous complete cache, historical batches and original files without creating orphan source files.');
  for(const failure of ['changing','duplicate','network']){mode=failure;const response=await call('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(response.status,502);assert(!(await response.text()).includes('synthetic-key-secret'));data=await ok('mes-dashboard-data');assert.equal(data.lastSuccessAt,previous);assert.equal(data.workorders.length,131);assert(data.lastError);}
  pass('Changing/duplicate pagination and network failure never publish partial data or disclose upstream secrets.');
- mode='hold';const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});while(!blockedResolve)await new Promise(r=>setTimeout(r,10));assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);mode='';blockedResolve();assert.equal((await inFlight).status,200);pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
+ async function heldRefresh(during){
+  mode='hold';blockedResolve=undefined;
+  const inFlight=call('mes-dashboard-refresh',{date:'2026-12-06'});
+  while(!blockedResolve)await new Promise(r=>setTimeout(r,10));
+  try{await during();}finally{mode='';blockedResolve();}
+  return (await inFlight).status;
+ }
+ assert.equal(await heldRefresh(async()=>assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409)),200);
+ pass('Concurrent manual refresh is serialized and repeated snapshots do not duplicate business facts.');
+ const statusRow=()=>db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_status'").get().data;
+ function concurrentChange(sql){
+  db.exec(sql+";UPDATE workspace_revision SET revision=revision+1 WHERE id='main'");
+ }
+ const priorStatus=statusRow(),priorRows=archiveRows();
+ try{
+  assert.equal(await heldRefresh(()=>concurrentChange("UPDATE records SET data=json_set(data,'$.active',json('false')) WHERE id='mes-admin'")),403);
+  assert.equal(statusRow(),priorStatus);
+ }finally{concurrentChange("UPDATE records SET data=json_set(data,'$.active',json('true')) WHERE id='mes-admin'");}
+ assert.equal(await heldRefresh(()=>concurrentChange("UPDATE records SET data=json_set(data,'$.attemptedAt','2026-12-07T03:00:00Z') WHERE kind='mes_dashboard_status'")),409);
+ assert.equal(JSON.parse(statusRow()).attemptedAt,'2026-12-07T03:00:00Z');
+ assert.deepEqual(archiveRows(),priorRows);
+ pass('Revoked administrators and stale manual refreshes cannot replace the cache or the latest sync status.');
  settings.DOON_MES_DEPARTMENT_ID='';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.reports.length,0);assert.match(data.reportMessage,/尚未启用/);pass('Unverified report-line/shift configuration is shown as unavailable, never as verified zero production.');
  mode='empty-detail';data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);mode='';pass('Empty recent change windows preserve previously acquired tasks and schedules.');
  Object.assign(settings,{DOON_MES_HISTORY_START:'2026-12-05',DOON_MES_PROCEDURE_HISTORY_START:'2026-12-05',DOON_MES_HISTORY_BATCH_DAYS:'1'});

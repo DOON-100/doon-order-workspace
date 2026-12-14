@@ -7,7 +7,7 @@ import {arCliGet,arCliPost} from '@/lib/ar-cli-api';
 import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-api';
 import {quoteRequestGet,quoteRequestPost} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
-import {mesDashboardGet,mesDashboardPost} from '@/lib/mes-dashboard-api';
+import {mesDashboardGet,mesDashboardPost,mesReadKinds} from '@/lib/mes-dashboard-api';
 import {readDeliveryDateEvidence} from '@/lib/delivery-date-evidence';
 import {deliveryDashboardExport} from '@/lib/delivery-dashboard-export';
 import {processChangeGet,processChangePost} from '@/lib/process-change-api';
@@ -113,7 +113,7 @@ const scopedReadKinds:Record<string,readonly string[]>={
  'customer-price-archive':['member','customer_account','customer_quote_access',...priceArchiveReadKinds],
  'customer-price-archive-team':[...teamDirectoryReadKinds,...priceArchiveReadKinds],
  'customer-project-data':[...teamDirectoryReadKinds,'customer_project','customer_project_team','customer_project_assignment_roster','customer_project_item','customer_project_round','customer_project_communication','customer_project_task','customer_project_collaboration_task','customer_project_followup','customer_project_drawing','customer_project_confirmation','customer_project_quote_link','customer_project_sample','customer_project_dispatch','customer_project_feedback','customer_project_handover','customer_project_attachment','customer_quote','customer_quote_revision'],
- 'mes-dashboard-data':['member','customer_account','customer_project_team','customer_quote_access','order','mes_dashboard_snapshot','mes_dashboard_status'],
+ 'mes-dashboard-data':mesReadKinds,
  'acetate-materials':['member','acetate_material_catalog'],
  'acetate-material-image':['member','acetate_material_catalog'],
  'acetate-material-original':['member','acetate_material_catalog'],
@@ -386,12 +386,12 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
  if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action));return await salesEntryPost(action,req,s,await actor(s));}
  if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
  let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}
  const m=await actor(s);requireArAction(s,m,action);
- const mesDashboard=await mesDashboardPost(action,req,s,m);if(mesDashboard)return mesDashboard;
  const catalog=await outsourcingCatalogPost(action,req,s,m);if(catalog)return catalog;
  const workbook=await outsourcingWorkbookPost(action,req,s,m);if(workbook)return workbook;
  const metal=await metalOutsourcingPost(action,req,s,m);if(metal)return metal;

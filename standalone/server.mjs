@@ -46,7 +46,7 @@ if(reviewMode){
  }
  runtime.env.BUCKET.put=async()=>{throw Object.assign(new Error(reviewMessage),{status:403});};
 }
-const {session,publicSession,login,logout,changePassword,createAccount,resetPassword,revokeInactiveSessions,supplierSessionName,authHistory,cliSessionOptions,cliSessionPolicy}=await import('./auth.mjs');
+const {session,flushSessionActivity,publicSession,login,logout,changePassword,createAccount,resetPassword,revokeInactiveSessions,supplierSessionName,authHistory,cliSessionOptions,cliSessionPolicy}=await import('./auth.mjs');
 const api=await import('./workspace-api.mjs');
 const cliLog=reviewMode||supplierOnly?null:createCliAudit(db,api.cliRegistry);
 let supplierCatalogScheduler=null;
@@ -64,7 +64,10 @@ if(process.env.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1'){
 let mesDashboardScheduler=null;
 if(process.env.DOON_MES_SYNC_ENABLED==='1'){
  if(supplierOnly||reviewMode){runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('当前入口未启动 MES 定时同步。');}
- else try{const {mesDashboardScheduleConfig,createMesDashboardScheduler}=await import('./mes-dashboard-job.mjs');mesDashboardScheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(),runWorker:api.runMesDashboardWorker});}
+ else try{
+  const {mesDashboardScheduleConfig,createMesDashboardScheduler,runMesThread}=await import('./mes-dashboard-job.mjs');
+  mesDashboardScheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(),runWorker:input=>api.runMesDashboardWorker(input,runMesThread)});
+ }
  catch{runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('MES 定时同步未启动，请检查服务端配置。');}
 }
 const scheduleConfig=await scheduleBridgeConfig();
@@ -103,28 +106,6 @@ function fail(message,status=400){throw Object.assign(new Error(message),{status
 const reply=(body,status=200,headers={})=>Response.json(body,{status,headers});
 function localIP(ip){return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip.replace(/^::ffff:/,''))||ip==='::1';}
 function throttle(key,limit=60){const now=Date.now();for(const [entry,r] of rates)if(r.until<now)rates.delete(entry);const r=rates.get(key)||{until:now+60000,count:0};r.count++;rates.set(key,r);if(r.count>limit)fail('操作过于频繁，请稍后再试。',429);}
-const authQueue=[];
-function checkSessions(){
- const batch=authQueue.splice(0);
- if(batch.length>1){
-  try{
-   const sessions=runtime.transaction(()=>batch.map(({request})=>session(request,authOptions)));
-   batch.forEach(({resolve},i)=>resolve(sessions[i]));
-   return;
-  }catch{}
- }
- for(const {request,resolve,reject} of batch){
-  try{resolve(session(request,authOptions));}catch(error){reject(error);}
- }
-}
-function readSession(request){
- if(!request.headers.has('cookie'))return null;
- return new Promise((resolve,reject)=>{
-  if(!authQueue.length)setImmediate(checkSessions);
-  authQueue.push({request,resolve,reject});
- });
-}
-
 async function handle(req,res){
  let trace,authenticated,auditPath;
  const started=performance.now();
@@ -160,7 +141,7 @@ async function handle(req,res){
   const request=new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?Buffer.concat(parts):undefined});
   let response;
   const apiRequest=url.pathname.startsWith('/api/')&&url.pathname!=='/api/review-mode';
-  const current=!apiRequest?null:req.method==='GET'?await readSession(request):session(request,authOptions);
+  const current=apiRequest?session(request,authOptions):null;
   if(auditPath)trace=cliLog?.begin(req,res,auditPath,current,started);
   if(supplierOnly&&['GET','HEAD'].includes(req.method)&&['/','/login','/index.html'].includes(url.pathname))response=new Response(null,{status:302,headers:{Location:'/supplier-portal'}});
   else if(url.pathname==='/health')response=reply({ok:true,apiVersion:frontend?.API_VERSION,service:reviewMode?'度昂订单协作中台·只读验收副本':supplierOnly?'度昂供应商协作门户':'度昂订单协作中台·内网版'});
@@ -296,4 +277,4 @@ server.listen(port,host,async()=>{
  if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1')makeBackup().catch(e=>console.error('启动备份失败',e.message));
 });
 if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1'){const timer=setInterval(()=>makeBackup().catch(e=>console.error('自动备份失败',e.message)),24*3600000);timer.unref();}
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{supplierCatalogScheduler?.stop();kingdeePendingScheduler?.stop();mesDashboardScheduler?.stop();server.close(()=>{db.close();process.exit(0);});});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{supplierCatalogScheduler?.stop();kingdeePendingScheduler?.stop();mesDashboardScheduler?.stop();server.close(()=>{flushSessionActivity();db.close();process.exit(0);});});

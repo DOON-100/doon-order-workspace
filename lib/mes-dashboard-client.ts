@@ -1,7 +1,7 @@
 import {sha256Hex,sha256Json} from './sha256';
 import {env} from 'cloudflare:workers';
 import {AppError} from './store';
-import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesResultColumns} from './mes-dashboard';
+import {mesDate,mesText,mesNumber,type MesRow,type MesColumn,mesOrderColumns,mesProcedureColumns,mesScheduleColumns,mesReportColumns,mesResultColumns,mesMachineColumns} from './mes-dashboard';
 import {mesConfigurationFor,type MesConfig} from './mes-dashboard-config';
 export type {MesConfig} from './mes-dashboard-config';
 
@@ -10,7 +10,9 @@ export function mesSettings(){return env as unknown as Settings;}
 export function mesConfiguration(){return mesConfigurationFor(mesSettings());}
 export const mesHash=(value:unknown)=>typeof value==='string'?sha256Hex(value):sha256Json(value);
 export function mesBinding(config:MesConfig){return mesHash(config);}
-export function parseMesJson(raw:string):any{return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>token[0]!=='"'&&/^-?\d+$/.test(token)&&!Number.isSafeInteger(Number(token))?JSON.stringify(token):token));}
+export function parseMesJson(raw:string):any{
+ if(!/\d{16}/.test(raw))return JSON.parse(raw);
+ return JSON.parse(raw.replace(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g,token=>token[0]!=='"'&&/^-?\d+$/.test(token)&&!Number.isSafeInteger(Number(token))?JSON.stringify(token):token));}
 const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',orderResults:'/open/workorderController/selectWorkorderReportDataByTime',procedureResults:'/open/workorderController/selectProceduresReportDataByTime',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours',materialUses:'/open/workorderController/selectTaskUseMaterial'} as const;
 export type MesCollection=keyof typeof paths;
 let nextRequestAt=0;
@@ -51,21 +53,35 @@ export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<
  }
  throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
 }
-const numeric=new Set(['status',...[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns].filter(c=>c.type==='number').map(c=>c.key)]);
-const dateFields=new Set([...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns].filter(c=>c.type==='date').map(c=>c.key));
+const columns=[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns];
+const numeric=new Set(['status',...columns.filter(c=>c.type==='number').map(c=>c.key)]);
+const dateFields=new Set(columns.filter(c=>c.type==='date').map(c=>c.key));
+const timestamp=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 export function mesFormatTimestamp(value:unknown,dateOnly=false):string|null{
  const day=mesDate(value);
  if(dateOnly)return day||null;
- if(day&&(typeof value==='number'||typeof value==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(value.trim())))return new Date(value).toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'});
+ if(day&&(typeof value==='number'||typeof value==='string'&&/(?:Z|[+-]\d\d:\d\d)$/.test(value.trim())))return timestamp.format(new Date(typeof value==='string'?value.trim():value));
  return mesText(value)||null;
 }
-export function mesPick(raw:Record<string,unknown>,columns:MesColumn[],extra:string[]=[]):MesRow{
- const row:MesRow={};for(const key of new Set([...columns.map(c=>c.key),...extra])){
-  const value=raw[key];if(value!==null&&value!==undefined&&typeof value!=='string'&&typeof value!=='number')throw new AppError('MES 字段类型与接口定义不符。',502);
-  if(numeric.has(key)){const number=mesNumber(value);if(value!==null&&value!==undefined&&value!==''&&number===null)throw new AppError('MES 数量或状态字段无效，未替换成功快照。',502);row[key]=number;}
-  else if(dateFields.has(key)){row[key]=mesFormatTimestamp(value);}
-  else row[key]=value===null||value===undefined?null:mesText(value);
- }
- return row;
+function picker(fields:MesColumn[],...extra:string[]){
+ const keys=[...new Set([...fields.map(c=>c.key),...extra])];
+ return (raw:Record<string,unknown>):MesRow=>{
+  const row:MesRow={};
+  for(const key of keys){
+   const value=raw[key];if(value!==null&&value!==undefined&&typeof value!=='string'&&typeof value!=='number')throw new AppError('MES 字段类型与接口定义不符。',502);
+   if(numeric.has(key)){const number=mesNumber(value);if(value!==null&&value!==undefined&&value!==''&&number===null)throw new AppError('MES 数量或状态字段无效，未替换成功快照。',502);row[key]=number;}
+   else if(dateFields.has(key)){row[key]=mesFormatTimestamp(value);}
+   else row[key]=value===null||value===undefined?null:mesText(value);
+  }
+  return row;
+ };
 }
+export const mesPick={
+ order:picker(mesOrderColumns,'status','allProcedure','planFollowWordNo'),
+ procedure:picker(mesProcedureColumns),
+ schedule:picker(mesScheduleColumns),
+ report:picker(mesReportColumns,'approveStatus'),
+ result:picker(mesResultColumns),
+ machine:picker(mesMachineColumns.filter(c=>!['statusLabel','lightLabel','onlineLabel','lightUpdatedAt'].includes(c.key)),'status'),
+};
 export function mesUnique(rows:MesRow[],keys:string[]){const seen=new Set<string>();for(const row of rows){if(keys.some(k=>!mesText(row[k])))throw new AppError('MES 数据缺少稳定标识，未替换成功快照。',502);const key=JSON.stringify(keys.map(k=>row[k]));if(seen.has(key))throw new AppError('MES 分页返回重复标识，未替换成功快照。',502);seen.add(key);}return rows;}

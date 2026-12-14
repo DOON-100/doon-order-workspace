@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {mock} from 'node:test';
 
 await fs.mkdir('test-output',{recursive:true});
 const data=await fs.mkdtemp(path.resolve('test-output/cli-auth-'));
 for(const name of Object.keys(process.env))if(/^DOON_/i.test(name))delete process.env[name];
 Object.assign(process.env,{DOON_DATA_DIR:data,DOON_NO_AUTO_BACKUP:'1',DOON_SYNTHETIC_ONLY:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0'});
 const {db,saveRecords,env}=await import('./runtime.mjs');
-const {createAccount,login,session,logout,changePassword,cliSessionOptions,cliSessionPolicy,revokeInactiveSessions}=await import('./auth.mjs');
+const {createAccount,login,session,logout,changePassword,cliSessionOptions,cliSessionPolicy,revokeInactiveSessions,flushSessionActivity}=await import('./auth.mjs');
 const password='Synthetic-Cli-Auth-2026!',local={},employee={cookieName:'doon_employee_session',employeeOnly:true},supplier={cookieName:'doon_supplier_session',supplierOnly:true},review={cookieName:'doon_review_session',recordHistory:false};
 const request=cookie=>new Request('http://synthetic.test/api/auth/session',{headers:{cookie:cookie.split(';')[0]}});
 const signed=async(options=local,user='employee')=>login({username:user,password},'127.0.0.1',options===employee||options.cookieName==='doon_employee_cli_session',options);
@@ -31,6 +32,18 @@ try{
  assert.match(browser.cookie,/Max-Age=43200$/);
  const sources=db.prepare("SELECT json_extract(data,'$.source') source FROM records WHERE kind='auth_event'").all().map(row=>row.source);
  assert(sources.includes('CLI 内网入口'));assert(sources.includes('CLI 员工 HTTPS 入口'));assert(sources.includes('内网入口'));
+ const changes=()=>db.prepare('SELECT total_changes() n').get().n,before=changes();
+ const seen=s=>db.prepare('SELECT last_seen FROM local_sessions WHERE token_hash=?').get(s.digest)?.last_seen;
+ mock.timers.enable({apis:['setTimeout']});
+ clock+=1000;const web=session(request(browser.cookie));
+ clock+=1000;mock.timers.tick(1000);const cli=session(request(localCli.cookie));
+ clock+=1000;mock.timers.tick(1000);assert(session(request(browser.cookie)));
+ mock.timers.tick(7999);assert.equal(changes(),before);
+ mock.timers.tick(1);assert.equal(changes(),before+2);mock.timers.reset();
+ assert.equal(seen(web),clock);assert.equal(seen(cli),clock-1000);
+ clock++;assert(session(request(browser.cookie)));flushSessionActivity();assert.equal(seen(web),clock);
+ clock+=3600001;assert(session(request(browser.cookie)));assert.equal(seen(web),clock);
+ console.log('PASS Repeated requests coalesce to one latest activity write per session; a returning browser persists activity immediately after an hour.');
  assert(session(request(localCli.cookie),local));assert(session(request(employeeCli.cookie),employee));
  for(const options of [supplier,review,employee])assert.equal(session(request(localCli.cookie),options),null);
  assert.equal(session(request(employeeCli.cookie),local),null);
@@ -49,8 +62,10 @@ try{
  clock=started+89*24*3600000;assert(session(request(longLived.cookie),local));
  clock=started+90*24*3600000;assert.equal(session(request(longLived.cookie),local),null);
  const forLogout=await signed(cliSessionOptions(employee));
+ clock++;
  const cleared=logout(session(request(forLogout.cookie),employee),true,employee);
  assert.match(cleared,/^doon_employee_cli_session=;.*Max-Age=0; Secure$/);assert.equal(session(request(forLogout.cookie),employee),null);
+ flushSessionActivity();assert.equal(session(request(forLogout.cookie),employee),null);
  const beforeChange=await signed(cliSessionOptions(local)),otherDevice=await signed(cliSessionOptions(employee)),webDevice=await signed();
  const replaced=await changePassword(session(request(beforeChange.cookie),local),{currentPassword:password,password:'Synthetic-Cli-Replaced-2026!'},false,local);
  assert.match(replaced,/^doon_cli_session=.*Max-Age=7776000$/);assert(session(request(replaced),local));
@@ -59,9 +74,9 @@ try{
 
  const memberRow=db.prepare('SELECT data FROM records WHERE id=?').get(account.memberId),member=JSON.parse(memberRow.data);
  saveRecords([{...member,role:'supplier',supplierId:'synthetic-supplier'}]);assert.equal(session(request(replaced),local),null);
- saveRecords([{...member,active:false}]);revokeInactiveSessions();
+ saveRecords([{...member,active:false}]);revokeInactiveSessions();flushSessionActivity();
  assert.equal(db.prepare('SELECT count(*) n FROM local_sessions WHERE account_id=(SELECT id FROM local_accounts WHERE username=?)').get('employee').n,0);
  assert.deepEqual(original(),originals);
  assert.equal(createHash('sha256').update(await fs.readFile(path.join(data,'files',createHash('sha256').update('synthetic-original').digest('hex')))).digest('hex'),attachmentHash);
  console.log('PASS Supplier role changes and disabled accounts cannot retain CLI access; synthetic business records and original attachment hashes are unchanged.');
-}finally{Date.now=nativeNow;db.close();}
+}finally{mock.timers.reset();Date.now=nativeNow;db.close();}
