@@ -614,7 +614,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         双击单元格右下角或 Ctrl + D 向下填充 · Shift + 单击框选多格 · Ctrl + Z 撤回 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
-        <ExcelTable ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
+        <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
           <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
           <thead>
             <tr>{columns.map(column=><th key={keyOf(column)}>{column.en}</th>)}</tr>

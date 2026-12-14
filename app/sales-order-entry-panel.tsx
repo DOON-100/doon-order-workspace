@@ -11,7 +11,7 @@ import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
 import {analyze,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,transactionTypes,type Issue,type SalesDraft,type SalesLine,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
-import {glossaryKey,hasChinese,hasTranslatableEnglish,preservesCodes,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
+import {glossaryKey,hasChinese,hasTranslatableEnglish,pOptions,preservesCodes,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
 import {useBusinessTeamScope} from './business-team-context'
 import {Empty,request} from './ui'
@@ -133,7 +133,15 @@ function newLines(draft:SalesDraft,lines:SalesLine[]){
       }
     })
   }
-  return {lines,zhOverrides,...Object.keys(enOverrides).length?{enOverrides}:{enOverrides:undefined}}
+  const nextColumns=new Set(draft.pColumns)
+  for(const line of lines){
+    if(line.lensType==='optical') nextColumns.add('P38')
+    else if(line.lensType==='sun') nextColumns.add('P39')
+  }
+  const pColumns=nextColumns.size===draft.pColumns.length
+    ?draft.pColumns
+    :pOptions.filter(p=>nextColumns.has(p.code)).map(p=>p.code)
+  return {lines,pColumns,zhOverrides,...Object.keys(enOverrides).length?{enOverrides}:{enOverrides:undefined}}
 }
 
 export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:Props){
@@ -604,7 +612,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       {ready&&<>
         <section className="soe-section" ref={editor}>
           <header><h3>订单明细表 <em>已填 {report.resolved.length} 行 / 共 {draft.lines.length} 行</em></h3>{teamName&&<small>{teamName}</small>}</header>
-          <SalesOrderEntryGrid key={serial+'-'+draft.pColumns.join()} draft={draft}
+          <SalesOrderEntryGrid key={serial} draft={draft}
             onChange={(lines,overrides)=>edit(overrides?{lines,zhOverrides:overrides.zhOverrides,...overrides.enOverrides?{enOverrides:overrides.enOverrides}:{enOverrides:undefined}}:newLines(draft,lines))}
             summary={report} issue={issue} disabled={busy}/>
         </section>

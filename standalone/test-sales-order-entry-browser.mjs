@@ -217,6 +217,9 @@ try {
   console.log('PASS 单据日期、默认与本行交期复用日历，手输、禁用早期、今天、清空、待复和加急正常')
 
   await paste(cell(0,'drawing'),'D001\tM001\tAC\tDemo Lens\tC01\tPCS\tBlack\t1,200\tUS$1.25\r\nD002\tM002\tTI/Sun\t\tC02\tPRS\tTBC\t3\t$1.335')
+  // 表头原本未勾 P38/P39，明细选白片自动加上 P38，选太阳片自动加上 P39
+  assert.equal(await editor.locator('thead tr:last-child th').filter({hasText:'P38'}).count(),1)
+  assert.equal(await editor.locator('thead tr:last-child th').filter({hasText:'P39'}).count(),1)
   assert.equal(await cell(0,'quantity').inputValue(),'1200')
   assert.equal(await cell(1,'sourcePrice').inputValue(),'1.335')
   assert.match(await cell(1,'lensType').inputValue(),/太阳片/)
