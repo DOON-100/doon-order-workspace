@@ -9,7 +9,7 @@ import {
   analyze, inactiveLensColor, isBlankLine, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
   normalizeMoney, normalizeUnit, parseMaterial, unitTypes, type Issue, type SalesDraft, type SalesLine
 } from '@/lib/sales-order-entry'
-import {isTbc, pOptions, unitNames} from '@/lib/sales-order-translate'
+import {isTbc, pOptions} from '@/lib/sales-order-translate'
 import {ExcelTable, useExcelColumnFilters, type ExcelSortState} from './excel-table'
 import {toTsvLine} from './excel-table-prefs'
 import {parseExcelClipboard} from './excel-clipboard'
@@ -52,10 +52,10 @@ const baseColumns:Column[] = [
   {field:'material',en:'Base Material',zh:'基材',width:155,required:true,placeholder:'选择基材',
     options:materials.map(({value,label}) => ({value,label:value+' · '+label}))},
   {field:'lensType',en:'Lens Type',zh:'镜片类型',width:155,required:true,placeholder:'选择镜片',
-    options:lensTypes.map(([value,label]) => ({value,label,keywords:value==='sun'?'Sun Lens':'Demo Lens'}))},
+    options:lensTypes.map(([value,label]) => ({value,label}))},
   {field:'color',en:'Doon Colour Code',zh:'度昂色号',width:137,required:true},
   {field:'unit',en:'Unit',zh:'单位',width:98,placeholder:'选单位',
-    options:unitTypes.map(value => ({value,label:value,keywords:unitNames[value]}))}
+    options:unitTypes.map(value => ({value,label:value}))}
 ]
 const moneyColumns:Column[] = [
   {field:'quantity',en:'Total Order Qty',zh:'数量',width:122,required:true,numeric:true},
