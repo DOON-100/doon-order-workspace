@@ -310,9 +310,16 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     })
     const {items,replaced}=await saveSalesDraft(item,savedDrafts)
     setSavedDrafts(items)
-    setCurrent(c=>c.draftId===id?c:{...c,draftId:id})
-    if(showNotice){
-      setNote(replaced?'草稿已保存（超过 '+salesDraftLimit+' 份上限，已替换最早一份草稿）。':'草稿已保存，可在页面顶部随时预览或继续编辑。')
+    if(reason==='manual'){
+      changeOrder(fresh())
+      if(showNotice){
+        setNote(replaced?'草稿已暂存并清空当前表单（超过 '+salesDraftLimit+' 份上限，已替换最早一份草稿）。':'草稿已暂存并清空当前表单，可直接开下一张或从草稿箱继续编辑。')
+      }
+    }else{
+      setCurrent(c=>c.draftId===id?c:{...c,draftId:id})
+      if(showNotice){
+        setNote(replaced?'草稿已保存（超过 '+salesDraftLimit+' 份上限，已替换最早一份草稿）。':'草稿已保存，可在页面顶部随时预览或继续编辑。')
+      }
     }
     return items
   }

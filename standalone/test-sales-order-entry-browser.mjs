@@ -510,17 +510,17 @@ try {
   await draftPreview.waitFor({state:'hidden'})
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1')
   assert.equal(await panel.getByLabel('整单备注',{exact:true}).inputValue(),'退出自动暂存备注')
-  // 连续新建并手动暂存第 2、3、4 份草稿，最多只保留 3 份
+  // 手动暂存后自动清空当前表单，无需手动清空即可连续开第 2、3、4 份草稿，最多只保留 3 份
+  await button('暂存草稿').click()
+  await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)
   for (const tag of ['DRAFT-B2','DRAFT-C3','DRAFT-D4']) {
-    await button('清空当前草稿').click()
-    await page.getByRole('dialog').getByRole('button',{name:'确认清空',exact:true}).click()
     await pick('客户',customerCode)
     await pick('订单类别','大货单')
     await start.click()
     await editor.waitFor()
     await cell(0,'drawing').fill(tag)
     await button('暂存草稿').click()
-    await page.waitForTimeout(80)
+    await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)
   }
   assert.equal(await draftBox.locator('.soe-draft-card').count(),3)
   assert((await draftBox.textContent()).includes('3 / 3'))
