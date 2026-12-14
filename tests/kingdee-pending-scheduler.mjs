@@ -68,6 +68,23 @@ const summary=i=>{
 const linkedReceipt={id:'linked-inbound',bill_no:'SYN-INBOUND',bill_date:today,bill_status:'C',supplier_id:'SUP',supplier_number:'SYN-SUP-CODE'};
 const manyReceipts=Array.from({length:301},(_,i)=>({...linkedReceipt,id:'receipt-'+i,bill_no:'SYN-'+i}));
 const receiptRequests=[];
+function returnDocuments(){
+ const repeated=mode!=='return-received';
+ const inbound=(id,days,qty,returned)=>({
+  ...linkedReceipt,id,bill_no:'SYN-'+id,bill_date:dayAtOffset(days),
+  material_entity:[{id:'row',seq:1,src_bill_type_id:'pur_bill_order',src_inter_id:'30',src_entry_id:'line-30',src_bill_no:'PO-30',
+   material_number:'BL-SYN',unit_id:'main-unit',qty,base_qty:qty,return_qty:returned,aux_unit_id:'aux-unit',aux_qty:qty*2}]
+ });
+ const original=inbound('original',-3,10,2),replacement=inbound('replacement',-1,2,repeated?0.4:0);
+ const refund=(source,days,qty,status='C')=>({
+  ...linkedReceipt,id:'return-'+source.id,bill_no:'RET-'+source.id,bill_date:dayAtOffset(days),bill_status:status,
+  material_entity:[{id:'row',seq:1,src_bill_type_id:'pur_bill_inbound',src_inter_id:source.id,src_entry_id:'row',src_bill_no:source.bill_no,
+   material_number:'BL-SYN',unit_id:'main-unit',qty,base_qty:qty,aux_unit_id:'aux-unit',aux_qty:qty*2}]
+ });
+ const refunds=[refund(original,-2,2)];
+ if(repeated)refunds.push(refund(replacement,0,0.4,mode==='return-unapproved'?'Z':'C'));
+ return {pur_inbound:[replacement,original],pur_ret:refunds};
+}
 globalThis.fetch=async(input,init)=>{
  calls++;const u=new URL(input);
  if(u.pathname.endsWith('push_app_authorize'))return Response.json({code:200,data:[{clientId:settings.DOON_KINGDEE_CLIENT_ID,outerInstanceId:settings.DOON_KINGDEE_INSTANCE_ID,accountId:settings.DOON_KINGDEE_ACCOUNT_ID,status:1,appKey:'key',appSecret:'secret',domain:'https://tf.jdy.com'}]});
@@ -79,6 +96,22 @@ globalThis.fetch=async(input,init)=>{
   if(mode==='short'&&page===2)rs.pop();if(mode==='duplicate'&&page===2)rs[0].id='0';
   if(mode==='source-race'&&page===1){const marker=rows().find(r=>r.kind==='kingdee_pending_sync_state');marker.otherWriter='synthetic-newer-sync';db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify(marker),marker.id);db.exec('UPDATE workspace_revision SET revision=revision+1')}
   return Response.json({errcode:0,data:{count:eligible.length,page,page_size:30,current_page_size:rs.length,rows:rs}});}
+ if(mode.startsWith('return-')&&!u.pathname.endsWith('/pur_order_detail')){
+  const [,type,detail]=u.pathname.match(/^\/jdy\/v2\/scm\/(pur_inbound|pur_ret)(_detail)?$/);
+  const documents=returnDocuments()[type];
+  if(detail){
+   const doc=documents.find(d=>d.id===u.searchParams.get('id'));
+   assert(doc);
+   if(mode==='return-incomplete'&&doc.id==='return-replacement')doc.material_entity=null;
+   return Response.json({errcode:0,data:doc});
+  }
+  assert.equal(u.searchParams.get('supplier_number'),'SYN-SUP-CODE');
+  assert.equal(u.searchParams.get('material_number'),'BL-SYN');
+  assert.equal(u.searchParams.get('bill_status'),null);
+  assert.equal(u.searchParams.get('page'),'1');assert.equal(u.searchParams.get('page_size'),'100');
+  const headers=documents.map(({material_entity,...header})=>header);
+  return Response.json({errcode:0,data:{count:headers.length,total_page:1,page:1,page_size:100,current_page_size:headers.length,rows:headers}});
+ }
  if(u.pathname.endsWith('/pur_inbound')){
   assert.equal(u.searchParams.get('material_number'),'BL-SYN');assert.equal(u.searchParams.get('supplier_number'),'SYN-SUP-CODE');assert.equal(u.searchParams.get('start_bill_date'),latestStart);
   if(mode.startsWith('batch-')){
@@ -103,11 +136,14 @@ globalThis.fetch=async(input,init)=>{
   return Response.json({errcode:0,data:{...linkedReceipt,material_entity}});
  }
  assert.equal(u.pathname,'/jdy/v2/scm/pur_order_detail');const id=Number(u.searchParams.get('id'));assert(id>=30);const s=summary(id);assert.notEqual(s.io_status,'A');
- const linked=id===30&&(mode.startsWith('batch-')||['receipt-linked','receipt-incomplete'].includes(mode));
+ const returned=id===30&&mode.startsWith('return-'),received=returned&&mode==='return-received';
+ const linked=id===30&&(returned||mode.startsWith('batch-')||['receipt-linked','receipt-incomplete'].includes(mode));
  return Response.json({errcode:0,data:{...s,id:mode==='identity'&&id===30?'wrong':s.id,bill_close_state:'C',material_entity:[{
   id:'line-'+id,material_number:'MAT',material_name:'Synthetic item',unit_name:mode==='missing-field'&&id===30?'':'件',qty:mode==='changed'&&id===30?20:10,delivery_date:'2026-01-05',
   entry_realio_status:id===31||mode==='line-complete'&&id===30?'C':mode==='unknown-line-inbound'&&id===30?'UNKNOWN':id===30?'Z':'A',entry_ios_tatus:id===31?'A':'C',close_state:'1',
   ...(linked?{material_number:'BL-SYN',in_qty:mode.startsWith('batch-')?3.01:9.6,return_qty:0,return_qty_unit:0,unit_id:'main-unit',aux_unit_name:'箱',aux_qty:20,aux_unit_id:'aux-unit'}:{}),
+  ...(returned?{base_qty:10,return_qty:received?2:2.4,in_qty:received?10:9.6,un_out_qty:received?0:0.4,
+   entry_realio_status:received?'C':'Z',entry_ios_tatus:received?'C':'Z',close_state:received?'0':'1'}:{}),
  }]}});
 };
 try{
@@ -146,6 +182,29 @@ try{
  assert.deepEqual(await run({requestId:weeklyId,lease,weekly:true}),weeklyResult);
  await assert.rejects(()=>run({requestId:weeklyId,lease}),/冲突/);
  assert.equal(calls,afterWeeklyCalls);
+ for(const [scenario,expected,requests] of [['return-received',['10','20'],5],['return-repeated',['9.6','19.2'],6]]){
+  mode=scenario;
+  const input={requestId:randomUUID(),lease,weekly:true};
+  const result=await run(input);
+  assert.equal(result.changed,1);
+  assert.deepEqual(linkedAmounts(),expected);
+  const line=rows().find(r=>r.kind==='kingdee_pending_api_row'&&r.row.values[14]==='30');
+  const receipt=rows().find(r=>r.id===line.batchId);
+  assert.equal(receipt.weekly,true);
+  assert.deepEqual(receipt.receiptReads,{requests,batches:1,retries:0});
+  const after=calls;
+  assert.deepEqual(await run(input),result);
+  assert.equal(calls,after);
+ }
+ mode='return-incomplete';
+ const beforeReturns=JSON.stringify(rows());
+ await assert.rejects(()=>run({requestId:randomUUID(),lease,weekly:true}),/退货|入库/);
+ assert.equal(JSON.stringify(rows()),beforeReturns);
+ assert.deepEqual(linkedAmounts(),['9.6','19.2']);
+ mode='return-unapproved';
+ assert.equal((await run({requestId:randomUUID(),lease,weekly:true})).changed,1);
+ assert.deepEqual(linkedAmounts(),['','']);
+ console.log('PASS weekly receipts: same-order replacement, another return, net quantities, replay, incomplete and unapproved returns');
  const sameAccount={...settings,accountId:settings.DOON_KINGDEE_ACCOUNT_ID,clientId:settings.DOON_KINGDEE_CLIENT_ID,instanceId:settings.DOON_KINGDEE_INSTANCE_ID};
  const oldest=structuredClone(olderRow);oldest.row.values[1]=dayAtOffset(-400);
  const foreignOld=structuredClone(oldest);foreignOld.accountId='other';foreignOld.row.values[1]=dayAtOffset(-500);

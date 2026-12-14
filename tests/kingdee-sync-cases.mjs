@@ -40,6 +40,42 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
   });
   receiptLists.set(fixture.material,headers);
  }
+ const reshipId='same-order-reship',reshipMaterial='BL-SYN-RESHIP';
+ const reshipLines=[
+  {in_qty:10,return_qty:2,un_out_qty:0,close_state:'1',entry_realio_status:'C',entry_ios_tatus:'C'},
+  {in_qty:3.75,return_qty:1.25,un_out_qty:6.25,close_state:'2',entry_realio_status:'Z',entry_ios_tatus:'Z'},
+  {in_qty:11,return_qty:1,un_out_qty:-1,close_state:'0',entry_realio_status:'C',entry_ios_tatus:'C'},
+ ];
+ const inboundBills=['original','replacement'].map(name=>receiptSummary(name,{}));
+ receiptLists.set(reshipMaterial,inboundBills);
+ const movements=[
+  [[10,2,2],[4,0.8,1],[10,2,1]],
+  [[2,0.4,0],[1,0.2,0.25],[2,0.4,0]],
+ ];
+ for(const [bill,header] of inboundBills.entries()){
+  const lines=movements[bill].map(([qty,aux_qty,return_qty],index)=>({
+   src_entry_id:'line-'+reshipId+'-'+index,src_bill_no:'SYNC-PO-'+reshipId,qty,base_qty:qty,aux_qty,return_qty,
+  }));
+  receiptDetails.set(header.id,{id:reshipId,header,fixture:{material:reshipMaterial,lines}});
+ }
+ const pagedReturns=()=>mode==='return-missing-page'||mode==='return-paged';
+ const returnHeaders=()=>Array.from({length:pagedReturns()?101:2},(_,index)=>({
+  id:'ret-'+index,bill_no:'SYN-RET-'+index,bill_date:today,supplier_id:'SYNC-SUP',supplier_number:'SYN-SUP-CODE',
+  bill_status:mode==='return-unapproved'&&index===1?'Z':'C',
+ }));
+ function returnedLines(position){
+  const index=[0,pagedReturns()?100:1].indexOf(position);
+  const original=inboundBills[index];
+  if(!original)return [{id:'other-'+position,src_bill_type_id:'pur_bill_inbound',src_inter_id:'other-inbound',src_entry_id:'other-line',
+   src_bill_no:'SYN-OTHER',material_number:reshipMaterial,unit_id:'main-unit',qty:1,base_qty:1}];
+  return movements[index].flatMap(([,,qty],line)=>{
+   if(!qty)return [];
+   const sourceLine=mode==='return-swapped-lines'&&index===0&&line<2?1-line:line;
+   return [{id:'ret-line-'+index+'-'+line,src_bill_type_id:'pur_bill_inbound',src_bill_no:mode==='return-wrong-number'&&line===0?'SYN-OTHER':original.bill_no,
+    src_inter_id:original.id,src_entry_id:'inbound-line-'+original.id+'-'+sourceLine,material_number:reshipMaterial,
+    qty,base_qty:qty,unit_id:'main-unit',unit_name:'副',aux_unit_id:mode==='return-wrong-aux'&&line===2?'wrong-aux':'aux-unit',aux_qty:qty/5}];
+  });
+ }
  const ids=()=>{
   if(mode==='legacy')return Array.from({length:32},(_,i)=>String(i+1));
   if(mode==='excluded-page')return Array.from({length:60},(_,i)=>'page-'+i);
@@ -47,6 +83,7 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
   if(mode==='wide')return ['wide',...Array.from({length:29},(_,i)=>'wide-other-'+i)];
   if(mode==='date-window')return ['outside-date','inside-date','today-date'];
   if(mode==='receipts')return Object.keys(receiptOrders);
+  if(mode.startsWith('return-'))return ['new-'+mode,reshipId];
   if(mode==='missing-receipt-page'||mode==='bad-receipt-detail')return ['new-before-receipt-failure','receipt-paged'];
   return [...(mode==='one-new'?['new']:mode==='retry-new'?['retry']:[]),...Array.from({length:30},(_,i)=>'bulk-'+i)].slice(0,30);
  };
@@ -90,6 +127,20 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
    }));
    return Response.json({errcode:0,data:{...header,material_entity}});
   }
+  if(u.pathname.endsWith('/pur_ret')){
+   assert.equal(u.searchParams.get('material_number'),reshipMaterial);
+   assert.equal(u.searchParams.get('supplier_number'),'SYN-SUP-CODE');assert.equal(u.searchParams.get('start_bill_date'),today);
+   assert.equal(u.searchParams.get('bill_status'),null);
+   const all=returnHeaders(),page=Number(u.searchParams.get('page')),pageSize=Number(u.searchParams.get('page_size'));
+   assert.equal(pageSize,100);
+   const rows=mode==='return-missing-page'&&page===2?[]:all.slice((page-1)*pageSize,page*pageSize);
+   return Response.json({errcode:0,data:{count:all.length,total_page:Math.ceil(all.length/pageSize),page,page_size:pageSize,current_page_size:rows.length,rows}});
+  }
+  if(u.pathname.endsWith('/pur_ret_detail')){
+   const header=returnHeaders().find(row=>row.id===u.searchParams.get('id'));assert(header);
+   const material_entity=mode==='return-bad-detail'&&header.id==='ret-1'?null:returnedLines(Number(header.id.slice(4)));
+   return Response.json({errcode:0,data:{...header,material_entity}});
+  }
   assert.equal(u.pathname,'/jdy/v2/scm/pur_order_detail');active++;peak=Math.max(peak,active);
   try{
    await new Promise(resolve=>setTimeout(resolve,2));
@@ -99,6 +150,11 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
     ...(id==='short-a'?{aux_unit_name:'箱',aux_qty:1.25}:id==='short-z'?{aux_unit_name:'箱',aux_qty:0}:{}),
    }))};
    const fixture=receiptOrders[id];
+   if(id===reshipId)detail.material_entity=reshipLines.map((patch,index)=>({
+    ...detail.material_entity[0],id:'line-'+id+'-'+index,material_number:reshipMaterial,qty:10,base_qty:10,unit_id:'main-unit',
+    return_qty_unit:0,aux_unit_id:'aux-unit',aux_unit_name:'箱',aux_qty:2,...patch,
+    ...(mode==='return-order-conflicts'?[{un_out_qty:1},{return_qty:1},{return_qty_unit:2}][index]:{}),
+   }));
    if(fixture)Object.assign(detail.material_entity[0],{
     material_number:fixture.material,unit_id:'main-unit',qty:fixture.quantity??100,entry_realio_status:'Z',entry_ios_tatus:'Z',
     in_qty:fixture.executed??96,return_qty:fixture.orderReturn??0,return_qty_unit:fixture.orderReturn??0,
@@ -185,7 +241,8 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
   const linkedCalls=calls.slice(beforeReceipts).filter(call=>call.path.endsWith('/pur_inbound_detail'));
   assert(linkedCalls.some(call=>call.id==='inbound-receipt-bl'));
   assert(!linkedCalls.some(call=>call.id==='inbound-receipt-order-return'));
-  pass('仅按关联且已审核的入库分录回读实际数量，BL 辅助量核对单位，退货、未审核或数量对不上时留空');
+  assert(!calls.slice(beforeReceipts).some(call=>call.path.endsWith('/pur_ret')||call.path.endsWith('/pur_ret_detail')));
+  pass('仅按关联且已审核的入库分录回读实际数量，BL 辅助量核对单位，退货依据不足、未审核或数量对不上时留空');
   const pagedLists=calls.slice(beforeReceipts).filter(call=>call.path.endsWith('/pur_inbound')&&call.material==='BL-SYN-PAGED');
   assert.deepEqual(pagedLists.map(call=>call.page),['1','2','3','4']);
   const pagedDetails=linkedCalls.filter(call=>call.id.startsWith('inbound-receipt-paged-')).map(call=>call.id);
@@ -203,6 +260,46 @@ export async function testKingdeeSync({call,ok,api,identity,admin,clerk,files,ra
    assert.equal((await ok('kingdee-sync-result?requestId='+key.requestId)).status,'not-completed');
   }
   pass('入库单第二页缺失或详情格式异常时整批失败，原入库数量和成功时间不变，不生成成功回执');
+  const netAmounts=async()=>{
+   const snapshot=(await ok('kingdee-pending-data')).snapshot;
+   const lineColumn=snapshot.headers.indexOf('金蝶行 ID');
+   return reshipLines.map((_,index)=>{
+    const row=snapshot.rows.find(r=>r.values[receiptOrderColumn]===reshipId&&r.values[lineColumn]==='line-'+reshipId+'-'+index);
+    assert.equal(row.values[snapshot.headers.indexOf('行关闭状态')],['未关闭','手动关闭','已关闭'][index]);
+    return receiptColumns.map(column=>row.values[column]);
+   });
+  };
+  const net=[[10,2],[3.75,0.75],[11,2.2]],blank=[null,null];
+  for(const [scenario,expected] of [
+   ['return-unapproved',[net[0],blank,net[2]]],
+   ['return-swapped-lines',[blank,blank,net[2]]],
+   ['return-wrong-number',[blank,net[1],net[2]]],
+   ['return-wrong-aux',[net[0],net[1],[11,null]]],
+   ['return-order-conflicts',[blank,blank,blank]],
+   ['return-ok',net],
+   ['return-paged',net],
+  ]){
+   mode=scenario;const start=calls.length;
+   assert.equal((await ok('kingdee-sync-run',uuid())).selected,4);
+   assert.deepEqual(await netAmounts(),expected,scenario);
+   const reads=calls.slice(start);
+   assert.deepEqual(reads.filter(c=>c.path.endsWith('/pur_ret')).map(c=>c.page),pagedReturns()?['1','2']:['1']);
+   assert.deepEqual(reads.filter(c=>c.path.endsWith('/pur_ret_detail')).map(c=>c.id),returnHeaders().map(header=>header.id));
+  }
+  pass('同单同商品按入库分录跨批核对退货、重发及再次退货，保留手动关闭行的净量和超收量，来源、审核、数量或单位冲突只影响对应数量');
+  for(const failure of ['return-bad-detail','return-missing-page']){
+   mode=failure;
+   const key=uuid(),beforeFailure=JSON.stringify(rawRecords()),start=calls.length;
+   const response=await call('kingdee-sync-run',key);
+   assert.equal(response.status,502);assert.match((await response.json()).error,/退货单|入库单/);
+   const attempted=calls.slice(start);
+   if(mode==='return-missing-page')assert(attempted.some(c=>c.path.endsWith('/pur_ret')&&c.page==='2'));
+   else assert(attempted.some(c=>c.path.endsWith('/pur_ret_detail')&&c.id==='ret-1'));
+   assert.equal(JSON.stringify(rawRecords()),beforeFailure);
+   assert.equal((await ok('kingdee-sync-result?requestId='+key.requestId)).status,'not-completed');
+   assert.deepEqual(await netAmounts(),net);
+  }
+  pass('退货单缺页或详情损坏时手动同步整批失败，保留已核实净入库量、原单和上次成功时间');
   before=JSON.stringify(rawRecords());mode='network';assert((await call('kingdee-sync-run',uuid())).status>=400);assert.equal(JSON.stringify(rawRecords()),before);
   const afterRecords=new Map(rawRecords().map(record=>[record.id,record]));for(const original of originals)assert.deepEqual(afterRecords.get(original.id),original);assert.deepEqual(files,beforeFiles);
   assert(calls.every(c=>c.method==='GET'||c.path==='/jdyconnector/app_management/push_app_authorize'));assert(rawRecords().filter(r=>r.kind==='kingdee_sync_receipt').every(r=>r.inserted<=30));
