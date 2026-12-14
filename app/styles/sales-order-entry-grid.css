@@ -43,6 +43,11 @@
   line-height: 1.6;
   color: var(--text-2);
 }
+.sales-order-entry .soe-grid-hints [role="status"]:not(:empty) {
+  margin-right: 12px;
+  color: var(--brand-h);
+  font-weight: 600;
+}
 .sales-order-entry .soe-editor .soe-table-scroll .excel-view-tip {display:none}
 .sales-order-entry .soe-table-scroll .excel-view-bar {margin-bottom:8px}
 .sales-order-entry .soe-table-scroll table.excel-table.soe-grid {
@@ -86,12 +91,38 @@
 }
 .sales-order-entry .soe-grid .excel-filter-trigger:not(.is-sorted,.is-filtered) {color:var(--text-2)}
 .sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody:not([data-excel-ui]) > tr > td {
+  position: relative;
   height: var(--soe-cell-height);
   padding: 0;
   text-align: left;
   font-size: 13px;
   vertical-align: middle;
   scroll-margin-inline: 4px;
+}
+.sales-order-entry .soe-grid .soe-fill-handle {
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 15px;
+  height: 15px;
+  z-index: 1;
+  cursor: crosshair;
+  user-select: none;
+  visibility: hidden;
+}
+.sales-order-entry .soe-grid td:is(:hover,[data-picked]) > .soe-fill-handle {visibility:visible}
+.sales-order-entry .soe-grid .soe-fill-handle::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--surface);
+  background: var(--brand);
+}
+.sales-order-entry .soe-grid .soe-fill-handle:hover::after {
+  width: 12px;
+  height: 12px;
+  background: var(--brand-h);
 }
 .sales-order-entry .soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody > tr > td[data-picked] {
   background-color: var(--brand-50);

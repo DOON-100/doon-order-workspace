@@ -3,10 +3,11 @@
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent} from 'react'
 import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, Plus, Trash2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
+import {DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {
-  analyze, inactiveLensColor, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
+  analyze, inactiveLensColor, isBlankLine, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
   normalizeMoney, normalizeUnit, parseMaterial, unitTypes, type Issue, type SalesDraft, type SalesLine
 } from '@/lib/sales-order-entry'
 import {isTbc, pOptions, unitNames} from '@/lib/sales-order-translate'
@@ -16,12 +17,20 @@ import {parseExcelClipboard} from './excel-clipboard'
 import {Pager} from './ledger-panels'
 import {SalesEntryImage, salesEntryImage} from './sales-order-entry-image'
 import {SalesEntryDate} from './sales-order-entry-header'
+import {EntryDialog} from './sales-order-entry-history'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {Field} from './ui'
 import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
+type FillPlan = {
+  before:SalesLine[]
+  after:SalesLine[]
+  conflicts:number[]
+  count:number
+  reserved:boolean
+}
 type Column = {
   field: Exclude<keyof SalesLine,'urgent'|'pFields'> | 'item' | 'amount' | 'part'
   en: string
@@ -138,6 +147,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const [mode,setMode] = useState('sheet')
   const [area,setArea] = useState<Area|null>(null)
   const [message,setMessage] = useState('')
+  const [pending,setPending] = useState<FillPlan|null>(null)
+  const [notice,setNotice] = useState('')
   const [reading,setReading] = useState<number|null>(null)
   const [editingRows,setEditingRows] = useState<number[]|null>(null)
   const table = useRef<HTMLTableElement>(null)
@@ -175,7 +186,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const sheet = mode === 'sheet'
   const hidden = (col:number) => table.current?.tHead?.rows[0].cells[col]?.hasAttribute('data-excel-hidden')
   const visible = (from:number,to:number) => columns.map((_,i)=>i).filter(i=>i>=from && i<=to && !hidden(i))
-  const reset = () => {setArea(null);setEditingRows(null);setPage(0)}
+  const reset = () => {setArea(null);setEditingRows(null);setPage(0);setNotice('')}
   const filterModel = {...filters,rows,
     setFilter:(...args:Parameters<typeof filters.setFilter>)=>{reset();filters.setFilter(...args)},
     clearFilters:()=>{reset();filters.clearFilters()},
@@ -217,6 +228,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     const next = lines.slice()
     next[row] = update(lines[row])
     setMessage('')
+    setNotice('')
     onChange(next)
   },[])
   const change = useCallback((row:number,column:Column,value:string) => {
@@ -261,8 +273,24 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     focus(row,'drawing')
   }
 
+  function applyFill(plan:FillPlan,blanksOnly=false) {
+    setPending(null)
+    if (disabled || plan.before !== lines) return
+    const count = plan.count - (blanksOnly ? plan.conflicts.length : 0)
+    if (!count) {
+      setNotice('没有需要填充的单元格')
+      return
+    }
+    const next = plan.after.slice()
+    if (blanksOnly) for (const row of plan.conflicts) next[row] = lines[row]
+    onChange(next)
+    setNotice('已填充 '+count+' 个单元格')
+  }
+
   function batch(action:'down'|'column'|'clear'|'uniform'|'paste',matrix?:string[][]) {
     if (!active || disabled) return
+    setNotice('')
+    setMessage('')
     const from = active.start
     const next = lines.slice()
     const cols = visible(left,right)
@@ -271,21 +299,39 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     const pasted = matrix && !(single && multi)
     const selected = pasted ? visible(left,columns.length-1) : action === 'column' ? visible(from.col,from.col) : cols
     const source = readValue(line,columns[from.col],pColumns)
-    if (!clear && !matrix && action !== 'down' && from.col === 1) return
-    const begin = action === 'column' ? 0 : top
-    const end = pasted ? top + matrix.length - 1 : action === 'column' ? rows.length - 1 : bottom
+    const down = action === 'down'
+    if (!clear && !matrix && !down && from.col === 1) return
+    const auto = down && !multi
+    const above = auto && !source.trim()
+    if (auto && (from.col < 2 || !selected.length || inactiveLensColor(keyOf(columns[from.col]),lensTypeFor(line,pColumns)))) {
+      setNotice('请选择可填写的文字、数字或选项')
+      return
+    }
+    if (above && (!top || !readValue(rows[top-1].line,columns[from.col],pColumns).trim())) {
+      setNotice('请先在当前格或上一格填写内容')
+      return
+    }
+    if (down && !auto && top === bottom) {
+      setNotice('请选中单个来源格，或向下框选多行')
+      return
+    }
+    const begin = action === 'column' ? 0 : down && !above ? top+1 : top
+    const end = pasted ? top + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : bottom
+    const reserved = auto && !above && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
+    const fill:FillPlan = {before:lines,after:next,conflicts:[],count:0,reserved}
     if (pasted && matrix[0].length > selected.length) throw new Error('粘贴列数超过表头，请先调整表头。')
     if (end >= rows.length && (sort || filtered)) throw new Error('粘贴范围超过当前可见行，请先取消筛选和排序。')
     if (end >= maxRows) throw new Error('粘贴后将超过 1000 行，请拆分订单。')
     for (let i = begin; i <= end; i++) {
       const row = rows[i]?.row ?? i
       let result = next[row] || newLine()
+      if (auto && !above && !reserved && isBlankLine(result)) continue
       const values = pasted ? matrix[i-top] : null
       for (let j = 0; j < (values?.length ?? selected.length); j++) {
         const column = columns[selected[j]]
         if (column.field === 'item' || column.field === 'amount') continue
         if (column.field === 'image' && !clear) continue
-        const raw = clear ? '' : action === 'down' ? readValue(rows[top].line,column,pColumns)
+        const raw = clear ? '' : down ? readValue(rows[above ? top-1 : top].line,column,pColumns)
           : values?.[j] ?? matrix?.[0][0] ?? source
         if (!raw && values && column.field === 'lensType' && j > 0 && columns[selected[j-1]].field === 'material'
           && parseMaterial(values[j-1]).lensType) continue
@@ -293,11 +339,21 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           if (values && raw.trim() && !/^[-—–/]+$/.test(raw.trim())) throw new Error('第 '+(row+1)+' 行的'+column.zh+'与镜片类型不符。')
           continue
         }
+        if (down) {
+          const existing = readValue(result,column,pColumns)
+          if (!raw.trim() || raw === existing) continue
+          if (auto && existing.trim()) fill.conflicts.push(row)
+          fill.count++
+        }
         result = pasteValue(result,column,raw,row)
       }
       next[row] = result
     }
-    setMessage('')
+    if (down) {
+      if (fill.count && (reserved || fill.conflicts.length)) setPending(fill)
+      else applyFill(fill)
+      return
+    }
     onChange(next)
     if (pasted) setArea({start:{row:rows[top].row,col:left},end:{row:rows[end]?.row ?? end,col:selected[matrix[0].length-1]}})
   }
@@ -356,6 +412,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   function locate(row:number,col:number) {
     setArea(cellArea({row,col}))
     setMessage('')
+    setNotice('')
   }
 
   function switchMode(next:string,row = index) {
@@ -425,14 +482,29 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           : '未选中'}</output>
         <div className="soe-grid-actions">
           <Button type="button" variant="ghost" size="sm" disabled={disabled || !current.length} onClick={selectAll}>全选本页</Button>
-          <Button type="button" variant="outline" size="sm" title="Ctrl+D" disabled={disabled || top === bottom} onClick={()=>run('down')}><ArrowDownToLine/>向下填充</Button>
+          <Button type="button" variant="outline" size="sm" title="向下填充明细，空格可从上一行复制 (Ctrl+D)"
+            disabled={disabled || !active || (!multi && active.start.col < 2)}
+            onMouseDown={event=>event.preventDefault()} onClick={()=>run('down')}><ArrowDownToLine/>向下填充</Button>
           <Button type="button" variant="outline" size="sm" title="将当前格的值填入筛选后的所有行"
             disabled={disabled || !active || active.start.col < 2} onClick={()=>run('column')}><Columns3/>整列同填</Button>
           <Button type="button" variant="ghost" size="sm" title="Delete" disabled={disabled || !active} onClick={()=>run('clear')}><Eraser/>清空选区</Button>
           {rowTools}
         </div>
       </div>
-      <div className="soe-grid-hints">从 Excel 粘贴多行多列 · 拖拽或 Shift + 单击框选 · Ctrl + D 向下填充 · Ctrl + Enter 统一填入 · 点击件号设置交期</div>
+      <div className="soe-grid-hints">
+        <span role="status">{notice}</span>
+        双击单元格右下角或 Ctrl + D 向下填充 · 拖拽或 Shift + 单击框选 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
+      </div>
+      {pending && <EntryDialog title={pending.reserved ? '填充预留行' : '确认向下填充'} close={()=>setPending(null)}
+        description={pending.reserved ? '下方只有空白预留行。是否填入其中 '+pending.count+' 行？填入后请补齐这些行的订单信息。'
+          : '将填充 '+pending.count+' 个单元格，其中 '+pending.conflicts.length+' 个已有不同内容。'}>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={()=>setPending(null)}>取消</Button>
+          {!pending.reserved && pending.count>pending.conflicts.length &&
+            <Button type="button" variant="outline" disabled={disabled} onClick={()=>applyFill(pending,true)}>只填空白</Button>}
+          <Button type="button" disabled={disabled} onClick={()=>applyFill(pending)}>{pending.reserved ? '确认填充' : '确认覆盖'}</Button>
+        </DialogFooter>
+      </EntryDialog>}
       <div className="soe-table-scroll">
         <ExcelTable ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
           <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
@@ -481,6 +553,16 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
                   }}>
                   {col === 0 ? <button type="button" className="soe-row-number" title="逐行填写与交期" aria-label={'填写第 '+(row+1)+' 行'}
                     onClick={()=>switchMode('form',row)}>{row+1}</button> : editor(row,column)}
+                  {!disabled && col>=2 && editable && values[col].trim() &&
+                    <span className="soe-fill-handle" data-excel-ui="" aria-hidden="true" title="双击向下填充此列"
+                      onPointerDown={event=>{
+                        event.stopPropagation()
+                        event.preventDefault()
+                        if (event.button !== 0) return
+                        locate(row,col)
+                        event.currentTarget.parentElement?.querySelector<HTMLElement>('input,textarea')?.focus({preventScroll:true})
+                      }}
+                      onDoubleClick={event=>{event.preventDefault();run('down')}}/>}
                 </td>
               })}
             </tr>)}
