@@ -405,7 +405,8 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
       {ready&&<>
         <section className="soe-section" ref={editor}>
           <header><h3>客户英文订单表 <em>已填 {report.resolved.length} 行 / 共 {draft.lines.length} 行</em></h3>{teamName&&<small>{teamName}</small>}</header>
-          <SalesOrderEntryGrid key={serial+'-'+draft.pColumns.join()} draft={draft} onChange={lines=>edit(newLines(draft,lines))}
+          <SalesOrderEntryGrid key={serial+'-'+draft.pColumns.join()} draft={draft}
+            onChange={(lines,zhOverrides)=>edit(zhOverrides?{lines,zhOverrides}:newLines(draft,lines))}
             summary={report} issue={issue} disabled={busy}/>
         </section>
         <OrderNoteEditor key={serial} value={draft.note} edit={edit} busy={busy} run={run}/>

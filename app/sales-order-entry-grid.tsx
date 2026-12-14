@@ -24,7 +24,7 @@ import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
-type HistoryEntry = {lines:SalesLine[];area:Area|null}
+type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;area:Area|null}
 type TypingState = {row:number;col:number;at:number}
 type FillPlan = {
   before:SalesLine[]
@@ -46,7 +46,7 @@ type Column = {
 }
 type GridProps = {
   draft: SalesDraft
-  onChange: (lines:SalesLine[]) => void
+  onChange: (lines:SalesLine[],zhOverrides?:Record<string,string>) => void
   summary?: Pick<ReturnType<typeof analyze>,'total'|'totalQuantity'|'resolved'>
   issue?: Issue|null
   disabled?: boolean
@@ -162,8 +162,6 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const undoStack = useRef<HistoryEntry[]>([])
   const redoStack = useRef<HistoryEntry[]>([])
   const lastTyping = useRef<TypingState|null>(null)
-  const latest = useRef({lines,onChange,disabled,area})
-  useLayoutEffect(() => { latest.current = {lines,onChange,disabled,area} })
   const rows = useMemo(() => {
     if (editingRows) return editingRows.map(index => records[index]).filter(Boolean)
     if (!sort) return filters.rows
@@ -190,6 +188,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const line = lines[index]
   const {total,totalQuantity,resolved} = useMemo(()=>summary ?? analyze(draft),[summary,draft])
   const sheet = mode === 'sheet'
+  const latest = useRef({lines,zhOverrides:draft.zhOverrides,onChange,disabled,area,sheet,columns,rows})
+  useLayoutEffect(() => { latest.current = {lines,zhOverrides:draft.zhOverrides,onChange,disabled,area,sheet,columns,rows} })
   const hidden = (col:number) => table.current?.tHead?.rows[0].cells[col]?.hasAttribute('data-excel-hidden')
   const visible = (from:number,to:number) => columns.map((_,i)=>i).filter(i=>i>=from && i<=to && !hidden(i))
   const reset = () => {setArea(null);setEditingRows(null);setPage(0);setNotice('')}
@@ -208,12 +208,17 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     }
   },[])
 
-  function focus(row:number,field:string) {
-    requestAnimationFrame(() => {
+  function focus(row:number,field:string,clearSelection=false) {
+    const apply = () => {
       const target = root.current?.querySelector<HTMLElement>('[data-soe-row="'+row+'"] [data-field="'+field+'"]')
-      target?.scrollIntoView({block:'nearest',inline:'nearest'})
-      target?.querySelector<HTMLElement>('input[aria-label],textarea')?.focus({preventScroll:true})
-    })
+      if (!target) return false
+      target.scrollIntoView({block:'nearest',inline:'nearest'})
+      const input = target.querySelector<HTMLElement>('input[aria-label],textarea')
+      input?.focus({preventScroll:true})
+      if (clearSelection) clearTextSelection()
+      return true
+    }
+    if (!apply()) requestAnimationFrame(() => { apply() })
   }
   useEffect(() => {
     if (!issue || (issue.row === null && issue.field !== 'items')) return
@@ -233,14 +238,14 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   },[])
 
   const commitLines = useCallback((next:SalesLine[],typing?:{row:number;col:number}) => {
-    const {lines:before,onChange,area:currentArea} = latest.current
+    const {lines:before,zhOverrides,onChange,area:currentArea} = latest.current
     if (next === before) return
     const now = Date.now()
     const merge = typing && lastTyping.current &&
       lastTyping.current.row === typing.row && lastTyping.current.col === typing.col &&
       now - lastTyping.current.at <= typingMergeMs && undoStack.current.length > 0
     if (!merge) {
-      undoStack.current.push({lines:before,area:currentArea})
+      undoStack.current.push({lines:before,zhOverrides,area:currentArea})
       if (undoStack.current.length > maxHistory) undoStack.current.shift()
     }
     redoStack.current = []
@@ -250,21 +255,31 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   },[syncHistory])
 
   const restoreHistory = useCallback((direction:'undo'|'redo') => {
-    const {lines:currentLines,onChange,disabled:isDisabled,area:currentArea} = latest.current
+    const {lines:currentLines,zhOverrides:currentOverrides,onChange,disabled:isDisabled,area:currentArea,sheet:isSheet,columns:cols,rows:visibleRows} = latest.current
     if (isDisabled) return
     const source = direction === 'undo' ? undoStack.current : redoStack.current
     const target = direction === 'undo' ? redoStack.current : undoStack.current
     const entry = source.pop()
     if (!entry) return
-    target.push({lines:currentLines,area:currentArea})
+    target.push({lines:currentLines,zhOverrides:currentOverrides,area:currentArea})
     if (target.length > maxHistory) target.shift()
     lastTyping.current = null
     syncHistory()
     setPending(null)
     setMessage('')
+    latest.current.area = entry.area
     setArea(entry.area)
     setNotice(direction === 'undo' ? '已撤回上一步修改' : '已重做修改')
-    onChange(entry.lines)
+    onChange(entry.lines,entry.zhOverrides)
+    if (entry.area && isSheet) {
+      const rowIndex = visibleRows.findIndex(r => r.row === entry.area!.start.row)
+      if (rowIndex >= 0) setPage(Math.floor(rowIndex/pageSize))
+      const col = cols[entry.area.start.col]
+      if (col && entry.area.start.col >= 2 && col.field !== 'amount') focus(entry.area.start.row,keyOf(col))
+      else root.current?.focus({preventScroll:true})
+    } else {
+      root.current?.focus({preventScroll:true})
+    }
   },[syncHistory])
 
   const replaceLine = useCallback((row:number,update:(line:SalesLine)=>SalesLine,typingCol?:number) => {
@@ -445,10 +460,13 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     if (!origin) return
     const column = columns[origin.col]
     lastTyping.current = null
-    const inMulti = !!(multi && active && origin.row === active.start.row && origin.col === active.start.col)
+    const hasTextSelection = event.target.selectionStart !== null && event.target.selectionEnd !== null &&
+      event.target.selectionStart !== event.target.selectionEnd
+    const inMulti = !hasTextSelection && !!(multi && active && origin.row === active.start.row && origin.col === active.start.col)
+    if (!matrix && hasTextSelection && multi) setArea(cellArea(origin))
     if (!matrix && !inMulti && !column.numeric && !column.options) return
     event.preventDefault()
-    run('paste',text,inMulti ? undefined : origin)
+    run('paste',text,!matrix && inMulti ? undefined : origin)
   }
 
   function handleUndoKey(event:KeyboardEvent<HTMLElement>) {
@@ -458,6 +476,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     const key = event.key.toLowerCase()
     if (key !== 'z' && key !== 'y') return
     const target = event.target as HTMLElement
+    if (target instanceof HTMLInputElement && target.getAttribute('aria-expanded') === 'true') return
     if (target.closest('thead,[data-excel-ui]') && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return
     if (key === 'z' && !event.shiftKey) {
       if (!undoStack.current.length) return
@@ -491,16 +510,19 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   function selectAll() {
     const cols = visible(2,columns.length-1).filter(i=>columns[i].field !== 'amount')
     if (!cols.length || !current.length) return
-    setArea({start:{row:current[0].row,col:cols[0]},end:{row:current[current.length-1].row,col:cols[cols.length-1]}})
-    focus(current[0].row,keyOf(columns[cols[0]]))
+    clearTextSelection()
+    const nextArea = {start:{row:current[0].row,col:cols[0]},end:{row:current[current.length-1].row,col:cols[cols.length-1]}}
+    latest.current.area = nextArea
+    setArea(nextArea)
+    focus(current[0].row,keyOf(columns[cols[0]]),true)
   }
 
   function clearTextSelection() {
     window.getSelection()?.removeAllRanges()
     const focused = document.activeElement
-    if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+    if (focused instanceof HTMLTextAreaElement || (focused instanceof HTMLInputElement && typeof focused.selectionStart === 'number')) {
       const pos = focused.selectionEnd ?? focused.value.length
-      focused.setSelectionRange(pos,pos)
+      try { focused.setSelectionRange(pos,pos) } catch {}
     }
   }
 
@@ -548,7 +570,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const due = line?.requestedDelivery || ''
   const delivery = (requestedDelivery:string) => replaceLine(index,item=>({...item,requestedDelivery}))
 
-  return <div ref={root} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
+  return <div ref={root} tabIndex={-1} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
     <div className="soe-grid-head">
       <span>颜色和工艺请优先填写英文，待客户确认可填 <strong>TBC / 待复</strong>。空行不计入订单。</span>
       <div className="soe-grid-actions">
@@ -577,7 +599,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           : '未选中'}</output>
         <div className="soe-grid-actions">
           <Button type="button" variant="ghost" size="sm" title="撤回上一步修改 (Ctrl+Z)"
-            disabled={disabled || !historySize.undo} onClick={()=>restoreHistory('undo')}><Undo2/>撤回</Button>
+            disabled={disabled || !historySize.undo} onMouseDown={event=>event.preventDefault()} onClick={()=>restoreHistory('undo')}><Undo2/>撤回</Button>
           <Button type="button" variant="ghost" size="sm" disabled={disabled || !current.length} onClick={selectAll}>全选本页</Button>
           <Button type="button" variant="outline" size="sm" title="向下填充明细，空格可从上一行复制 (Ctrl+D)"
             disabled={disabled || !active || (!multi && active.start.col < 2)}
@@ -653,7 +675,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
                   }}
                   onFocus={()=>{
                     if (!editable) return
-                    if (active?.start.row !== row || active.start.col !== col) locate(row,col)
+                    const currentArea = latest.current.area
+                    if (currentArea?.start.row !== row || currentArea.start.col !== col) locate(row,col)
                     if ((sort || filtered) && !editingRows) setEditingRows(rows.map(record=>record.row))
                   }}>
                   {col === 0 ? <button type="button" className="soe-row-number" title="逐行填写与交期" aria-label={'填写第 '+(row+1)+' 行'}

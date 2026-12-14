@@ -66,13 +66,19 @@ async function pick(label,text) {
   await input.press('Enter')
 }
 
-async function paste(input,text) {
-  await input.click()
-  await input.evaluate((node,value)=>{
+async function pasteInPlace(input,text) {
+  return input.evaluate((node,value)=>{
     const data=new DataTransfer()
     data.setData('text/plain',value)
-    node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+    const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
+    node.dispatchEvent(event)
+    return event.defaultPrevented
   },text)
+}
+
+async function paste(input,text) {
+  await input.click()
+  await pasteInPlace(input,text)
 }
 
 async function workbook(button,po) {
@@ -271,10 +277,57 @@ try {
   await paste(cell(0,'drawing'),'WRONG1\tWRONG2')
   assert.equal(await cell(0,'drawing').inputValue(),'WRONG1')
   assert.equal(await cell(0,'model').inputValue(),'WRONG2')
+  // P1#1: 多格粘贴后在首格选中字符再原地粘贴单值，不覆盖相邻格
+  await cell(0,'drawing').evaluate(node=>node.setSelectionRange(0,1))
+  assert.equal(await pasteInPlace(cell(0,'drawing'),'Z'),false)
+  assert.equal(await cell(0,'model').inputValue(),'WRONG2')
   await page.keyboard.press('Control+z')
   assert.equal(await cell(0,'drawing').inputValue(),'D001')
   assert.equal(await cell(0,'model').inputValue(),'M001')
-  console.log('PASS 格内拖选不误触跨格多选，多格粘贴与填充均支持 Ctrl+Z 撤回与 Ctrl+Y 重做')
+  // P1#2: 修改图纸号 -> 点客款号 -> Ctrl+Z 后焦点同步回图纸号，Delete 只清空图纸号
+  await cell(0,'drawing').fill('D001X')
+  await cell(0,'model').click()
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'drawing').inputValue(),'D001')
+  assert.equal(await page.evaluate(()=>document.activeElement?.closest('[data-field]')?.dataset.field),'drawing')
+  await page.keyboard.press('Delete')
+  assert.equal(await cell(0,'drawing').inputValue(),'')
+  assert.equal(await cell(0,'model').inputValue(),'M001')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'drawing').inputValue(),'D001')
+  // P2#3: 反向框选（先点第 2 行，Shift 点第 1 行）后原地粘贴两行矩阵，从起点第 2 行开始
+  await cell(1,'drawing').click()
+  await cell(0,'drawing').click({modifiers:['Shift']})
+  await pasteInPlace(cell(1,'drawing'),'REV1\r\nREV2')
+  assert.equal(await cell(0,'drawing').inputValue(),'D001')
+  assert.equal(await cell(1,'drawing').inputValue(),'REV1')
+  assert.equal(await cell(2,'drawing').inputValue(),'REV2')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(1,'drawing').inputValue(),'D002')
+  assert.equal(await cell(2,'drawing').inputValue(),'')
+  // P2#4: 基材下拉搜索框输入关键词后 Ctrl+Z 不误撤回表格修改
+  const matInput=cell(0,'material')
+  await matInput.click()
+  await matInput.fill('TI')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'drawing').inputValue(),'D001')
+  await page.keyboard.press('Escape')
+  // P2#6: 首格 Ctrl+A 后点击全选本页，复制得到整页 TSV 而非首格文字
+  await cell(0,'drawing').click()
+  await page.keyboard.press('Control+a')
+  await editor.getByRole('button',{name:'全选本页',exact:true}).click()
+  const copied=await cell(0,'drawing').evaluate(node=>{
+    const data=new DataTransfer()
+    node.dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}))
+    return data.getData('text/plain')
+  })
+  assert(copied.includes('\t') && copied.includes('\r\n'),'全选本页复制应输出整页 TSV')
+  // P3#7: 勾选抬头 TBC checkbox 后 Shift 点击单元格不抛异常
+  const tbcBox=panel.getByLabel('TBC 待复',{exact:true})
+  await tbcBox.focus()
+  await cell(0,'drawing').click({modifiers:['Shift']})
+  assert.deepEqual(errors,[])
+  console.log('PASS 格内拖选不误触跨格多选，原地粘贴、反向粘贴、全选复制、下拉搜索、TBC 勾选与 Ctrl+Z/Y 均正常')
   assert.equal(await proof.locator('tbody tr').count(),2)
   assert.equal(await proof.locator('th').filter({hasText:/^(Image|Remark)$/}).count(),0)
   assert.equal(await review.count(),1)
@@ -346,6 +399,18 @@ try {
   await translation.fill('亮黑')
   await translation.press('Enter')
   await panel.getByText(/译文已记入/).waitFor()
+  // P2#5 & P3#8: 手工改译文后改英文再点撤回按钮（仅一步历史变 disabled），译文保留且紧接着 Ctrl+Y 可重做
+  await cell(0,'P10').fill('Silver')
+  assert.notEqual(await translation.inputValue(),'亮黑')
+  const undoButton=editor.locator('.soe-grid-toolbar').getByRole('button',{name:'撤回',exact:true})
+  await undoButton.click()
+  assert.equal(await cell(0,'P10').inputValue(),'Black')
+  assert.equal(await translation.inputValue(),'亮黑')
+  await page.keyboard.press('Control+y')
+  assert.equal(await cell(0,'P10').inputValue(),'Silver')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'P10').inputValue(),'Black')
+  assert.equal(await translation.inputValue(),'亮黑')
   await review.click()
   await dialog.getByRole('button',{name:'审核通过并完成开单'}).click()
   await download.waitFor()
@@ -371,6 +436,18 @@ try {
   }
   await button('复制翻单').click()
   await editor.waitFor()
+  // P3#8: 全新表格仅一步历史时点击撤回按钮变禁用，焦点留在表格内，紧接着 Ctrl+Y 仍可重做
+  const freshUndo=editor.locator('.soe-grid-toolbar').getByRole('button',{name:'撤回',exact:true})
+  assert(await freshUndo.isDisabled())
+  await cell(0,'model').fill('M001-COPY')
+  assert(await freshUndo.isEnabled())
+  await freshUndo.click()
+  assert(await freshUndo.isDisabled())
+  assert.equal(await cell(0,'model').inputValue(),'M001')
+  await page.keyboard.press('Control+y')
+  assert.equal(await cell(0,'model').inputValue(),'M001-COPY')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'model').inputValue(),'M001')
   await waitForPo(prefix+'028')
   assert(await po.isEditable())
   await po.fill(firstPo)
