@@ -329,7 +329,10 @@ try {
   assert.deepEqual(errors,[])
   console.log('PASS 格内拖选不误触跨格多选，原地粘贴、反向粘贴、全选复制、下拉搜索、TBC 勾选与 Ctrl+Z/Y 均正常')
   assert.equal(await proof.locator('tbody tr').count(),2)
-  assert.equal(await proof.locator('th').filter({hasText:/^(Image|Remark)$/}).count(),0)
+  assert.equal(await proof.getAttribute('data-kind'),'pmc')
+  assert.equal(await proof.locator('th').filter({hasText:/^(图片|备注)$/}).count(),0)
+  assert.equal(await proof.locator('th').filter({hasText:'订单数量'}).count(),1)
+  assert.equal(await proof.locator('th').filter({hasText:'生产数量'}).count(),1)
   assert.equal(await review.count(),1)
   const dialog=page.getByRole('dialog',{name:'开单自动审核'})
   await review.click()
@@ -341,7 +344,7 @@ try {
   await proof.getByText(firstPo,{exact:true}).waitFor()
   await review.click()
   await dialog.waitFor()
-  for (const text of ['英文单规范','PMC 中文转译','金蝶商品编码','交期完整性']) {
+  for (const text of ['PMC 中文转译','客户英文转译','金蝶商品编码','交期完整性']) {
     assert.equal(await dialog.getByText(text,{exact:true}).count(),1)
   }
   await page.screenshot({path:path.join(artifacts,'review.png'),animations:'disabled'})
@@ -361,8 +364,8 @@ try {
   console.log('PASS 无历史只填年和客户、跨年重取、未填序号阻止审核、手填单号预览与归档、金额按行舍入和单按钮切换')
 
   const exports=[
+    ['PMC 生产单（中文）','生产单',['D001','黑','待复','订单数量','生产数量']],
     ['客户确认单（英文）','客户确认单',['D001','Black','TBC','PCS']],
-    ['PMC 生产单（中文）','PMC 生产单',['D001','黑','待复','生产数量']],
     ['金蝶模板','金蝶模板',['CP-AC-SYNWEB-D001-M001-黑-C01','SYN-PO-01']]
   ]
   for (const [label,title,values] of exports) {
@@ -481,6 +484,56 @@ try {
   await pick('客户',customerCode)
   await waitForPo(prefix+'040')
   console.log('PASS 重号提示后可返回改号，切换客户会清除原客户的手填号并重新查询')
+  // 草稿区：填表到一半直接切走自动存草稿 -> 返回顶部可见可预览可继续编辑 -> 最多保留 3 份 -> 可删除
+  await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
+  await start.click()
+  await editor.waitFor()
+  await cell(0,'drawing').fill('DRAFT-A1')
+  await cell(0,'model').fill('DM-01')
+  await cell(0,'color').fill('C99')
+  await cell(0,'quantity').fill('10')
+  await cell(0,'sourcePrice').fill('5')
+  await cell(0,'P10').fill('单绿AB2600T')
+  await panel.getByLabel('整单备注',{exact:true}).fill('退出自动暂存备注')
+  // 验证直接填中文时：默认 PMC 单直接显示中文，切到客户英文单自动译成英文
+  assert.equal(await proof.getByRole('textbox',{name:'第 1 行 P10 中文译文'}).inputValue(),'单绿AB2600T')
+  await panel.getByRole('tab',{name:'客户确认单（英文）'}).click()
+  assert.equal(await proof.getByRole('textbox',{name:'第 1 行 P10 英文译文'}).inputValue(),'Solid Green AB2600T')
+  await panel.getByRole('tab',{name:'PMC 生产单（中文）'}).click()
+  const otherNav=page.locator('[data-nav-view]:not([data-nav-view="sales-order-entry"])').first()
+  await otherNav.click()
+  await page.locator('[data-nav-view="sales-order-entry"][aria-current="page"]').waitFor({state:'detached'})
+  await page.locator('[data-nav-view="sales-order-entry"]').first().click()
+  const draftBox=panel.locator('section.soe-drafts')
+  await draftBox.waitFor()
+  assert.equal(await draftBox.locator('.soe-draft-card').count(),1)
+  assert((await draftBox.textContent()).includes('1 / 3'))
+  await draftBox.getByRole('button',{name:'预览',exact:true}).first().click()
+  const draftPreview=page.getByRole('dialog')
+  await draftPreview.getByText('DRAFT-A1',{exact:true}).waitFor()
+  await draftPreview.getByText('退出自动暂存备注').waitFor()
+  await draftPreview.getByRole('button',{name:'继续编辑此草稿',exact:true}).click()
+  await draftPreview.waitFor({state:'hidden'})
+  assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1')
+  assert.equal(await panel.getByLabel('整单备注',{exact:true}).inputValue(),'退出自动暂存备注')
+  // 连续新建并手动暂存第 2、3、4 份草稿，最多只保留 3 份
+  for (const tag of ['DRAFT-B2','DRAFT-C3','DRAFT-D4']) {
+    await button('清空当前草稿').click()
+    await page.getByRole('dialog').getByRole('button',{name:'确认清空',exact:true}).click()
+    await pick('客户',customerCode)
+    await pick('订单类别','大货单')
+    await start.click()
+    await editor.waitFor()
+    await cell(0,'drawing').fill(tag)
+    await button('暂存草稿').click()
+    await page.waitForTimeout(80)
+  }
+  assert.equal(await draftBox.locator('.soe-draft-card').count(),3)
+  assert((await draftBox.textContent()).includes('3 / 3'))
+  // 删除其中一份草稿
+  await draftBox.locator('.soe-draft-card').first().getByRole('button',{name:/^删除草稿/}).click()
+  await page.waitForFunction(()=>document.querySelectorAll('section.soe-drafts .soe-draft-card').length===2)
+  console.log('PASS 草稿箱退出自动保存、顶部预览、继续编辑、最多 3 份上限淘汰及手动删除均正常')
   console.log('PASS 图片原件预览、词库改译、保号修订、旧版重导、作废与恢复、翻单可改预填号、样板与大货按客户年度续号')
   assert.deepEqual(errors,[])
   console.log('PASS 三张工作簿可读且内容匹配，编辑后须重新审核，已归档金额未被草稿修改')

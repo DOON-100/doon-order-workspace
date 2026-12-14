@@ -41,6 +41,7 @@ export type SalesDraft = {
   lines: SalesLine[]
   pColumns: string[]
   zhOverrides: Record<string,string>
+  enOverrides?: Record<string,string>
   layoutReady: boolean
 }
 

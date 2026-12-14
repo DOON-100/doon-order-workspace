@@ -24,7 +24,7 @@ import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
-type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;area:Area|null}
+type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;enOverrides?:Record<string,string>;area:Area|null}
 type TypingState = {row:number;col:number;at:number}
 type FillPlan = {
   before:SalesLine[]
@@ -46,7 +46,7 @@ type Column = {
 }
 type GridProps = {
   draft: SalesDraft
-  onChange: (lines:SalesLine[],zhOverrides?:Record<string,string>) => void
+  onChange: (lines:SalesLine[],overrides?:{zhOverrides:Record<string,string>;enOverrides?:Record<string,string>}) => void
   summary?: Pick<ReturnType<typeof analyze>,'total'|'totalQuantity'|'resolved'>
   issue?: Issue|null
   disabled?: boolean
@@ -132,7 +132,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const columns = useMemo<Column[]>(() => [
     ...baseColumns,
     ...pOptions.filter(p => pColumns.includes(p.code)).map<Column>(({code,zh,en}) =>
-      ({field:'part',code,en,zh,width:167,placeholder:'英文 · TBC / 待复'})),
+      ({field:'part',code,en,zh,width:167,placeholder:'中文 / 英文 · 待复 / TBC'})),
     ...moneyColumns
   ],[pColumns])
   const records = useMemo(() => lines.map((line,row) => ({
@@ -188,8 +188,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const line = lines[index]
   const {total,totalQuantity,resolved} = useMemo(()=>summary ?? analyze(draft),[summary,draft])
   const sheet = mode === 'sheet'
-  const latest = useRef({lines,zhOverrides:draft.zhOverrides,onChange,disabled,area,sheet,columns,rows})
-  useLayoutEffect(() => { latest.current = {lines,zhOverrides:draft.zhOverrides,onChange,disabled,area,sheet,columns,rows} })
+  const latest = useRef({lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows})
+  useLayoutEffect(() => { latest.current = {lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows} })
   const hidden = (col:number) => table.current?.tHead?.rows[0].cells[col]?.hasAttribute('data-excel-hidden')
   const visible = (from:number,to:number) => columns.map((_,i)=>i).filter(i=>i>=from && i<=to && !hidden(i))
   const reset = () => {setArea(null);setEditingRows(null);setPage(0);setNotice('')}
@@ -238,14 +238,14 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   },[])
 
   const commitLines = useCallback((next:SalesLine[],typing?:{row:number;col:number}) => {
-    const {lines:before,zhOverrides,onChange,area:currentArea} = latest.current
+    const {lines:before,zhOverrides,enOverrides,onChange,area:currentArea} = latest.current
     if (next === before) return
     const now = Date.now()
     const merge = typing && lastTyping.current &&
       lastTyping.current.row === typing.row && lastTyping.current.col === typing.col &&
       now - lastTyping.current.at <= typingMergeMs && undoStack.current.length > 0
     if (!merge) {
-      undoStack.current.push({lines:before,zhOverrides,area:currentArea})
+      undoStack.current.push({lines:before,zhOverrides,enOverrides,area:currentArea})
       if (undoStack.current.length > maxHistory) undoStack.current.shift()
     }
     redoStack.current = []
@@ -255,13 +255,13 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   },[syncHistory])
 
   const restoreHistory = useCallback((direction:'undo'|'redo') => {
-    const {lines:currentLines,zhOverrides:currentOverrides,onChange,disabled:isDisabled,area:currentArea,sheet:isSheet,columns:cols,rows:visibleRows} = latest.current
+    const {lines:currentLines,zhOverrides:currentOverrides,enOverrides:currentEnOverrides,onChange,disabled:isDisabled,area:currentArea,sheet:isSheet,columns:cols,rows:visibleRows} = latest.current
     if (isDisabled) return
     const source = direction === 'undo' ? undoStack.current : redoStack.current
     const target = direction === 'undo' ? redoStack.current : undoStack.current
     const entry = source.pop()
     if (!entry) return
-    target.push({lines:currentLines,zhOverrides:currentOverrides,area:currentArea})
+    target.push({lines:currentLines,zhOverrides:currentOverrides,enOverrides:currentEnOverrides,area:currentArea})
     if (target.length > maxHistory) target.shift()
     lastTyping.current = null
     syncHistory()
@@ -270,7 +270,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     latest.current.area = entry.area
     setArea(entry.area)
     setNotice(direction === 'undo' ? '已撤回上一步修改' : '已重做修改')
-    onChange(entry.lines,entry.zhOverrides)
+    onChange(entry.lines,{zhOverrides:entry.zhOverrides,enOverrides:entry.enOverrides})
     if (entry.area && isSheet) {
       const rowIndex = visibleRows.findIndex(r => r.row === entry.area!.start.row)
       if (rowIndex >= 0) setPage(Math.floor(rowIndex/pageSize))
@@ -572,7 +572,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
 
   return <div ref={root} tabIndex={-1} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
     <div className="soe-grid-head">
-      <span>颜色和工艺请优先填写英文，待客户确认可填 <strong>TBC / 待复</strong>。空行不计入订单。</span>
+      <span>颜色和工艺可直接填写中文或英文，自动双向互译生成 PMC 中文单与客户英文单；待复项可填 <strong>待复 / TBC</strong>。空行不计入订单。</span>
       <div className="soe-grid-actions">
         <Tabs value={mode} onValueChange={switchMode}>
           <TabsList aria-label="明细填写方式">

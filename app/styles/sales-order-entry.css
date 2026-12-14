@@ -92,6 +92,66 @@
   padding:10px 14px;border-radius:var(--r-md);background:var(--danger-bg);color:var(--danger-fg)
 }
 .sales-order-entry .soe-warning button {float:right}
+.sales-order-entry .soe-draft-toast {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:9px 14px;border-radius:var(--r-md);
+  background:var(--brand-50);color:var(--brand-h);border:1px solid var(--brand-100);
+}
+.sales-order-entry .soe-draft-toast button {font-size:12px;color:inherit}
+.sales-order-entry .soe-drafts h3 {display:flex;align-items:center;gap:6px}
+.sales-order-entry .soe-draft-list {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:12px;
+  padding:14px 18px;
+}
+.sales-order-entry .soe-draft-card {
+  display:grid;
+  gap:8px;
+  padding:12px 14px;
+  border:1px solid var(--border-default);
+  border-radius:var(--r-md);
+  background:var(--subtle);
+  min-width:0;
+}
+.sales-order-entry .soe-draft-card[data-active=true] {
+  border-color:var(--brand);
+  background:var(--brand-50);
+}
+.sales-order-entry .soe-draft-head {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;
+}
+.sales-order-entry .soe-draft-head strong {
+  font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.sales-order-entry .soe-draft-tags {
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;
+}
+.sales-order-entry .soe-draft-tags small {color:var(--text-3);font-size:11px;font-variant-numeric:tabular-nums}
+.sales-order-entry .soe-draft-editing {background:var(--brand);color:var(--on-brand)}
+.sales-order-entry .soe-draft-meta {
+  display:grid;gap:3px;font-size:12px;color:var(--text-2);overflow-wrap:anywhere;
+}
+.sales-order-entry .soe-draft-actions {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding-top:2px;
+}
+.sales-order-entry .soe-draft-actions button:last-child {margin-left:auto;color:var(--text-2)}
+.sales-order-entry .soe-draft-preview-cols {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--text-2);
+}
+.sales-order-entry .soe-draft-preview-table {
+  max-height:42vh;overflow:auto;border:1px solid var(--border-default);border-radius:var(--r-md);
+}
+.sales-order-entry .soe-draft-preview-table table {width:100%;border-collapse:collapse;font-size:12px}
+.sales-order-entry .soe-draft-preview-table :is(th,td) {
+  padding:7px 10px;border-bottom:1px solid var(--border-default);text-align:left;white-space:nowrap;
+}
+.sales-order-entry .soe-draft-preview-table thead th {
+  position:sticky;top:0;background:var(--subtle);color:var(--text-2);font-weight:600;
+}
+.sales-order-entry .soe-draft-preview-note {
+  padding:10px 12px;border-radius:var(--r-md);background:var(--subtle);white-space:pre-wrap;overflow-wrap:anywhere;
+}
 .sales-order-entry .soe-proof {min-width:0}
 .sales-order-entry .soe-table-scroll {
   overflow: auto;
@@ -191,6 +251,7 @@ body .sales-order-entry table.soe-output td[data-untranslated=true] {background:
 .sales-order-entry [data-slot=dialog-footer]>span {margin-right:auto;color:var(--text-2)}
 @container (max-width: 820px) {
   .sales-order-entry .soe-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sales-order-entry .soe-draft-list {grid-template-columns:1fr}
   .sales-order-entry .soe-section>header {display:flex;align-items:flex-start;flex-direction:column;gap:8px}
   .sales-order-entry .soe-groups>div {grid-template-columns:1fr}
 }

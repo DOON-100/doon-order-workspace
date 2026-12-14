@@ -1,5 +1,5 @@
 import {analyze,salesDate,validSalesDate,type SalesDraft} from './sales-order-entry'
-import {isTbc,pOptions,translate,unitNames,zhKey} from './sales-order-translate'
+import {isTbc,pOptions,translate,translateToEnglish,unitNames,zhKey} from './sales-order-translate'
 import {baseGlossary} from './sales-order-glossary'
 import {KINGDEE_SALES_TEMPLATE_HEADERS} from './sales-order-kingdee-fields'
 import {writeOrderSheet} from './sales-order-xlsx'
@@ -37,7 +37,10 @@ function orderColumns({resolved,pColumns}:Analysis,english:boolean) {
     column('sourcePrice','','Unit Price (USD)',13)
     column('quantity','','Total Order Qty',12)
     column('sourceAmount','','Total Amount (USD)',15)
-  } else column('productionQty','生产数量','',11)
+  } else {
+    column('quantity','订单数量','',11)
+    column('productionQty','生产数量','',11)
+  }
   column('unit','单位','Unit',8)
   column('requestedDelivery','要求交货期','Requested Delivery',english?15:13)
   if (resolved.some(row=>row.remark.trim())) column('remark','备注','Remark',18)
@@ -67,8 +70,9 @@ function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Rec
     const raw = line.pFields[code]
     if (!raw) return '/'
     if (isTbc(raw)) return english?'TBC':'待复'
-    if (english) return raw==='白片'?'Demo Lens':raw==='太阳片'?'Sun Lens':raw
-    return draft.zhOverrides[zhKey(line.sourceRow,code)]?.trim() || translate(raw,glossary).value
+    const id = zhKey(line.sourceRow,code)
+    if (english) return draft.enOverrides?.[id]?.trim() || translateToEnglish(raw,glossary).value
+    return draft.zhOverrides[id]?.trim() || translate(raw,glossary).value
   }
 
   function materialCode(line:Item) {

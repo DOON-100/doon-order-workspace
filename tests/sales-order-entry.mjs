@@ -11,7 +11,7 @@ const sales = await import('data:text/javascript;base64,'+Buffer.from(output.out
 const {
   newOrder,newLine,analyze,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
   transactionTypes,doonUnitPrice,calcProductionQty,kingdeeDeliveryDate,buildSalesOrderPreview,buildSalesOrderXlsx,baseGlossary,pOptions,
-  translate,preservesCodes,zhKey,glossaryCsv,parseGlossaryCsv
+  translate,translateToEnglish,preservesCodes,zhKey,glossaryCsv,parseGlossaryCsv
 } = sales
 
 assert.equal(newOrder().styleCode,'CP')
@@ -67,6 +67,15 @@ assert.equal(translate('TBC').unknown,false)
 assert.equal(translate('unknown finish').unknown,true)
 assert.equal(translate('Unknown Finish',{'unknown finish':'合成译文'}).value,'合成译文')
 assert.equal(translate('black',{}).unknown,true)
+assert.deepEqual(translateToEnglish('光黑 '+codes),{value:'Shiny Black '+codes,unknown:false})
+assert.deepEqual(translateToEnglish('单绿AB2600T'),{value:'Solid Green AB2600T',unknown:false})
+assert.equal(translateToEnglish('半光哑玫瑰金').value,'Semi-Matt Rose Gold')
+assert.equal(translateToEnglish('白片').value,'Demo Lens')
+assert.equal(translateToEnglish('太阳片',{}).value,'Sun Lens')
+assert.equal(translateToEnglish('待复').value,'TBC')
+assert.deepEqual(translateToEnglish('Shiny Black L-9000A'),{value:'Shiny Black L-9000A',unknown:false})
+assert.equal(translateToEnglish('未知特殊工艺').unknown,true)
+assert.equal(translateToEnglish('合成译文',{'custom finish':'合成译文'}).value,'Custom Finish')
 assert.ok(!preservesCodes(codes,codes.replace('G016','G015')))
 assert.ok(!preservesCodes('Shiny Black IP','光黑'))
 const dict = {...baseGlossary,'test, "quote"':'合成，"双引号"\n换行','=literal':'=等号'}
@@ -173,15 +182,20 @@ for (const kind of ['customer','pmc']) {
   if (en) assert.equal(at('sourceAmount',9).w,'US$155.96')
   else {
     assert.equal(fields.at(-1).key,'sourcePrice')
-    assert.ok(!fields.some(f=>f.key==='quantity' || f.key==='sourceAmount'))
-    assert.match(source,/<v>54<\/v>/)
+    assert.ok(!fields.some(f=>f.key==='sourceAmount'))
+    assert.equal(fields.findIndex(f=>f.key==='quantity')+1,fields.findIndex(f=>f.key==='productionQty'))
+    assert.equal(at('quantity',5).v,'订单数量')
+    assert.equal(at('quantity',7).v,3)
+    assert.equal(at('quantity',8).w,'51')
+    assert.equal(at('quantity',9).v,54)
+    assert.ok(!source.includes('订单总数量：'))
   }
   assert.equal(sheet.A9.v,en?'TOTAL':'合计')
   const right = fields.length-(en?1:2)
   assert.equal(sheet[XLSX.utils.encode_cell({r:10,c:right-1})].v,'测试审核')
   assert.equal(sheet[XLSX.utils.encode_cell({r:11,c:right-1})].v,'2026-01-04')
   assert.ok(sheet['!merges'].some(m=>m.s.r===3 && m.e.c===right))
-  assert.ok(sheet['!merges'].some(m=>m.s.r===8 && m.e.c===fields.findIndex(f=>f.key===quantity)-1))
+  assert.ok(sheet['!merges'].some(m=>m.s.r===8 && m.e.c===fields.findIndex(f=>f.key==='quantity')-1))
   for (const [r,ht] of [29,29,29,32,42,30,42,42].entries()) assert.ok(source.includes(`<row r="${r+1}" ht="${ht}"`))
   assert.match(styles,/FF5B9BD5/)
   assert.match(styles,/FF14283D/)

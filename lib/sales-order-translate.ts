@@ -94,6 +94,16 @@ export function preservesCodes(source:string, translated:string) {
 type Glossary = Record<string,string>
 type Phrase = {next:Map<string,Phrase>;value?:string}
 const dictionaries = new WeakMap<Glossary,Phrase>()
+const reverseDictionaries = new WeakMap<Glossary,{exact:Map<string,string>;root:Phrase}>()
+const upperAcronyms = new Set(['ip','uv','ar','tac','ti','ac','ss','cp','pol','tbc','tbd','logo','up'])
+
+function formatEnglish(source:string) {
+  return source.trim().replace(/\s+/g,' ').split(' ').map(word =>
+    word.split('-').map(part =>
+      upperAcronyms.has(part.toLowerCase()) ? part.toUpperCase() : part ? part[0].toUpperCase() + part.slice(1) : part
+    ).join('-')
+  ).join(' ')
+}
 
 function phraseIndex(dict:Glossary) {
   const existing = dictionaries.get(dict)
@@ -110,6 +120,36 @@ function phraseIndex(dict:Glossary) {
   }
   dictionaries.set(dict,root)
   return root
+}
+
+function reverseIndex(dict:Glossary) {
+  const existing = reverseDictionaries.get(dict)
+  if (existing) return existing
+  const exact = new Map<string,string>()
+  const preferred = new Map<string,string>()
+  for (const [en,zh] of Object.entries(dict)) {
+    const cleanZh = zh.trim().replace(/\s+/g,' ')
+    const cleanEn = en.trim().replace(/\s+/g,' ')
+    if (!cleanZh || !cleanEn) continue
+    const formatted = formatEnglish(cleanEn)
+    const prev = exact.get(cleanZh)
+    if (!prev || (prev.includes('.') && !formatted.includes('.'))) exact.set(cleanZh,formatted)
+    if (terms(cleanEn)) continue
+    const prevWord = preferred.get(cleanZh)
+    if (!prevWord || (prevWord.includes('.') && !formatted.includes('.'))) preferred.set(cleanZh,formatted)
+  }
+  const root:Phrase = {next:new Map()}
+  for (const [zh,en] of preferred.entries()) {
+    let node = root
+    for (const ch of zh) {
+      if (!node.next.has(ch)) node.next.set(ch,{next:new Map()})
+      node = node.next.get(ch)!
+    }
+    node.value = en
+  }
+  const built = {exact,root}
+  reverseDictionaries.set(dict,built)
+  return built
 }
 
 export function translate(text:string, glossary:Glossary = baseGlossary) {
@@ -147,6 +187,43 @@ export function translate(text:string, glossary:Glossary = baseGlossary) {
     }
     return result
   }).join('').replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
+  return {value,unknown}
+}
+
+export function translateToEnglish(text:string, glossary:Glossary = baseGlossary) {
+  const input = text.trim().replace(/\s+/g,' ')
+  if (isTbc(input)) return {value:'TBC',unknown:false}
+  if (input==='白片') return {value:'Demo Lens',unknown:false}
+  if (input==='太阳片') return {value:'Sun Lens',unknown:false}
+  if (!/[\u3400-\u9fff]/.test(input)) return {value:input,unknown:false}
+  const {exact,root} = reverseIndex(glossary)
+  const direct = exact.get(input)
+  if (direct && preservesCodes(input,direct)) return {value:direct,unknown:false}
+  let unknown = false
+  const value = input.split(protectedParts).map((part,i) => {
+    if (i % 2) return ' ' + part + ' '
+    let result = ''
+    for (let pos=0; pos<part.length;) {
+      let cursor:Phrase|undefined = root, match = '', end = pos
+      for (let j=pos;j<part.length;j++) {
+        cursor = cursor.next.get(part[j])
+        if (!cursor) break
+        if (cursor.value) {
+          match = cursor.value
+          end = j+1
+        }
+      }
+      if (match) {
+        result += (result && !result.endsWith(' ') ? ' ' : '') + match + ' '
+        pos = end
+      } else {
+        const ch = part[pos++]
+        if (/[\u3400-\u9fff]/.test(ch)) unknown = true
+        result += ch
+      }
+    }
+    return result
+  }).join('').replace(/\s+/g,' ').trim()
   return {value,unknown}
 }
 

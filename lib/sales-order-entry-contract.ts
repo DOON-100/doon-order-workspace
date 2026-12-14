@@ -65,5 +65,5 @@ export type SalesEntryApprove = Mutation & {
 }
 export type SalesEntryStatus = Mutation & Pick<SalesEntryRow,'id'|'version'|'revision'|'status'>
 export type SalesEntrySaveGlossary = {token:string} & SalesEntryGlossary
-export type SalesEntryTranslate = {texts:string[]}
+export type SalesEntryTranslate = {texts:string[];direction?:'en-to-zh'|'zh-to-en'}
 export type SalesEntryTranslations = {translations:Record<string,string>}
