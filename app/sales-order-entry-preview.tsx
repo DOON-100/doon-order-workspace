@@ -107,7 +107,7 @@ export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProp
       <div><span>{english?'Order Date':'下单日期'}</span><b>{order.billDate}</b></div>
       <div><span>{english?'Sales':'业务'}</span><b>{order.salesperson}</b></div>
       <div>{english&&<em>Total Amount　US$ {usd(report.total)}</em>}</div>
-      <div><span>{english?'Customer PO':'客户 PO'}</span><b>{order.customerPo}</b></div>
+      <div>{order.customerPo.trim()&&<><span>{english?'Customer PO':'客户 PO'}</span><b>{order.customerPo}</b></>}</div>
       <h4>{english?'SALES ORDER CONFIRMATION':'生 产 单'}</h4>
     </div>}
     <div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={sheets[kind]+'预览'}>
