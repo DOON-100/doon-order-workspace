@@ -78,5 +78,16 @@ assert.equal(nav.resolveWorkspaceView('engineering-drawings',{recordId:'syntheti
 assert.equal(JSON.stringify(incoming),incomingSnapshot);
 pass('Legacy parent deep links, direct routes and business scope handling remain unchanged.');
 
+const reportsRoute={view:'mes-dashboard',context:{tab:'reports'}};
+assert.equal(spaces.find(space=>space.id==='mes').label,'MES 报工');
+assert.deepEqual(nav.resolveWorkspaceRoute('mes'),reportsRoute);
+assert.deepEqual(nav.resolveWorkspaceRoute('production-orders',{tab:'mes'}),reportsRoute);
+assert.deepEqual(nav.resolveWorkspaceRoute('mes-dashboard',nav.readWorkspaceContext('?tab=reports')),reportsRoute);
+assert.deepEqual(nav.resolveWorkspaceRoute('mes-dashboard'),{view:'mes-dashboard',context:{}});
+for(const context of [{tab:'history'},{orderId:'historical-order'},{recordId:'historical-report'}]){
+ assert.deepEqual(nav.resolveWorkspaceRoute('mes',context),{view:'mes',context});
+}
+pass('MES shortcuts open the automatic reporting ledger while packaging history links keep the original records.');
+
 await fs.writeFile(path.join(output,'result.json'),JSON.stringify({passed:checks.length,checks,scope:'synthetic members and navigation metadata; no production access'},null,2));
 console.log(JSON.stringify({passed:checks.length,report:path.join(output,'result.json')}));

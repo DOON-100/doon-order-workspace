@@ -39,7 +39,7 @@ const originalLinks:Record<string,{id:string;label:string}[]>={
  '07':[{id:'pmc',label:'PMC 排期总表'},{id:'department',label:'部门录入工作台'}],
  '08':[{id:'pmc',label:'PMC 排期总表'},{id:'dashboard',label:'欠数与异常看板'}],
  '09':[{id:'engineering-drawings',label:'工程画图部门'},{id:'department',label:'部门录入工作台'}],
- '10':[{id:'orders',label:'动态订单总表'},{id:'mes',label:'MES 核对'},{id:'completed',label:'已完成订单档案'}],
+ '10':[{id:'orders',label:'动态订单总表'},{id:'mes',label:'MES 报工'},{id:'completed',label:'已完成订单档案'}],
 };
 
 const shiftDate=(date:string,days:number)=>new Date(new Date(date+'T12:00:00Z').getTime()+days*86400000).toISOString().slice(0,10);

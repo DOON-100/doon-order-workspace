@@ -155,6 +155,7 @@ function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workor
 }
 
 const SOURCE_LABELS = {
+  reports: '报工明细',
   machines: '设备台账',
   trilights: '三色灯',
   complish: '达成率',
@@ -170,6 +171,7 @@ type RecordSource = Exclude<Source, 'trilights' | 'craft'>;
 type OpenRow = (row: MesRow, trigger: HTMLElement) => void;
 
 const RECORD_SOURCES = {
+  reports: {label: '报工', key: 'taskNo', columns: mesReportColumns, rows: (data: MesDashboardData) => data.reports, identity: ['wtaid', 'procedureNo', 'workorderNo']},
   machines: {label: '设备', key: 'machineName', columns: mesMachineColumns, rows: (data: MesDashboardData) => data.machines, identity: ['mid']},
   complish: {label: '达成率记录', key: 'workDate', columns: mesComplishColumns, rows: (data: MesDashboardData) => data.complishReports, identity: ['sid', 'workDate', 'dimension', 'departmentName', 'shiftName', 'unit']},
   oee: {label: 'OEE 记录', key: 'machineNo', columns: mesOeeColumns, rows: (data: MesDashboardData) => data.oeeReports, identity: ['mid', 'simDate', 'machineNo', 'departmentName', 'shiftName']},
@@ -211,7 +213,7 @@ function TimeRangeCoverage({range, coverage}: {
         {coverage?.requestedStart && <span>报表筛选 {sourceWindow(coverage.requestedStart, coverage.requestedEnd)}</span>}
         {coverage?.earliestDay && <span>缓存最早记录日期 {coverage.earliestDay}</span>}
         {coverage?.reportWindow.start
-          ? <span>工序、排产和已配置报工仅查询 {coverage.reportWindow.start}</span>
+          ? <span>工序、排产查询基准日 {coverage.reportWindow.start}</span>
           : <span>暂无工序、排产及报工快照</span>}
         {restrictedByCache && <strong className="mes-time-coverage-warning">所选时段超出部分报表的缓存查询范围</strong>}
       </div>
@@ -506,7 +508,7 @@ const RUN_STATE_LABEL: Record<MesOrderGroup['runState'], {text: string; cls: str
   done: {text: '已完工', cls: 'is-ok'},
 };
 
-export function MesDashboardPanel({actorId}: {actorId: string}) {
+export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string; initialLedgerTab?: 'reports'}) {
   const scope = actorId + '\0' + getBusinessTeamScope();
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -518,7 +520,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
 
-  const [viewMode, setViewMode] = useState<MesViewMode>('orders');
+  const [viewMode, setViewMode] = useState<MesViewMode>(initialLedgerTab ? 'ledger' : 'orders');
   const [dept, setDept] = useState('');
   const [timeRange, setTimeRange] = useState<MesTimeRange>('90d');
   const [trendGranularity, setTrendGranularity] = useState<MesTrendGranularity>('day');
@@ -538,7 +540,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const [stateFilter, setStateFilter] = useState('all');
   const [customerFilter, setCustomerFilter] = useState('');
   const [syncDate, setSyncDate] = useState(() => new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'}));
-  const [ledgerTab, setLedgerTab] = useState('orders');
+  const [ledgerTab, setLedgerTab] = useState<string>(initialLedgerTab ?? 'orders');
 
   const dashboard = useDashboardLayout(storageKey, widgets.defaults, widgets.labels, 'mes');
 
@@ -636,7 +638,11 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
   const filteredNumbers = useMemo(() => new Set(filteredWorkorders.map(r => r.workorderNo)), [filteredWorkorders]);
   const filteredProcedures = useMemo(() => ledger?.proceduresScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
   const filteredSchedules = useMemo(() => ledger?.schedulesScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
-  const filteredReports = useMemo(() => ledger?.reportsScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
+  const filteredReports = useMemo(() => {
+    if (!ledger) return empty;
+    if (!customerFilter && stateFilter === 'all' && !search.trim()) return ledger.reportsScoped;
+    return ledger.reportsScoped.filter(row => filteredNumbers.has(row.workorderNo));
+  }, [ledger, filteredNumbers, customerFilter, stateFilter, search]);
 
   const visibleOrderGroups = useMemo(() => {
     if (viewMode !== 'orders' || !analytics) return {total: 0, items: [] as MesOrderGroup[]};
@@ -1591,10 +1597,14 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
       return (
         <div className="space-y-4">
           <div className="mes-eff-kpis">
-            {metric('窗口报工笔数', fmt(rq.totalRecords), '笔')}
-            {metric('审批完成率', rate(rq.approvalPct), `${fmt(rq.approvedCount)}/${fmt(rq.totalRecords)}`)}
+            {metric('报工笔数', fmt(rq.totalRecords), '笔')}
+            {metric('审批完成率', rate(rq.approvalPct), rq.unknownCount ? `${fmt(rq.unknownCount)} 笔未提供状态` : `${fmt(rq.approvedCount)}/${fmt(rq.totalRecords)}`)}
             {metric('已审批报工良率', rate(primary?.yieldPct), primary?.unit || '')}
           </div>
+          <SourceStatus source="reports" status={sources?.reports} />
+          <button type="button" className="text-link" onClick={() => openLedgerTab('reports')}>
+            查看报工明细 · 审批中 {fmt(rq.pendingCount)} 笔 · 审批完成 {fmt(rq.approvedCount)} 笔
+          </button>
 
           {rq.byUnit.length > 0 && (
             <div className="mes-oee-list">
@@ -1621,7 +1631,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
           {rq.byProcedure.length > 0 && (
             <div className="border-t pt-3">
-              {ledgerHeading('已审批工序报工与不良占比', 'reports', '查看报工明细')}
+              <h3 className="section-title">已审批工序报工与不良占比</h3>
               <div className="pmc-dash-hbars is-stacked">
                 {rq.byProcedure.map(p => {
                   const total = p.good === null || p.bad === null ? 0 : p.good + p.bad;
@@ -1764,13 +1774,15 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
 
         <div className="pmc-dash-bar-right">
           {analytics && <span className="pmc-dash-asof">基准日 {analytics.asOf}</span>}
-          <Input aria-label="同步查询日期" type="date" value={syncDate} onChange={e => setSyncDate(e.target.value)} className="h-8 w-36 text-xs" />
           <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => {setLoading(true); void load();}}>
             <RefreshCw size={14} />刷新
           </Button>
-          <Button size="sm" disabled={!visible?.canRefresh || syncing || !!getBusinessTeamScope()} aria-busy={syncing} onClick={() => void sync()}>
-            {syncing ? '同步中…' : '同步 MES'}
-          </Button>
+          {visible?.canRefresh && !getBusinessTeamScope() && <>
+            <Input aria-label="同步查询日期" type="date" value={syncDate} onChange={e => setSyncDate(e.target.value)} className="h-8 w-36 text-xs" />
+            <Button size="sm" disabled={syncing} aria-busy={syncing} onClick={() => void sync()}>
+              {syncing ? '同步中…' : '同步 MES'}
+            </Button>
+          </>}
         </div>
         <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />
       </section>
@@ -1865,8 +1877,13 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
                 <TabsContent value="errors">{renderSourceTable('errors', analytics.errorScoped, 'MES 异常停机记录', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="andon">{renderSourceTable('andon', analytics.andonScoped, 'MES 安灯报表')}</TabsContent>
                 <TabsContent value="reports">
-                  <p className="subtitle px-2 pb-2">{visible.reportMessage}</p>
-                  <MesTable key={scope + ':reports'} rows={filteredReports} columns={mesReportColumns} label="MES 报工明细" onOpen={openWorkorderFromTable} />
+                  <SourceStatus source="reports" status={visible.sourceStatus?.reports} overview />
+                  <MesTable key={scope + ':reports'} rows={filteredReports} columns={mesReportColumns} label="MES 报工明细"
+                    rowDetail={{source: 'reports', onOpen: openSourceRecord('reports')}}
+                    onOpen={(row, trigger) => {
+                      if (analytics.allWorkorders.some(order => order.workorderNo === row.workorderNo)) openWorkorderFromTable(row, trigger);
+                      else openSourceRecord('reports')(row, trigger);
+                    }} />
                 </TabsContent>
                 <TabsContent value="materialUses">{renderSourceTable('materialUses', analytics.materialUsesScoped, 'MES 投料明细', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="machines">
@@ -1943,7 +1960,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
           ) : selectedSubWo ? (
             <div className="min-h-0 overflow-auto space-y-5">
               <p className="subtitle">
-                {visible?.sourceLabel} · 工序、排产及报工查询窗口 {visible?.windowStart ? sourceWindow(visible.windowStart, visible.windowEnd) : '未提供'}
+                {visible?.sourceLabel} · 工序、排产查询窗口 {visible?.windowStart ? sourceWindow(visible.windowStart, visible.windowEnd) : '未提供'}
               </p>
               <MesFields row={selectedSubWo} columns={mesOrderColumns} />
               <PmcOrderMetrics pmc={visible?.pmc} workorders={[selectedSubWo]} />
@@ -1952,7 +1969,7 @@ export function MesDashboardPanel({actorId}: {actorId: string}) {
               <h3 className="section-title">查询窗口内排产</h3>
               <MesTable rows={visible?.schedules.filter(r => r.workorderNo === selectedSubWo.workorderNo) || empty} columns={mesScheduleColumns} label="子工单排产详情" wrapValues />
               {(visible?.reports || []).length > 0 && <>
-                <h3 className="section-title">查询窗口内报工明细</h3>
+                <h3 className="section-title">报工明细</h3>
                 <p className="subtitle">{visible?.reportMessage}</p>
                 <MesTable rows={visible?.reports.filter(r => r.workorderNo === selectedSubWo.workorderNo) || empty} columns={mesReportColumns} label="工单报工详情" wrapValues />
               </>}

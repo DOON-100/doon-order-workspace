@@ -6,7 +6,7 @@ export const metricDefinitions={
  orders:{title:'有效订单',unit:'项',description:'按订单号去重',rule:'当前可见的在制、未取消订单；按订单号去重。订单汇总可展开到款式、色号和镜片明细。'},
  progress:{title:'进行中明细',unit:'项',description:'按款式 / 颜色 / 镜片',rule:'当前可见的在制、未取消订单中，出货欠数大于 0 的明细。欠数无法计算时沿用总表的订单数量口径。'},
  warehouse:{title:'已包装入仓',unit:'副',description:'原表 BF · MES 报工另列',rule:'当前可见的在制、未取消订单中，原表 BF 包装入仓数量大于 0 的明细，卡片显示 BF 合计。MES 报工单独展示，不计入 BF。'},
- review:{title:'待核对明细',unit:'项',description:'原表异常及 MES 核对',rule:'每条异常订单计 1 项（多种异常合并展示），每条未匹配 MES 报工计 1 项，每条未驳回且未完成回读核验的更正计 1 项；同一订单可能有不同待办。'},
+ review:{title:'待核对明细',unit:'项',description:'原表异常及历史包装报工',rule:'每条异常订单计 1 项（多种异常合并展示），每条未匹配的历史包装报工计 1 项，每条未驳回且未完成回读核验的更正计 1 项；同一订单可能有不同待办。'},
 } as const;
 export type MetricKey=keyof typeof metricDefinitions;
 export type MetricSource={orders:Order[];reports:Report[];corrections:Entity[];comments:Entity[]};

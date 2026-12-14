@@ -21,6 +21,7 @@ function validate(e:MesSettings,{keyId,secret}:ReturnType<typeof access>):{confi
   const statuses=JSON.parse(mesText(e.DOON_MES_WORKORDER_STATUSES)||'null');
   if(!Array.isArray(statuses)||!statuses.length||statuses.length>20||!statuses.every(n=>Number.isSafeInteger(n)&&n>=0))return invalid('请先配置已核实的 MES 工单查询状态范围。');
   const did=mesNumber(e.DOON_MES_DEPARTMENT_ID),departmentId=did!==null&&Number.isSafeInteger(did)&&did>0?did:null;
+  if(mesText(e.DOON_MES_DEPARTMENT_ID)&&departmentId===null)return invalid('MES 报工产线 ID 须为正整数。');
   const shiftStart=mesText(e.DOON_MES_SHIFT_START),shiftEnd=mesText(e.DOON_MES_SHIFT_END),time=/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
   if((shiftStart||shiftEnd)&&(!time.test(shiftStart)||!time.test(shiftEnd)))return invalid('MES 班次开始和结束时间须成对填写，格式为 HH:mm:ss。');
   return {config:{baseUrl:url.toString().replace(/\/$/,''),keyId,secret,statuses:[...new Set<number>(statuses)],departmentId,shiftStart,shiftEnd},message:''};
@@ -30,6 +31,13 @@ function validate(e:MesSettings,{keyId,secret}:ReturnType<typeof access>):{confi
 export function mesConfigurationFor(e:MesSettings){
  const credentials=access(e);
  return credentials.ready?validate(e,credentials):invalid(missingAccess);
+}
+
+export function mesReportScope({departmentId,shiftStart,shiftEnd}:MesConfig){
+ const shifts={shiftStartTime:shiftStart,shiftEndTime:shiftEnd};
+ if(departmentId===null&&!shiftStart&&!shiftEnd)return shifts;
+ if(departmentId!==null&&shiftStart&&shiftEnd)return {did:departmentId,...shifts};
+ return null;
 }
 
 export function mesSyncIntervalFor(e:MesSettings):number|null{
@@ -51,7 +59,7 @@ export function mesConfigurationReadiness(e:MesSettings){
   message:credentials.ready?message:missingAccess,
   parametersReady:!!config,
   parameterMessage:message,
-  reportsReady:!!(config&&config.departmentId!==null&&config.shiftStart&&config.shiftEnd),
+  reportsReady:!!config&&mesReportScope(config)!==null,
   automaticRequested:e.DOON_MES_SYNC_ENABLED==='1',
   intervalValid:interval!==null,
   intervalSeconds:interval,

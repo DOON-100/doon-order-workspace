@@ -12,13 +12,16 @@ await fs.mkdir(base,{recursive:true});
 const dir=await fs.mkdtemp(path.join(base,'mes-scheduler-'));
 const originalEnv={...process.env},originalFetch=globalThis.fetch;
 for(const name of Object.keys(process.env))if(/^DOON_|^IE_MAIL_|^SMTP_/i.test(name))delete process.env[name];
-Object.assign(process.env,{DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-scheduler-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-scheduler-secret',DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60'});
+const syncDay=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
+Object.assign(process.env,{DOON_DATA_DIR:dir,DOON_NO_AUTO_BACKUP:'1',DOON_MES_HISTORY_START:syncDay,DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-scheduler-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-scheduler-secret',DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60'});
 const {mesConfigurationFor,mesConfigurationReadiness}=await import(pathToFileURL(path.join(dist,'mes-configuration.mjs')));
 const {mesDashboardScheduleConfig,createMesDashboardScheduler,runMesThread}=await import(pathToFileURL(path.join(dist,'mes-dashboard-job.mjs')));
 const runtime=await import(pathToFileURL(path.join(dist,'runtime.mjs'))),api=await import(pathToFileURL(path.join(dist,'workspace-api.mjs')));
 const {db}=runtime;
 let scheduler,calls=0,coreCalls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
 const coreEndpoints=new Set(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime']);
+const reportEndpoint='selectWorkorderTaskActionStatistics';
+const reportRequests=[];
 const optionalEndpoints=new Set(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
 const jobs=new Map(),messages=[];
 const timers={setTimeout(fn,delay){const timer={id:++timerId,at:clock+delay,fn,unref(){}};jobs.set(timer.id,timer);return timer;},clearTimeout(timer){jobs.delete(timer.id);}};
@@ -27,12 +30,17 @@ const cache=()=>db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_s
 const bounded=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records").get().n,2);for(const table of ['mes_dashboard_lease','mes_dashboard_schedule_status','mes_dashboard_schedule_status_registration'])assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n,1);};
 const advance=async ms=>{clock+=ms;const due=[...jobs.values()].filter(job=>job.at<=clock).sort((a,b)=>a.at-b.at);for(const job of due){jobs.delete(job.id);await job.fn();}};
 function mesResponse(name){
- const rows=name==='filterWorkorder'?[{woid:'1',workorderNo:'SYN-SCHEDULED',customerNo:'SYN',planQty:qty,completedQty:0,status:3}]:[];
+ const rows=name==='filterWorkorder'?[{woid:'1',workorderNo:'SYN-SCHEDULED',customerNo:'SYN',planQty:qty,completedQty:0,status:3}]
+  :name===reportEndpoint?[{wtaid:'SYN-R1',workorderNo:'SYN-SCHEDULED',procedureNo:'P1',unit:'PCS',goodQty:qty,approveStatus:'审批完成'}]:[];
  return {success:true,code:1000,totalItems:rows.length,data:rows};
 }
 globalThis.fetch=async(url,init)=>{
  assert.match(String(url),/^https:\/\/mes\.scheduler\.test\/lightmesapi\/open\//);assert.equal(init.method,'POST');assert.equal(init.headers.AccessKeySecret,'synthetic-scheduler-secret');calls++;
  const name=String(url).split('/').at(-1);
+ if(name===reportEndpoint){
+  reportRequests.push(JSON.parse(init.body));
+  return new Response(null,{status:403});
+ }
  if(optionalEndpoints.has(name))return new Response(null,{status:403});
  assert(coreEndpoints.has(name));coreCalls++;
  if(fail)throw Error('synthetic-scheduler-secret');
@@ -43,7 +51,7 @@ async function testMesThread(){
  const server=http.createServer((req,res)=>{
   req.resume();requests++;
   const name=req.url.split('/').at(-1);
-  if(req.method!=='POST'||!req.url.startsWith('/lightmesapi/open/')||req.headers.accesskeysecret!==process.env.DOON_MES_ACCESS_KEY_SECRET||!coreEndpoints.has(name))return res.writeHead(403).end();
+  if(req.method!=='POST'||!req.url.startsWith('/lightmesapi/open/')||req.headers.accesskeysecret!==process.env.DOON_MES_ACCESS_KEY_SECRET||(!coreEndpoints.has(name)&&name!==reportEndpoint))return res.writeHead(403).end();
   const reply=()=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(mesResponse(name)));
   if(name==='filterWorkorder')arrived.resolve(reply);else reply();
  });
@@ -71,7 +79,12 @@ async function testMesThread(){
    }finally{release();result=await running;}
    assert.equal(result.status,loseLease?'failed':'complete');
    if(loseLease){assert.deepEqual(state(),before);assert.equal(requests,1);}
-   else{assert.equal(JSON.parse(cache()).workorders[0].planQty,qty);assert.deepEqual(runtime.records().find(row=>row.id===order.id),order);}
+   else{
+    const snapshot=JSON.parse(cache());
+    assert.equal(snapshot.workorders[0].planQty,qty);
+    assert.deepEqual(snapshot.reports.map(row=>[row.wtaid,row.goodQty,row.approveStatus]),[['SYN-R1',qty,'1']]);
+    assert.deepEqual(runtime.records().find(row=>row.id===order.id),order);
+   }
   }
  }finally{
   scheduler?.stop();Object.assign(runtime.env,prior);
@@ -87,12 +100,21 @@ try{
  for(const interval of ['1e2',' 60 ','86401']){assert.equal(mesConfigurationReadiness({...process.env,DOON_MES_SYNC_INTERVAL_SECONDS:interval}).intervalValid,false);assert.throws(()=>mesDashboardScheduleConfig({...process.env,DOON_MES_SYNC_INTERVAL_SECONDS:interval}));}
  const prepared=mesConfigurationReadiness({...process.env,DOON_MES_ACCESS_KEY_ID:'',DOON_MES_ACCESS_KEY_SECRET:''});assert.equal(prepared.parametersReady,true);assert.equal(prepared.configured,false);assert(!JSON.stringify(prepared).includes('synthetic-scheduler-secret'));
  assert.equal(mesConfigurationFor({...process.env,DOON_MES_SHIFT_START:'25:00:00',DOON_MES_SHIFT_END:'08:00:00'}).config,null);
+ assert.equal(mesConfigurationReadiness(process.env).reportsReady,true);
+ assert.equal(mesConfigurationReadiness({...process.env,DOON_MES_DEPARTMENT_ID:'1'}).reportsReady,false);
  const check=spawnSync(process.execPath,[path.join(dist,'mes-config-check.mjs')],{env:{...process.env,DOON_DATA_DIR:path.join(dir,'must-not-create')},encoding:'utf8',windowsHide:true});assert.equal(check.status,0,check.stderr);assert(!check.stdout.includes('synthetic-scheduler-secret'));assert.equal(JSON.parse(check.stdout).configured,true);assert.equal(await fs.stat(path.join(dir,'must-not-create')).then(()=>true,()=>false),false);
  console.log('PASS MES readiness validates non-secret parameters before keys, never logs credentials or opens a database, and rejects invalid intervals/shifts.');
  const config=mesDashboardScheduleConfig(process.env);
  scheduler=createMesDashboardScheduler({db,config,runWorker:api.runMesDashboardWorker,clock:()=>clock,timers,logger});scheduler.start();
  assert.equal(calls,0);await advance(59999);assert.equal(calls,0);await advance(1);assert.equal(coreCalls,3);assert(calls>coreCalls);bounded();
  assert.equal(JSON.parse(cache()).workorders[0].planQty,10);
+ assert.deepEqual(reportRequests,[{
+  startTime:syncDay,endTime:new Date(Date.parse(syncDay+'T00:00:00Z')+86400000).toISOString().slice(0,10),
+  statusList:[0,1],shiftStartTime:'',shiftEndTime:'',pageNum:1,pageSize:100,
+ }]);
+ assert.equal(JSON.parse(cache()).reports.length,0);
+ const reportStatus=JSON.parse(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_status'").get().data).sourceStatus.reports;
+ assert.equal(reportStatus.state,'unavailable');assert.match(reportStatus.message,/未更新/);
  console.log('PASS MES scheduled core snapshot publishes with a credential limited to the original endpoints.');
  const first=cache();await advance(60000);assert.equal(cache(),first);bounded();qty=11;await advance(60000);assert.notEqual(cache(),first);bounded();
  assert.deepEqual(await fs.readdir(path.join(dir,'files')),[]);

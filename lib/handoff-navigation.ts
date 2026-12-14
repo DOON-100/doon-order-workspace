@@ -45,7 +45,7 @@ export const directWorkspaceNavigation = [
  {id:'completed',label:'已完成订单档案',icon:'production'},
  {id:'mine',label:'我的订单',icon:'production'},
  {id:'imports',label:'上传与更新',icon:'upload'},
- {id:'mes',label:'MES 核对',icon:'factory'},
+ {id:'mes',label:'MES 报工',icon:'factory'},
  {id:'mes-dashboard',label:'MES 看板',icon:'chart'},
  {id:'reports',label:'报表中心',icon:'chart'},
  {id:'members',label:'成员与权限',icon:'people'},
@@ -73,7 +73,7 @@ export const departmentTabs:Record<string,{view:string;label:string;phase:string
  service:[{view:'service',label:'客户订单',phase:'订单总览'},{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'核对与上传'}],
  'order-confirmations':[{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'imports',label:'订单表核对',phase:'资料录入'}],
  'engineering-materials':[{view:'engineering-materials',label:'工程资料',phase:'资料与采用版本'},{view:'engineering-drawings',label:'工程协作',phase:'接收 → 画图 → 审核 → SOP'}],
- 'production-orders':[{view:'production-orders',label:'生产单',phase:'资料核对'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'客服核对与上传'},{view:'pmc-handoff',label:'PMC 接收',phase:'移交与接收'},{view:'receiving',label:'采购与收货',phase:'备料'},{view:'pmc',label:'排期与进度',phase:'排产'},{view:'department',label:'部门工序',phase:'生产执行'},{view:'finished-outsourcing',label:'成品外发',phase:'外发执行'},{view:'losses',label:'损耗记录',phase:'工序核对'},{view:'dashboard',label:'欠数与异常',phase:'异常跟进'},{view:'orders',label:'生产总表',phase:'全部明细'},{view:'mine',label:'我的生产事项',phase:'负责明细'},{view:'mes',label:'MES 核对',phase:'工序核对'},{view:'completed',label:'完工档案',phase:'完成归档'}],
+ 'production-orders':[{view:'production-orders',label:'生产单',phase:'资料核对'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'客服核对与上传'},{view:'pmc-handoff',label:'PMC 接收',phase:'移交与接收'},{view:'receiving',label:'采购与收货',phase:'备料'},{view:'pmc',label:'排期与进度',phase:'排产'},{view:'department',label:'部门工序',phase:'生产执行'},{view:'finished-outsourcing',label:'成品外发',phase:'外发执行'},{view:'losses',label:'损耗记录',phase:'工序核对'},{view:'dashboard',label:'欠数与异常',phase:'异常跟进'},{view:'orders',label:'生产总表',phase:'全部明细'},{view:'mine',label:'我的生产事项',phase:'负责明细'},{view:'mes',label:'MES 报工',phase:'自动同步'},{view:'completed',label:'完工档案',phase:'完成归档'}],
  'production-shipments':[{view:'production-shipments',label:'生产出货单',phase:'生产完成 → 出库'}],
  'logistics-waybills':[{view:'logistics-waybills',label:'物流与出货',phase:'制单 → 交付'},{view:'shipment-followups',label:'发运与签收',phase:'物流跟进'}],
  'finance-documents':[{view:'ar-workspace',label:'应收账款',phase:'组别 → 回款 → 贡献'},{view:'finance-documents',label:'财务资料',phase:'凭证归档'},{view:'project-finance',label:'项目结算',phase:'应收 → 到账 → 核销'},{view:'service-receivables',label:'订单应收',phase:'到账与核销'},{view:'reports',label:'业务报表',phase:'汇总与核对'}],
@@ -83,6 +83,13 @@ export const departmentTabs:Record<string,{view:string;label:string;phase:string
 export function workspaceDepartment(view:string){return Object.entries(departmentTabs).find(([,tabs])=>tabs.some(tab=>tab.view===view))?.[0]||view;}
 export function workspacePrimaryView(view:string){const department=workspaceDepartment(view);return department==='documents'?'communications':department;}
 export function resolveWorkspaceView(requested:string,context:WorkspaceNavigationContext={}){let view=({rules:'business-rules',knowledge:'business-rules',home:'workbench',inbox:'communications',mailbox:'mail',accounts:'customers',projects:'customer-projects'} as Record<string,string>)[requested]||requested;const department=workspaceDepartment(view);if(view===department&&context.tab&&departmentTabs[department]?.some(t=>t.view===context.tab))view=context.tab;return view;}
+export function resolveWorkspaceRoute(requested:string,context:WorkspaceNavigationContext={}){
+ const view=resolveWorkspaceView(requested,context);
+ if(view==='mes'&&context.tab!=='history'&&!context.recordId&&!context.orderId){
+  return {view:'mes-dashboard',context:{...context,tab:'reports'}};
+ }
+ return {view,context};
+}
 export function readWorkspaceContext(search:string):WorkspaceNavigationContext{const params=new URLSearchParams(search),result:WorkspaceNavigationContext={};for(const key of ['recordId','customerId','projectId','orderId','tab'] as const){const value=params.get(key);if(value&&value.length<=160)result[key]=value;}if(result.tab==='assign-task'){result.tab='directory';delete result.recordId;}return result;}
 
 export const existingBusinessTools = [
@@ -103,7 +110,7 @@ export const existingBusinessTools = [
  {id:'completed',label:'已完成订单档案',group:'记录与报表',detail:'已归档订单及历史内容'},
  {id:'mine',label:'我的订单',group:'记录与报表',detail:'当前成员负责的订单明细'},
  {id:'imports',label:'上传与更新',group:'记录与报表',detail:'原工作表导入、差异检查与回传'},
- {id:'mes',label:'MES 核对',group:'记录与报表',detail:'MES 文件核对及来源记录'},
+ {id:'mes',label:'MES 报工',group:'记录与报表',detail:'查看 MES 自动同步的报工明细'},
  {id:'reports',label:'报表中心',group:'记录与报表',detail:'导出报表与已保存版本'},
  {id:'members',label:'成员与权限',group:'管理',detail:'现有员工账号、权限与客户范围'},
  {id:'maintenance',label:'系统维护',group:'管理',detail:'运行状态、共享数据库与备份检查'},

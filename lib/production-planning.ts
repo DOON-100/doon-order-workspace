@@ -11,11 +11,11 @@ export const productionPlanningSpaces=[
  {id:'receiving',label:'供应商收货',area:'齐料与生产执行',detail:'跟进采购、供应商交货、收货与核对凭证。'},
  {id:'department',label:'部门录入工作台',area:'齐料与生产执行',detail:'各部门维护工序实绩，衔接生产进度。'},
  {id:'finished-outsourcing',label:'成品外发跟进总表',area:'齐料与生产执行',detail:'跟进外发订单、供应商回复与交货进度。'},
- {id:'mes',label:'MES 核对',area:'齐料与生产执行',detail:'核对包装报工、订单关联与更正记录。'},
+ {id:'mes',label:'MES 报工',area:'齐料与生产执行',detail:'查看自动同步的工单和工序报工明细。'},
  {id:'dashboard',label:'欠数与异常看板',area:'异常与交付',detail:'查看交期逾期、生产余欠与待处理异常。'},
  {id:'losses',label:'部门损耗月报',area:'异常与交付',detail:'核对工序损耗、冲减和逐笔凭证。'},
  {id:'completed',label:'已完成订单档案',area:'异常与交付',detail:'查询已归档订单和历史生产记录。'},
- {id:'imports',label:'上传与更新',area:'数据与报表',detail:'导入订单与报工，核对差异并更新总表。'},
+ {id:'imports',label:'上传与更新',area:'数据与报表',detail:'导入订单，核对差异并更新总表。'},
  {id:'reports',label:'报表中心',area:'数据与报表',detail:'汇总交期、生产进度和包装报表。'},
 ] as const;
 const productionIds=new Set<string>(productionPlanningSpaces.map(item=>item.id));

@@ -13,7 +13,7 @@ export type MesTimeCoverage = {
   requestedStart: string;
   requestedEnd: string;
   reports: Array<{
-    source: 'complish' | 'oee' | 'andon' | 'errors' | 'materialUses';
+    source: 'reports' | 'complish' | 'oee' | 'andon' | 'errors' | 'materialUses';
     windowStart: string;
     windowEnd: string;
     state: MesSourceStatus['state'];
@@ -309,10 +309,10 @@ function timeCoverage(data: MesDashboardData, range: MesTimeRange, asOf: string,
   for (const row of data.schedules || []) consider(row.workDate);
   for (const row of data.reports || []) {
     consider(row.startTime);
-    consider(row.endTime);
   }
 
   const datedSources = [
+    {source: 'reports', rows: data.reports, dateKey: 'endTime'},
     {source: 'complish', rows: data.complishReports, dateKey: 'workDate'},
     {source: 'oee', rows: data.oeeReports, dateKey: 'simDate'},
     {source: 'andon', rows: data.andonReports, dateKey: 'createDate'},
@@ -634,7 +634,10 @@ export function buildMesAnalytics(
   const procedureKey = (row: MesRow) => JSON.stringify([mesText(row.workorderNo), mesText(row.procedureNo)]);
   const scheduledProcedures = new Set(schedulesScoped.filter(row => mesText(row.procedureNo)).map(procedureKey));
   const proceduresScoped = procedures.filter(row => !opts.dept || scheduledProcedures.has(procedureKey(row)));
-  const reportsScoped = (data.reports || []).filter(row => !opts.dept || matchesDept(departmentForRow(row)));
+  const reportsScoped = (data.reports || []).filter(row => {
+    const day = mesDate(row.endTime) || mesDate(row.workDate) || mesDate(row.queryDay);
+    return (!day || inReportRange(day)) && (!opts.dept || matchesDept(departmentForRow(row)));
+  });
   const allOrderGroups = groupWorkorders(allWorkorders);
   const deptOrderGroups = opts.dept
     ? allOrderGroups.filter(order => order.workorders.some(wo => scheduledWorkorders.has(mesText(wo.workorderNo))))
@@ -997,6 +1000,9 @@ export function buildMesAnalytics(
 
   const approvedReportRows = reportsScoped.filter(row => mesText(row.approveStatus) === '1'
     || (!mesText(row.approveStatus) && mesText(row.approvalLabel) === '审批完成'));
+  const pendingCount = reportsScoped.filter(row => mesText(row.approveStatus) === '0'
+    || (!mesText(row.approveStatus) && mesText(row.approvalLabel) === '审批中')).length;
+  const unknownCount = reportsScoped.length - approvedReportRows.length - pendingCount;
   const reportUnitMap = new Map<string, {unit: string; rows: MesRow[]}>();
   const reportProcedureMap = new Map<string, {label: string; unit: string; rows: MesRow[]}>();
   for (const row of approvedReportRows) {
@@ -1032,7 +1038,8 @@ export function buildMesAnalytics(
   const reportQuality = {
     totalRecords: reportsScoped.length,
     approvedCount: approvedReportRows.length,
-    approvalPct: completionRate(reportsScoped.length, approvedReportRows.length),
+    pendingCount, unknownCount,
+    approvalPct: unknownCount ? null : completionRate(reportsScoped.length, approvedReportRows.length),
     byUnit: reportByUnit,
     byProcedure: reportByProcedure.slice(0, 6),
   };

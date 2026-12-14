@@ -36,7 +36,7 @@ const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
  'semifinished-outsourcing':['supplier-semifinished','supplier-semifinished-plastic','process-packaging','outsourcing-catalog','outsourcing-workbooks'],
  'plating-outsourcing':['supplier-plating'],
  warehouse:['receiving','process-warehouse','production-shipments','logistics-waybills','shipment-followups'],
- production:['department','supplier-outsourcing','finished-outsourcing','mes-dashboard','mes','losses'],
+ production:['department','supplier-outsourcing','finished-outsourcing','mes-dashboard','losses'],
  quality:['process-iqc','process-first-article','process-process-quality','process-outsourcing-quality','process-oqc','process-shipment-release'],
  finance:['payment-terms','supplier-reconciliation','process-supplier-reconciliation','ar-workspace','service-receivables','project-finance','finance-documents'],
  management:['business-rules','imports','settings','members','maintenance','business-tools'],
@@ -83,7 +83,7 @@ export function departmentWorkspaceNavigation(items:readonly PlanningNavigationI
   if(visible.has('workbench'))visible.set('business-process',{id:'business-process',label:'端到端业务总览',icon:'project',view:'business-process',source:'process'});
   for(const item of departmentProcessEntries)if(item.parents.some(id=>visible.has(id)))visible.set('process-'+item.tab,{id:'process-'+item.tab,label:item.label,icon:item.icon,view:'process-workspace',context:{tab:item.tab},source:'process'});
  }
- for(const id of ['service-workspace','service-followups','production-orders','documents'])visible.delete(id);
+ for(const id of ['service-workspace','service-followups','production-orders','documents','mes'])visible.delete(id);
  const claimed=new Set<string>();
  const groups=departmentWorkspaceGroups.map(group=>({...group,children:departmentRouteOrder[group.id].flatMap(id=>{const item=visible.get(id);if(!item||claimed.has(id))return [];claimed.add(id);return [item];})}));
  const management=groups.find(group=>group.id==='management')!;

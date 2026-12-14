@@ -28,7 +28,13 @@ const fixtureRows={
  filterWorkorder:()=>fixtures,
  selectWorkorderProcedure:()=>[{wopid:1,workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}],
  selectProductionBackParamsByTime:()=>[schedule('SYN-MES-059','T1'),schedule('SYN-MES-060','T2')],
- selectWorkorderTaskActionStatistics:()=>[{wtaid:1,workorderNo:'SYN-MES-060',taskNo:'TASK-1',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,badQtyManufacturing:0,badQtyIncoming:0,approveStatus:'1',endTime:syncDay+' 12:00:00',productionBatchNo:'SYN-BATCH'}],
+ selectWorkorderTaskActionStatistics:body=>{
+  assert.deepEqual(body,{pageNum:1,pageSize:100,startTime:syncDay,endTime:'2026-12-07',shiftStartTime:'',shiftEndTime:'',statusList:[0,1]});
+  return [
+   {wtaid:1,workorderNo:'SYN-MES-060',taskNo:'TASK-1',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,badQtyManufacturing:0,badQtyIncoming:0,approveStatus:'审批完成',endTime:syncDay+' 12:00:00',productionBatchNo:'SYN-BATCH'},
+   {wtaid:2,workorderNo:'SYN-MES-059',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:5,approveStatus:'审批中(合成审批)',endTime:Date.parse(syncDay+'T09:00:00+08:00')},
+  ];
+ },
  getMachineList:()=>[{mid:'M1',machineNo:'M1',machineName:'Synthetic machine',sim:'SIM-1',status:1,departmentName:'装配车间 / 包装线'}],
  getTrilightCurrentColorList:()=>[{sim:'SIM-1',currentState:'001',updateDate:1796529600000,onLineStatus:true}],
  selectComplishReport:({status})=>[{sid:String(status),workDate:syncDay,departmentName:'装配车间 / 包装线',shiftName:'白班',taskCount:3,completedTaskCount:2,taskQty:300,completedTaskQty:200}],
@@ -50,7 +56,7 @@ const fake=http.createServer(async(req,res)=>{
 });
 await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));const fakePort=fake.address().port;
 const probe=http.createServer();await new Promise(resolve=>probe.listen(0,'127.0.0.1',resolve));const port=probe.address().port,origin='http://127.0.0.1:'+port;await new Promise(resolve=>probe.close(resolve));
-const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(name))),DOON_BUILD_DIR:dist,DOON_DATA_DIR:root,DOON_PORT:String(port),DOON_HOST:'127.0.0.1',DOON_SERVER_MODE:'internal',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',DOON_MES_BASE_URL:`http://127.0.0.1:${fakePort}/lightmesapi`,DOON_MES_ACCESS_KEY_ID:'synthetic-browser-key',DOON_MES_ACCESS_KEY_SECRET:'synthetic-browser-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00'};
+const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_|^SMTP_|^IE_MAIL_/i.test(name))),DOON_BUILD_DIR:dist,DOON_DATA_DIR:root,DOON_PORT:String(port),DOON_HOST:'127.0.0.1',DOON_SERVER_MODE:'internal',DOON_NO_AUTO_BACKUP:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0',DOON_MES_HISTORY_START:syncDay,DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',DOON_MES_BASE_URL:`http://127.0.0.1:${fakePort}/lightmesapi`,DOON_MES_ACCESS_KEY_ID:'synthetic-browser-key',DOON_MES_ACCESS_KEY_SECRET:'synthetic-browser-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]'};
 const checks=[];const pass=m=>{checks.push(m);console.log('PASS '+m);};
 async function api(route,body){const response=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,...(cookie?{Cookie:cookie}:{}),'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];const result=await response.json();assert.equal(response.status,200,route+' '+JSON.stringify(result));return result;}
 function seedPmcOrders(){
@@ -76,7 +82,7 @@ try{
  browser=await pw.chromium.launch({headless:true,...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:'chrome'}),args:['--no-proxy-server']});const context=await browser.newContext({viewport:{width:1440,height:1000}});const split=cookie.indexOf('=');await context.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin}]);const page=await context.newPage(),errors=[];page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/department');const group=page.locator('[data-department-id="production"]');
  const toggle=group.locator('.department-navigation-toggle');if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
- await group.locator('[data-nav-id="mes-dashboard"]').click();await page.waitForURL('**/mes-dashboard');await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();assert.equal(await group.locator('[data-nav-id="mes"]').count(),1);pass('Production workshop submenu opens the standalone MES dashboard and retains existing MES reconciliation.');
+ await group.locator('[data-nav-id="mes-dashboard"]').click();await page.waitForURL('**/mes-dashboard');await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();assert.equal(await group.locator('[data-nav-id="mes"]').count(),0);pass('The production submenu opens the MES dashboard without a manual reconciliation step.');
  const dashboard=page.locator('[data-mes-dashboard]'),ledger=page.getByRole('button',{name:/明细台账/});
  const tab=(name)=>page.getByRole('tab',{name});
  const sourceTable=(name)=>page.getByRole('table',{name,exact:true});
@@ -195,6 +201,17 @@ try{
   await tab(name).click();await workorderLink(sourceTable(label),'060').click();await dialog.getByRole('table',{name:'工单报工详情',exact:true}).getByText('审批完成',{exact:true}).waitFor();await dialog.getByRole('button',{name:'关闭订单进度详情',exact:true}).click();await dialog.waitFor({state:'hidden'});
  }
  pass('Procedure, schedule and report links open the source-window workorder details with reports and approvals.');
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+ assert.doesNotMatch(await sourceTable('MES 报工明细').innerText(),/合成审批/);
+ const rowDetail=sourceTable('MES 报工明细').getByRole('button',{name:'查看报工详情'}).first();
+ await rowDetail.click();
+ const reportDialog=page.getByRole('dialog',{name:/报工详情/});
+ await reportDialog.waitFor();await page.keyboard.press('Escape');await reportDialog.waitFor({state:'hidden'});
+ assert(await rowDetail.evaluate(el=>document.activeElement===el));
+ await page.getByRole('button',{name:/车间与产量/}).click();
+ await page.getByRole('button',{name:/查看报工明细.*审批中 1 笔.*审批完成 1 笔/}).click();
+ await tab(/报工明细/).waitFor();assert.equal(await tab(/报工明细/).getAttribute('aria-selected'),'true');
+ pass('Approved and pending MES reports open directly from the workshop card without manual confirmation.');
  for(const [name,detail,sample] of [[/达成率报表/,'达成率记录','白班'],[/设备 OEE/,'OEE 记录','Synthetic machine'],[/异常停机/,'停机记录','SYNTHETIC STOP DETAILS'],[/安灯记录/,'安灯记录','合成安灯记录'],[/投料明细/,'投料记录','SYN-MATERIAL-BATCH'],[/设备三色灯/,'设备','Synthetic machine']]){
   await tab(name).click();const button=page.getByRole('button',{name:`查看${detail}详情`,exact:true}).first();await button.click();const record=page.getByRole('dialog',{name:new RegExp(`^${detail}详情`)});await record.getByText(sample,{exact:false}).first().waitFor();
   if(detail==='停机记录')assert.match(await record.innerText(),/完整停机说明\s+完整停机说明/);
@@ -204,10 +221,15 @@ try{
  await page.getByRole('button',{name:/机器状态与实效/}).click();await page.getByRole('button',{name:'查看设备详情',exact:true}).click();const deviceCardDetail=page.getByRole('dialog',{name:'设备详情',exact:true});await deviceCardDetail.getByText('Synthetic machine',{exact:true}).waitFor();await page.keyboard.press('Escape');await deviceCardDetail.waitFor({state:'hidden'});pass('The equipment board opens the read-only detail from the device card.');
  await ledger.click();
  const syncButton=page.getByRole('button',{name:'同步 MES',exact:true});await page.getByLabel('同步查询日期',{exact:true}).fill(syncDay);
- await tab(/达成率报表/).click();failingEndpoints.add('selectComplishReport');failingEndpoints.add('selectTaskUseMaterial');await syncButton.click();
+ await tab(/达成率报表/).click();failingEndpoints.add('selectComplishReport');failingEndpoints.add('selectTaskUseMaterial');failingEndpoints.add('selectWorkorderTaskActionStatistics');await syncButton.click();
  const reportStatus=page.getByRole('tabpanel').getByLabel('MES 达成率数据状态',{exact:true});await reportStatus.filter({hasText:/上次|过期|沿用|较旧|保留/}).waitFor();
  await tab(/投料明细/).click();const materialStatus=page.getByRole('tabpanel').getByLabel('MES 投料明细数据状态',{exact:true});await materialStatus.filter({hasText:/上次|过期|沿用|较旧|保留/}).waitFor();await sourceTable('MES 投料明细').getByText('合成投料用料',{exact:true}).waitFor();
  const statusAfterOptionalFailure=(await api('workspace/mes-dashboard-data')).sourceStatus;assert.equal(statusAfterOptionalFailure.complish.state,'stale');assert.equal(statusAfterOptionalFailure.materialUses.state,'stale');pass('Failed optional reports and material queries show their prior source status while the core snapshot stays usable.');
+ await tab(/报工明细/).click();
+ await page.getByRole('tabpanel').getByText(/报工明细本轮未更新/).waitFor();
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+ assert.equal(statusAfterOptionalFailure.reports.state,'stale');
+ pass('The report ledger flags a failed refresh and keeps its previous rows.');
  await tab(/MES 子工单/).click();const successful=(await api('workspace/mes-dashboard-data')).lastSuccessAt;failingEndpoints.clear();failingEndpoints.add('filterWorkorder');await syncButton.click();await page.getByText('最近同步未完成：',{exact:false}).waitFor();assert.equal((await api('workspace/mes-dashboard-data')).lastSuccessAt,successful);assert.equal(await table.locator('.mes-order-link').count(),25);failingEndpoints.clear();pass('A failed core query leaves the previous snapshot visible with a failure notice.');
  const assertNoPageOverflow=async()=>{
   const geometry=await page.evaluate(()=>({width:innerWidth,document:document.documentElement.scrollWidth}));
@@ -218,7 +240,52 @@ try{
  await ledger.click();await table.waitFor();await assertNoPageOverflow();
  await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains the PMC summary and wide source tables without overflowing the page.');
  const mesData=await api('workspace/mes-dashboard-data');assert.equal(mesData.orderResults.length,1);assert.equal(mesData.procedureResults.length,1);assert.equal(mesData.reports.filter(r=>r.wtaid==='SYN-RESULT').length,1);pass('Native unpaged report results feed the existing report ledger once, without adding a tab or changing the dashboard.');
+ const beforeLinks=syntheticHttpRequests;
+ for(const route of ['/mes','/mes-dashboard?tab=reports']){
+  await page.goto(origin+route);
+  await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+  assert.equal(await tab(/报工明细/).getAttribute('aria-selected'),'true');
+  assert.equal(await page.getByRole('button',{name:'导入报工'}).count(),0);
+ }
+ await page.setViewportSize({width:1440,height:1000});
+ await page.goto(origin+'/production-planning');
+ await page.locator('[data-space-id="mes"]').click();
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+ await page.goto(origin+'/mes?tab=history');
+ await page.getByRole('heading',{name:'原包装记录与更正'}).waitFor();
+ await page.getByRole('button',{name:'查看 MES 报工明细'}).click();
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+ await search.fill('SYN-NO-SUCH-WORKORDER');
+ await page.getByRole('tabpanel').getByText('当前范围暂无记录。',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'重置条件',exact:true}).click();
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
+ assert.equal(syntheticHttpRequests,beforeLinks);
+ pass('The old MES bookmark and report deep link both open the read-only automatic ledger.');
  const after=await api('workspace/data');for(const name of ['orders','reports','attachments','corrections'])assert.deepEqual(after[name],before[name]);assert.deepEqual(errors,[]);
+ await api('auth/accounts',{username:'mes_viewer',name:'合成受限成员',role:'viewer',orderScope:'assigned',customers:['A'],password:'Synthetic-Mes-Viewer-2026!'});
+ cookie='';
+ await api('auth/login',{username:'mes_viewer',password:'Synthetic-Mes-Viewer-2026!'});
+ await api('auth/password',{currentPassword:'Synthetic-Mes-Viewer-2026!',password:'Synthetic-Mes-Viewer-Next-2026!'});
+ const limited=await browser.newContext();
+ const separator=cookie.indexOf('=');
+ await limited.addCookies([{name:cookie.slice(0,separator),value:cookie.slice(separator+1),url:origin}]);
+ const denied=await limited.newPage();
+ denied.setDefaultTimeout(15000);
+ const gate=Promise.withResolvers();
+ await denied.route('**/api/workspace/mes-dashboard-data*',async route=>{
+  await gate.promise;
+  await route.continue();
+ });
+ try{
+  await denied.goto(origin+'/mes',{waitUntil:'domcontentloaded'});
+  await denied.getByText('正在读取 MES 看板…',{exact:true}).waitFor();
+ }finally{gate.resolve();}
+ await denied.getByRole('alert').filter({hasText:'尚未获授权查看 MES 看板'}).waitFor();
+ assert.equal(await denied.getByRole('table',{name:'MES 报工明细'}).count(),0);
+ assert.equal(await denied.getByRole('button',{name:'同步 MES'}).count(),0);
+ assert.equal(syntheticHttpRequests,beforeLinks);
+ await limited.close();
+ pass('An unauthorized member opening the legacy URL sees loading then access denial, without report data or refresh access.');
  await fs.writeFile(path.join(root,'result.json'),JSON.stringify({passed:checks.length,checks,realMesRequests:0,syntheticHttpRequests,productionTouched:false},null,2));console.log(JSON.stringify({passed:checks.length,report:path.join(root,'result.json')}));
 }catch(error){await fs.writeFile(path.join(root,'failure.log'),String(error)+'\n'+logs);throw error;}
 finally{db?.close();await browser?.close();if(server&&server.exitCode===null)server.kill();await serverDone;await new Promise(resolve=>fake.close(resolve));}

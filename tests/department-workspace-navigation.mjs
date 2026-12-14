@@ -22,13 +22,15 @@ assert.deepEqual(nav.departmentWorkspaceGroups.map(group=>group.label),['工作�
 for(const role of roles){
  const user=member(role,{departments:role==='clerk'?['finished','outsourcing']:[]}),items=nav.memberWorkspaceNavigation(user),before=JSON.stringify(items),groups=nav.departmentWorkspaceNavigation(items,user),result=leaves(groups);
  const legacy=flatten(nav.supplierWorkspaceNavigation(nav.productionPlanningNavigation(items,user),user));
- for(const item of legacy.filter(item=>!['service-workspace','service-followups','production-orders','documents'].includes(item.id))){const retained=result.filter(entry=>entry.view===item.id);assert.equal(retained.length,1,`${role}: ${item.id} stays reachable exactly once`);assert.equal(retained[0].label,item.label);}
+ for(const item of legacy.filter(item=>!['service-workspace','service-followups','production-orders','documents','mes'].includes(item.id))){const retained=result.filter(entry=>entry.view===item.id);assert.equal(retained.length,1,`${role}: ${item.id} stays reachable exactly once`);assert.equal(retained[0].label,item.label);}
  assert.equal(new Set(result.map(item=>item.id)).size,result.length,'Each child has one unique UI ID');
  assert.equal(new Set(result.map(destination)).size,result.length,'Each destination has one department owner');
  assert(groups.every(group=>group.children.length&&group.children.every(item=>!item.children)),'Only two navigation levels');
  assert.equal(JSON.stringify(items),before,'Caller navigation remains unchanged');
  for(const id of ['shipment-followups','service-receivables','project-finance','payment-terms'])assert(result.some(item=>item.view===id),`Existing page ${id} is now direct`);
- for(const space of nav.productionPlanningSpaces)assert(result.some(item=>item.view===space.id));
+ for(const space of nav.productionPlanningSpaces)assert(result.some(item=>item.view===nav.resolveWorkspaceRoute(space.id).view));
+ assert.deepEqual(groups.find(group=>group.id==='production').children.filter(item=>item.id.startsWith('mes')).map(item=>item.id),['mes-dashboard']);
+ assert(!result.some(item=>item.view==='mes'),'The MES reports shortcut shares the dashboard destination');
  for(const space of nav.supplierWorkspaceSpaces)assert(result.some(item=>item.view===space.id));
  assert.equal(result.filter(item=>item.view==='process-workspace').length,14);
  assert.deepEqual(groups.find(group=>group.id==='purchasing').children.map(item=>item.id),['acetate-materials','supplier-workspace','supplier-pending','supplier-pending-dashboard','supplier-directory','supplier-followup','supplier-samples','supplier-kit','supplier-risk']);
@@ -86,7 +88,7 @@ pass('Unknown supplied routes remain available, and legacy grouped navigation gi
 
 const Icon=()=>createElement('svg',{'aria-hidden':true}),icons=Object.fromEntries([...groups.map(group=>group.icon),...result.map(item=>item.icon)].map(key=>[key,Icon]));
 const markup=(view,context={})=>renderToStaticMarkup(createElement(nav.SidebarProvider,null,createElement(nav.DepartmentWorkspaceNavigation,{items:all,member:user,view,activeView:nav.workspacePrimaryView(view),context,icons,onNavigate:()=>{}})));
- const hiddenNonAdmin=new Set(['sales','process-rfq','service-workspace','service-followups','production-orders','documents','workbench','reports','business-rules','imports','settings','members','maintenance','business-tools']);
+ const hiddenNonAdmin=new Set(['sales','process-rfq','service-workspace','service-followups','production-orders','documents','mes','workbench','reports','business-rules','imports','settings','members','maintenance','business-tools']);
 for(const item of result.filter(item=>!hiddenNonAdmin.has(item.id))){
  const html=markup(item.view,item.context),match=nav.matchDepartmentWorkspaceNavigation(groups,item.view,item.context),domIds=[...html.matchAll(/\sid="([^"]+)"/g)].map(entry=>entry[1]);
  assert.equal(new Set(domIds).size,domIds.length,'No duplicate DOM IDs');

@@ -237,6 +237,7 @@ const datedData = {
   complishReports: [{workDate: '2026-06-10'}, {workDate: '2026-06-11'}, {workDate: '2026-12-07'}],
   andonReports: [{createDate: '2020-01-01'}],
   sourceStatus: {
+    reports: sourceStatus('current', '2026-06-01', '2026-12-07'),
     complish: sourceStatus('current', '2026-06-11', '2026-12-07'),
     oee: sourceStatus('stale', '2026-06-11', '2026-12-07'),
     andon: sourceStatus('restricted', '2020-01-01', '2026-12-07'),
@@ -245,6 +246,9 @@ const datedData = {
 const halfYear = analyze(datedData, {timeRange: '180d'});
 const coverageOf = (result, source) => result.coverage.reports.find(row => row.source === source);
 assert.deepEqual(halfYear.coverage.reportWindow, {start: '2026-12-07', end: '2026-12-07'});
+assert.deepEqual(coverageOf(halfYear, 'reports'), {
+  source: 'reports', state: 'current', windowStart: '2026-06-01', windowEnd: '2026-12-07', limited: false,
+});
 assert.equal(halfYear.coverage.earliestDay, '2025-01-06');
 assert.equal(halfYear.coverage.requestedStart, '2026-06-11');
 assert.equal(halfYear.coverage.requestedEnd, '2026-12-07');
@@ -288,6 +292,26 @@ const quality = analyze({reports: [
 assert.equal(quality.totalRecords, 6);
 assert.equal(quality.approvedCount, 5);
 assert.equal(quality.approvalPct, 83.3);
+const incompleteApprovals = analyze({reports: [
+  report('PCS'),
+  report('PCS', {approveStatus: '0', approvalLabel: '审批中'}),
+  report('PCS', {approveStatus: null, approvalLabel: '未提供', goodQty: 80}),
+]}).reportQuality;
+assert.equal(incompleteApprovals.totalRecords, 3);
+assert.equal(incompleteApprovals.approvedCount, 1);
+assert.equal(incompleteApprovals.pendingCount, 1);
+assert.equal(incompleteApprovals.unknownCount, 1);
+assert.equal(incompleteApprovals.approvalPct, null);
+const reportDates = {reports: [
+  report('PCS', {endTime: '2026-11-07 23:59:59'}),
+  report('PCS', {endTime: '2026-11-08 00:00:00'}),
+  report('PCS', {endTime: '2026-12-07 13:00:00', approveStatus: '0'}),
+  report('PCS', {endTime: '2026-12-08 00:00:00'}),
+]};
+assert.equal(analyze(reportDates).reportQuality.totalRecords, 2);
+assert.equal(analyze(reportDates).reportQuality.pendingCount, 1);
+assert.equal(analyze(reportDates, {timeRange: 'all'}).reportQuality.totalRecords, 3);
+assert.equal(incompleteApprovals.byUnit[0].good, 7);
 assert.equal(quality.byUnit.find(row => row.unit === 'PCS').good, 7);
 assert.equal(quality.byUnit.find(row => row.unit === 'PCS').yieldPct, 87.5);
 assert.equal(quality.byUnit.find(row => row.unit === 'KG').yieldPct, null);

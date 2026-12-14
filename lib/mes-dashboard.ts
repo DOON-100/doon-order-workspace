@@ -116,7 +116,7 @@ export const mesMaterialUseColumns:MesColumn[]=[
  {key:'useMaterialName',label:'物料名称'},{key:'useQty',label:'投料数量',type:'number'},{key:'unit',label:'单位'},
  {key:'batchNo',label:'物料批次'},{key:'userName',label:'操作人'},
 ];
-export const mesSourceLabels={machines:'设备台账',trilights:'三色灯',complish:'达成率报表',oee:'设备 OEE',errors:'异常停机',andon:'安灯记录',craft:'工艺资料',materialUses:'投料明细'} as const;
+export const mesSourceLabels={reports:'报工明细',machines:'设备台账',trilights:'三色灯',complish:'达成率报表',oee:'设备 OEE',errors:'异常停机',andon:'安灯记录',craft:'工艺资料',materialUses:'投料明细'} as const;
 export type MesOptionalSource=keyof typeof mesSourceLabels;
 export type MesSourceStatus={
  state:'unavailable'|'current'|'stale'|'restricted';

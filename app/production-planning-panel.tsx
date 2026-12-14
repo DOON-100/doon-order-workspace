@@ -9,7 +9,7 @@ import './styles/production-planning.css';
 
 const areas=[
  {name:'订单与排程',detail:'接收订单需求，安排生产计划，跟进负责的订单。',icon:ClipboardList},
- {name:'齐料与生产执行',detail:'串联收货、工序录入、成品外发与 MES 核对。',icon:Factory},
+ {name:'齐料与生产执行',detail:'串联收货、工序录入、成品外发与 MES 报工。',icon:Factory},
  {name:'异常与交付',detail:'跟进欠数、异常和损耗，查阅已完成订单。',icon:AlertCircle},
  {name:'数据与报表',detail:'维护原始表格，查看和导出业务报表。',icon:FileBarChart2},
 ] as const;
