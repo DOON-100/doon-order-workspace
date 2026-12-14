@@ -186,6 +186,13 @@ try {
   await start.click()
   await editor.waitFor()
   await proof.waitFor()
+  // 订单抬头勾选加急自动在整单备注附加带日期的加急说明，取消加急后自动移除
+  const headerUrgent=panel.locator('.soe-fields [data-field="deliveryDate"]').getByLabel('加急',{exact:true})
+  await headerUrgent.check()
+  assert(await requested.locator('input').isDisabled())
+  assert.match(await panel.getByLabel('整单备注',{exact:true}).inputValue(),/^加急订单（\d{4}-\d{2}-\d{2}）$/)
+  await panel.getByLabel('TBC 待复',{exact:true}).check()
+  assert.equal(await panel.getByLabel('整单备注',{exact:true}).inputValue(),'')
   assert.equal(await editor.locator('thead tr').count(),3)
   assert.equal(await editor.locator('tbody [data-soe-row]').count(),8)
   assert.equal(await editor.locator('thead tr:first-child th').first().textContent(),'Item')

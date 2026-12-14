@@ -9,7 +9,7 @@ import {Input} from '@/components/ui/input'
 import {Textarea} from '@/components/ui/textarea'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
-import {analyze,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,transactionTypes,type Issue,type SalesDraft,type SalesLine,type SalesOrder} from '@/lib/sales-order-entry'
+import {analyze,isUrgentDelivery,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesDate,salesPoIssue,salesPoPrefix,transactionTypes,type Issue,type SalesDraft,type SalesLine,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
 import {glossaryKey,hasChinese,hasTranslatableEnglish,pOptions,preservesCodes,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
@@ -396,13 +396,23 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     if(c.id===customerId)return
     edit({order:{...order,customer:c.customerCode,salesperson:c.salesName,po:''}},{customerId:c.id,fixedPoYear:undefined})
   }
+  function syncUrgentNote(currentNote:SalesDraft['note'],urgent:boolean):SalesDraft['note'] {
+    const autoPattern=/^加急订单（\d{4}-\d{2}-\d{2}）$/
+    const existing=currentNote?.text??'',images=currentNote?.images??[]
+    const lines=existing.split(/\r?\n/).filter(line=>!autoPattern.test(line.trim()))
+    if(urgent) lines.push('加急订单（'+salesDate()+'）')
+    const text=lines.join('\n').trim()
+    return text||images.length?{text,images}:undefined
+  }
   function changeHeader(values:Partial<SalesOrder>){
     const next={...order,...values},nextYear=next.billDate.slice(0,4)
-    if(values.po!==undefined)return edit({order:next},{fixedPoYear:year})
+    const urgentChanged=values.deliveryDate!==undefined&&isUrgentDelivery(values.deliveryDate)!==isUrgentDelivery(order.deliveryDate)
+    const notePatch=urgentChanged?{note:syncUrgentNote(draft.note,isUrgentDelivery(values.deliveryDate!))}:{}
+    if(values.po!==undefined)return edit({order:next,...notePatch},{fixedPoYear:year})
     // 逐键重输日期时，等年份完整后再决定是否撤销手填号。
     if(!previous&&values.billDate!==undefined&&nextYear!==(current.fixedPoYear??year)&&salesPoPrefix(nextYear,next.customer))
-      return edit({order:{...next,po:''}},{fixedPoYear:undefined})
-    edit({order:next})
+      return edit({order:{...next,po:''},...notePatch},{fixedPoYear:undefined})
+    edit({order:next,...notePatch})
   }
   function confirmHeader(){
     if(choosing){

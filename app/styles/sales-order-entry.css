@@ -54,7 +54,8 @@
 .sales-order-entry .soe-field input:read-only:not([type=checkbox]) {background:var(--subtle)}
 .sales-order-entry .soe-field[data-invalid=true] :is(input,.cp-search-input,.doon-datepicker) {border-color:var(--danger)}
 .sales-order-entry .doon-datepicker:has(input:disabled) {background:var(--subtle)}
-.sales-order-entry .soe-due label {position:absolute;top:0;right:0;display:flex;align-items:center;gap:5px;color:var(--brand);font-weight:600;cursor:pointer}
+.sales-order-entry .soe-due-checks {position:absolute;top:0;right:0;display:flex;align-items:center;gap:12px}
+.sales-order-entry .soe-due-checks label {display:flex;align-items:center;gap:5px;color:var(--brand);font-weight:600;cursor:pointer}
 .sales-order-entry .soe-due input {accent-color:var(--brand)}
 .sales-order-entry :is(.soe-wait,.soe-selection,.soe-bar,.soe-tip,.soe-hint) {padding:15px 18px}
 .sales-order-entry .soe-selection {border-top:1px solid var(--border-default)}

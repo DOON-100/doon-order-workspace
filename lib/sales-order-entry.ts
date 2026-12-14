@@ -64,6 +64,8 @@ export function salesDate(date = new Date()) {
   return date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})
 }
 
+export const isUrgentDelivery = (value:string) => /^(?:加急|URGENT)$/i.test(value.trim())
+
 export function salesPoPrefix(year:string,customer:string) {
   return customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
 }
@@ -192,14 +194,14 @@ export function analyze({order,lines,pColumns,layoutReady}:SalesDraft) {
     customer:order.customer.trim().toUpperCase(), salesperson:order.salesperson.trim()}
   const selected = new Set(pColumns)
   const columns = pOptions.filter(({code})=>selected.has(code)).map(({code})=>code)
-  const invalidDue = (value:string) => value && !isTbc(value) && (!validSalesDate(value) || value<order.billDate)
+  const invalidDue = (value:string) => value && !isTbc(value) && !isUrgentDelivery(value) && (!validSalesDate(value) || value<order.billDate)
   if (!outputOrder.customer) issue('请选择客户','customer')
   if (!orderTypes.includes(order.orderType)) issue('请选择订单类别','orderType')
   if (!transactionTypes.includes(outputOrder.transactionType)) issue('业务类型仅支持赊销或现销','transactionType')
   if (!styleCodes.some(([code])=>code===order.styleCode)) issue('请选择类别代码','styleCode')
   if (!outputOrder.salesperson) issue('请选择业务员','salesperson')
   if (!validSalesDate(order.billDate)) issue('请选择有效的单据日期','billDate')
-  if (invalidDue(order.deliveryDate)) issue('默认要求交期须为有效日期或 TBC，且不早于单据日期','deliveryDate')
+  if (invalidDue(order.deliveryDate)) issue('默认要求交期须为有效日期、TBC 或加急，且不早于单据日期','deliveryDate')
   if (!['','AAA','AA','A','B'].includes(order.customerGrade)) issue('请选择有效的客户等级','customerGrade')
   if (!['','3Q+','3Q','2Q','1Q','Q'].includes(order.qualityGrade)) issue('请选择有效的品质等级','qualityGrade')
   if (!layoutReady || columns.length!==pColumns.length) issue('请确认本单表头','layout')
@@ -232,14 +234,15 @@ export function analyze({order,lines,pColumns,layoutReady}:SalesDraft) {
     if (amount!==null) cents += amount
     if (quantity!==null) totalQuantity += quantity
     if (cents>BigInt(Number.MAX_SAFE_INTEGER)) issue('金额超过安全精度，请拆分订单','sourcePrice',index)
-    const requestedDelivery = line.urgent?'加急':line.requestedDelivery.trim() || order.deliveryDate
-    if (!line.urgent && invalidDue(line.requestedDelivery.trim())) issue('要求交期须为有效日期或 TBC，且不早于单据日期','requestedDelivery',index)
+    const urgent = line.urgent || (!line.requestedDelivery.trim() && isUrgentDelivery(order.deliveryDate))
+    const requestedDelivery = urgent?'加急':line.requestedDelivery.trim() || order.deliveryDate
+    if (!urgent && invalidDue(line.requestedDelivery.trim())) issue('要求交期须为有效日期或 TBC，且不早于单据日期','requestedDelivery',index)
     const production = calcProductionQty(order.orderType,quantity)
     if (production.productionQty!==null && production.productionQty>1e9) issue('含损耗生产数量不能超过 10 亿','quantity',index)
     const kingdeePrice = doonUnitPrice(sourcePrice)
     if (kingdeePrice!==null && kingdeePrice>1e9) issue('折算后人民币单价不能超过 10 亿','sourcePrice',index)
     if (production.lossQty!==null) losses += production.lossQty
-    return {...line,...production,item:seq+1,sourceRow:index,lensType,pFields,quantity,sourcePrice,kingdeePrice,
+    return {...line,...production,urgent,item:seq+1,sourceRow:index,lensType,pFields,quantity,sourcePrice,kingdeePrice,
       sourceAmount:amount===null?null:Number(amount)/100,requestedDelivery}
   })
   return {issues,outputOrder,resolved,pColumns:pOptions.filter(p=>selected.has(p.code)).map(p=>p.code),
