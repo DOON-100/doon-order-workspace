@@ -3,7 +3,6 @@
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent} from 'react'
 import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, Plus, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
-import {DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {
@@ -17,7 +16,6 @@ import {parseExcelClipboard} from './excel-clipboard'
 import {Pager} from './ledger-panels'
 import {SalesEntryImage, salesEntryImage} from './sales-order-entry-image'
 import {SalesEntryDate} from './sales-order-entry-header'
-import {EntryDialog} from './sales-order-entry-history'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {Field} from './ui'
 import './styles/sales-order-entry-grid.css'
@@ -26,13 +24,6 @@ type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
 type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;enOverrides?:Record<string,string>;area:Area|null}
 type TypingState = {row:number;col:number;at:number}
-type FillPlan = {
-  before:SalesLine[]
-  after:SalesLine[]
-  conflicts:number[]
-  count:number
-  reserved:boolean
-}
 type Column = {
   field: Exclude<keyof SalesLine,'urgent'|'pFields'> | 'item' | 'amount' | 'part'
   en: string
@@ -149,7 +140,6 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const [mode,setMode] = useState('sheet')
   const [area,setArea] = useState<Area|null>(null)
   const [message,setMessage] = useState('')
-  const [pending,setPending] = useState<FillPlan|null>(null)
   const [notice,setNotice] = useState('')
   const [reading,setReading] = useState<number|null>(null)
   const [editingRows,setEditingRows] = useState<number[]|null>(null)
@@ -265,7 +255,6 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     if (target.length > maxHistory) target.shift()
     lastTyping.current = null
     syncHistory()
-    setPending(null)
     setMessage('')
     latest.current.area = entry.area
     setArea(entry.area)
@@ -334,20 +323,6 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     focus(row,'drawing')
   }
 
-  function applyFill(plan:FillPlan,blanksOnly=false) {
-    setPending(null)
-    if (disabled || plan.before !== lines) return
-    const count = plan.count - (blanksOnly ? plan.conflicts.length : 0)
-    if (!count) {
-      setNotice('没有需要填充的单元格')
-      return
-    }
-    const next = plan.after.slice()
-    if (blanksOnly) for (const row of plan.conflicts) next[row] = lines[row]
-    commitLines(next)
-    setNotice('已填充 '+count+' 个单元格')
-  }
-
   function batch(action:'down'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point) {
     const targetArea = origin ? cellArea(origin) : active
     if (!targetArea || disabled) return
@@ -388,7 +363,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     const begin = action === 'column' ? 0 : down && !above ? targetTop+1 : targetTop
     const end = pasted ? targetTop + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : targetBottom
     const reserved = auto && !above && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
-    const fill:FillPlan = {before:lines,after:next,conflicts:[],count:0,reserved}
+    let filled = 0
     if (pasted && matrix[0].length > selected.length) throw new Error('粘贴列数超过表头，请先调整表头。')
     if (end >= rows.length && (sort || filtered)) throw new Error('粘贴范围超过当前可见行，请先取消筛选和排序。')
     if (end >= maxRows) throw new Error('粘贴后将超过 1000 行，请拆分订单。')
@@ -412,16 +387,19 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         if (down) {
           const existing = readValue(result,column,pColumns)
           if (!raw.trim() || raw === existing) continue
-          if (auto && existing.trim()) fill.conflicts.push(row)
-          fill.count++
+          filled++
         }
         result = pasteValue(result,column,raw,row)
       }
       next[row] = result
     }
     if (down) {
-      if (fill.count && (reserved || fill.conflicts.length)) setPending(fill)
-      else applyFill(fill)
+      if (!filled) {
+        setNotice('没有需要填充的单元格')
+        return
+      }
+      commitLines(next)
+      setNotice('已填充 '+filled+' 个单元格，可按 Ctrl + Z 撤回')
       return
     }
     commitLines(next)
@@ -470,7 +448,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   }
 
   function handleUndoKey(event:KeyboardEvent<HTMLElement>) {
-    if (disabled || pending || event.nativeEvent.isComposing || event.defaultPrevented) return
+    if (disabled || event.nativeEvent.isComposing || event.defaultPrevented) return
     const ctrl = event.ctrlKey || event.metaKey
     if (!ctrl || event.altKey) return
     const key = event.key.toLowerCase()
@@ -614,16 +592,6 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         <span role="status">{notice}</span>
         双击单元格右下角或 Ctrl + D 向下填充 · Shift + 单击框选多格 · Ctrl + Z 撤回 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
       </div>
-      {pending && <EntryDialog title={pending.reserved ? '填充预留行' : '确认向下填充'} close={()=>setPending(null)}
-        description={pending.reserved ? '下方只有空白预留行。是否填入其中 '+pending.count+' 行？填入后请补齐这些行的订单信息。'
-          : '将填充 '+pending.count+' 个单元格，其中 '+pending.conflicts.length+' 个已有不同内容。'}>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={()=>setPending(null)}>取消</Button>
-          {!pending.reserved && pending.count>pending.conflicts.length &&
-            <Button type="button" variant="outline" disabled={disabled} onClick={()=>applyFill(pending,true)}>只填空白</Button>}
-          <Button type="button" disabled={disabled} onClick={()=>applyFill(pending)}>{pending.reserved ? '确认填充' : '确认覆盖'}</Button>
-        </DialogFooter>
-      </EntryDialog>}
       <div className="soe-table-scroll">
         <ExcelTable ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
           <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
