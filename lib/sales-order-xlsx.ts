@@ -1,7 +1,8 @@
 import {strToU8,zipSync} from 'fflate'
 import {escapeXml} from './markup-escape'
 import {orderTypeNames} from './sales-order-translate'
-import {salesDate,type analyze} from './sales-order-entry'
+import {salesDate,type analyze,type SalesDraft} from './sales-order-entry'
+import {imageRatio} from './sales-order-image'
 import type {OrderSheet,SheetKind} from './sales-order-workbooks'
 
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -11,7 +12,7 @@ type Cell = string|number|null
 type Style = {font?:number;fill?:number;numberFormat?:number;align?:'left'|'center'|'right';wrap?:boolean}
 type Edge = 'thin'|'medium'|'double'|undefined
 
-function makeStyles() {
+function makeStyles(withNote:boolean) {
   const fonts = [
     [10,'000000','Arial',false], [10,'000000','Arial',true], [11,'000000','Arial',true],
     [10,'14283D','Microsoft YaHei',false], [10,'14283D','Arial',true], [11,'000000','Arial',false],
@@ -53,7 +54,9 @@ function makeStyles() {
     sumLabel:style(border('medium','thin','thin','medium'),{font:4,fill:5,align:'right'}),
     sumMoney:style(total,{font:4,fill:5,numberFormat:164}),
     label:style(empty,{font:5,align:'right'}), signer:style(empty,{font:5,align:'left'}),
-    outside:style(thin,{font:3,fill:5}), outsidePrice:style(thin,{numberFormat:164,fill:0})
+    outside:style(thin,{font:3,fill:5}), outsidePrice:style(thin,{numberFormat:164,fill:0}),
+    noteTitle:withNote?style(empty,{font:4,fill:5,align:'left'}):0,
+    noteBody:withNote?style(empty,{font:3,align:'left',wrap:true}):0
   }
   const section = (name:string,items:string[])=>`<${name} count="${items.length}">${items.join('')}</${name}>`
   const content = `${xml}<styleSheet xmlns="${main}">
@@ -66,7 +69,7 @@ function makeStyles() {
   return {format,content}
 }
 
-const {format,content} = makeStyles()
+const regularStyles = makeStyles(false), noteStyles = makeStyles(true)
 function letter(column:number):string {
   return (column<26?'':letter(Math.floor(column/26)-1))+String.fromCharCode(65+column%26)
 }
@@ -87,23 +90,60 @@ function relationships(items:string[][]) {
   return xml+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+links.join('')+'</Relationships>'
 }
 
-type ImageCell = {row:number;url:string}
+function noteLines(text:string,limit:number) {
+  const lines:string[] = []
+  function width(c:string):number {
+    if (c==='\t') return 4
+    if (/[\p{Mark}\u200d]/u.test(c)) return 0
+    if (/[MWmw@%]|[^\x20-\xff]/.test(c)) return 2
+    return /[A-Z]/.test(c)?1.5:1
+  }
+  for (const paragraph of text.split(/\r\n?|\n/)) {
+    let line = '', used = 0
+    function flush() {lines.push(line);line='';used=0}
+    for (const word of paragraph.match(/[!-~]+|[^]/gu) || []) {
+      const units = Array.from(word,width).reduce((a,b)=>a+b,0)
+      if (used && units<=limit && used+units>limit) flush()
+      for (const char of word) {
+        const size = width(char)
+        if (used+size>limit) flush()
+        line+=char
+        used+=size
+      }
+    }
+    flush()
+  }
+  return lines
+}
+
+const pictureHeight = 160
+type ImageCell = {row:number;url:string;box?:{column:number;width:number}}
 function drawings(images:ImageCell[],files:Record<string,Uint8Array>) {
   const links:string[][] = []
-  const anchors = images.map(({row,url},i)=>{
+  const anchors = images.map(({row,url,box},i)=>{
     const [header,data] = url.split(',',2)
     if (!/^data:image\/(jpeg|png);base64$/.test(header) || !data) throw new Error('请使用 JPEG 或 PNG 图片')
     const name = 'image'+(i+1)+(header.includes('png')?'.png':'.jpeg')
-    files['xl/media/'+name] = Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+    const bytes = Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+    files['xl/media/'+name] = bytes
     links.push(['image','../media/'+name])
-    return `<xdr:twoCellAnchor editAs="oneCell">
-      <xdr:from><xdr:col>1</xdr:col><xdr:colOff>45720</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from>
-      <xdr:to><xdr:col>2</xdr:col><xdr:colOff>-45720</xdr:colOff><xdr:row>${row+1}</xdr:row><xdr:rowOff>-38100</xdr:rowOff></xdr:to>
-      <xdr:pic>
+    const picture = `<xdr:pic>
         <xdr:nvPicPr><xdr:cNvPr id="${i+2}" name="${name}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
         <xdr:blipFill><a:blip r:embed="rId${i+1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
         <xdr:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
-      </xdr:pic><xdr:clientData/>
+      </xdr:pic><xdr:clientData/>`
+    if (box) {
+      const ratio = imageRatio(bytes), height = Math.min(pictureHeight-12,(box.width-12)/ratio)
+      const emu = (pixels:number)=>Math.max(1,Math.round(pixels*9525))
+      return `<xdr:oneCellAnchor>
+        <xdr:from><xdr:col>${box.column}</xdr:col><xdr:colOff>${emu(6)}</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>${emu((pictureHeight-height)/2)}</xdr:rowOff></xdr:from>
+        <xdr:ext cx="${emu(height*ratio)}" cy="${emu(height)}"/>${picture}
+      </xdr:oneCellAnchor>`
+    }
+    return `<xdr:twoCellAnchor editAs="oneCell">
+      <xdr:from><xdr:col>1</xdr:col><xdr:colOff>45720</xdr:colOff><xdr:row>${row}</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from>
+      <xdr:to><xdr:col>2</xdr:col><xdr:colOff>-45720</xdr:colOff><xdr:row>${row+1}</xdr:row><xdr:rowOff>-38100</xdr:rowOff></xdr:to>
+      ${picture}
     </xdr:twoCellAnchor>`
   })
   files['xl/drawings/drawing1.xml'] = strToU8(`${xml}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${relationship}">${anchors.join('')}</xdr:wsDr>`)
@@ -111,8 +151,9 @@ function drawings(images:ImageCell[],files:Record<string,Uint8Array>) {
   files['xl/worksheets/_rels/sheet1.xml.rels'] = strToU8(relationships([['drawing','../drawings/drawing1.xml']]))
 }
 
-export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyze>,kind:SheetKind,reviewer:string) {
+export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyze>,kind:SheetKind,reviewer:string,note?:SalesDraft['note']) {
   const {columns,rows} = sheet
+  const {format,content} = note ? noteStyles : regularStyles
   const {outputOrder:order,total,totalQuantity,totalProductionQty} = report
   const english = kind==='customer', kingdee = kind==='kingdee', pmc = kind==='pmc'
   const last = columns.length-(pmc?2:1), right = last-2
@@ -173,6 +214,7 @@ export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyz
     })
   })
   const bottom = freeze+rows.length+1
+  let endRow = kingdee?bottom-1:bottom+3
   if (!kingdee) {
     const qty = keys.indexOf(english?'quantity':'productionQty'), amount = keys.indexOf('sourceAmount')
     const sums = Array<Cell>(last+1).fill('')
@@ -188,20 +230,45 @@ export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyz
       merge(right+1,last,n)
       row(n,22,footer,c=>c===right?format.label:format.signer)
     }
+    if (note) {
+      const offsets = [0]
+      for (let c=0;c<last && offsets[c]<76;c++) offsets.push(offsets[c]+columns[c].width)
+      const count = offsets.length-1, width = offsets[count]
+      function noteRow(value:string,style:number,height:number) {
+        merge(0,count-1,++endRow)
+        row(endRow,height,[value],()=>style)
+      }
+      endRow+=2
+      noteRow(english?'Notes':'整单备注',format.noteTitle,24)
+      if (note.text.trim()) {
+        for (const line of noteLines(note.text,(width-3)*0.9)) noteRow(line,format.noteBody,22)
+      }
+      const middle = offsets.findIndex(x=>x>=width/2)
+      for (let i=0;i<note.images.length;i+=2) {
+        const pair = note.images.slice(i,i+2)
+        row(++endRow,pictureHeight*0.75,[''],()=>format.noteBody)
+        pair.forEach((url,index)=>{
+          const column = index?middle:0, end = !index && pair.length>1?middle:count
+          merge(column,end-1,endRow)
+          images.push({url,row:endRow-1,box:{column,width:Math.floor((offsets[end]-offsets[column])*7)}})
+        })
+      }
+    }
   }
   const widths = columns.map(({width},i)=>`<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`)
-  const dimension = letter(columns.length-1)+(kingdee?bottom-1:bottom+3)
-  const data = `${xml}<worksheet xmlns="${main}" xmlns:r="${relationship}">
+  const dimension = letter(columns.length-1)+endRow
+  const printArea = note?`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">'${name}'!$A$1:$${letter(last)}$${endRow}</definedName></definedNames>`:''
+  const data = `${xml}<worksheet xmlns="${main}" xmlns:r="${relationship}">${note?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':''}
     <dimension ref="A1:${dimension}"/>
     <sheetViews><sheetView workbookViewId="0"><pane ySplit="${freeze}" topLeftCell="A${freeze+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
     <sheetFormatPr defaultRowHeight="20"/><cols>${widths.join('')}</cols><sheetData>${lines.join('')}</sheetData>
-    <mergeCells count="${merges.length}">${merges.join('')}</mergeCells>
+    <mergeCells count="${merges.length}">${merges.join('')}</mergeCells>${note?'<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>':''}
     ${images.length?'<drawing r:id="rId1"/>':''}
   </worksheet>`
   const files:Record<string,Uint8Array> = {
     '_rels/.rels':strToU8(relationships([['officeDocument','xl/workbook.xml']])),
     'xl/_rels/workbook.xml.rels':strToU8(relationships([['worksheet','worksheets/sheet1.xml'],['styles','styles.xml']])),
-    'xl/workbook.xml':strToU8(`${xml}<workbook xmlns="${main}" xmlns:r="${relationship}"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets></workbook>`),
+    'xl/workbook.xml':strToU8(`${xml}<workbook xmlns="${main}" xmlns:r="${relationship}"><sheets><sheet name="${name}" sheetId="1" r:id="rId1"/></sheets>${printArea}</workbook>`),
     'xl/worksheets/sheet1.xml':strToU8(data),
     'xl/styles.xml':strToU8(content),
     '[Content_Types].xml':strToU8(`${xml}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

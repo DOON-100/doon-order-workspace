@@ -122,8 +122,8 @@ assert.equal(kd.rows[1][13],'2026-01-14')
 assert.equal(kd.rows[0][13],'2026-04-16')
 assert.throws(()=>buildSalesOrderXlsx({...draft,order:{...draft.order,po:''}},'customer',baseGlossary,'测试审核'),/审核/)
 
-function workbook(kind) {
-  const {filename,bytes} = buildSalesOrderXlsx(draft,kind,baseGlossary,'测试审核')
+function workbook(kind,note) {
+  const {filename,bytes} = buildSalesOrderXlsx({...draft,note},kind,baseGlossary,'测试审核')
   const zip = unzipSync(bytes)
   const source = strFromU8(zip['xl/worksheets/sheet1.xml'])
   const styles = strFromU8(zip['xl/styles.xml'])
@@ -135,9 +135,18 @@ function workbook(kind) {
 const plain = workbook('customer')
 assert.ok(!plain.zip['xl/drawings/drawing1.xml'])
 assert.match(plain.source,/<row r="7" ht="28"/)
+assert.deepEqual(workbook('customer',{text:' \n',images:[]}).zip,plain.zip)
+const wide = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAADCAIAAADOaLIhAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMwDKnAhRjIlAMAWckasKaPxkoAAAAASUVORK5CYII='
+const tall = 'data:image/jpeg;base64,/9j/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAJAAMDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ4AbEP/2Q=='
+const photoOnly = workbook('pmc',{text:'',images:[tall]})
+assert.equal(photoOnly.sheet.A15.v,'整单备注')
+assert.equal(photoOnly.sheet.B5.v,'图纸号')
+assert.ok(photoOnly.zip['xl/media/image1.jpeg'])
+assert.throws(()=>workbook('pmc',{text:'',images:['data:image/png;base64,iVBORw0KGgo=']}),/图片尺寸/)
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 first.image = 'data:image/png;base64,'+png
 second.remark = '=1+2 & <测试>'
+const note = {text:'=1+2 & <测试>\r\n\r\n'+('图纸 & finish 😀 '.repeat(12))+'X'.repeat(260)+'\nEnd',images:[wide,tall,first.image,wide]}
 for (const kind of ['customer','pmc']) {
   const en = kind==='customer'
   const {zip,name,filename,source,sheet,styles} = workbook(kind)
@@ -182,8 +191,43 @@ for (const kind of ['customer','pmc']) {
   assert.equal(Buffer.from(zip['xl/media/image1.png']).toString('base64'),png)
   assert.match(strFromU8(zip['xl/drawings/drawing1.xml']),/<xdr:col>1<\/xdr:col>.*<xdr:row>6<\/xdr:row>/)
   assert.match(strFromU8(zip['xl/drawings/_rels/drawing1.xml.rels']),/image1.png/)
+  const noted=workbook(kind,note), page=noted.sheet, end=XLSX.utils.decode_range(page['!ref']).e.r+1
+  assert.equal(noted.source.match(/<sheetData>(.*?)<row r="15"/s)[1],source.match(/<sheetData>(.*?)<\/sheetData>/s)[1])
+  assert.equal(page[ref(quantity,9)].v,at(quantity,9).v)
+  if (en) assert.equal(page[ref('sourceAmount',9)].v,report.total)
+  assert.equal(page.A15.v,en?'Notes':'整单备注')
+  assert.equal(page.A16.f,undefined)
+  const style=noted.source.match(/<c r="A16" s="(\d+)"/)[1]
+  assert.match(noted.styles.split('<cellXfs')[1].split('</xf>')[style],/horizontal="left".*wrapText="1"/)
+  const lines=[]
+  for (let r=16;r<=end-2;r++) {
+    const span=page['!merges'].find(m=>m.s.r===r-1 && m.s.c===0)
+    assert.ok(span && span.e.r===r-1 && span.e.c>0 && span.e.c<right)
+    lines.push(page['A'+r]?.v??'')
+  }
+  assert.deepEqual(lines.slice(0,2),['=1+2 & <测试>',''])
+  assert.ok(lines.length>8 && lines.every(line=>line.length<100))
+  assert.equal(lines.at(-1),'End')
+  assert.equal(lines.join(''),note.text.replace(/[\r\n]/g,''))
+  assert.ok(strFromU8(noted.zip['xl/workbook.xml']).includes(`name="_xlnm.Print_Area" localSheetId="0">'${name}'!$A$1:$${XLSX.utils.encode_col(right)}$${end}<`))
+  const drawing=strFromU8(noted.zip['xl/drawings/drawing1.xml'])
+  assert.ok(drawing.includes(strFromU8(zip['xl/drawings/drawing1.xml']).match(/<xdr:twoCellAnchor.*?<\/xdr:twoCellAnchor>/s)[0]))
+  const anchors=drawing.match(/<xdr:oneCellAnchor>.*?<\/xdr:oneCellAnchor>/gs)
+  assert.equal(anchors.length,4)
+  for (const [i,anchor] of anchors.entries()) {
+    const [col,x,row,y,cx,cy]=anchor.match(/<xdr:col>(\d+).*?<xdr:colOff>(\d+).*?<xdr:row>(\d+).*?<xdr:rowOff>(\d+).*?<xdr:ext cx="(\d+)" cy="(\d+)"/s).slice(1).map(Number)
+    assert.equal(row,end-2+Math.floor(i/2))
+    assert.equal(col===0,i%2===0)
+    const span=page['!merges'].find(m=>m.s.r===row && m.s.c===col)
+    const px=fields.slice(col,span.e.c+1).reduce((sum,f)=>sum+f.width*7,0)
+    assert.ok(x+cx<=px*9525 && y+cy<=120*12700)
+    assert.ok(Math.abs(cx/cy-[3,1/3,1,3][i])<0.00001)
+    const file='xl/media/image'+(i+2)+(i===1?'.jpeg':'.png')
+    assert.equal(Buffer.from(noted.zip[file]).toString('base64'),note.images[i].split(',')[1])
+  }
 }
-const {name,sheet,filename} = workbook('kingdee')
+const {name,sheet,filename,zip} = workbook('kingdee')
+assert.deepEqual(workbook('kingdee',note).zip,zip)
 assert.equal(name,'sheet1（名称勿改）')
 assert.equal(filename,'销售订单-TEST-001-金蝶导入.xlsx')
 assert.deepEqual(sheet['!merges'].map(m=>XLSX.utils.encode_range(m)),['A1:G1','H1:O1','A2:O2'])
@@ -210,4 +254,6 @@ assert.equal(cash.K5.v,8.3171)
 assert.equal(cash.K5.w,'8.3171')
 draft.pColumns = pOptions.map(p=>p.code)
 assert.equal(workbook('customer').sheet['!ref'].split(':')[0],'A1')
-console.log('销售开单合成测试通过，含词库、金额、损耗、交期、三单 XLSX 结构、嵌图及逐格回读。')
+const textOnly=workbook('customer',{text:'标签'.repeat(1000),images:[]}).sheet
+assert.equal(XLSX.utils.sheet_to_json(textOnly,{header:1}).slice(15).map(row=>row[0]).join(''),'标签'.repeat(1000))
+console.log('销售开单合成测试通过，含词库、金额、损耗、交期、三单 XLSX 结构、整单备注、嵌图及逐格回读。')

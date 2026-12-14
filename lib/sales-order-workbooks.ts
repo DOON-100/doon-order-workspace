@@ -108,6 +108,7 @@ export function buildSalesOrderXlsx(draft:SalesDraft,kind:SheetKind,glossary:Rec
   const po = report.outputOrder.po.trim().replace(/[\\/:*?"<>|]/g,'_')
   if (!po || !reviewer.trim()) throw new Error('请先完成开单审核')
   const filename = kind==='kingdee'?'销售订单-'+po+'-金蝶导入.xlsx':'PO#'+po+(kind==='customer'?'-EN':'-PMC')+'.xlsx'
-  const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary),report,kind,reviewer)
+  const note = kind!=='kingdee' && (draft.note?.text.trim() || draft.note?.images.length) ? draft.note : undefined
+  const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary),report,kind,reviewer,note)
   return {filename,bytes}
 }

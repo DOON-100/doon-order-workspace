@@ -32,7 +32,11 @@ export type SalesLine = {
   pFields: Record<string,string>
 }
 
+export const orderNoteTextLimit=2000
+export const orderNoteImageLimit=4
+
 export type SalesDraft = {
+  note?: {text:string;images:string[]}
   order: SalesOrder
   lines: SalesLine[]
   pColumns: string[]

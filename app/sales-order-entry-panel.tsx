@@ -1,13 +1,14 @@
 'use client'
 
 import {useEffect,useEffectEvent,useMemo,useRef,useState} from 'react'
-import {BookOpen,ClipboardCheck,Download,Languages,Plus,RotateCcw} from 'lucide-react'
+import {BookOpen,ClipboardCheck,Download,ImagePlus,Languages,Plus,RotateCcw,X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
+import {Textarea} from '@/components/ui/textarea'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
-import {analyze,newLine,newOrder,transactionTypes,type Issue,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
+import {analyze,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,transactionTypes,type Issue,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
 import {glossaryKey,preservesCodes,zhKey} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type SheetKind} from '@/lib/sales-order-workbooks'
@@ -16,6 +17,7 @@ import {Empty,request} from './ui'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {OrderHeader,HeaderPicker,choices} from './sales-order-entry-header'
 import {SalesOrderEntryGrid} from './sales-order-entry-grid'
+import {SalesEntryImage,salesEntryImage} from './sales-order-entry-image'
 import {downloads,OrderPreview,PreviewTabs,previewChecks,ReviewChecks,usd,type Dictionary} from './sales-order-entry-preview'
 import {EntryDialog,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,saveFile,type HistoryAction} from './sales-order-entry-history'
 
@@ -25,6 +27,63 @@ const fresh=():LocalOrder=>({draft:blank(),customerId:'',dirty:false})
 const detailsPath=(r:SalesEntryRow,v=r.version)=>'sales-entry-detail?'+new URLSearchParams({id:r.id,version:String(v)})
 type Modal='review'|'detail'|'glossary'|'status'|'reset'|'replace'
 type Props={userName:string;refreshId:number;onDirtyChange:(dirty:boolean)=>void}
+type DraftPatch=Partial<SalesDraft>|((draft:SalesDraft)=>Partial<SalesDraft>)
+type EntryWork=(signal:AbortSignal)=>Promise<void>
+
+function OrderNoteEditor({value,edit,busy,run}:{
+  value:SalesDraft['note'];edit:(patch:DraftPatch)=>void;busy:boolean;run:(work:EntryWork)=>Promise<void>
+}){
+  const upload=useRef<HTMLInputElement>(null)
+  const [reading,setReading]=useState(false),[problem,setProblem]=useState('')
+  const {text='',images=[]}=value??{}
+  function change(text:string,images:string[]){
+    edit({note:text||images.length?{text,images}:undefined})
+  }
+  function insert(files:File[]){
+    if(!files.length||busy)return
+    if(images.length+files.length>orderNoteImageLimit){
+      setProblem('整单备注最多可放 '+orderNoteImageLimit+' 张图片，本次未添加。')
+      return
+    }
+    setProblem('')
+    void run(async signal=>{
+      setReading(true)
+      try{
+        const added:string[]=[]
+        for(const file of files){
+          added.push(await salesEntryImage(file))
+          if(signal.aborted||!upload.current)return
+        }
+        edit(({note})=>({note:{text:note?.text??'',images:[...note?.images??[],...added]}}))
+      }catch(error){
+        setProblem(error instanceof DOMException?'无法读取图片，请确认图片完整。':(error as Error).message)
+      }finally{setReading(false)}
+    })
+  }
+  return <section className="soe-section" onPaste={e=>{
+    const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'))
+    if(files.length){e.preventDefault();insert(files)}
+  }}>
+    <header><h3>整单备注 <em>选填</em></h3><span>文字和图片会原样显示在客户确认单和 PMC 生产单末尾，客户可见。</span>
+      <div className="soe-actions"><small>{text.length} / {orderNoteTextLimit} 字</small>
+        <input hidden multiple type="file" ref={upload} aria-label="选择整单备注图片" accept="image/png,image/jpeg,image/webp"
+          onChange={e=>{insert(Array.from(e.target.files??[]));e.target.value=''}}/>
+        <Button type="button" size="sm" variant="outline" disabled={busy||images.length>=orderNoteImageLimit}
+          onClick={()=>upload.current?.click()}><ImagePlus/>{reading?'处理图片中…':'上传图片'} {images.length} / {orderNoteImageLimit}</Button>
+      </div>
+    </header>
+    <div className="soe-note-body">
+      <Textarea aria-label="整单备注" rows={2} maxLength={orderNoteTextLimit} disabled={busy&&!reading} value={text}
+        placeholder="填写整单说明，或在此粘贴图片（Ctrl + V）" onChange={e=>change(e.target.value,images)}/>
+      {problem&&<p className="soe-warning" role="alert">{problem}</p>}
+      {!!images.length&&<div className="soe-actions">{images.map((src,i)=><div className="soe-image-slot" key={i}>
+        <SalesEntryImage src={src} row={i} note/>
+        <Button type="button" size="icon-xs" variant="ghost" title="移除图片" aria-label={'移除整单备注图 '+(i+1)}
+          disabled={busy} onClick={()=>{setProblem('');change(text,images.filter((_,j)=>i!==j))}}><X/></Button>
+      </div>)}</div>}
+    </div>
+  </section>
+}
 
 function syncOverrides(draft:SalesDraft,before:Dictionary,next:Dictionary){
   if(before===next||!Object.keys(draft.zhOverrides).length)return draft
@@ -86,11 +145,12 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     setNote('');setSerial(n=>n+1);token.current=''
     requestAnimationFrame(()=>root.current?.scrollIntoView({block:'start'}))
   }
-  function edit(patch:Partial<SalesDraft>,id=customerId){
+  function edit(patch:DraftPatch,id?:string){
     setIssue(undefined);setNote('');setError('');token.current=''
     setCurrent(c=>{
-      const edited={...c.draft,...patch,order:{...(patch.order||c.draft.order),reviewedAt:undefined}}
-      return {...c,dirty:true,customerId:id,approved:undefined,
+      const updates=typeof patch==='function'?patch(c.draft):patch
+      const edited={...c.draft,...updates,order:{...(updates.order||c.draft.order),reviewedAt:undefined}}
+      return {...c,dirty:true,customerId:id??c.customerId,approved:undefined,
         draft:c.approved&&data?syncOverrides(edited,c.approved.glossary,data.glossary):edited}
     })
   }
@@ -112,7 +172,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     }
     setError(message)
   }
-  async function run(work:(signal:AbortSignal)=>Promise<void>){
+  async function run(work:EntryWork){
     if(pending.current)return
     read.current?.abort()
     const controller=new AbortController()
@@ -322,6 +382,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
           <SalesOrderEntryGrid key={serial+'-'+draft.pColumns.join()} draft={draft} onChange={lines=>edit(newLines(draft,lines))}
             summary={report} issue={issue} disabled={busy}/>
         </section>
+        <OrderNoteEditor key={serial} value={draft.note} edit={edit} busy={busy} run={run}/>
         <section className="soe-section">
           <header><h3>单据预览与导出 <em>{approved?'已审核':'一键审核后可下载'}</em></h3><span>一次录入，生成客户英文确认单、PMC 中文生产单与金蝶模板。</span><div className="soe-actions"><PreviewTabs kind={kind} setKind={setKind}/></div></header>
           {kind==='pmc'&&<div className="soe-tip">

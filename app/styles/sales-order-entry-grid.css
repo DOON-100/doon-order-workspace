@@ -43,19 +43,9 @@
   line-height: 1.6;
   color: var(--text-2);
 }
-.sales-order-entry .soe-table-scroll {
-  overflow: auto;
-  max-height: min(72vh, 740px);
-  scroll-padding-top: 100px;
-  overscroll-behavior-x: contain;
-  scrollbar-color: var(--border-strong) var(--subtle);
-}
-.sales-order-entry .soe-table-scroll .excel-view-tip {display:none}
+.sales-order-entry .soe-editor .soe-table-scroll .excel-view-tip {display:none}
 .sales-order-entry .soe-table-scroll .excel-view-bar {margin-bottom:8px}
 .sales-order-entry .soe-table-scroll table.excel-table.soe-grid {
-  width: 1px;
-  min-width: 100%;
-  table-layout: fixed;
   --soe-cell-height: 40px;
 }
 .sales-order-entry .soe-table-scroll table.soe-grid[data-excel-density="compact"] {--soe-cell-height:32px}

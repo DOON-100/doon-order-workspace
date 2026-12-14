@@ -58,7 +58,7 @@ export function SalesHistory({orders,act,busy,onNew}:{onNew:()=>void;orders:Sale
       <div className="soe-search"><Search size={15}/><Input aria-label="搜索历史订单" value={query} placeholder="单号、客户、业务员、图纸号、客款号或审核人" onChange={e=>setQuery(e.target.value)}/></div>
       <SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>
       <SalesEntryPicker aria-label="筛选订单状态" options={[{value:'',label:'全部状态'},{value:'approved',label:'已审核'},{value:'void',label:'已作废'}]} value={status} onChange={setStatus}/>
-    </div>
+    </div><div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label="历史订单列表">
     <ExcelTable aria-label="历史订单" className="soe-history" filterModel={model}>
       <thead><tr>{titles.map(title=><th key={title} data-excel-no-filter={title==='操作'?'':undefined}>{title}</th>)}</tr></thead>
       <tbody>{rows.slice(current*20,current*20+20).map(row=>{
@@ -76,7 +76,7 @@ export function SalesHistory({orders,act,busy,onNew}:{onNew:()=>void;orders:Sale
           </div></td>
         </tr>
       })}</tbody>
-    </ExcelTable>
+    </ExcelTable></div>
     {!rows.length&&<Empty title="暂无符合条件的订单" detail={orders.length?'请调整关键词或筛选条件。':'审核完成的订单会自动归档到这里。'}/>}
     <Pager count={rows.length} page={current} setPage={setPage}/>
   </section>

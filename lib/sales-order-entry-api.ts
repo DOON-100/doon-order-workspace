@@ -4,12 +4,13 @@ import {businessTeamHeader} from './business-team-scope'
 import {customerQuoteAccessPolicy} from './customer-quote-access'
 import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain'
-import {analyze,type SalesDraft} from './sales-order-entry'
+import {analyze,orderNoteImageLimit,orderNoteTextLimit,type SalesDraft} from './sales-order-entry'
 import type {
   SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,
   SalesEntryRow,SalesEntrySaveGlossary,SalesEntryStatus,SalesEntryTranslate
 } from './sales-order-entry-contract'
 import {baseGlossary} from './sales-order-glossary'
+import {imageRatio} from './sales-order-image'
 import {glossaryKey,preservesCodes,translate,zhKey} from './sales-order-translate'
 import {sha256Hex,sha256Json} from './sha256'
 import {AppError,audit,bucket,commit,database,json} from './store'
@@ -128,13 +129,18 @@ const field=z.string().max(256), id=field.trim().min(1), text=z.string().max(100
 const version=z.number().int().positive(), glossaryVersion=z.number().int().nonnegative()
 const pCode=z.string().regex(/^P(?:[1-9]|[1-5]\d|6[0-7])$/)
 const mutation={teamId:id,token:z.string().uuid()}
+const imageData=z.string().max(2_796_240)
 const draftSchema=z.object({
+  note:z.object({
+    text:z.string().max(orderNoteTextLimit),
+    images:z.array(imageData.min(1)).max(orderNoteImageLimit)
+  }).strict().optional(),
   order:z.object({
     po:field,customerPo:field,customer:field,salesperson:field,billDate:field,deliveryDate:field,
     collection:field,orderType:field,styleCode:field,transactionType:z.enum(['赊销','现销']).optional(),customerGrade:field,qualityGrade:field,reviewedAt:field.optional()
   }).strict(),
   lines:z.array(z.object({
-    image:z.string().max(2_796_240),drawing:field,model:field,color:field,material:field,lensType:field,
+    image:imageData,drawing:field,model:field,color:field,material:field,lensType:field,
     quantity:field,sourcePrice:field,unit:field,requestedDelivery:field,urgent:z.boolean(),remark:z.string().max(4000),
     pFields:z.record(pCode,text)
   }).strict()).min(1).max(1000),
@@ -152,18 +158,23 @@ function parse<T>(schema:z.ZodType<T>,value:unknown) {
   const parsed=schema.safeParse(value)
   if (parsed.success) return parsed.data
   const path=parsed.error.issues[0]?.path
+  if (path?.[1]==='note') throw new AppError('整单备注最多 '+orderNoteTextLimit+' 字、'+orderNoteImageLimit+' 张图片，请检查格式和长度。')
   const row=path?.[1]==='lines' && typeof path[2]==='number' ? '第 '+(path[2]+1)+' 行' : ''
   throw new AppError(row+'开单资料格式或长度有误，请检查输入。')
 }
 
-function checkImage(image:string,index:number) {
+function checkImage(image:string,position:string) {
   const match=/^data:image\/(png|jpeg);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(image)
   if (match && match[2].length%4===0) {
     const bytes=atob(match[2])
     const signature=match[1]==='png' ? '\x89PNG\r\n\x1a\n' : '\xff\xd8\xff'
-    if (bytes.startsWith(signature) && bytes.length<=2*1024*1024) return
+    if (bytes.startsWith(signature) && bytes.length<=2*1024*1024) {
+      try { imageRatio(Uint8Array.from(bytes,c=>c.charCodeAt(0))) }
+      catch { throw new AppError(position+'图片尺寸无效，请重新选择图片。') }
+      return
+    }
   }
-  throw new AppError('第 '+(index+1)+' 行图片格式无效，仅接受 2 MiB 以内的 PNG、JPEG 图片。')
+  throw new AppError(position+'图片格式无效，仅接受 2 MiB 以内的 PNG、JPEG 图片。')
 }
 
 async function nextPo(s:State,prefix:string) {
@@ -224,8 +235,9 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
     before.row.orderType.startsWith('样板')!==orderType.startsWith('样板')))
     throw new AppError('修订不能更换客户、单据年份或样板大货类别，请新建订单。',409)
   if (order.po && order.po!==before?.row.po) throw new AppError('生产单号由系统审核后统一分配。')
+  draft.note?.images.forEach((image,i)=>checkImage(image,'整单备注第 '+(i+1)+' 张'))
   for (const {sourceRow,image,pFields} of resolved) {
-    if (image) checkImage(image,sourceRow)
+    if (image) checkImage(image,'第 '+(sourceRow+1)+' 行')
     for (const [code,source] of Object.entries(pFields)) {
       const value=draft.zhOverrides[zhKey(sourceRow,code)]
       if (value && !preservesCodes(source,value)) throw new AppError('第 '+(sourceRow+1)+' 行 '+code+' 译文必须保留料号和编码。')

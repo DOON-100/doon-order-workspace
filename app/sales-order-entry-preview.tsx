@@ -54,7 +54,7 @@ export function PreviewTabs({kind,setKind}:{kind:SheetKind;setKind:(kind:SheetKi
 }
 
 export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProps) {
-  const {order}=draft, english=kind==='customer',kd=kind==='kingdee'
+  const {order,note}=draft, english=kind==='customer',kd=kind==='kingdee'
   const {columns,rows}=useMemo(()=>buildSalesOrderPreview(draft,kind,glossary,report),[draft,kind,glossary,report])
   const records=useMemo(()=>rows.map((cells,i)=>({cells,line:report.resolved[i]})),[rows,report])
   const filters=useSortedExcelColumnFilters(records,({cells})=>cells.map((v,i)=>columns[i].key==='image'?(v?'有图':'无图'):v))
@@ -72,31 +72,39 @@ export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProp
       <div><span>{english?'Customer PO':'客户 PO'}</span><b>{order.customerPo}</b></div>
       <h4>{english?'SALES ORDER CONFIRMATION':'生 产 单'}</h4>
     </div>}
-    <ExcelTable aria-label={sheets[kind]} className="soe-output" filterModel={filters}
-      style={{minWidth:columns.reduce((total,c)=>total+Math.max(70,Math.ceil(c.width*(kd?10:9))),0)}}>
-      <colgroup>{columns.map(c=><col key={c.key} style={{width:Math.max(70,Math.ceil(c.width*(kd?10:9)))}}/>)}</colgroup>
-      <thead><tr>{columns.map(c=><th key={c.key}>{c.label}</th>)}</tr>
-        {!kd&&<tr>{columns.map(c=><th key={c.key} data-filter-value={[c.code,c.label].filter(Boolean).join(' ')}>{c.code}</th>)}</tr>}
-      </thead>
-      <tbody>{filters.rows.map(({cells,line})=><tr key={line.sourceRow}>{cells.map((value,i)=>{
-        const {key,code}=columns[i], raw=code&&line.pFields[code]
-        const id=code&&zhKey(line.sourceRow,code)
-        const edit=kind==='pmc'&&id&&raw&&!isTbc(raw)&&!/^[-—–/]+$/.test(raw)
-        const unknown=edit&&!draft.zhOverrides[id!]&&translate(raw!,glossary).unknown
-        return <td key={key} data-untranslated={!!unknown} title={key==='productionQty'?line.lossRule:undefined}>
-          {key==='image'&&value?<SalesEntryImage src={String(value)} row={line.sourceRow}/>:
-            edit&&onEdit?<input aria-label={'第 '+(line.sourceRow+1)+' 行 '+code+' 中文译文'} key={String(value)} maxLength={1000}
-              title={raw} defaultValue={String(value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)e.currentTarget.blur()}}
-              onBlur={e=>{const v=e.target.value.trim();if(v&&v!==value)onEdit(id!,raw!,v);e.target.value=v||String(value)}}/>:
-            ['sourceAmount','sourcePrice'].includes(key)&&typeof value==='number'?'US$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}):value}
-        </td>
-      })}</tr>)}</tbody>
-    </ExcelTable>
+    <div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={sheets[kind]+'预览'}>
+      <ExcelTable aria-label={sheets[kind]} className="soe-output" filterModel={filters}>
+        <colgroup>{columns.map(c=><col key={c.key} style={{width:Math.max(70,Math.ceil(c.width*(kd?10:6.4)))}}/>)}</colgroup>
+        <thead><tr>{columns.map(c=><th key={c.key}>{c.label}</th>)}</tr>
+          {!kd&&<tr>{columns.map(c=><th key={c.key} data-filter-value={[c.code,c.label].filter(Boolean).join(' ')}>{c.code}</th>)}</tr>}
+        </thead>
+        <tbody>{filters.rows.map(({cells,line})=><tr key={line.sourceRow}>{cells.map((value,i)=>{
+          const {key,code}=columns[i], raw=code&&line.pFields[code]
+          const id=code&&zhKey(line.sourceRow,code)
+          const edit=kind==='pmc'&&id&&raw&&!isTbc(raw)&&!/^[-—–/]+$/.test(raw)
+          const unknown=edit&&!draft.zhOverrides[id!]&&translate(raw!,glossary).unknown
+          return <td key={key} data-untranslated={!!unknown} title={key==='productionQty'?line.lossRule:undefined}>
+            {key==='image'&&value?<SalesEntryImage src={String(value)} row={line.sourceRow}/>:
+              edit&&onEdit?<input aria-label={'第 '+(line.sourceRow+1)+' 行 '+code+' 中文译文'} key={String(value)} maxLength={1000}
+                title={raw} defaultValue={String(value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)e.currentTarget.blur()}}
+                onBlur={e=>{const v=e.target.value.trim();if(v&&v!==value)onEdit(id!,raw!,v);e.target.value=v||String(value)}}/>:
+              ['sourceAmount','sourcePrice'].includes(key)&&typeof value==='number'?'US$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}):value}
+          </td>
+        })}</tr>)}</tbody>
+      </ExcelTable>
+    </div>
     {!records.length&&<p className="soe-hint">填写明细后将在这里生成预览。</p>}
     {!!records.length&&!kd&&<div className="soe-signature">
       <b>{english?'Total Qty  '+report.totalQuantity+'　 US$ '+usd(report.total):'生产总数　'+report.totalProductionQty}</b>
       <span>{english?'Reviewed by':'审核人'}　{row?.reviewer||'—'}</span>
       <span>{english?'Date':'审核日期'}　{row?salesDate(new Date(row.reviewedAt)):'—'}</span>
+    </div>}
+    {!kd&&note&&(note.text.trim()||note.images.length>0)&&<div className="soe-preview-note">
+      <strong>{english?'Notes':'整单备注'}</strong>
+      {note.text.trim()&&<p>{note.text}</p>}
+      {!!note.images.length&&<div className="soe-actions">
+        {note.images.map((src,i)=><SalesEntryImage key={i} src={src} row={i} note/>)}
+      </div>}
     </div>}
   </div>
 }

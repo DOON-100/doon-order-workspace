@@ -81,11 +81,17 @@ try {
   await fails(409,'-glossary',dict,bob)
   await fails(409,'-approve',{...approve,token:token()})
   assert.deepEqual(await ok(detail+'&version=1'),first)
-  const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,lines:[{...line,quantity:'4'}]}}
+  const note={text:'SYNTHETIC NOTE\n第二行备注',images:[image]}
+  for(const invalid of [{...note,text:'x'.repeat(2001)},{...note,images:Array(5).fill(image)},{...note,images:['data:image/png;base64,YQ==']},{...note,images:['data:image/png;base64,iVBORw0KGgo=']},{...note,images:['https://example.invalid/image.png']}]){
+    await fails(400,'-approve',{...approve,token:token(),glossaryVersion:1,draft:{...draft,note:invalid}})
+  }
+  const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,note,lines:[{...line,quantity:'4'}]}}
   await fails(403,'-approve',revision,bob)
   const second=await ok('-approve',revision)
   assert.equal(second.row.po,po)
   assert.equal(second.glossary.black,'新黑')
+  assert.deepEqual((await ok(detail+'&version=2')).draft.note,note)
+  await fails(409,'-approve',{...revision,draft:{...revision.draft,note:{...note,text:'changed'}}})
   assert.deepEqual(second.versions,[2,1])
   await fails(409,'-approve',{...revision,token:token()})
   const edit={token:token(),glossaryVersion:1,glossary:{...saved.glossary,black:'墨黑'}}

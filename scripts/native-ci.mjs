@@ -43,7 +43,7 @@ const full = reason => ({scope:'full', modules:[], reason});
 export function selectTests(files) {
   const selected = new Set();
   for (const file of files) {
-    if (/^(?:docs\/.*\.(?:md|txt)|README\.md|AGENTS\.md)$/.test(file)) continue;
+    if (/^(?:docs\/.*\.(?:md|txt)|docs\/api-inventory\/(?:workspace-endpoints|department-tools)\.json|README\.md|AGENTS\.md)$/.test(file)) continue;
     const testCase = /^tests\/cases\/([a-z]+)\/([a-z0-9-]+)-cases\.mjs$/.exec(file);
     if (testCase) {
       const [, domain, name] = testCase;

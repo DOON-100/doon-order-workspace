@@ -93,6 +93,24 @@
 }
 .sales-order-entry .soe-warning button {float:right}
 .sales-order-entry .soe-proof {min-width:0}
+.sales-order-entry .soe-table-scroll {
+  overflow: auto;
+  max-height: min(72vh, 740px);
+  scroll-padding-top: 100px;
+  overscroll-behavior-x: contain;
+  scrollbar-color: var(--border-strong) var(--subtle);
+}
+.sales-order-entry .soe-table-scroll table.excel-table:is(.soe-grid,.soe-output) {
+  width: 1px;
+  min-width: 100%;
+  table-layout: fixed;
+}
+.sales-order-entry .soe-table-scroll th:last-child .excel-col-resizer {right:0}
+.sales-order-entry .soe-table-scroll.soe-preview-scroll {
+  scrollbar-width:auto;
+  scrollbar-color:var(--text-3) var(--subtle);
+}
+.sales-order-entry .soe-preview-scroll::-webkit-scrollbar-thumb {background-color:var(--text-3)}
 .sales-order-entry .soe-paper {
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 22px;
   border:1px solid var(--text);
@@ -131,10 +149,19 @@ body .sales-order-entry table.soe-output td[data-untranslated=true] {background:
 .sales-order-entry .soe-signature {padding:10px 14px;background:var(--brand-50);gap:18px}
 .sales-order-entry .soe-signature b {margin-right:auto}
 .sales-order-entry .soe-signature span {font-size:12px}
+.sales-order-entry :is(.soe-note-body,.soe-preview-note) {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 18px}
+.sales-order-entry .soe-note-body textarea {max-height:14lh;resize:vertical;font-size:13px}
+.sales-order-entry .soe-note-body .soe-image-slot {border:1px solid var(--border-default);border-radius:var(--r-md);padding:5px}
+.sales-order-entry .soe-note-body .soe-product-image img {width:88px;height:60px}
+.sales-order-entry .soe-preview-note {padding-top:2lh;text-align:left}
+.sales-order-entry .soe-preview-note p {white-space:pre-wrap;overflow-wrap:anywhere}
+.sales-order-entry .soe-preview-note .soe-actions {align-items:flex-start;gap:14px}
+.sales-order-entry .soe-preview-note .soe-product-image {max-width:min(320px,100%);justify-content:flex-start}
+.sales-order-entry .soe-preview-note .soe-product-image img {width:auto;height:auto;max-width:100%;max-height:240px}
 .sales-order-entry .soe-bar>button {margin-left:auto}
 .sales-order-entry .soe-badge {background:var(--success-bg);color:var(--success-fg)}
 .sales-order-entry .soe-badge[data-void=true] {background:var(--warning-bg);color:var(--warning-fg)}
-.sales-order-entry table.soe-history {min-width:1250px}
+.sales-order-entry table.soe-history {width:100%;min-width:1250px}
 .sales-order-entry table.soe-history :is(td,th) {text-align:center}
 .sales-order-entry table.soe-history .soe-actions {flex-wrap:nowrap;justify-content:center;gap:12px;white-space:nowrap}
 .sales-order-entry table.soe-history button:not([data-excel-ui]) {color:var(--brand-h);font-size:12px}
