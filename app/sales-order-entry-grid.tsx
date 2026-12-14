@@ -6,7 +6,7 @@ import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {
-  analyze, inactiveLensColor, isBlankLine, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
+  analyze, inactiveLensColor, isBlankLine, isUrgentDelivery, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
   normalizeMoney, normalizeUnit, parseMaterial, unitTypes, type Issue, type SalesDraft, type SalesLine
 } from '@/lib/sales-order-entry'
 import {isTbc, pOptions} from '@/lib/sales-order-translate'
@@ -17,12 +17,13 @@ import {Pager} from './ledger-panels'
 import {SalesEntryImage, salesEntryImage} from './sales-order-entry-image'
 import {SalesEntryDate} from './sales-order-entry-header'
 import {SalesEntryPicker} from './sales-order-entry-picker'
+import {changeSalesLines, gridSnapshot, type GridSnapshot} from './sales-order-entry-lines'
 import {Field} from './ui'
 import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
-type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;enOverrides?:Record<string,string>;area:Area|null}
+type HistoryEntry = {snapshot:GridSnapshot;area:Area|null}
 type TypingState = {row:number;col:number;at:number}
 type SeriesSpec = {prefix:string;start:number;width:number;suffix:string;step:number}
 type FillDrag = {startRow:number;endRow:number;col:number;series:boolean}
@@ -39,7 +40,7 @@ type Column = {
 }
 type GridProps = {
   draft: SalesDraft
-  onChange: (lines:SalesLine[],overrides?:{zhOverrides:Record<string,string>;enOverrides?:Record<string,string>}) => void
+  onChange: (patch:GridSnapshot) => void
   summary?: Pick<ReturnType<typeof analyze>,'total'|'totalQuantity'|'resolved'>
   issue?: Issue|null
   disabled?: boolean
@@ -145,13 +146,14 @@ const Editor = memo(function Editor({row,column,value,disabled,change}:{
 const valuesOf = (record:{values:string[]}) => record.values
 
 export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = false}:GridProps) {
-  const {lines,pColumns} = draft
-  const columns = useMemo<Column[]>(() => [
-    ...baseColumns,
-    ...pOptions.filter(p => pColumns.includes(p.code)).map<Column>(({code,zh,en}) =>
-      ({field:'part',code,en,zh,width:167})),
-    ...moneyColumns
-  ],[pColumns])
+  const {lines,pColumns,autoLensColumns} = draft
+  const columns = useMemo<Column[]>(() => {
+    const parts = pOptions.filter(p => pColumns.includes(p.code)).map<Column>(({code,zh,en}) =>
+      ({field:'part',code,en,zh,width:167}))
+    const manual = parts.filter(column => !autoLensColumns?.includes(column.code!))
+    const appended = (autoLensColumns ?? []).flatMap(code => parts.filter(column => column.code === code))
+    return [...baseColumns,...manual,...moneyColumns,...appended]
+  },[pColumns,autoLensColumns])
   const records = useMemo(() => lines.map((line,row) => ({
     row,line,values:columns.map(column => {
       if (column.field === 'item') return String(row+1)
@@ -205,9 +207,16 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const line = lines[index]
   const {total,totalQuantity,resolved} = useMemo(()=>summary ?? analyze(draft),[summary,draft])
   const sheet = mode === 'sheet'
-  const latest = useRef({lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows})
-  useLayoutEffect(() => { latest.current = {lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows} })
-  const runRef = useRef<(action:'down'|'series'|'column'|'clear'|'uniform'|'paste',text?:string,origin?:Point)=>void>(() => {})
+  const latest = useRef({draft,lines,onChange,disabled,area,sheet,columns,rows})
+  useLayoutEffect(() => {
+    const layoutChanged = latest.current.columns !== columns
+    latest.current = {draft,lines,onChange,disabled,area,sheet,columns,rows}
+    // ExcelTable 在列结构变化时重新挂载，先把焦点还给选区，确保紧接的撤回仍由表格接收。
+    if (layoutChanged && sheet && area && columns[area.start.col]) {
+      focus(area.start.row,keyOf(columns[area.start.col]),true)
+    }
+  })
+  const runRef = useRef<typeof run>(() => {})
   const hidden = (col:number) => table.current?.tHead?.rows[0].cells[col]?.hasAttribute('data-excel-hidden')
   const visible = (from:number,to:number) => columns.map((_,i)=>i).filter(i=>i>=from && i<=to && !hidden(i))
   const reset = () => {setArea(null);setEditingRows(null);setPage(0);setNotice('')}
@@ -217,11 +226,11 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     sort:{value:sort,set:(value:ExcelSortState)=>{reset();setSort(value)}}}
 
   useEffect(() => {
-    const stop = () => {
+    const stop = (event:PointerEvent) => {
       dragging.current = false
       const drag = fillDrag.current
       fillDrag.current = null
-      if (!drag) return
+      if (!drag || event.type === 'pointercancel') return
       const currentArea = latest.current.area
       if (!currentArea) return
       const curRows = latest.current.rows
@@ -229,7 +238,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       const s1 = curRows.findIndex(r => r.row === drag.endRow)
       const target = curRows.findIndex(r => r.row === currentArea.end.row)
       if (s0 >= 0 && target > Math.max(s0,s1)) {
-        runRef.current(drag.series ? 'series' : 'down')
+        runRef.current(drag.series ? 'series' : 'down',undefined,undefined,s0 === s1)
       }
     }
     window.addEventListener('pointerup',stop)
@@ -270,30 +279,30 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   },[])
 
   const commitLines = useCallback((next:SalesLine[],typing?:{row:number;col:number}) => {
-    const {lines:before,zhOverrides,enOverrides,onChange,area:currentArea} = latest.current
+    const {draft:current,lines:before,onChange,area:currentArea} = latest.current
     if (next === before) return
     const now = Date.now()
     const merge = typing && lastTyping.current &&
       lastTyping.current.row === typing.row && lastTyping.current.col === typing.col &&
       now - lastTyping.current.at <= typingMergeMs && undoStack.current.length > 0
     if (!merge) {
-      undoStack.current.push({lines:before,zhOverrides,enOverrides,area:currentArea})
+      undoStack.current.push({snapshot:gridSnapshot(current),area:currentArea})
       if (undoStack.current.length > maxHistory) undoStack.current.shift()
     }
     redoStack.current = []
     lastTyping.current = typing ? {...typing,at:now} : null
     syncHistory()
-    onChange(next)
+    onChange(changeSalesLines(current,next))
   },[syncHistory])
 
   const restoreHistory = useCallback((direction:'undo'|'redo') => {
-    const {lines:currentLines,zhOverrides:currentOverrides,enOverrides:currentEnOverrides,onChange,disabled:isDisabled,area:currentArea,sheet:isSheet,columns:cols,rows:visibleRows} = latest.current
+    const {draft:current,onChange,disabled:isDisabled,area:currentArea,sheet:isSheet,columns:cols,rows:visibleRows} = latest.current
     if (isDisabled) return
     const source = direction === 'undo' ? undoStack.current : redoStack.current
     const target = direction === 'undo' ? redoStack.current : undoStack.current
     const entry = source.pop()
     if (!entry) return
-    target.push({lines:currentLines,zhOverrides:currentOverrides,enOverrides:currentEnOverrides,area:currentArea})
+    target.push({snapshot:gridSnapshot(current),area:currentArea})
     if (target.length > maxHistory) target.shift()
     lastTyping.current = null
     syncHistory()
@@ -301,28 +310,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     latest.current.area = entry.area
     setArea(entry.area)
     setNotice(direction === 'undo' ? '已撤回上一步修改' : '已重做修改')
-    let restoredZh = entry.zhOverrides
-    let restoredEn = entry.enOverrides
-    if (entry.lines.length === currentLines.length) {
-      const mergedZh = {...currentOverrides}
-      const mergedEn = currentEnOverrides ? {...currentEnOverrides} : {}
-      for (let r = 0; r < entry.lines.length; r++) {
-        const prevFields = entry.lines[r]?.pFields || {}
-        const currFields = currentLines[r]?.pFields || {}
-        const codes = new Set([...Object.keys(prevFields), ...Object.keys(currFields)])
-        for (const code of codes) {
-          if (prevFields[code] === currFields[code]) continue
-          const id = r + ':' + code
-          if (entry.zhOverrides[id]) mergedZh[id] = entry.zhOverrides[id]
-          else delete mergedZh[id]
-          if (entry.enOverrides?.[id]) mergedEn[id] = entry.enOverrides[id]
-          else delete mergedEn[id]
-        }
-      }
-      restoredZh = mergedZh
-      restoredEn = Object.keys(mergedEn).length ? mergedEn : undefined
-    }
-    onChange(entry.lines,{zhOverrides:restoredZh,enOverrides:restoredEn})
+    onChange(changeSalesLines(current,entry.snapshot.lines,entry.snapshot))
     if (entry.area && isSheet) {
       const rowIndex = visibleRows.findIndex(r => r.row === entry.area!.start.row)
       if (rowIndex >= 0) setPage(Math.floor(rowIndex/pageSize))
@@ -386,7 +374,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     focus(row,'drawing')
   }
 
-  function batch(action:'down'|'series'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point) {
+  function batch(action:'down'|'series'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point,singleDrag=false) {
     const targetArea = origin ? cellArea(origin) : active
     if (!targetArea || disabled) return
     const targetFirst = rows.findIndex(r=>r.row === targetArea.start.row)
@@ -426,26 +414,32 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     }
     const baseRow = above ? targetTop-1 : targetTop
     const colSeries = new Map<number,SeriesSpec>()
+    const seeded = new Set<number>()
     if (down) {
       for (const colIndex of selected) {
         const column = columns[colIndex]
-        if (column.options || column.field === 'item' || column.field === 'amount' || column.field === 'image') continue
+        if (!['drawing','model','color','part'].includes(column.field)) continue
         const firstVal = readValue(rows[baseRow].line,column,pColumns)
         if (!firstVal.trim()) continue
-        const hasTwo = !auto && targetBottom >= targetTop + 2
-        const secondVal = hasTwo ? readValue(rows[targetTop+1].line,column,pColumns) : ''
-        const detected = hasTwo && secondVal.trim() ? detectSeries(firstVal,secondVal) : seriesMode ? detectSeries(firstVal) : null
+        const continuePair = selected.length === 1 && (column.field === 'color' || seriesMode)
+        const hasTwo = !auto && !singleDrag && (continuePair || targetBottom > targetTop+1)
+        const secondVal = hasTwo ? readValue(rows[targetTop+1].line,column,pColumns).trim() : ''
+        const detected = secondVal ? detectSeries(firstVal,secondVal) : seriesMode ? detectSeries(firstVal) : null
+        if (detected && secondVal) seeded.add(colIndex)
         if (detected) colSeries.set(colIndex,detected)
       }
       if (seriesMode && !colSeries.size) {
-        setNotice('序列递增需要包含数字的起始值（如 C1、C01 或 1）')
+        setNotice('请选择含数字的图纸号、客款号、色号或工艺编码（如 C1、C01）')
         return
       }
     }
-    const begin = action === 'column' ? 0 : down && !above ? targetTop+1 : targetTop
-    const end = pasted ? targetTop + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : targetBottom
-    const reserved = auto && !above && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
+    const extendPair = selected.length === 1 && seeded.size === 1 && targetBottom === targetTop+1
+    const extend = (auto && !above) || extendPair
+    const begin = action === 'column' ? 0 : extendPair ? targetTop+2 : down && !above ? targetTop+1 : targetTop
+    const end = pasted ? targetTop + matrix.length - 1 : action === 'column' || extend ? rows.length - 1 : targetBottom
+    const reserved = extend && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
     let filled = 0
+    let stopped = false
     if (pasted && matrix[0].length > selected.length) throw new Error('粘贴列数超过表头，请先调整表头。')
     if (end >= rows.length && (sort || filtered)) throw new Error('粘贴范围超过当前可见行，请先取消筛选和排序。')
     if (end >= maxRows) throw new Error('粘贴后将超过 1000 行，请拆分订单。')
@@ -453,7 +447,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     for (let i = begin; i <= end; i++) {
       const row = rows[i]?.row ?? i
       let result = next[row] || newLine()
-      if (auto && !above && !reserved && isBlankLine(result)) continue
+      if (extend && !reserved && isBlankLine(result)) continue
       const values = pasted ? matrix[i-targetTop] : null
       for (let j = 0; j < (values?.length ?? selected.length); j++) {
         const colIndex = selected[j]
@@ -465,10 +459,16 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         else if (down) {
           const spec = colSeries.get(colIndex)
           if (spec) {
-            const offset = (stepBase.get(colIndex) ?? 0) + 1
+            const offset = (stepBase.get(colIndex) ?? (extendPair ? 1 : 0)) + 1
             stepBase.set(colIndex,offset)
-            raw = formatSeries(spec,offset) ?? readValue(rows[baseRow].line,column,pColumns)
+            const value = formatSeries(spec,offset)
+            if (value === null) {
+              stopped = true
+              continue
+            }
+            raw = value
           } else {
+            if (seriesMode) continue
             raw = readValue(rows[baseRow].line,column,pColumns)
           }
         } else {
@@ -490,12 +490,13 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       next[row] = result
     }
     if (down) {
+      const warning = stopped ? '序列已到数值边界，后续单元格保持不变。' : ''
       if (!filled) {
-        setNotice('没有需要填充的单元格')
+        setNotice(warning || '没有需要填充的单元格')
         return
       }
       commitLines(next)
-      setNotice((colSeries.size ? '已按序列递增填充 ' : '已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回')
+      setNotice(warning+(colSeries.size ? '已按序列填充 ' : '已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回')
       return
     }
     commitLines(next)
@@ -507,9 +508,9 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     }
   }
 
-  function run(action:Parameters<typeof batch>[0],text?:string,origin?:Point) {
+  function run(action:Parameters<typeof batch>[0],text?:string,origin?:Point,singleDrag=false) {
     try {
-      batch(action,text ? parseExcelClipboard(text,maxRows) : undefined,origin)
+      batch(action,text ? parseExcelClipboard(text,maxRows) : undefined,origin,singleDrag)
     } catch (error) {
       setMessage((error as Error).message + ' 本次未修改任何单元格。')
     }
@@ -642,12 +643,16 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     <Button type="button" variant="ghost" size="sm" disabled={disabled || !active}
       onClick={()=>rowsAction('remove')}><Trash2/>删除本行</Button>
   </>
-  const due = line?.requestedDelivery || ''
-  const delivery = (requestedDelivery:string) => replaceLine(index,item=>({...item,requestedDelivery}))
+  const rawDue = line?.requestedDelivery || ''
+  const due = isUrgentDelivery(rawDue) ? '' : rawDue
+  const lineUrgent = !isTbc(due) && (!!line?.urgent || isUrgentDelivery(rawDue))
+  const delivery = (value:string,urgent=isUrgentDelivery(value)) => replaceLine(index,item=>({
+    ...item,urgent,requestedDelivery:isUrgentDelivery(value) ? '' : isTbc(value) ? 'TBC' : value
+  }))
 
   return <div ref={root} tabIndex={-1} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
     <div className="soe-grid-head">
-      <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。空行不计入订单。</span>
+      <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。自动添加的镜片色列位于表格最右侧。空行不计入订单。</span>
       <div className="soe-grid-actions">
         <Tabs value={mode} onValueChange={switchMode}>
           <TabsList aria-label="明细填写方式">
@@ -690,7 +695,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       </div>
       <div className="soe-grid-hints">
         <span role="status">{notice}</span>
-        拖动或双击右下角十字柄向下填充（按住 Alt 或点「序列递增」生成 C1→C5）· 选 C1、C2 两行按 Ctrl + D 自动续号 · Shift + 单击框选多格 · Ctrl + Z 撤回 · 点击件号设置交期
+        拖动或双击十字柄向下填充 · 色号选 C1、C2 两格按 Ctrl + D 续号 · 其他编码用「序列递增」· Shift + 单击框选 · Ctrl + Z 撤回 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
         <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
@@ -793,13 +798,13 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         <div data-field="requestedDelivery" aria-invalid={issue?.row === index && issue.field === 'requestedDelivery' || undefined}>
           <Field label="本行交期">
             <SalesEntryDate label="本行交期" value={due} minDate={draft.order.billDate}
-              disabled={disabled || line.urgent} onChange={delivery}/>
+              disabled={disabled || lineUrgent} onChange={delivery}/>
           </Field>
         </div>
         <div className="soe-due-options">
-          <label><input type="checkbox" disabled={disabled || line.urgent} checked={isTbc(due)} onChange={event=>delivery(event.target.checked?'TBC':'')}/> TBC 待复</label>
-          <label><input type="checkbox" disabled={disabled} checked={line.urgent}
-            onChange={event=>replaceLine(index,item=>({...item,urgent:event.target.checked}))}/> 加急</label>
+          <label><input type="checkbox" disabled={disabled} checked={isTbc(due)} onChange={event=>delivery(event.target.checked?'TBC':'')}/> TBC 待复</label>
+          <label><input type="checkbox" disabled={disabled} checked={lineUrgent}
+            onChange={event=>delivery(isTbc(due)?'':due,event.target.checked)}/> 加急</label>
         </div>
       </div>
     </div>}

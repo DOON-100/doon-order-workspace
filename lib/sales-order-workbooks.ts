@@ -17,8 +17,8 @@ const kingdeeKeys = ['billno','billdate','customer','salesperson','currency','ex
 const kingdeeWidths = [20,15,18,16,14,10,14,38,10,12,13,14,11,16,20]
 const kingdeeFields:Field[] = KINGDEE_SALES_TEMPLATE_HEADERS.map((label,i)=>({key:kingdeeKeys[i],label,width:kingdeeWidths[i]}))
 
-export function isLegacySalesFormat(draft:SalesDraft) {
-  return draft.order.formatVersion === undefined && !!draft.order.reviewedAt
+export function salesOrderNoteText(text:string,kind:SheetKind,report:Analysis) {
+  return kind==='customer' && report.format.datedUrgency ? translateOrderNoteForEnglish(text) : text
 }
 
 function orderColumns({resolved,pColumns}:Analysis,english:boolean,legacy=false) {
@@ -73,9 +73,9 @@ export function kingdeeDeliveryDate(billDate:string,delivery:string,urgent:boole
 }
 
 function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Record<string,string>,account:KingdeeAccount='doon'):OrderSheet {
-  const {outputOrder:order,resolved} = report
+  const {outputOrder:order,resolved,format} = report
   const today = salesDate(order.reviewedAt ? new Date(order.reviewedAt) : new Date())
-  const english = kind==='customer', moni = account==='moni', legacy = isLegacySalesFormat(draft)
+  const english = kind==='customer', moni = account==='moni', legacy = format.legacyLayout
   const columns = kind==='kingdee'?kingdeeFields:orderColumns(report,english,legacy)
   function partValue(line:Item,code:string) {
     const raw = line.pFields[code]
@@ -85,11 +85,11 @@ function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Rec
     if (english) {
       if (legacy) return raw==='白片'?'Demo Lens':raw==='太阳片'?'Sun Lens':raw
       const override = draft.enOverrides?.[id]?.trim()
-      if (override && validEnTranslation(raw,override)) return override
-      return translateToEnglish(raw,glossary).value
+      if (override && (format.version===1 || validEnTranslation(raw,override))) return override
+      return translateToEnglish(raw,glossary,format.version===1?'v1':'current').value
     }
     const override = draft.zhOverrides[id]?.trim()
-    if (override && (legacy || validZhTranslation(raw,override))) return override
+    if (override && (format.version===1 || validZhTranslation(raw,override))) return override
     return translate(raw,glossary).value
   }
 
@@ -110,7 +110,7 @@ function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Rec
       const qty = moni ? line.quantity : line.productionQty
       const price = moni ? line.sourcePrice : line.kingdeePrice
       const tax = moni ? 0 : 13
-      const custBillNo = legacy ? order.customerPo : order.po
+      const custBillNo = format.useProductionNo ? order.po : order.customerPo
       return [order.po,order.billDate,order.customer,order.salesperson,currency,rate,order.transactionType,materialCode(line),
         line.unit,qty,price,tax,line.sourcePrice===0?'是':'否',date,custBillNo]
     }
@@ -137,7 +137,7 @@ export function buildSalesOrderXlsx(draft:SalesDraft,kind:SheetKind,glossary:Rec
   if (!po || !reviewer.trim()) throw new Error('请先完成开单审核')
   const filename = kind==='kingdee'?(account==='moni'?'销售订单-'+po+'-魔你账套-金蝶导入.xlsx':'销售订单-'+po+'-金蝶导入.xlsx'):'PO#'+po+(kind==='customer'?'-EN':'-PMC')+'.xlsx'
   const rawNote = kind!=='kingdee' && (draft.note?.text.trim() || draft.note?.images.length) ? draft.note : undefined
-  const note = rawNote && kind==='customer' ? {...rawNote,text:translateOrderNoteForEnglish(rawNote.text)} : rawNote
-  const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary,account),report,kind,reviewer,note,isLegacySalesFormat(draft))
+  const note = rawNote && {...rawNote,text:salesOrderNoteText(rawNote.text,kind,report)}
+  const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary,account),report,kind,reviewer,note,report.format.legacyLayout)
   return {filename,bytes}
 }

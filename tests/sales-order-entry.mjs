@@ -4,7 +4,8 @@ import {strFromU8,unzipSync} from 'fflate'
 import * as XLSX from 'xlsx'
 
 const output = await build({
-  stdin:{contents:['entry','glossary','translate','workbooks'].map(name=>`export * from './lib/sales-order-${name}'`).join('\n'),resolveDir:process.cwd()},
+  stdin:{contents:[...['entry','glossary','translate','workbooks'].map(name=>`export * from './lib/sales-order-${name}'`),
+    "export * from './app/sales-order-entry-lines'"].join('\n'),resolveDir:process.cwd()},
   bundle:true,platform:'browser',format:'esm',write:false
 })
 const sales = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
@@ -24,6 +25,26 @@ assert.equal(doonUnitPrice(0),0)
 assert.equal(doonUnitPrice(null),null)
 assert.equal(newOrder().customerGrade,'AAA')
 assert.equal(newOrder().qualityGrade,'3Q')
+
+// 增删行和粘贴扩行时，译文必须跟随原行，不能从旧快照覆盖后来修改的其他格。
+{
+  const line = text=>({...newLine(),pFields:{P10:text,P15:'白'}})
+  const original = {lines:[line('Black'),line('Sun Lens')],pColumns:['P10','P15'],zhOverrides:{'0:P10':'亮黑'}}
+  const added = sales.changeSalesLines(original,[...original.lines,newLine()])
+  added.zhOverrides['1:P10']='太阳镜片'
+  added.enOverrides={'1:P15':'Pure White'}
+  const undone = sales.changeSalesLines(added,original.lines,original)
+  assert.deepEqual(undone.zhOverrides,{'0:P10':'亮黑','1:P10':'太阳镜片'})
+  assert.deepEqual(undone.enOverrides,{'1:P15':'Pure White'})
+  const removed = sales.changeSalesLines(undone,[undone.lines[1]])
+  assert.deepEqual(removed.zhOverrides,{'0:P10':'太阳镜片'})
+  removed.zhOverrides['0:P10']='太阳眼镜片'
+  const restored = sales.changeSalesLines(removed,undone.lines,undone)
+  assert.deepEqual(restored.zhOverrides,{'0:P10':'亮黑','1:P10':'太阳眼镜片'})
+  const expanded = sales.changeSalesLines(restored,[restored.lines[0],{...restored.lines[1],quantity:'10'},line('Blue')])
+  assert.deepEqual(expanded.zhOverrides,restored.zhOverrides)
+  assert.deepEqual(expanded.enOverrides,restored.enOverrides)
+}
 assert.equal(Object.keys(baseGlossary).length,148)
 assert.deepEqual(new Set(pOptions.map(p=>p.code)),new Set(Array.from({length:67},(_,i)=>'P'+(i+1))))
 assert.deepEqual(parseMaterial('Ti/Sun'),{material:'TI',lensType:'sun'})
@@ -116,6 +137,29 @@ assert.equal(buildSalesOrderPreview(urgentHeaderDraft,'customer',baseGlossary).r
 assert.equal(formatUrgentNoteLine('2026-01-20'),'加急订单，要求出货日期：2026-01-20')
 assert.equal(translateOrderNoteForEnglish(formatUrgentNoteLine('2026-01-20')),'URGENT ORDER, Requested Delivery Date: 2026-01-20')
 assert.equal(translateOrderNoteForEnglish(formatUrgentNoteLine('')),'URGENT ORDER (Requested Delivery Date TBC)')
+const manualNote = {text:'保留人工备注',images:['synthetic-image']}
+const urgentNote = sales.syncUrgentNote(manualNote,true,'2026-01-20')
+assert.equal(urgentNote.text,'保留人工备注\n加急订单，要求出货日期：2026-01-20')
+assert.deepEqual(sales.syncUrgentNote(urgentNote,false,''),manualNote)
+assert.deepEqual(sales.syncUrgentNote({...manualNote,text:'加急订单（2026-01-03）\n保留人工备注'},false,''),manualNote)
+assert.equal(sales.syncUrgentNote({text:formatUrgentNoteLine(''),images:[]},false,''),undefined)
+for (const requestedDelivery of ['2025-12-31','2026-02-29','非法日期','TBC']) {
+  const invalid = analyze({...draft,lines:[{...first,urgent:true,requestedDelivery}]})
+  assert.equal(invalid.issues[0]?.field,'requestedDelivery')
+  assert.equal(invalid.issues[0]?.row,0)
+}
+assert.equal(analyze({...draft,order:{...draft.order,urgent:true}}).issues[0]?.field,'deliveryDate')
+for (const requestedDelivery of ['加急',' urgent ']) {
+  const typed = {...draft,lines:[{...first,requestedDelivery}]}
+  const checked = {...draft,lines:[{...first,urgent:true}]}
+  assert.deepEqual(analyze(typed).issues,[])
+  assert.equal(analyze(typed).resolved[0].urgent,true)
+  for (const kind of ['pmc','customer','kingdee'])
+    assert.deepEqual(buildSalesOrderPreview(typed,kind).rows,buildSalesOrderPreview(checked,kind).rows)
+}
+const overrideDelivery = analyze({...urgentHeaderDraft,lines:[{...first,requestedDelivery:'TBC'}]})
+assert.equal(overrideDelivery.resolved[0].urgent,false)
+assert.equal(overrideDelivery.resolved[0].requestedDelivery,'TBC')
 assert.equal(analyze({...draft,lines:[newLine(),{...first,quantity:''}]}).issues[0].row,1)
 assert.equal(analyze({...draft,lines:[{...first,quantity:'0.5'}]}).issues[0].field,'quantity')
 assert.equal(analyze({...draft,order:{...draft.order,transactionType:'其他'}}).issues[0].field,'transactionType')
@@ -306,6 +350,46 @@ const legacyPmcCols = buildSalesOrderPreview(legacyDraft,'pmc',baseGlossary).col
 assert.ok(legacyPmcCols.includes('P1') && !legacyPmcCols.includes('quantity') && legacyPmcCols.includes('productionQty'))
 const legacyPmcXml = strFromU8(unzipSync(buildSalesOrderXlsx(legacyDraft,'pmc',baseGlossary,'测试审核').bytes)['xl/worksheets/sheet1.xml'])
 assert.ok(legacyPmcXml.includes('订单总数量：'))
+function readArchivedSheet(snapshot,kind,account='doon') {
+  const {bytes} = buildSalesOrderXlsx(snapshot,kind,baseGlossary,'测试审核',account)
+  const book = XLSX.read(bytes,{type:'array'})
+  return book.Sheets[book.SheetNames[0]]
+}
+const bilingual = {...legacyDraft,lines:[{...sparseDraft.lines[0],pFields:{P10:'光黑'}}],
+  enOverrides:{'0:P10':'Glossy Black'}}
+const bilingualPmc = buildSalesOrderPreview(bilingual,'pmc')
+assert.ok(bilingualPmc.columns.some(c=>c.key==='quantity'))
+assert.ok(!bilingualPmc.columns.some(c=>c.key==='P1'))
+for (const [kind,expected] of [['pmc','订单数量'],['customer','Glossy Black']]) {
+  const data = XLSX.utils.sheet_to_json(readArchivedSheet(bilingual,kind),{header:1})
+  assert.ok(data.flat().includes(expected))
+}
+const v2 = {...bilingual,order:{...bilingual.order,formatVersion:2},
+  lines:[{...bilingual.lines[0],urgent:true,requestedDelivery:'2026-02-22'}]}
+const archivedGlossary = {...baseGlossary,'deep green':'单绿'}
+for (const [snapshot,expected] of [[bilingual,'Solid Green'],[v2,'Deep Green'],[bilingual,'Solid Green']]) {
+  const mixed = {...snapshot,pColumns:['P10','P11'],lines:[{...snapshot.lines[0],pFields:{P10:'光黑',P11:'单绿'}}]}
+  const translated = buildSalesOrderPreview(mixed,'customer',archivedGlossary)
+  assert.ok(translated.rows[0].includes('Glossy Black') && translated.rows[0].includes(expected))
+}
+const v2Urgent = {...v2,order:{...v2.order,deliveryDate:'加急'},note:{text:'加急订单（2026-01-04）',images:[]}}
+const v2Dated = {...v2,order:{...v2.order,urgent:true,deliveryDate:'2026-02-28'}}
+const revised = {...v2,order:{...v2.order,reviewedAt:undefined}}
+for (const [snapshot,due,customerNo] of [
+  [legacyDraft,'2026-04-16','SYNTHETIC'],[bilingual,'2026-04-16','SYNTHETIC'],
+  [v2,'2026-01-14','SYNTHETIC'],[v2Urgent,'2026-01-14','TEST-001'],
+  [v2Dated,'2026-02-22','TEST-001'],[revised,'2026-02-22','TEST-001']
+]) for (const account of ['doon','moni']) {
+  const row = buildSalesOrderPreview(snapshot,'kingdee',baseGlossary,analyze(snapshot),account).rows[0]
+  const sheet = readArchivedSheet(snapshot,'kingdee',account)
+  assert.deepEqual(row.slice(13),[due,customerNo])
+  assert.deepEqual([sheet.N4.v,sheet.O4.v],[due,customerNo])
+}
+const oldCustomer = XLSX.utils.sheet_to_json(readArchivedSheet(v2Urgent,'customer'),{header:1}).flat()
+assert.ok(oldCustomer.includes('URGENT') && oldCustomer.includes(v2Urgent.note.text))
+const oldUrgent = {...v2,lines:[{...v2.lines[0],requestedDelivery:'2025-12-31'}]}
+assert.equal(readArchivedSheet(oldUrgent,'kingdee').N4.v,'2026-01-14')
+assert.equal(analyze({...oldUrgent,order:revised.order}).issues[0].field,'requestedDelivery')
 assert.equal(workbook('customer').sheet['!ref'].split(':')[0],'A1')
 const textOnly=workbook('customer',{text:'标签'.repeat(1000),images:[]}).sheet
 assert.equal(XLSX.utils.sheet_to_json(textOnly,{header:1}).slice(15).map(row=>row[0]).join(''),'标签'.repeat(1000))

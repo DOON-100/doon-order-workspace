@@ -39,6 +39,7 @@ export type SalesEntryGlossary = {glossary:Record<string,string>;glossaryVersion
 /** 同年同客户无历史序号时只返回以短横线结尾的前缀，不占号。 */
 export type SalesEntryNumber = {po:string}
 export type SalesEntryData = SalesEntryGlossary & {
+  salesFormatVersion?:number
   teamId:string
   teams:{id:string;name:string}[]
   customers:SalesEntryCustomer[]

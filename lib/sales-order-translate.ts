@@ -106,6 +106,7 @@ type Glossary = Record<string,string>
 type Phrase = {next:Map<string,Phrase>;value?:string}
 const dictionaries = new WeakMap<Glossary,Phrase>()
 const reverseDictionaries = new WeakMap<Glossary,{exact:Map<string,string>;root:Phrase}>()
+const originalReverseDictionaries:typeof reverseDictionaries = new WeakMap()
 const upperAcronyms = new Set(['ip','uv','ar','tac','ti','ac','ss','cp','pol','tbc','tbd','logo','up'])
 
 function formatEnglish(source:string) {
@@ -133,18 +134,17 @@ function phraseIndex(dict:Glossary) {
   return root
 }
 
-function reverseIndex(dict:Glossary) {
-  const existing = reverseDictionaries.get(dict)
+function reverseIndex(dict:Glossary,original:boolean) {
+  const cache = original ? originalReverseDictionaries : reverseDictionaries
+  const existing = cache.get(dict)
   if (existing) return existing
   const exact = new Map<string,string>()
   const preferred = new Map<string,string>()
   const entries = Object.entries(dict)
-  const builtinEntries = entries.filter(([en,zh]) => baseGlossary[en] === zh)
-  const customEntries = entries.filter(([en,zh]) => baseGlossary[en] !== zh)
   function insert(en:string, zh:string, custom:boolean) {
     const cleanZh = zh.trim().replace(/\s+/g,' ')
     const cleanEn = en.trim().replace(/\s+/g,' ')
-    if (!cleanZh || !cleanEn || hasChinese(cleanEn) || !hasChinese(cleanZh)) return
+    if (!cleanZh || !cleanEn || (!original && (hasChinese(cleanEn) || !hasChinese(cleanZh)))) return
     const formatted = formatEnglish(cleanEn)
     const prev = exact.get(cleanZh)
     if (custom || !prev || (prev.includes('.') && !formatted.includes('.'))) exact.set(cleanZh,formatted)
@@ -152,8 +152,9 @@ function reverseIndex(dict:Glossary) {
     const prevWord = preferred.get(cleanZh)
     if (custom || !prevWord || (prevWord.includes('.') && !formatted.includes('.'))) preferred.set(cleanZh,formatted)
   }
-  for (const [en,zh] of builtinEntries) insert(en,zh,false)
-  for (const [en,zh] of customEntries) insert(en,zh,true)
+  // 首版双语快照按词库原顺序取词；后续格式中的自定义词条优先。
+  for (const [en,zh] of entries) if (original || baseGlossary[en] === zh) insert(en,zh,false)
+  if (!original) for (const [en,zh] of entries) if (baseGlossary[en] !== zh) insert(en,zh,true)
   const root:Phrase = {next:new Map()}
   for (const [zh,en] of preferred.entries()) {
     let node = root
@@ -164,7 +165,7 @@ function reverseIndex(dict:Glossary) {
     node.value = en
   }
   const built = {exact,root}
-  reverseDictionaries.set(dict,built)
+  cache.set(dict,built)
   return built
 }
 
@@ -206,13 +207,13 @@ export function translate(text:string, glossary:Glossary = baseGlossary) {
   return {value,unknown}
 }
 
-export function translateToEnglish(text:string, glossary:Glossary = baseGlossary) {
+export function translateToEnglish(text:string, glossary:Glossary = baseGlossary,mode:'current'|'v1'='current') {
   const input = text.trim().replace(/\s+/g,' ')
   if (isTbc(input)) return {value:'TBC',unknown:false}
   if (input==='白片') return {value:'Demo Lens',unknown:false}
   if (input==='太阳片') return {value:'Sun Lens',unknown:false}
   if (!/[\u3400-\u9fff]/.test(input)) return {value:input,unknown:false}
-  const {exact,root} = reverseIndex(glossary)
+  const {exact,root} = reverseIndex(glossary,mode==='v1')
   const direct = exact.get(input)
   if (direct && preservesCodes(input,direct)) return {value:direct,unknown:false}
   let unknown = false

@@ -3,10 +3,10 @@ import {Download,Plus,Search} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Dialog,DialogContent,DialogHeader,DialogDescription,DialogTitle,DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
-import {analyze,orderTypes} from '@/lib/sales-order-entry'
+import {analyze,isUrgentDelivery,orderTypes} from '@/lib/sales-order-entry'
 import type {SalesEntryDetail,SalesEntryGlossary,SalesEntryRow} from '@/lib/sales-order-entry-contract'
 import {clientId} from '@/lib/client-id'
-import type {SheetKind} from '@/lib/sales-order-workbooks'
+import type {KingdeeAccount,SheetKind} from '@/lib/sales-order-workbooks'
 import {glossaryCsv,glossaryKey,parseGlossaryCsv} from '@/lib/sales-order-translate'
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table'
 import {Pager} from './ledger-panels'
@@ -83,32 +83,40 @@ export function SalesHistory({orders,act,busy,onNew}:{onNew:()=>void;orders:Sale
 }
 
 export function FrozenOrder({data,changeVersion,download,busy}:{
-  data:SalesEntryDetail;changeVersion:(version:number)=>void;download:(kind:SheetKind)=>void;busy:boolean
+  data:SalesEntryDetail;changeVersion:(version:number)=>void;download:(kind:SheetKind,account?:KingdeeAccount)=>void;busy:boolean
 }){
   const [kind,setKind]=useState<SheetKind>('customer')
   const {draft,row,versions,glossary}=data,{order}=draft
   const report=useMemo(()=>analyze(draft),[draft])
+  const defaultDue=order.urgent&&!isUrgentDelivery(order.deliveryDate)?('加急 '+order.deliveryDate).trim():order.deliveryDate
   return <>
     <div className="soe-actions">{versions.map(v=><Button key={v} size="sm" variant={v===row.version?'default':'outline'} disabled={busy||v===row.version} onClick={()=>changeVersion(v)}>v{v}</Button>)}</div>
     <div className="soe-facts">
       {[['客户',row.customer],['订单类别',row.orderType],['类别代码',row.styleCode],['业务员',row.salesperson],
-        ['客户 PO',row.customerPo],['系列',order.collection],['默认交期',order.deliveryDate],['品质等级',order.qualityGrade],
+        ['客户 PO',row.customerPo],['系列',order.collection],['默认交期',defaultDue],['品质等级',order.qualityGrade],
         ['单据日期',row.billDate],['订单数量',String(row.totalQuantity)],['总金额 (US$)',usd(row.total)],['签核人',row.reviewer],
         ['审核账号',row.reviewedBy],['审核时间',dateTime(row.reviewedAt)],['工艺列',draft.pColumns.join('、')]].map(([title,text])=>
         <div key={title}><span>{title}</span><b>{text||'—'}</b></div>)}
     </div>
+    {report.format.version<3&&!report.format.useProductionNo&&<p className="soe-warning" role="status">
+      该旧版订单未完整记录导出格式。请对照原件核对双语表头、金蝶客户订单号和加急交期，再使用下载文件。
+    </p>}
     <PreviewTabs kind={kind} setKind={setKind}/>
     <details className="soe-line-facts"><summary>查看原始明细和损耗计算依据</summary>
       {report.resolved.map(line=><div key={line.sourceRow}>
         <b>第 {line.sourceRow+1} 行　{line.drawing}　{line.model}</b>
         <p>{line.material} · {line.color} · {line.lensType==='sun'?'太阳片':'白片'} · {line.quantity} {line.unit} × US$ {line.sourcePrice} · {line.lossRule}</p>
-        <p>要求交期　{line.urgent?'加急':line.requestedDelivery||'未填写'}</p>
+        <p>要求交期　{line.requestedDelivery||'未填写'}</p>
         {Object.entries(draft.lines[line.sourceRow].pFields).filter(([,v])=>v).map(([key,v])=><span key={key}>{key}　{v}　</span>)}
         {line.remark&&<p>备注　{line.remark}</p>}
       </div>)}
     </details>
     <OrderPreview key={row.version+kind} draft={draft} glossary={glossary} row={row} report={report} kind={kind}/>
-    <DialogFooter>{kinds.map(k=><Button key={k} variant="outline" disabled={busy} onClick={()=>download(k)}><Download/>{sheets[k]}</Button>)}</DialogFooter>
+    <DialogFooter>
+      {kinds.filter(k=>k!=='kingdee').map(k=><Button key={k} variant="outline" disabled={busy} onClick={()=>download(k)}><Download/>{sheets[k]}</Button>)}
+      <Button variant="outline" disabled={busy} onClick={()=>download('kingdee','doon')}><Download/>度昂账套金蝶模板</Button>
+      <Button variant="outline" disabled={busy} onClick={()=>download('kingdee','moni')}><Download/>魔你账套金蝶模板</Button>
+    </DialogFooter>
   </>
 }
 

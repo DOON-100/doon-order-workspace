@@ -44,6 +44,7 @@ try {
   assert.equal((await (await h.request('data?scope=navigation',undefined,alice)).json()).canUseSalesEntry,true)
   assert.equal((await (await h.request('data?scope=navigation',undefined,h.viewer)).json()).canUseSalesEntry,false)
   const data=await ok('')
+  assert.equal(data.salesFormatVersion,3)
   assert.equal(data.teamId,teamId)
   assert.equal(data.customers.length,1)
   assert.deepEqual(data.customers[0].salespeople,[alice.name])
@@ -71,6 +72,9 @@ try {
   await fails(409,'-approve',approve,h.admin,'SYN-TEAM-B')
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,image:'data:image/png;base64,YQ=='}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,sourcePrice:''}]}})
+  await fails(400,'-approve',{...approve,draft:{...draft,autoLensColumns:['P10']}})
+  await fails(400,'-approve',{...approve,draft:{...draft,order:{...order,reviewedAt:'2026-01-15T00:00:00Z',formatVersion:2},
+    lines:[{...line,urgent:true,requestedDelivery:'2026-01-01'}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,pFields:{P10:'Black SYN-123'}}]}})
   for(const po of ['SYN-FORGED','2025-SYN-CODE-001','2026-SYN-CODE-B-001','2026-SYN-CODE-WEB-013',
     '2026-SYN-CODE-','2026-SYN-CODE-000','2026-SYN-CODE--1','2026-SYN-CODE-1.5','2026-SYN-CODE-12X'])
@@ -86,6 +90,7 @@ try {
   assert.equal(first.row.reviewer,approve.reviewer)
   assert.equal(first.row.total,4.01)
   assert.equal(first.draft.order.reviewedAt,first.row.reviewedAt)
+  assert.equal(first.draft.order.formatVersion,3)
   assert.deepEqual(await ok('-approve',approve),first)
   assert.equal(h.files.size,2)
   await fails(409,'-approve',{...approve,reviewer:'修改签名'})

@@ -28,6 +28,13 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,po
 }) {
   const customers=useMemo(()=>data.customers.map(c=>({value:c.id,label:c.customerCode,keywords:c.customer})),[data.customers])
   const customer=data.customers.find(c=>c.id===customerId)
+  const waiting=isTbc(order.deliveryDate)
+  const urgent=!waiting&&(!!order.urgent||isUrgentDelivery(order.deliveryDate))
+  function changeDelivery(value:string) {
+    if(isTbc(value)) return onChange({deliveryDate:'TBC',urgent:false})
+    if(isUrgentDelivery(value)) return onChange({deliveryDate:addSalesDays(order.billDate,10),urgent:true})
+    onChange({deliveryDate:value,urgent})
+  }
   const numberHelp=poLocked?'已归档，保留原号':poHint||(order.po.endsWith('-')?'请在末尾补填序号':'年份-客户编号-序号')
   const field=(key:keyof SalesOrder,label:string,content:ReactNode,required=false)=>
     <div className="soe-field" data-field={key} data-invalid={key===issue}>
@@ -59,10 +66,10 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,po
       {input('customerPo','客户原 PO','有客户原 PO 时填写')}
       {field('deliveryDate','默认要求交期',<div className="soe-due">
         <SalesEntryDate label="默认要求交期" minDate={order.billDate} value={isUrgentDelivery(order.deliveryDate)?'':order.deliveryDate}
-          onChange={deliveryDate=>onChange({deliveryDate})}/>
+          onChange={changeDelivery}/>
         <div className="soe-due-checks">
-          <label><input type="checkbox" checked={isTbc(order.deliveryDate)} onChange={e=>onChange({deliveryDate:e.target.checked?'TBC':'',urgent:false})}/>TBC 待复</label>
-          <label><input type="checkbox" checked={!!order.urgent||isUrgentDelivery(order.deliveryDate)} onChange={e=>onChange({
+          <label><input type="checkbox" checked={waiting} onChange={e=>changeDelivery(e.target.checked?'TBC':'')}/>TBC 待复</label>
+          <label><input type="checkbox" checked={urgent} onChange={e=>onChange({
             urgent:e.target.checked,
             deliveryDate:e.target.checked
               ?(validSalesDate(order.deliveryDate)?order.deliveryDate:addSalesDays(order.billDate,10))

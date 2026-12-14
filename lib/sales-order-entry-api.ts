@@ -128,7 +128,7 @@ export async function salesEntryGet(action:string,req:Request,s:State,m:Member) 
     const item=getOrder(params.get('id') || '')
     return json(await detail(s,item,params.has('version') ? Number(params.get('version')) : item.row.version))
   }
-  const data:SalesEntryData={teamId,teams,customers,...companyGlossary(s,m).dictionary,aiAvailable:deepseekAvailable(),
+  const data:SalesEntryData={teamId,teams,customers,salesFormatVersion:currentSalesFormatVersion,...companyGlossary(s,m).dictionary,aiAvailable:deepseekAvailable(),
     orders:orders.map(o=>o.row).sort((a,b)=>b.reviewedAt.localeCompare(a.reviewedAt))}
   return json(data)
 }
@@ -153,6 +153,7 @@ const draftSchema=z.object({
     pFields:z.record(pCode,text)
   }).strict()).min(1).max(1000),
   pColumns:z.array(pCode).max(67),
+  autoLensColumns:z.array(z.enum(['P38','P39'])).max(2).optional(),
   zhOverrides:z.record(z.string().regex(/^\d{1,3}:P(?:[1-9]|[1-5]\d|6[0-7])$/),text),
   enOverrides:z.record(z.string().regex(/^\d{1,3}:P(?:[1-9]|[1-5]\d|6[0-7])$/),text).optional(),
   layoutReady:z.boolean()
@@ -253,7 +254,8 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
     if (source.row.customerId!==customerId || source.row.status==='void' ||
       !versionsOf(s,sourceId).some(item=>item.version===sourceVersion)) throw new AppError('翻单来源或版本不可用。',409)
   }
-  const report=analyze(draft)
+  // 审核总是执行当前校验，客户端携带的旧归档字段不能触发历史重导规则。
+  const report=analyze({...draft,order:{...draft.order,reviewedAt:undefined,formatVersion:currentSalesFormatVersion}})
   if (report.issues.length) {
     const {text,row}=report.issues[0]
     throw new AppError((row===null?'':'第 '+(row+1)+' 行，')+text)
@@ -288,6 +290,7 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
     customer,customerGrade,customerPo,billDate,orderType,styleCode,salesperson,reviewer,reviewedAt,reviewedBy:m.name,
     lineCount:resolved.length,totalQuantity,totalProductionQty,total,drawings:distinct('drawing'),models:distinct('model')}
   const frozen:SalesDraft={...draft,order:{...order,po,reviewedAt,formatVersion:currentSalesFormatVersion}}
+  if (draft.autoLensColumns) frozen.autoLensColumns=[...new Set(draft.autoLensColumns)].filter(code=>draft.pColumns.includes(code))
   const snapshot={row,draft:frozen,glossary}
   const bytes=JSON.stringify(snapshot), sha256=await sha256Hex(bytes), fileKey=newId(versionKind)+'.json'
   const entry={id:newId(versionKind),kind:versionKind,orderId:id,version,teamId,fileKey,sha256,reviewedAt,

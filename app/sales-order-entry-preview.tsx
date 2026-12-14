@@ -1,9 +1,9 @@
 import {useMemo, useState} from 'react'
 import {CheckCircle2, CircleAlert} from 'lucide-react'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
-import {analyze, salesDate, translateOrderNoteForEnglish, type SalesDraft} from '@/lib/sales-order-entry'
+import {analyze, salesDate, type SalesDraft} from '@/lib/sales-order-entry'
 import {hasChinese,hasTranslatableEnglish,isTbc,orderTypeNames,translate,translateToEnglish,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
-import {buildSalesOrderPreview,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
+import {buildSalesOrderPreview,salesOrderNoteText,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
 import type {SalesEntryRow} from '@/lib/sales-order-entry-contract'
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table'
 import {SalesEntryImage} from './sales-order-entry-image'
@@ -143,7 +143,7 @@ export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProp
     </div>}
     {!kd&&note&&(note.text.trim()||note.images.length>0)&&<div className="soe-preview-note">
       <strong>{english?'Notes':'整单备注'}</strong>
-      {note.text.trim()&&<p>{english?translateOrderNoteForEnglish(note.text):note.text}</p>}
+      {note.text.trim()&&<p>{salesOrderNoteText(note.text,kind,report)}</p>}
       {!!note.images.length&&<div className="soe-actions">
         {note.images.map((src,i)=><SalesEntryImage key={i} src={src} row={i} note/>)}
       </div>}
