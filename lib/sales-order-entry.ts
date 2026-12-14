@@ -14,6 +14,7 @@ export type SalesOrder = {
   customerGrade: string
   qualityGrade: string
   reviewedAt?: string
+  formatVersion?: number
 }
 
 export type SalesLine = {
@@ -34,6 +35,7 @@ export type SalesLine = {
 
 export const orderNoteTextLimit=2000
 export const orderNoteImageLimit=4
+export const currentSalesFormatVersion=2
 
 export type SalesDraft = {
   note?: {text:string;images:string[]}

@@ -2,8 +2,8 @@ import {useMemo, useState} from 'react'
 import {CheckCircle2, CircleAlert} from 'lucide-react'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {analyze, salesDate, type SalesDraft} from '@/lib/sales-order-entry'
-import {isTbc,orderTypeNames,translate,translateToEnglish,zhKey} from '@/lib/sales-order-translate'
-import {buildSalesOrderPreview,type SheetKind} from '@/lib/sales-order-workbooks'
+import {hasChinese,hasTranslatableEnglish,isTbc,orderTypeNames,translate,translateToEnglish,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
+import {buildSalesOrderPreview,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
 import type {SalesEntryRow} from '@/lib/sales-order-entry-contract'
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table'
 import {SalesEntryImage} from './sales-order-entry-image'
@@ -24,8 +24,14 @@ export function previewChecks(report:Analysis,draft:SalesDraft,glossary:Dictiona
     if(!raw||isTbc(raw)||/^[-—–/]+$/.test(raw))continue
     const cell='第 '+(line.sourceRow+1)+' 行 '+code
     const id=zhKey(line.sourceRow,code)
-    if(!draft.zhOverrides[id]&&translate(raw,glossary).unknown) missingZh.push({cell,text:raw})
-    if(!draft.enOverrides?.[id]&&translateToEnglish(raw,glossary).unknown) missingEn.push({cell,text:raw})
+    if(hasTranslatableEnglish(raw)){
+      const zh=draft.zhOverrides[id]
+      if(!(zh?validZhTranslation(raw,zh):!translate(raw,glossary).unknown)) missingZh.push({cell,text:raw})
+    }
+    if(hasChinese(raw)){
+      const en=draft.enOverrides?.[id]
+      if(!(en?validEnTranslation(raw,en):!translateToEnglish(raw,glossary).unknown)) missingEn.push({cell,text:raw})
+    }
   }
   return {missingZh,missingEn,late:report.resolved.filter(l=>!l.requestedDelivery&&!l.urgent).length}
 }
@@ -55,12 +61,42 @@ export function PreviewTabs({kind,setKind}:{kind:SheetKind;setKind:(kind:SheetKi
   </Tabs>
 }
 
+function KingdeeLedgerPreview({draft,glossary,report,account,title,summary}:{
+  draft:SalesDraft; glossary:Dictionary; report:Analysis; account:KingdeeAccount; title:string; summary:string
+}) {
+  const {columns,rows}=useMemo(()=>buildSalesOrderPreview(draft,'kingdee',glossary,report,account),[draft,glossary,report,account])
+  const records=useMemo(()=>rows.map((cells,i)=>({cells,line:report.resolved[i]})),[rows,report])
+  const filters=useSortedExcelColumnFilters(records,({cells})=>cells.map(v=>v==null?'':String(v)))
+  return <section className="soe-kingdee-ledger" data-account={account} aria-label={title}>
+    <div className="soe-kingdee-head">
+      <strong>{title}</strong>
+      <span>{summary}</span>
+    </div>
+    <div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={title+'预览'}>
+      <ExcelTable aria-label={title} className="soe-output" filterModel={filters}>
+        <colgroup>{columns.map(c=><col key={c.key} style={{width:Math.max(70,Math.ceil(c.width*10))}}/>)}</colgroup>
+        <thead><tr>{columns.map(c=><th key={c.key}>{c.label}</th>)}</tr></thead>
+        <tbody>{filters.rows.map(({cells,line})=><tr key={line.sourceRow}>{cells.map((value,i)=><td key={columns[i].key}>{value}</td>)}</tr>)}</tbody>
+      </ExcelTable>
+    </div>
+    {!records.length&&<p className="soe-hint">填写明细后将在这里生成预览。</p>}
+  </section>
+}
+
 export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProps) {
   const {order,note}=draft, english=kind==='customer',kd=kind==='kingdee'
   const {columns,rows}=useMemo(()=>buildSalesOrderPreview(draft,kind,glossary,report),[draft,kind,glossary,report])
   const records=useMemo(()=>rows.map((cells,i)=>({cells,line:report.resolved[i]})),[rows,report])
   const filters=useSortedExcelColumnFilters(records,({cells})=>cells.map((v,i)=>columns[i].key==='image'?(v?'有图':'无图'):v))
   const code=order.customer||'—'
+  if(kd) return <div className="soe-proof soe-kingdee-stack" data-kind={kind}>
+    <KingdeeLedgerPreview draft={draft} glossary={glossary} report={report} account="doon"
+      title="度昂账套 · 金蝶销售订单"
+      summary="人民币 · 汇率 1 · 税率 13% · 单价 = 美元原价 × 7 × 0.89 · 订单数量 = 生产数量（含损耗）"/>
+    <KingdeeLedgerPreview draft={draft} glossary={glossary} report={report} account="moni"
+      title="魔你账套 · 金蝶销售订单"
+      summary="美金 · 汇率 7 · 税率 0% · 单价 = 美元原价 · 订单数量 = 实际订单数量"/>
+  </div>
   return <div className="soe-proof" data-kind={kind}>
     {!kd && <div className="soe-paper">
       <div><span>{english?'Customer Code':'客户编号'}</span><b>{code}</b></div>
@@ -85,9 +121,10 @@ export function OrderPreview({draft,glossary,report,kind,row,onEdit}:PreviewProp
           const id=code&&zhKey(line.sourceRow,code)
           const direction:TranslateDirection=english?'zh-to-en':'en-to-zh'
           const canTranslate=!!(id&&raw&&!isTbc(raw)&&!/^[-—–/]+$/.test(raw))
-          const edit=canTranslate&&(kind==='pmc'||(kind==='customer'&&/[\u3400-\u9fff]/.test(raw!)))
-          const unknown=edit&&(english?!draft.enOverrides?.[id!]&&translateToEnglish(raw!,glossary).unknown
-            :!draft.zhOverrides[id!]&&translate(raw!,glossary).unknown)
+          const edit=canTranslate&&(kind==='pmc'?hasTranslatableEnglish(raw!):kind==='customer'&&hasChinese(raw!))
+          const unknown=edit&&(english
+            ?!(draft.enOverrides?.[id!]?validEnTranslation(raw!,draft.enOverrides[id!]):!translateToEnglish(raw!,glossary).unknown)
+            :!(draft.zhOverrides[id!]?validZhTranslation(raw!,draft.zhOverrides[id!]):!translate(raw!,glossary).unknown))
           return <td key={key} data-untranslated={!!unknown} title={key==='productionQty'?line.lossRule:undefined}>
             {key==='image'&&value?<SalesEntryImage src={String(value)} row={line.sourceRow}/>:
               edit&&onEdit?<input aria-label={'第 '+(line.sourceRow+1)+' 行 '+code+(english?' 英文译文':' 中文译文')} key={String(value)} maxLength={1000}

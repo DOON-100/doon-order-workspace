@@ -35,12 +35,12 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,po
         {key==='po'&&<small id="soe-po-help">　{numberHelp}</small>}</span>{content}
     </div>
   const pick=(key:keyof SalesOrder,label:string,options:ReturnType<typeof choices>,required=false)=>
-    field(key,label,<SalesEntryPicker aria-label={label} options={options} value={order[key]||''}
+    field(key,label,<SalesEntryPicker aria-label={label} options={options} value={String(order[key]??'')}
       placeholder={required?'请选择'+label:undefined} disabled={key==='salesperson'&&!customer}
       onChange={value=>onChange({[key]:value})}/>,required)
   const input=(key:keyof SalesOrder,label:string,placeholder:string)=>
     field(key,label,<Input aria-label={label} placeholder={placeholder} maxLength={256}
-      value={order[key]} onChange={e=>onChange({[key]:e.target.value})}/>)
+      value={String(order[key]??'')} onChange={e=>onChange({[key]:e.target.value})}/>)
   return <section className="soe-section">
     <header><h3>订单抬头</h3><span>以下信息会自动带入所有订单明细</span><small><b>*</b> 必填项</small></header>
     <div className="soe-fields">

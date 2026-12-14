@@ -289,7 +289,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   <QuoteRequestTasksPanel data={data} onNavigate={setView}/>
  </Suspense>}
  {view==='customer-quotes'&&<CustomerQuotePanel data={data} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
- {view==='sales-order-entry'&&(data.canUseSalesEntry?<SalesOrderEntryPanel key={data.me.id+':'+data.me.role} refreshId={query.dataUpdatedAt} userName={data.me.name} onDirtyChange={personalDirtyChanged}/>:<AccessNotice me={data.me} title="暂无销售开单权限" detail="请核对当前账号所属的业务组与客户授权。"/>)}
+ {view==='sales-order-entry'&&(data.canUseSalesEntry?<SalesOrderEntryPanel key={data.me.id+':'+data.me.role} refreshId={query.dataUpdatedAt} userId={data.me.id} userName={data.me.name} onDirtyChange={personalDirtyChanged}/>:<AccessNotice me={data.me} title="暂无销售开单权限" detail="请核对当前账号所属的业务组与客户授权。"/>)}
  {view==='customer-price-archive'&&<CustomerPriceArchivePanel data={data} onDirtyChange={setPmcDirty}/>}
  {view==='personal-tasks'&&<PersonalTasksPanel data={data} onNavigate={openTask} initialContext={navigationContext} onDirtyChange={personalDirtyChanged}/>}
  {view==='personal-tasks'&&<CustomerProjectPersonalPanel data={data} onNavigate={openTask} initialContext={navigationContext}/>}

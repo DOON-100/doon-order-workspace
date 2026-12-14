@@ -4,14 +4,14 @@ import {businessTeamHeader} from './business-team-scope'
 import {customerQuoteAccessPolicy} from './customer-quote-access'
 import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain'
-import {analyze,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,type SalesDraft} from './sales-order-entry'
+import {analyze,currentSalesFormatVersion,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,type SalesDraft} from './sales-order-entry'
 import type {
   SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,
   SalesEntryRow,SalesEntrySaveGlossary,SalesEntryStatus,SalesEntryTranslate
 } from './sales-order-entry-contract'
 import {baseGlossary} from './sales-order-glossary'
 import {imageRatio} from './sales-order-image'
-import {glossaryKey,preservesCodes,translate,translateToEnglish,zhKey} from './sales-order-translate'
+import {glossaryKey,hasChinese,preservesCodes,translate,translateToEnglish,zhKey} from './sales-order-translate'
 import {sha256Hex,sha256Json} from './sha256'
 import {AppError,audit,bucket,commit,database,json} from './store'
 import {publishWithNewObjects} from './workspace-object-publication'
@@ -145,7 +145,7 @@ const draftSchema=z.object({
   }).strict().optional(),
   order:z.object({
     po:field,customerPo:field,customer:field,salesperson:field,billDate:field,deliveryDate:field,
-    collection:field,orderType:field,styleCode:field,transactionType:z.enum(['赊销','现销']).optional(),customerGrade:field,qualityGrade:field,reviewedAt:field.optional()
+    collection:field,orderType:field,styleCode:field,transactionType:z.enum(['赊销','现销']).optional(),customerGrade:field,qualityGrade:field,reviewedAt:field.optional(),formatVersion:z.number().int().positive().optional()
   }).strict(),
   lines:z.array(z.object({
     image:imageData,drawing:field,model:field,color:field,material:field,lensType:field,
@@ -287,7 +287,7 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
   const row:SalesEntryRow={id,teamId,customerId,po,version,revision:(before?.row.revision ?? 0)+1,status:'approved',
     customer,customerGrade,customerPo,billDate,orderType,styleCode,salesperson,reviewer,reviewedAt,reviewedBy:m.name,
     lineCount:resolved.length,totalQuantity,totalProductionQty,total,drawings:distinct('drawing'),models:distinct('model')}
-  const frozen:SalesDraft={...draft,order:{...order,po,reviewedAt}}
+  const frozen:SalesDraft={...draft,order:{...order,po,reviewedAt,formatVersion:currentSalesFormatVersion}}
   const snapshot={row,draft:frozen,glossary}
   const bytes=JSON.stringify(snapshot), sha256=await sha256Hex(bytes), fileKey=newId(versionKind)+'.json'
   const entry={id:newId(versionKind),kind:versionKind,orderId:id,version,teamId,fileKey,sha256,reviewedAt,
@@ -312,6 +312,8 @@ async function saveGlossary(s:State,m:Member,current:Entity|undefined,input:Sale
   const entries=Object.entries(input.glossary)
   if (entries.length>10000) throw new AppError('公司词库最多保存 10000 条，请精简后再提交。')
   const glossary=Object.fromEntries(entries.map(([en,zh])=>{
+    if (!/[a-zA-Z]/.test(en) || hasChinese(en)) throw new AppError('词库英文原文须为英文，不能填写中文。')
+    if (!hasChinese(zh)) throw new AppError('词库中文译文须包含中文。')
     if (!preservesCodes(en.toLowerCase(),zh.toLowerCase())) throw new AppError('词库译文必须保留原文中的料号和编码。')
     return [glossaryKey(en),zh]
   }))

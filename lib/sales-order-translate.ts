@@ -91,6 +91,17 @@ export function preservesCodes(source:string, translated:string) {
   return terms(source) === terms(translated)
 }
 
+export const hasChinese = (value:string) => /[\u3400-\u9fff]/.test(value)
+export const hasTranslatableEnglish = (value:string) => /[a-zA-Z]{2,}/.test(value.replace(protectedTerms,' '))
+export function validZhTranslation(source:string, translated:string) {
+  const value = translated.trim()
+  return !!value && hasChinese(value) && preservesCodes(source,value) && !hasTranslatableEnglish(value)
+}
+export function validEnTranslation(source:string, translated:string) {
+  const value = translated.trim()
+  return !!value && /[a-zA-Z]/.test(value) && !hasChinese(value) && preservesCodes(source,value)
+}
+
 type Glossary = Record<string,string>
 type Phrase = {next:Map<string,Phrase>;value?:string}
 const dictionaries = new WeakMap<Glossary,Phrase>()
@@ -127,17 +138,22 @@ function reverseIndex(dict:Glossary) {
   if (existing) return existing
   const exact = new Map<string,string>()
   const preferred = new Map<string,string>()
-  for (const [en,zh] of Object.entries(dict)) {
+  const entries = Object.entries(dict)
+  const builtinEntries = entries.filter(([en,zh]) => baseGlossary[en] === zh)
+  const customEntries = entries.filter(([en,zh]) => baseGlossary[en] !== zh)
+  function insert(en:string, zh:string, custom:boolean) {
     const cleanZh = zh.trim().replace(/\s+/g,' ')
     const cleanEn = en.trim().replace(/\s+/g,' ')
-    if (!cleanZh || !cleanEn) continue
+    if (!cleanZh || !cleanEn || hasChinese(cleanEn) || !hasChinese(cleanZh)) return
     const formatted = formatEnglish(cleanEn)
     const prev = exact.get(cleanZh)
-    if (!prev || (prev.includes('.') && !formatted.includes('.'))) exact.set(cleanZh,formatted)
-    if (terms(cleanEn)) continue
+    if (custom || !prev || (prev.includes('.') && !formatted.includes('.'))) exact.set(cleanZh,formatted)
+    if (terms(cleanEn)) return
     const prevWord = preferred.get(cleanZh)
-    if (!prevWord || (prevWord.includes('.') && !formatted.includes('.'))) preferred.set(cleanZh,formatted)
+    if (custom || !prevWord || (prevWord.includes('.') && !formatted.includes('.'))) preferred.set(cleanZh,formatted)
   }
+  for (const [en,zh] of builtinEntries) insert(en,zh,false)
+  for (const [en,zh] of customEntries) insert(en,zh,true)
   const root:Phrase = {next:new Map()}
   for (const [zh,en] of preferred.entries()) {
     let node = root

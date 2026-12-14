@@ -364,6 +364,17 @@ try {
   ]
   for (const [label,title,values] of exports) {
     await panel.getByRole('tab',{name:label,exact:true}).click()
+    if (label==='金蝶模板') {
+      assert.equal(await download.count(),2)
+      const doonBox=await proof.locator('[data-account="doon"]').boundingBox()
+      const moniBox=await proof.locator('[data-account="moni"]').boundingBox()
+      assert(doonBox && moniBox && moniBox.y > doonBox.y,'度昂账套与魔你账套应上下排列显示')
+      assert((await proof.locator('[data-account="doon"]').innerText()).includes('1224'))
+      assert((await proof.locator('[data-account="moni"]').innerText()).includes('1200'))
+      const doonCells=await workbook(download.first(),row.po)
+      for (const value of values) assert(doonCells.includes(value),label+' 缺少预期合成单元格 '+value)
+      continue
+    }
     assert.equal(await download.count(),1)
     assert((await download.innerText()).includes(title))
     const cells=await workbook(download,row.po)
@@ -396,7 +407,11 @@ try {
   await translation.fill('亮黑')
   await translation.press('Enter')
   await panel.getByText(/译文已记入/).waitFor()
-  // P2#5 & P3#8: 手工改译文后改英文再点撤回按钮（仅一步历史变 disabled），译文保留且紧接着 Ctrl+Y 可重做
+  // P2#5 & P2撤回译文隔离: 手工改译文后改无关字段(图纸号)再撤回，不冲掉独立改译；改P10英文再撤回，译文保留
+  await cell(0,'drawing').fill('D001-TEMP')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(0,'drawing').inputValue(),'D001')
+  assert.equal(await translation.inputValue(),'亮黑')
   await cell(0,'P10').fill('Silver')
   assert.notEqual(await translation.inputValue(),'亮黑')
   const undoButton=editor.locator('.soe-grid-toolbar').getByRole('button',{name:'撤回',exact:true})
@@ -489,8 +504,9 @@ try {
   await cell(0,'sourcePrice').fill('5')
   await cell(0,'P10').fill('单绿AB2600T')
   await panel.getByLabel('整单备注',{exact:true}).fill('退出自动暂存备注')
-  // 验证直接填中文时：默认 PMC 单直接显示中文，切到客户英文单自动译成英文
-  assert.equal(await proof.getByRole('textbox',{name:'第 1 行 P10 中文译文'}).inputValue(),'单绿AB2600T')
+  // 验证直接填中文时：默认 PMC 单直接只读显示中文（不提供中译中改译框防污染词库），切到客户英文单自动译成英文且可改英文译文
+  assert.equal(await proof.getByRole('textbox',{name:'第 1 行 P10 中文译文'}).count(),0)
+  await proof.getByText('单绿AB2600T',{exact:true}).waitFor()
   await panel.getByRole('tab',{name:'客户确认单（英文）'}).click()
   assert.equal(await proof.getByRole('textbox',{name:'第 1 行 P10 英文译文'}).inputValue(),'Solid Green AB2600T')
   await panel.getByRole('tab',{name:'PMC 生产单（中文）'}).click()

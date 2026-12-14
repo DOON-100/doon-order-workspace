@@ -9,9 +9,9 @@ const output = await build({
 })
 const sales = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
 const {
-  newOrder,newLine,analyze,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
+  newOrder,newLine,analyze,currentSalesFormatVersion,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
   transactionTypes,doonUnitPrice,calcProductionQty,kingdeeDeliveryDate,buildSalesOrderPreview,buildSalesOrderXlsx,baseGlossary,pOptions,
-  translate,translateToEnglish,preservesCodes,zhKey,glossaryCsv,parseGlossaryCsv
+  translate,translateToEnglish,preservesCodes,validZhTranslation,validEnTranslation,zhKey,glossaryCsv,parseGlossaryCsv
 } = sales
 
 assert.equal(newOrder().styleCode,'CP')
@@ -76,6 +76,13 @@ assert.equal(translateToEnglish('待复').value,'TBC')
 assert.deepEqual(translateToEnglish('Shiny Black L-9000A'),{value:'Shiny Black L-9000A',unknown:false})
 assert.equal(translateToEnglish('未知特殊工艺').unknown,true)
 assert.equal(translateToEnglish('合成译文',{'custom finish':'合成译文'}).value,'Custom Finish')
+assert.equal(translateToEnglish('单绿',{...baseGlossary,'deep solid green':'单绿'}).value,'Deep Solid Green')
+assert.equal(validZhTranslation('Black','黑色'),true)
+assert.equal(validZhTranslation('Black','Black'),false)
+assert.equal(validZhTranslation('Shiny Black L-9000A','光黑'),false)
+assert.equal(validEnTranslation('单绿AB2600T','Solid Green AB2600T'),true)
+assert.equal(validEnTranslation('单绿AB2600T','单绿AB2600T'),false)
+assert.equal(validEnTranslation('单绿AB2600T','Solid Green'),false)
 assert.ok(!preservesCodes(codes,codes.replace('G016','G015')))
 assert.ok(!preservesCodes('Shiny Black IP','光黑'))
 const dict = {...baseGlossary,'test, "quote"':'合成，"双引号"\n换行','=literal':'=等号'}
@@ -85,7 +92,7 @@ assert.deepEqual(parseGlossaryCsv('en\tzh\n SAMPLE   text \t测试项'),{'sample
 
 const draft = {
   order:{...newOrder(),po:'TEST-001',customer:'TEST',customerPo:'SYNTHETIC',salesperson:'合成业务员',
-    orderType:'样板单',billDate:'2026-01-01',deliveryDate:'待复',reviewedAt:'2026-01-03T18:00:00.000Z'},
+    orderType:'样板单',billDate:'2026-01-01',deliveryDate:'待复',reviewedAt:'2026-01-03T18:00:00.000Z',formatVersion:currentSalesFormatVersion},
   lines:Array.from({length:8},()=>newLine()),pColumns:['P10','P67','P15','P56'],zhOverrides:{},layoutReady:true
 }
 assert.equal(analyze(draft).issues[0].field,'items')
@@ -266,6 +273,13 @@ assert.equal(cash.K4.v,77.875)
 assert.equal(cash.K4.w,'77.875')
 assert.equal(cash.K5.v,8.3171)
 assert.equal(cash.K5.w,'8.3171')
+const moniPreview = buildSalesOrderPreview(draft,'kingdee',baseGlossary,analyze(draft),'moni')
+assert.deepEqual(moniPreview.rows[0].slice(4,13),['美金',7,'现销','CP-AC-TEST-T1-M2-黑色-B1','副',3,12.5,0,'否'])
+assert.deepEqual(moniPreview.rows[1].slice(4,13),['美金',7,'现销','CP-AC-TEST-T1-M2-浅金-B2','对',51,1.335,0,'否'])
+const moniFile = buildSalesOrderXlsx(draft,'kingdee',baseGlossary,'测试审核','moni')
+assert.equal(moniFile.filename,'销售订单-TEST-001-魔你账套-金蝶导入.xlsx')
+const moniSheet = XLSX.read(moniFile.bytes,{type:'array'}).Sheets['sheet1（名称勿改）']
+assert.deepEqual(['E4','F4','G4','J4','K4','L4','J5','K5'].map(ref=>moniSheet[ref].v),['美金',7,'现销',3,12.5,0,51,1.335])
 draft.pColumns = pOptions.map(p=>p.code)
 const prunedPmc = buildSalesOrderPreview(draft,'pmc',baseGlossary).columns.map(c=>c.key)
 assert.ok(prunedPmc.includes('P10') && prunedPmc.includes('P67') && !prunedPmc.includes('P1') && !prunedPmc.includes('P2'))
@@ -277,6 +291,11 @@ for (const kind of ['pmc','customer']) {
   const cols = buildSalesOrderPreview(sparseDraft,kind,baseGlossary).columns.map(c=>c.key)
   assert.ok(cols.includes('P10') && !cols.includes('P1') && !cols.includes('model') && !cols.includes('requestedDelivery'))
 }
+const legacyDraft = {...sparseDraft,order:{...sparseDraft.order,formatVersion:undefined,reviewedAt:'2026-01-03T18:00:00.000Z'}}
+const legacyPmcCols = buildSalesOrderPreview(legacyDraft,'pmc',baseGlossary).columns.map(c=>c.key)
+assert.ok(legacyPmcCols.includes('P1') && !legacyPmcCols.includes('quantity') && legacyPmcCols.includes('productionQty'))
+const legacyPmcXml = strFromU8(unzipSync(buildSalesOrderXlsx(legacyDraft,'pmc',baseGlossary,'测试审核').bytes)['xl/worksheets/sheet1.xml'])
+assert.ok(legacyPmcXml.includes('订单总数量：'))
 assert.equal(workbook('customer').sheet['!ref'].split(':')[0],'A1')
 const textOnly=workbook('customer',{text:'标签'.repeat(1000),images:[]}).sheet
 assert.equal(XLSX.utils.sheet_to_json(textOnly,{header:1}).slice(15).map(row=>row[0]).join(''),'标签'.repeat(1000))

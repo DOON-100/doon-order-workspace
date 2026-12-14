@@ -259,7 +259,28 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     latest.current.area = entry.area
     setArea(entry.area)
     setNotice(direction === 'undo' ? '已撤回上一步修改' : '已重做修改')
-    onChange(entry.lines,{zhOverrides:entry.zhOverrides,enOverrides:entry.enOverrides})
+    let restoredZh = entry.zhOverrides
+    let restoredEn = entry.enOverrides
+    if (entry.lines.length === currentLines.length) {
+      const mergedZh = {...currentOverrides}
+      const mergedEn = currentEnOverrides ? {...currentEnOverrides} : {}
+      for (let r = 0; r < entry.lines.length; r++) {
+        const prevFields = entry.lines[r]?.pFields || {}
+        const currFields = currentLines[r]?.pFields || {}
+        const codes = new Set([...Object.keys(prevFields), ...Object.keys(currFields)])
+        for (const code of codes) {
+          if (prevFields[code] === currFields[code]) continue
+          const id = r + ':' + code
+          if (entry.zhOverrides[id]) mergedZh[id] = entry.zhOverrides[id]
+          else delete mergedZh[id]
+          if (entry.enOverrides?.[id]) mergedEn[id] = entry.enOverrides[id]
+          else delete mergedEn[id]
+        }
+      }
+      restoredZh = mergedZh
+      restoredEn = Object.keys(mergedEn).length ? mergedEn : undefined
+    }
+    onChange(entry.lines,{zhOverrides:restoredZh,enOverrides:restoredEn})
     if (entry.area && isSheet) {
       const rowIndex = visibleRows.findIndex(r => r.row === entry.area!.start.row)
       if (rowIndex >= 0) setPage(Math.floor(rowIndex/pageSize))
