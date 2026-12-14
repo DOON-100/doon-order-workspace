@@ -17,4 +17,4 @@
 
 只开放登记过的操作。禁止给模型直接访问数据库、附件目录、任意文件路径或 Shell 的能力。模型不可用时，固定功能和人工入口应能正常工作。
 
-具体接口见[接口索引](api-inventory.md)。开发和验收遵循[阶段清单](phase-one-implementation-checklist.md)。完成开发或登录验证不代表获准部署、访问全部业务或对外发送。
+具体接口见[接口索引](../api-inventory/README.md)。开发和验收遵循[阶段清单](phase-one-implementation-checklist.md)。完成开发或登录验证不代表获准部署、访问全部业务或对外发送。

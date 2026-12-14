@@ -306,6 +306,8 @@ try{
  assert.equal(data.reports.length,6);
  const overlapping=data.reports.filter(row=>row.wtaid==='SYN-RESULT');
  assert.deepEqual(approvalStates(overlapping),[['1','审批完成']]);
+ assert.ok(data.orderResults[0].endTime);
+ assert.equal(overlapping[0].endTime,data.orderResults[0].endTime);
  assert.equal(overlapping[0].goodQty,6);
  assert.deepEqual(limitedResults.reports.map(row=>row.wtaid).sort(),['3','SYN-RESULT']);
  pass('Report details normalize numeric and Chinese statuses and supply approval for matching results without double counting or expanding customer scope.');

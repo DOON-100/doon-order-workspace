@@ -278,7 +278,7 @@ assert.equal(coverageOf(historicalWindow, 'errors').limited, true);
 console.log('PASS MES analytics: authorized oldest record, finite coverage, stale/missing/restricted sources and historical range boundaries.');
 
 const report = (unit, fields = {}) => ({
-  workorderNo: 'SYN-SHOP-A', unit, procedureName: 'SYN-PROC', approveStatus: '1',
+  workorderNo: 'SYN-SHOP-A', unit, procedureName: 'SYN-PROC', approveStatus: '1', endTime: '2026-12-06 12:00:00',
   goodQty: 7, badQtyManufacturing: 1, badQtyIncoming: 0, ...fields,
 });
 const quality = analyze({reports: [
@@ -311,6 +311,18 @@ const reportDates = {reports: [
 assert.equal(analyze(reportDates).reportQuality.totalRecords, 2);
 assert.equal(analyze(reportDates).reportQuality.pendingCount, 1);
 assert.equal(analyze(reportDates, {timeRange: 'all'}).reportQuality.totalRecords, 3);
+const undated = {reports: [
+  report('PCS', {endTime: null, workDate: '2026-12-05'}),
+  report('PCS', {endTime: '', queryDay: '2026-12-06'}),
+  report('PCS', {endTime: 'invalid', approveStatus: null, approvalLabel: '审批中'}),
+]};
+for (const timeRange of ['30d', '90d', '180d']) {
+  assert.equal(analyze(undated, {timeRange}).reportQuality.totalRecords, 0);
+}
+const allReports = analyze(undated, {timeRange: 'all'}).reportQuality;
+assert.equal(allReports.totalRecords, 3);
+assert.equal(allReports.pendingCount, 0);
+assert.equal(allReports.unknownCount, 1);
 assert.equal(incompleteApprovals.byUnit[0].good, 7);
 assert.equal(quality.byUnit.find(row => row.unit === 'PCS').good, 7);
 assert.equal(quality.byUnit.find(row => row.unit === 'PCS').yieldPct, 87.5);

@@ -151,7 +151,7 @@ test('write coverage inventory tracks all declared department navigation entries
  const navigation=await fs.readFile(path.join(root,'lib/department-workspace-navigation.ts'),'utf8');
  const section=navigation.split('const departmentRouteOrder:')[1]?.split('};')[0];
  assert(section,'Navigation declaration missing');
- const coverage=await fs.readFile(path.join(root,'docs/cli-write-coverage.md'),'utf8');
+ const coverage=await fs.readFile(path.join(root,'docs/cli/cli-write-coverage.md'),'utf8');
  const groups=['overview','sales','service','engineering','planning','purchasing','semifinished-outsourcing','plating-outsourcing','warehouse','production','quality','finance','management'];
  assert.equal([...section.matchAll(/:\[/g)].length,groups.length,'Review new navigation groups');
  for(const group of groups){

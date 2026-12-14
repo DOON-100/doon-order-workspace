@@ -68,7 +68,10 @@ export type HandoffDocumentView = typeof handoffDocumentViews[number];
 export function isHandoffDocumentView(view:string):view is HandoffDocumentView{return (handoffDocumentViews as readonly string[]).includes(view);}
 export type WorkspaceNavigationContext={recordId?:string;customerId?:string;projectId?:string;orderId?:string;tab?:string};
 export type WorkspaceNavigate=(view:string,context?:WorkspaceNavigationContext)=>void;
-export function departmentNavigationContext(context:WorkspaceNavigationContext):WorkspaceNavigationContext{const {recordId:_recordId,tab:_tab,...scope}=context;return scope;}
+export function departmentNavigationContext(context:WorkspaceNavigationContext,target?:string):WorkspaceNavigationContext{
+ const {recordId:_recordId,tab:_tab,...scope}=context;
+ return target==='mes'?{...scope,tab:'reports'}:scope;
+}
 export const departmentTabs:Record<string,{view:string;label:string;phase:string}[]>={
  service:[{view:'service',label:'客户订单',phase:'订单总览'},{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'核对与上传'}],
  'order-confirmations':[{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'imports',label:'订单表核对',phase:'资料录入'}],
@@ -85,10 +88,9 @@ export function workspacePrimaryView(view:string){const department=workspaceDepa
 export function resolveWorkspaceView(requested:string,context:WorkspaceNavigationContext={}){let view=({rules:'business-rules',knowledge:'business-rules',home:'workbench',inbox:'communications',mailbox:'mail',accounts:'customers',projects:'customer-projects'} as Record<string,string>)[requested]||requested;const department=workspaceDepartment(view);if(view===department&&context.tab&&departmentTabs[department]?.some(t=>t.view===context.tab))view=context.tab;return view;}
 export function resolveWorkspaceRoute(requested:string,context:WorkspaceNavigationContext={}){
  const view=resolveWorkspaceView(requested,context);
- if(view==='mes'&&context.tab!=='history'&&!context.recordId&&!context.orderId){
-  return {view:'mes-dashboard',context:{...context,tab:'reports'}};
- }
- return {view,context};
+ if(view!=='mes')return {view,context};
+ if(context.tab==='history'||(!context.tab&&context.orderId))return {view,context};
+ return {view:'mes-dashboard',context:departmentNavigationContext(context,view)};
 }
 export function readWorkspaceContext(search:string):WorkspaceNavigationContext{const params=new URLSearchParams(search),result:WorkspaceNavigationContext={};for(const key of ['recordId','customerId','projectId','orderId','tab'] as const){const value=params.get(key);if(value&&value.length<=160)result[key]=value;}if(result.tab==='assign-task'){result.tab='directory';delete result.recordId;}return result;}
 
@@ -110,7 +112,7 @@ export const existingBusinessTools = [
  {id:'completed',label:'已完成订单档案',group:'记录与报表',detail:'已归档订单及历史内容'},
  {id:'mine',label:'我的订单',group:'记录与报表',detail:'当前成员负责的订单明细'},
  {id:'imports',label:'上传与更新',group:'记录与报表',detail:'原工作表导入、差异检查与回传'},
- {id:'mes',label:'MES 报工',group:'记录与报表',detail:'查看 MES 自动同步的报工明细'},
+ {id:'mes',label:'MES 报工',group:'记录与报表',detail:'查看自动同步的报工明细'},
  {id:'reports',label:'报表中心',group:'记录与报表',detail:'导出报表与已保存版本'},
  {id:'members',label:'成员与权限',group:'管理',detail:'现有员工账号、权限与客户范围'},
  {id:'maintenance',label:'系统维护',group:'管理',detail:'运行状态、共享数据库与备份检查'},

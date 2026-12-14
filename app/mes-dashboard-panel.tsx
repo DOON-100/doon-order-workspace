@@ -20,10 +20,12 @@ import {
   mesProcedureColumns,
   mesReportColumns,
   mesScheduleColumns,
+  mesSourceLabels,
   mesText,
   mesValue,
   type MesColumn,
   type MesDashboardData,
+  type MesOptionalSource as Source,
   type MesPmcData,
   type MesRow,
   type MesSourceStatus,
@@ -154,19 +156,6 @@ function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workor
   );
 }
 
-const SOURCE_LABELS = {
-  reports: '报工明细',
-  machines: '设备台账',
-  trilights: '三色灯',
-  complish: '达成率',
-  oee: 'OEE',
-  errors: '异常停机',
-  andon: '安灯',
-  craft: '工艺资料',
-  materialUses: '投料明细',
-} satisfies Record<keyof MesDashboardData['sourceStatus'], string>;
-
-type Source = keyof typeof SOURCE_LABELS;
 type RecordSource = Exclude<Source, 'trilights' | 'craft'>;
 type OpenRow = (row: MesRow, trigger: HTMLElement) => void;
 
@@ -222,7 +211,7 @@ function TimeRangeCoverage({range, coverage}: {
           const window = sourceWindow(report.windowStart, report.windowEnd);
           return (
             <li key={report.source}>
-              <strong>{SOURCE_LABELS[report.source]}</strong>
+              <strong>{mesSourceLabels[report.source]}</strong>
               {report.state === 'stale' && <span>沿用上次快照</span>}
               {report.state === 'unavailable'
                 ? <span>暂无可用快照</span>
@@ -238,9 +227,9 @@ function TimeRangeCoverage({range, coverage}: {
 
 function SourceStatus({source, status, overview}: {source: Source; status: MesSourceStatus | undefined; overview?: boolean}) {
   const state = status?.state ?? 'unavailable';
-  if (!overview && state === 'current') return null;
+  if (!overview && state === 'current' && !(source === 'reports' && status?.message)) return null;
   const window = status ? sourceWindow(status.windowStart, status.windowEnd) : '';
-  const label = SOURCE_LABELS[source];
+  const label = mesSourceLabels[source];
   return (
     <section className="mes-source-status" data-state={state} aria-label={`MES ${label}数据状态${overview ? '总览' : ''}`}>
       <strong>{label} · {STATUS_LABELS[state]}</strong>
@@ -608,15 +597,13 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
   }, [analytics]);
 
   const ledger = viewMode === 'ledger' ? analytics : null;
-  const customers = useMemo(
-    () => (ledger ? [...new Set(ledger.workordersScoped.map(row => mesText(row.customerNo)))].sort() : []),
-    [ledger],
-  );
+  const customerOrders = ledgerTab === 'reports' ? ledger?.allWorkorders : ledger?.workordersScoped;
+  const customers = useMemo(() => [...new Set(customerOrders?.map(row => mesText(row.customerNo)))].sort(), [customerOrders]);
 
-  const filteredWorkorders = useMemo(() => {
-    if (!ledger) return empty;
+  const {filteredWorkorders, filteredProcedures, filteredSchedules, filteredReports} = useMemo(() => {
+    if (!ledger) return {filteredWorkorders: empty, filteredProcedures: empty, filteredSchedules: empty, filteredReports: empty};
     const query = search.trim().toLowerCase();
-    return ledger.workordersScoped.filter(
+    const matching = ledger.allWorkorders.filter(
       row =>
         (!customerFilter || mesText(row.customerNo) === (customerFilter === MISSING_CUSTOMER ? '' : customerFilter)) &&
         (stateFilter === 'all' ||
@@ -633,16 +620,18 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
           row.derivedOrderNo.toLowerCase().includes(query) ||
           mesOrderColumns.some(col => mesText(row[col.key]).toLowerCase().includes(query))),
     );
+    const numbers = new Set(matching.map(row => row.workorderNo));
+    const matches = (row: MesRow) => numbers.has(row.workorderNo);
+    const orderRequired = !!customerFilter || stateFilter !== 'all';
+    return {
+      filteredWorkorders: ledger.workordersScoped.filter(matches),
+      filteredProcedures: ledger.proceduresScoped.filter(matches),
+      filteredSchedules: ledger.schedulesScoped.filter(matches),
+      filteredReports: !orderRequired && !query ? ledger.reportsScoped : ledger.reportsScoped.filter(
+        row => matches(row) || (!orderRequired && mesText(row.workorderNo).toLowerCase().includes(query)),
+      ),
+    };
   }, [ledger, customerFilter, stateFilter, search]);
-
-  const filteredNumbers = useMemo(() => new Set(filteredWorkorders.map(r => r.workorderNo)), [filteredWorkorders]);
-  const filteredProcedures = useMemo(() => ledger?.proceduresScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
-  const filteredSchedules = useMemo(() => ledger?.schedulesScoped.filter(row => filteredNumbers.has(row.workorderNo)) ?? empty, [ledger, filteredNumbers]);
-  const filteredReports = useMemo(() => {
-    if (!ledger) return empty;
-    if (!customerFilter && stateFilter === 'all' && !search.trim()) return ledger.reportsScoped;
-    return ledger.reportsScoped.filter(row => filteredNumbers.has(row.workorderNo));
-  }, [ledger, filteredNumbers, customerFilter, stateFilter, search]);
 
   const visibleOrderGroups = useMemo(() => {
     if (viewMode !== 'orders' || !analytics) return {total: 0, items: [] as MesOrderGroup[]};
@@ -745,8 +734,8 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
     const wo = analytics.allWorkorders.find(
       w => mesText(w.workorderNo) === mesText(row.workorderNo) || (row.woid && mesText(w.woid) === mesText(row.woid)),
     );
-    if (!wo) return;
-    void openDetail({kind: 'order', groupKey: wo.groupKey, workorderId: mesText(wo.woid)}, trigger);
+    if (wo) void openDetail({kind: 'order', groupKey: wo.groupKey, workorderId: mesText(wo.woid)}, trigger);
+    else if (row.wtaid != null) openSourceRecord('reports')(row, trigger);
   }
 
   function openSourceRecord(source: RecordSource): OpenRow {
@@ -760,7 +749,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
     return (
       <>
         <SourceStatus source={source} status={sourceStatus} />
-        {sourceHasRows(sourceStatus) && <MesTable
+        {(source === 'reports' || sourceHasRows(sourceStatus)) && <MesTable
           key={scope + ':' + source}
           rows={rows}
           columns={RECORD_SOURCES[source].columns}
@@ -834,7 +823,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
               <span>{fmt(orders.length - kitCount)} 单待核实</span>
             </PlanStat>
           </div>
-          <p className="subtitle">按关联的 PMC 厂内订单去重，含归档明细。打开 MES 订单详情查看整单指标及取数依据。</p>
+          <p className="subtitle">按厂内订单去重，含归档明细。</p>
         </section>
       );
     }
@@ -876,7 +865,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
           <Kpi label="车间日均产出" tone="safe" onClick={() => openLedgerTab('complish')}
             value={dailyQty ? quantity(kpis.avgDailyOutput, kpis.deptOutputUnit && `${kpis.deptOutputUnit}/日`) : dailyTasks ? fmt(kpis.avgDailyTasks) : '—'}
             unit={dailyTasks ? '项/日' : undefined}
-            summary={dailyTasks ? `按任务项（08 未提供数量单位）· 欠 ${fmt(kpis.deptShortageTasks)} 项` : STATUS_LABELS[sources?.complish?.state ?? 'unavailable']} />
+            summary={dailyTasks ? `未提供数量单位 · 欠 ${fmt(kpis.deptShortageTasks)} 项` : STATUS_LABELS[sources?.complish?.state ?? 'unavailable']} />
           <Kpi label="设备实效 OEE" value={rate(kpis.avgOee)} onClick={() => setViewMode('machines')}
             summary={`${STATUS_LABELS[sources?.oee?.state ?? 'unavailable']} · 绿灯 ${rate(kpis.avgGreenRate)}`} />
         </div>
@@ -1032,7 +1021,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                   type="button"
                   className="mes-workshop-head"
                   onClick={() => setDept(isSelected ? '' : ws.workshop)}
-                  title={isSelected ? '点击取消车间筛选' : `点击按「${ws.workshop}」联动筛选`}
+                  title={isSelected ? '取消车间筛选' : `筛选「${ws.workshop}」`}
                 >
                   <div className="mes-workshop-title">
                     <strong>{ws.workshop}</strong>
@@ -1070,7 +1059,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                 {ws.lines.length > 0 && (
                   <div className="mes-workshop-lines">
                     <div className="mes-workshop-lines-title">
-                      <span>下属生产线（点击可按单产线筛选）</span>
+                      <span>下属生产线</span>
                       <span>{useTaskMode ? '欠数任务 / 设备' : '欠数 / 设备'}</span>
                     </div>
                     {ws.lines.map(line => {
@@ -1141,7 +1130,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
               ))}
             </div>
             <span className="text-xs text-muted-foreground">
-              {departmentLabel || '全部生产部门'}{useTaskMode ? ' · 按任务项（08 未提供数量单位）' : ''} · 点击柱条查看明细
+              {departmentLabel || '全部生产部门'}{useTaskMode ? ' · 按任务项' : ''}
             </span>
           </div>
           <SourceStatus source="complish" status={sources?.complish} />
@@ -1256,7 +1245,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
 
           {analytics.oeeDeptBars.length > 0 && (
             <div>
-              {ledgerHeading('各产线三色灯时间构成（15 OEE 报表）', 'oee', 'OEE 明细')}
+              {ledgerHeading('各产线三色灯时间构成', 'oee', 'OEE 明细')}
               <div className="mes-oee-list">
                 {analytics.oeeDeptBars.map(line => (
                   <div key={line.dept} className="mes-oee-row" title={`${line.dept}：OEE ${line.oee}% · 绿灯 ${line.rawGreen}% · 关机/无信号 ${line.closePct}%`}>
@@ -1392,7 +1381,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                 <button key={k} type="button" className={planGranularity === k ? 'is-active' : ''} onClick={() => {setPlanGranularity(k); setSelectedPlanKey('');}}>{lbl}</button>
               ))}
             </div>
-            <span className="text-xs text-muted-foreground">柱高按订单数显示 · 点击周期查看数量和排产</span>
+            <span className="text-xs text-muted-foreground">柱高表示订单数</span>
           </div>
           {activePlan ? (
             <>
@@ -1668,7 +1657,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
           </div>
           {mf.topMaterials.length > 0 && (
             <div className="border-t pt-3">
-              {ledgerHeading('高频投料物料 Top 6（07 投料明细）', 'materialUses', '查看投料明细')}
+              {ledgerHeading('高频投料物料前 6 名', 'materialUses', '查看投料明细')}
               <div className="pmc-dash-hbars is-stacked">
                 {mf.topMaterials.map(m => (
                   <button key={m.code} type="button" className="pmc-dash-hbar" onClick={() => openLedgerTab('materialUses')}>
@@ -1793,9 +1782,8 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
       {visible && analytics && (
         <>
           <div className="pmc-dash-asof flex flex-wrap items-center gap-3 px-1" role="status">
-            <strong>{!visible.configured ? '尚未连接' : visible.lastSuccessAt ? '已有工单快照' : '已配置 · 尚未同步'}</strong>
-            <span>按客户和已知订单号归组 <strong>{fmt(analytics.allOrderGroups.length)}</strong> 组 · 共 {fmt(analytics.allWorkorders.length)} 张 MES 工单</span>
-            {visible.lastSuccessAt ? <span>工单等核心数据最近同步 {dateTime(visible.lastSuccessAt)}</span> : <span>尚无成功同步快照</span>}
+            <span>按客户和订单号归组 <strong>{fmt(analytics.allOrderGroups.length)}</strong> 组 · {fmt(analytics.allWorkorders.length)} 张 MES 工单</span>
+            {visible.lastSuccessAt ? <span>工单同步于 {dateTime(visible.lastSuccessAt)}</span> : visible.configured && <strong>尚未同步</strong>}
             {dept && (
               <span className="text-blue-700 font-medium">
                 当前部门 {departmentLabel}
@@ -1813,11 +1801,11 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
           {visible.lastError && <p role="alert" className="error notice">最近同步未完成：{visible.lastError} 当前保留上次成功快照。</p>}
           {visible.configured && <details className="mes-source-summary">
             <summary>
-              其他 MES 来源的取数状态
+              同步状态
               {Object.values(visible.sourceStatus ?? {}).some(status => status.state === 'stale' || status.state === 'unavailable') && ' · 部分来源待同步'}
             </summary>
             <div className="mes-source-grid">
-              {(Object.keys(SOURCE_LABELS) as Source[]).map(source => <SourceStatus key={source} source={source} status={visible.sourceStatus?.[source]} overview />)}
+              {(Object.keys(mesSourceLabels) as Source[]).map(source => <SourceStatus key={source} source={source} status={visible.sourceStatus?.[source]} overview />)}
             </div>
           </details>}
 
@@ -1876,15 +1864,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                 <TabsContent value="oee">{renderSourceTable('oee', analytics.oeeScoped, 'MES 设备 OEE 报表')}</TabsContent>
                 <TabsContent value="errors">{renderSourceTable('errors', analytics.errorScoped, 'MES 异常停机记录', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="andon">{renderSourceTable('andon', analytics.andonScoped, 'MES 安灯报表')}</TabsContent>
-                <TabsContent value="reports">
-                  <SourceStatus source="reports" status={visible.sourceStatus?.reports} overview />
-                  <MesTable key={scope + ':reports'} rows={filteredReports} columns={mesReportColumns} label="MES 报工明细"
-                    rowDetail={{source: 'reports', onOpen: openSourceRecord('reports')}}
-                    onOpen={(row, trigger) => {
-                      if (analytics.allWorkorders.some(order => order.workorderNo === row.workorderNo)) openWorkorderFromTable(row, trigger);
-                      else openSourceRecord('reports')(row, trigger);
-                    }} />
-                </TabsContent>
+                <TabsContent value="reports">{renderSourceTable('reports', filteredReports, 'MES 报工明细', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="materialUses">{renderSourceTable('materialUses', analytics.materialUsesScoped, 'MES 投料明细', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="machines">
                   <SourceStatus source="trilights" status={visible.sourceStatus?.trilights} />
@@ -1970,7 +1950,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
               <MesTable rows={visible?.schedules.filter(r => r.workorderNo === selectedSubWo.workorderNo) || empty} columns={mesScheduleColumns} label="子工单排产详情" wrapValues />
               {(visible?.reports || []).length > 0 && <>
                 <h3 className="section-title">报工明细</h3>
-                <p className="subtitle">{visible?.reportMessage}</p>
+                <SourceStatus source="reports" status={visible?.sourceStatus?.reports} />
                 <MesTable rows={visible?.reports.filter(r => r.workorderNo === selectedSubWo.workorderNo) || empty} columns={mesReportColumns} label="工单报工详情" wrapValues />
               </>}
               <h3 className="section-title">关联停机 / 异常</h3>

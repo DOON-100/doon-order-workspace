@@ -79,7 +79,6 @@ function picker(fields:MesColumn[],...extra:string[]){
 const pickReport=picker(mesReportColumns,'approveStatus');
 function report(raw:Record<string,unknown>):MesRow{
  const row=pickReport(raw),status=mesText(row.approveStatus);
- // 审批中可能附带审批人或流程说明，只保留明确的状态。
  if(status==='1'||status==='审批完成')return {...row,approveStatus:'1',approvalLabel:'审批完成'};
  if(status==='0'||/^审批中(?:\s*(?:\([^()]*\)|（[^（）]*）))?$/.test(status))
   return {...row,approveStatus:'0',approvalLabel:'审批中'};

@@ -11,7 +11,7 @@ export const productionPlanningSpaces=[
  {id:'receiving',label:'供应商收货',area:'齐料与生产执行',detail:'跟进采购、供应商交货、收货与核对凭证。'},
  {id:'department',label:'部门录入工作台',area:'齐料与生产执行',detail:'各部门维护工序实绩，衔接生产进度。'},
  {id:'finished-outsourcing',label:'成品外发跟进总表',area:'齐料与生产执行',detail:'跟进外发订单、供应商回复与交货进度。'},
- {id:'mes',label:'MES 报工',area:'齐料与生产执行',detail:'查看自动同步的工单和工序报工明细。'},
+ {id:'mes',label:'MES 报工',area:'齐料与生产执行',detail:'查看工单和工序报工明细。'},
  {id:'dashboard',label:'欠数与异常看板',area:'异常与交付',detail:'查看交期逾期、生产余欠与待处理异常。'},
  {id:'losses',label:'部门损耗月报',area:'异常与交付',detail:'核对工序损耗、冲减和逐笔凭证。'},
  {id:'completed',label:'已完成订单档案',area:'异常与交付',detail:'查询已归档订单和历史生产记录。'},

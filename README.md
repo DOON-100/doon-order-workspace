@@ -2,7 +2,7 @@
 
 中台覆盖从客户项目、工程报价、销售订单、采购和 PMC 排期到生产交付、对账收款的协作流程。原生服务通过同一地址提供登录、业务 API 和静态页面，业务记录存入 SQLite，附件和运行配置独立保管。
 
-从[文档导航](docs/README.md)查找业务手册和接口说明。开发前阅读 [AGENTS.md](AGENTS.md)。[固定本地测试环境](docs/local-test-environment.md)使用 [8797](http://127.0.0.1:8797/engineering-drawings)，数据为服务器副本，修改不回写。
+从[文档导航](docs/README.md)查找业务手册和接口说明。开发前阅读 [AGENTS.md](AGENTS.md)。[固定本地测试环境](docs/development/local-test-environment.md)使用 [8797](http://127.0.0.1:8797/engineering-drawings)，数据为服务器副本，修改不回写。
 
 ## 项目目录
 
@@ -38,9 +38,9 @@ node standalone/test-frontend-release-browser.mjs
 node standalone/test-service-host.mjs
 ```
 
-浏览器回归需要 Playwright 与 Chromium，路径配置和性能测试见[首屏验收](docs/first-screen-performance.md)。历史 Sites 的开发和构建命令使用独立环境，不用于原生服务更新。
+浏览器回归需要 Playwright 与 Chromium，路径配置和性能测试见[首屏验收](docs/development/first-screen-performance.md)。历史 Sites 的开发和构建命令使用独立环境，不用于原生服务更新。
 
-首次启用分包需要联合发布。后续可分别更新前端或后端，版本不兼容时联合更新。见[构建和 CI 选择规则](docs/native-ci.md)、[正式运行说明](standalone/内网版使用说明.md)和[发布流程](docs/operations/code-only-release.md)。提交、推送和打包均不会部署或重启服务。
+首次启用分包需要联合发布。后续可分别更新前端或后端，版本不兼容时联合更新。见[构建和 CI 选择规则](docs/development/native-ci.md)、[正式运行说明](docs/operations/内网版使用说明.md)和[发布流程](docs/operations/code-only-release.md)。提交、推送和打包均不会部署或重启服务。
 
 ## 数据与仓库
 

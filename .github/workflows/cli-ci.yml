@@ -2,7 +2,7 @@ name: Employee CLI CI
 on:
   push:
     branches: [main]
-    paths: ['cli/**', 'docs/cli-*.md', '.github/workflows/cli-ci.yml', 'lib/department-workspace-navigation.ts', 'app/business-process-panel.tsx']
+    paths: ['cli/**', 'docs/cli/cli-*.md', '.github/workflows/cli-ci.yml', 'lib/department-workspace-navigation.ts', 'app/business-process-panel.tsx']
   pull_request:
     branches: [main]
     paths: ['cli/**', '.github/workflows/cli-ci.yml', 'lib/department-workspace-navigation.ts', 'app/business-process-panel.tsx']

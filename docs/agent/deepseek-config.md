@@ -15,7 +15,7 @@
    ```
 
 3. 以实际服务账号和相同的路径配置运行 `node lan-dist/deepseek-config.mjs`。源码环境使用 `node scripts/verify-deepseek-config.mjs`。检查过程只读双文件，不访问数据库或网络。输出 `true` 且退出码为 0 表示能解密出非空值。输出 `false` 且退出码为 1 时核对路径、权限、文件配对和运行模式。离线检查无法证明模型账号有效、额度充足或网络可达。
-4. 核对实际中台服务及 8787 监听进程。用独立的 systemd drop-in 在 `[Service]` 追加 `EnvironmentFile=/etc/doon/deepseek.env`，保留原配置。经授权后按[部署流程](../deploy-tool/README.md)在维护窗口执行 `systemctl daemon-reload` 并重启已核实的服务。更新文件后也要重启才能生效。核对服务健康、业务入口和 AI 可用状态。需要联网验收时只使用获准外发的合成词条。
+4. 核对实际中台服务及 8787 监听进程。用独立的 systemd drop-in 在 `[Service]` 追加 `EnvironmentFile=/etc/doon/deepseek.env`，保留原配置。经授权后按[部署流程](../../deploy-tool/README.md)在维护窗口执行 `systemctl daemon-reload` 并重启已核实的服务。更新文件后也要重启才能生效。核对服务健康、业务入口和 AI 可用状态。需要联网验收时只使用获准外发的合成词条。
 
 ## 故障与演练
 

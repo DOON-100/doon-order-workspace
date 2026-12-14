@@ -124,7 +124,7 @@
 | GET | `job` | 查询/历史/能力 | [workspaceGet:309](../../app/api/workspace/%5Baction%5D/route.ts#L309) | [app/import-panel.tsx:29](../../app/import-panel.tsx#L29) |
 | POST | `match` | 修改/关联/指派 | [POST:502](../../app/api/workspace/%5Baction%5D/route.ts#L502) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
 | POST | `member` | 保存（具体新增/修改见实现） | [POST:483](../../app/api/workspace/%5Baction%5D/route.ts#L483) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
-| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:776](../../app/mes-dashboard-panel.tsx#L776) |
+| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:771](../../app/mes-dashboard-panel.tsx#L771) |
 | GET | `order-detail` | 查询/历史/能力 | [GET:330](../../app/api/workspace/%5Baction%5D/route.ts#L330) | [app/drawing-correction-panel.tsx:25](../../app/drawing-correction-panel.tsx#L25) |
 | GET | `order-history` | 查询/历史/能力 | [GET:334](../../app/api/workspace/%5Baction%5D/route.ts#L334) | [app/detail-panel.tsx:44](../../app/detail-panel.tsx#L44) |
 | POST | `pack` | 专用业务动作 | [POST:441](../../app/api/workspace/%5Baction%5D/route.ts#L441) | 未找到精确静态引用；不能据此认定未使用 |
@@ -303,7 +303,7 @@
 | --- | --- | --- | --- | --- |
 | POST | `kingdee-pending-commit` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:37](../../lib/kingdee-pending-api.ts#L37) | 未找到精确静态引用；不能据此认定未使用 |
 | GET | `kingdee-pending-data` | 查询/历史/能力 | [kingdeePendingGet:14](../../lib/kingdee-pending-api.ts#L14) | [app/kingdee-pending-dashboard-panel.tsx:111](../../app/kingdee-pending-dashboard-panel.tsx#L111) |
-| GET | `kingdee-pending-file` | 读取/文件/导出 | [kingdeePendingGet:14](../../lib/kingdee-pending-api.ts#L14) | [app/kingdee-pending-panel.tsx:94](../../app/kingdee-pending-panel.tsx#L94) |
+| GET | `kingdee-pending-file` | 读取/文件/导出 | [kingdeePendingGet:14](../../lib/kingdee-pending-api.ts#L14) | [app/kingdee-pending-panel.tsx:106](../../app/kingdee-pending-panel.tsx#L106) |
 | POST | `kingdee-pending-preview` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:37](../../lib/kingdee-pending-api.ts#L37) | 未找到精确静态引用；不能据此认定未使用 |
 
 <a id="module-12"></a>
@@ -460,14 +460,14 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:232](../../app/sales-order-entry-panel.tsx#L232) |
-| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:323](../../app/sales-order-entry-panel.tsx#L323) |
-| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:28](../../app/sales-order-entry-panel.tsx#L28) |
+| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:290](../../app/sales-order-entry-panel.tsx#L290) |
+| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:478](../../app/sales-order-entry-panel.tsx#L478) |
+| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:32](../../app/sales-order-entry-panel.tsx#L32) |
 | GET | `sales-entry-glossary` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| GET | `sales-entry-number` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:135](../../app/sales-order-entry-panel.tsx#L135) |
-| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:368](../../app/sales-order-entry-panel.tsx#L368) |
-| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:294](../../app/sales-order-entry-panel.tsx#L294) |
+| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
+| GET | `sales-entry-number` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:158](../../app/sales-order-entry-panel.tsx#L158) |
+| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:527](../../app/sales-order-entry-panel.tsx#L527) |
+| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:446](../../app/sales-order-entry-panel.tsx#L446) |
 
 <a id="module-23"></a>
 
@@ -1340,7 +1340,7 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:114](../../lib/mes-dashboard-api.ts#L114) | [app/mes-dashboard-panel.tsx:554](../../app/mes-dashboard-panel.tsx#L554) |
+| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:118](../../lib/mes-dashboard-api.ts#L118) | [app/mes-dashboard-panel.tsx:545](../../app/mes-dashboard-panel.tsx#L545) |
 
 <a id="module-81"></a>
 

@@ -81,10 +81,15 @@ pass('Legacy parent deep links, direct routes and business scope handling remain
 const reportsRoute={view:'mes-dashboard',context:{tab:'reports'}};
 assert.equal(spaces.find(space=>space.id==='mes').label,'MES 报工');
 assert.deepEqual(nav.resolveWorkspaceRoute('mes'),reportsRoute);
+assert.deepEqual(nav.resolveWorkspaceRoute('mes',{recordId:'unrelated-record'}),reportsRoute);
 assert.deepEqual(nav.resolveWorkspaceRoute('production-orders',{tab:'mes'}),reportsRoute);
+const scopedReports={view:'mes-dashboard',context:{...scope,tab:'reports'}};
+assert.deepEqual(nav.resolveWorkspaceRoute('production-orders',{...incoming,tab:'mes'}),scopedReports);
+assert.deepEqual(nav.resolveWorkspaceRoute('mes',nav.departmentNavigationContext(incoming,'mes')),scopedReports);
+assert.deepEqual(nav.departmentNavigationContext(incoming,'orders'),scope);
 assert.deepEqual(nav.resolveWorkspaceRoute('mes-dashboard',nav.readWorkspaceContext('?tab=reports')),reportsRoute);
 assert.deepEqual(nav.resolveWorkspaceRoute('mes-dashboard'),{view:'mes-dashboard',context:{}});
-for(const context of [{tab:'history'},{orderId:'historical-order'},{recordId:'historical-report'}]){
+for(const context of [{tab:'history'},{orderId:'historical-order'},{tab:'history',recordId:'historical-report'}]){
  assert.deepEqual(nav.resolveWorkspaceRoute('mes',context),{view:'mes',context});
 }
 pass('MES shortcuts open the automatic reporting ledger while packaging history links keep the original records.');

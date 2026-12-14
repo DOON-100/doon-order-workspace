@@ -22,7 +22,7 @@ node deploy-tool/deploy.mjs "C:\path\to\release.zip"
 
 ## 分包更新
 
-从[手动构建](../docs/native-ci.md)下载对应 ZIP。首次切换使用 `combined`，为后端配置独立的 `DOON_FRONTEND_RELEASE_DIR`。请保留服务的独立 `DOON_DATA_DIR`，环境文件中不能再覆盖前端目录。版本目录下的前端和后端需在同一文件系统上，发布器使用现有的 `doon` 账号。
+从[手动构建](../docs/development/native-ci.md)下载对应 ZIP。首次切换使用 `combined`，为后端配置独立的 `DOON_FRONTEND_RELEASE_DIR`。请保留服务的独立 `DOON_DATA_DIR`，环境文件中不能再覆盖前端目录。版本目录下的前端和后端需在同一文件系统上，发布器使用现有的 `doon` 账号。
 
 | 包 | 切换行为 | 验证和回退 |
 | --- | --- | --- |

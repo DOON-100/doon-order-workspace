@@ -634,10 +634,6 @@ export function buildMesAnalytics(
   const procedureKey = (row: MesRow) => JSON.stringify([mesText(row.workorderNo), mesText(row.procedureNo)]);
   const scheduledProcedures = new Set(schedulesScoped.filter(row => mesText(row.procedureNo)).map(procedureKey));
   const proceduresScoped = procedures.filter(row => !opts.dept || scheduledProcedures.has(procedureKey(row)));
-  const reportsScoped = (data.reports || []).filter(row => {
-    const day = mesDate(row.endTime) || mesDate(row.workDate) || mesDate(row.queryDay);
-    return (!day || inReportRange(day)) && (!opts.dept || matchesDept(departmentForRow(row)));
-  });
   const allOrderGroups = groupWorkorders(allWorkorders);
   const deptOrderGroups = opts.dept
     ? allOrderGroups.filter(order => order.workorders.some(wo => scheduledWorkorders.has(mesText(wo.workorderNo))))
@@ -674,12 +670,13 @@ export function buildMesAnalytics(
   for (const ref of machineDepartments) ensureLine(ref);
   function scopedReports(
     rows: MesRow[],
-    dateKey: 'workDate' | 'simDate' | 'createDate' | 'useTime',
+    dateKey: 'endTime' | 'workDate' | 'simDate' | 'createDate' | 'useTime',
     collect?: (row: MesRow, line: ReturnType<typeof lineStats>, day: string, included: boolean) => void,
   ) {
+    const includeUndated = dateKey === 'endTime' && opts.timeRange === 'all';
     return rows.filter(row => {
       const day = mesDate(row[dateKey]);
-      if (!inReportRange(day)) return false;
+      if (day ? !inReportRange(day) : !includeUndated) return false;
       const ref = departmentForRow(row);
       const included = matchesDept(ref);
       collect?.(row, ensureLine(ref), day, included);
@@ -687,6 +684,7 @@ export function buildMesAnalytics(
     });
   }
 
+  const reportsScoped = scopedReports(data.reports || [], 'endTime');
   const complishScoped = scopedReports(complishAll, 'workDate', (row, line, day, included) => {
     const targets: ReturnType<typeof output>[] = [line];
     const isTask = mesText(row.dimension) === '任务维度';
@@ -1000,8 +998,7 @@ export function buildMesAnalytics(
 
   const approvedReportRows = reportsScoped.filter(row => mesText(row.approveStatus) === '1'
     || (!mesText(row.approveStatus) && mesText(row.approvalLabel) === '审批完成'));
-  const pendingCount = reportsScoped.filter(row => mesText(row.approveStatus) === '0'
-    || (!mesText(row.approveStatus) && mesText(row.approvalLabel) === '审批中')).length;
+  const pendingCount = reportsScoped.filter(row => mesText(row.approveStatus) === '0').length;
   const unknownCount = reportsScoped.length - approvedReportRows.length - pendingCount;
   const reportUnitMap = new Map<string, {unit: string; rows: MesRow[]}>();
   const reportProcedureMap = new Map<string, {label: string; unit: string; rows: MesRow[]}>();

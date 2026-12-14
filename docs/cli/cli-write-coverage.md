@@ -1,6 +1,6 @@
 # CLI 与中台导航对照
 
-根据[导航检查程序](../cli/scripts/audit-navigation-coverage.mjs)核对页面与已登记命令族。可用动作、参数和副作用见[命令目录](../cli/docs/commands.md)。实际权限由服务端确认。一个命令族涉及某页的数据，不代表已经覆盖所有表单、按钮或写入。
+根据[导航检查程序](../../cli/scripts/audit-navigation-coverage.mjs)核对页面与已登记命令族。可用动作、参数和副作用见[命令目录](../../cli/docs/commands.md)。实际权限由服务端确认。一个命令族涉及某页的数据，不代表已经覆盖所有表单、按钮或写入。
 
 在仓库根目录执行 `node cli/scripts/audit-navigation-coverage.mjs --output test-output/navigation-check.json`。输出文件名须未被使用。检查新增路由的处理器、角色、原件、提交与回读，再更新下表。
 

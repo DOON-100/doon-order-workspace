@@ -378,7 +378,7 @@
 
 工序流转 → 报工与损耗。
 
-导航范围：`department`、`supplier-outsourcing`、`finished-outsourcing`、`mes-dashboard`、`mes`、`losses`。
+导航范围：`department`、`supplier-outsourcing`、`finished-outsourcing`、`mes-dashboard`、`losses`。
 
 | 业务对象 | 查询/读取接口 | 保存、变更及专用动作 | 字段与规则来源 |
 | --- | --- | --- | --- |

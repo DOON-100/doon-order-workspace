@@ -41,7 +41,7 @@ async function main() {
   if (commander.version !== pkg.dependencies.commander || Object.keys(commander.dependencies || {}).length) throw Error('Unexpected Commander runtime dependencies');
   const commit = run('git', ['rev-parse', 'HEAD'], repository).toString().trim();
   if (!/^[0-9a-f]{40}$/.test(commit)) throw Error('Invalid source revision');
-  const sourceDirty = !!run('git', ['status', '--porcelain', '--', 'cli', 'docs/cli-write-coverage.md', 'docs/cli-execution-log.md', 'tsconfig.json', '.github/workflows/cli-ci.yml', 'README.md'], repository).toString().trim();
+  const sourceDirty = !!run('git', ['status', '--porcelain', '--', 'cli', 'docs/cli/cli-write-coverage.md', 'docs/cli/cli-execution-log.md', 'tsconfig.json', '.github/workflows/cli-ci.yml', 'README.md'], repository).toString().trim();
   const output = path.join(root, 'artifacts'); await fs.mkdir(output, {recursive: true});
   const work = await fs.mkdtemp(path.join(os.tmpdir(), 'doon-cli-package-'));
   try {

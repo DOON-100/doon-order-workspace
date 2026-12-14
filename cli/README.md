@@ -152,11 +152,11 @@ CLI 不自动重试写入、不跟随重定向、不关闭证书校验。只有�
 
 安装新版前核对版本、提交和摘要；同一 Windows 用户运行新版 `install.cmd`，重开终端后查版本。旧程序保留，可用对应可信旧包切回旧版。程序更新保留本机配置和加密会话，不恢复服务器旧数据。
 
-0.43 起支持 `doon update check --json` 和 `doon update install --json`。员工本人须先登录；服务端未配置独立发布目录时会明确拒绝。安装包从原公司 HTTPS 地址通过本人会话获取，客户端核对发布清单、SHA-256、包内版本和完整文件清单，再使用现有安装器切换版本。0.43.1 允许安装包下载最长 15 分钟、连续无进度最多 30 秒；同一安装目录的任务串行执行，自动升级不会覆盖已装好的更高版本。服务器审计记录查询和下载请求的账号、时间、版本及摘要；管理员可通过受限的 `/api/cli-update/history` 查询。安装后重新打开终端和 Agent，运行 `doon --version`、`doon whoami --json`、`doon commands --json`。会话仍有效时无需再次输入密码。旧客户端无法自行升级时，可用可信新版包覆盖安装。发布和部署步骤见[CLI 自动升级说明](../docs/cli-auto-update.md)。
+0.43 起支持 `doon update check --json` 和 `doon update install --json`。员工本人须先登录；服务端未配置独立发布目录时会明确拒绝。安装包从原公司 HTTPS 地址通过本人会话获取，客户端核对发布清单、SHA-256、包内版本和完整文件清单，再使用现有安装器切换版本。0.43.1 允许安装包下载最长 15 分钟、连续无进度最多 30 秒；同一安装目录的任务串行执行，自动升级不会覆盖已装好的更高版本。服务器审计记录查询和下载请求的账号、时间、版本及摘要；管理员可通过受限的 `/api/cli-update/history` 查询。安装后重新打开终端和 Agent，运行 `doon --version`、`doon whoami --json`、`doon commands --json`。会话仍有效时无需再次输入密码。旧客户端无法自行升级时，可用可信新版包覆盖安装。发布和部署步骤见[CLI 自动升级说明](../docs/cli/cli-auto-update.md)。
 
 0.42 修复生产历史范围、财务字段/筛选、批量预览输出和固定任务回读问题。生产历史权限修复包含服务器代码，客户端安装不能代替服务更新；新客户端检查历史范围契约，旧服务器不满足时拒绝返回对应历史。管理员单独安排服务更新，Agent 不自动部署或操作正式 8787 服务。
 
-本机隔离验收、源码提交及限制见[执行记录](../docs/cli-execution-log.md)和[覆盖矩阵](../docs/cli-write-coverage.md)。Actions 附件有保留期限，正式分发以管理员提供的包和摘要为准。
+本机隔离验收、源码提交及限制见[执行记录](../docs/cli/cli-execution-log.md)和[覆盖矩阵](../docs/cli/cli-write-coverage.md)。Actions 附件有保留期限，正式分发以管理员提供的包和摘要为准。
 
 0.42 没有 `doon update` 命令。管理员可单独发布 `windows/upgrade-legacy.ps1`，通过可信渠道给出 HTTPS 下载地址与独立 SHA-256；员工将脚本下载到本机临时目录并核对摘要后，在 Windows PowerShell 执行 `powershell -NoProfile -ExecutionPolicy Bypass -File <已核验脚本> -ExpectedOrigin <原公司HTTPS地址>`。脚本只访问升级查询与下载接口，使用旧客户端的凭据存储读取当前员工加密会话，不要求提供密码或复制会话文件；校验安装包与内部文件后原位更新，保留原配置、会话及旧版本。登录失效时由员工本人先运行 `doon login`。首次升级后使用上面的原生升级命令。
 

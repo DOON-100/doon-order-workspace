@@ -33,6 +33,8 @@ const fixtureRows={
   return [
    {wtaid:1,workorderNo:'SYN-MES-060',taskNo:'TASK-1',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,badQtyManufacturing:0,badQtyIncoming:0,approveStatus:'审批完成',endTime:syncDay+' 12:00:00',productionBatchNo:'SYN-BATCH'},
    {wtaid:2,workorderNo:'SYN-MES-059',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:5,approveStatus:'审批中(合成审批)',endTime:Date.parse(syncDay+'T09:00:00+08:00')},
+   {wtaid:3,workorderNo:'SYN-HISTORY-ONLY',taskNo:'SYN-OLD-TASK',procedureNo:'P1',endTime:syncDay+' 10:00:00'},
+   {wtaid:4,workorderNo:'SYN-MES-002',taskNo:'SYN-NO-SCHEDULE',procedureNo:'P1',departmentName:'装配车间 / 包装线',endTime:syncDay+' 11:00:00'},
   ];
  },
  getMachineList:()=>[{mid:'M1',machineNo:'M1',machineName:'Synthetic machine',sim:'SIM-1',status:1,departmentName:'装配车间 / 包装线'}],
@@ -203,9 +205,30 @@ try{
  pass('Procedure, schedule and report links open the source-window workorder details with reports and approvals.');
  await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
  assert.doesNotMatch(await sourceTable('MES 报工明细').innerText(),/合成审批/);
+ const reportDialog=page.getByRole('dialog',{name:/报工详情/});
+ const historyLink=sourceTable('MES 报工明细').getByRole('button',{name:'查看工单 SYN-HISTORY-ONLY 详情'});
+ await search.fill('syn-history-only');
+ await historyLink.click();
+ await reportDialog.getByText('SYN-OLD-TASK',{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await reportDialog.waitFor({state:'hidden'});
+ assert(await historyLink.evaluate(el=>document.activeElement===el));
+ await customer.selectOption('A');
+ await ledgerPage.getByText('当前范围暂无记录。',{exact:true}).waitFor();
+ await customer.selectOption('');
+ await historyLink.waitFor();
+ const stateFilter=page.getByLabel('MES 生产情况筛选',{exact:true});
+ await stateFilter.selectOption('已完成');
+ await ledgerPage.getByText('当前范围暂无记录。',{exact:true}).waitFor();
+ await search.clear();
+ await department.selectOption('装配车间');
+ await customer.selectOption('B');
+ await workorderLink(sourceTable('MES 报工明细'),'002').waitFor();
+ await department.selectOption('');
+ await page.getByRole('button',{name:'重置条件',exact:true}).click();
+ pass('Historical reports open by workorder number, respect customer and status filters, and use the report department even without a schedule.');
  const rowDetail=sourceTable('MES 报工明细').getByRole('button',{name:'查看报工详情'}).first();
  await rowDetail.click();
- const reportDialog=page.getByRole('dialog',{name:/报工详情/});
  await reportDialog.waitFor();await page.keyboard.press('Escape');await reportDialog.waitFor({state:'hidden'});
  assert(await rowDetail.evaluate(el=>document.activeElement===el));
  await page.getByRole('button',{name:/车间与产量/}).click();
@@ -241,13 +264,16 @@ try{
  await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains the PMC summary and wide source tables without overflowing the page.');
  const mesData=await api('workspace/mes-dashboard-data');assert.equal(mesData.orderResults.length,1);assert.equal(mesData.procedureResults.length,1);assert.equal(mesData.reports.filter(r=>r.wtaid==='SYN-RESULT').length,1);pass('Native unpaged report results feed the existing report ledger once, without adding a tab or changing the dashboard.');
  const beforeLinks=syntheticHttpRequests;
- for(const route of ['/mes','/mes-dashboard?tab=reports']){
+ for(const route of ['/mes','/mes?recordId=SYN','/production-orders?tab=mes&orderId=SYN&recordId=SYN','/mes-dashboard?tab=reports']){
   await page.goto(origin+route);
   await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
   assert.equal(await tab(/报工明细/).getAttribute('aria-selected'),'true');
   assert.equal(await page.getByRole('button',{name:'导入报工'}).count(),0);
  }
  await page.setViewportSize({width:1440,height:1000});
+ await page.goto(origin+'/production-orders?orderId=SYN');
+ await page.locator('.department-tabs').getByRole('button',{name:/MES 报工/}).click();
+ await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
  await page.goto(origin+'/production-planning');
  await page.locator('[data-space-id="mes"]').click();
  await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();
