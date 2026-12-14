@@ -6,11 +6,11 @@
 
 ## 范围与组织方式
 
-共 623 个去重接口，其中工作区 595 个、基础接口 28 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
+共 624 个去重接口，其中工作区 596 个、基础接口 28 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
 
 - 分组帮助 Agent 找到业务能力，不是角色或授权列表。账号能否操作，由原中台逐请求、逐记录、逐字段校验。
 - 同一 Agent 可以使用多个分组；进入某组、创建 Agent 或勾选工具都不增加权限。
-- 按业务对象生成具体动作工具，共用执行层；不会将 595 个接口全部作为独立工具一次塞给模型。
+- 按业务对象生成具体动作工具，共用执行层；不会将 596 个接口全部作为独立工具一次塞给模型。
 - 通用流程按 14 种 type 固定各自字段与规则。模型不能任意切换 type、直接更新状态绕过专用动作。
 - 账号、密码、会话、服务身份和调度属于系统管理清点范围，其中应用内/后台专用入口不能作为普通模型工具。
 - 管理组只是目录归属：human-admin-flow 不表示所有动作都必须是 admin，仍采用原角色/负责人规则。
@@ -18,7 +18,7 @@
 
 | 分组 | 接口关联数（含共用） | 所含业务流程类型 |
 | --- | ---: | --- |
-| [业务部](#sales) | 150 | 询价与需求评估 |
+| [业务部](#sales) | 151 | 询价与需求评估 |
 | [客服与单证](#service) | 151 | 客诉与复盘 |
 | [工程部](#engineering) | 121 | 样品与签样、工程变更 |
 | [PMC 计划](#planning) | 88 | 配套齐料 |
@@ -65,13 +65,13 @@
 | 项目跨部门协作 | `project-collaboration-data` | `project-collaboration-acknowledge`、`project-collaboration-cancel`、`project-collaboration-complete`、`project-collaboration-followup`、`project-collaboration-save` | [project-collaboration-api.ts](../../lib/project-collaboration-api.ts) |
 | 询报价需求 | `quote-request-data`、`quote-request-detail`、`quote-request-file` | `quote-request-remove-attachment`、`quote-request-save`、`quote-request-start`、`quote-request-submit`、`quote-request-upload` | [quote-request-api.ts](../../lib/quote-request-api.ts) |
 | 销售颜色字段库 | `sales-color-fields-data` | 此对象未登记 POST 动作 | [sales-color-fields-api.ts](../../lib/sales-color-fields-api.ts) |
-| 销售开单 | `sales-entry`、`sales-entry-detail`、`sales-entry-glossary` | `sales-entry-approve`、`sales-entry-glossary`、`sales-entry-status`、`sales-entry-translate` | [sales-order-entry-api.ts](../../lib/sales-order-entry-api.ts) |
+| 销售开单 | `sales-entry`、`sales-entry-detail`、`sales-entry-glossary`、`sales-entry-number` | `sales-entry-approve`、`sales-entry-glossary`、`sales-entry-status`、`sales-entry-translate` | [sales-order-entry-api.ts](../../lib/sales-order-entry-api.ts) |
 | 销售原单明细与导出 | `sales-order-sources-data`、`sales-order-sources-export` | `sales-order-sources-import` | [sales-order-sources-api.ts](../../lib/sales-order-sources-api.ts) |
 | 人工沟通草稿 | `unified-communication-data`、`unified-communication-history` | `unified-communication-complete-review`、`unified-communication-return`、`unified-communication-save`、`unified-communication-submit` | [unified-communication-api.ts](../../lib/unified-communication-api.ts) |
 
 本组接入边界：
 
-- 读取候选，待核验返回字段及副作用：61 项。
+- 读取候选，待核验返回字段及副作用：62 项。
 - 业务动作，按具体内容确认后执行：82 项。
 - 文件生成/归档，非纯读取：1 项。
 - 应用内流程，不交模型凭据：6 项。
@@ -579,7 +579,7 @@
 
 ## 当前交付与待实施项
 
-- 12 组与页面导航对应，623 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
+- 12 组与页面导航对应，624 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
 - 字段来源索引是文件级导航，不是已完成的每个动作输入/输出契约。JSON 的 contractStatus 明确为 source-located-not-adapted。
 - 下一步实施：从原 schema 提取动作精确入参和返回投影，建立公共执行层及变更确认入口，再逐组接入 Studio 并做权限/业务回归。
 - 原表导入预览、固定工具结果和报价模板导出可能落盘，不能仅用 GET/POST 或名称决定副作用。

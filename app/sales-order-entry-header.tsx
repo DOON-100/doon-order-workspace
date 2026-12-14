@@ -22,15 +22,17 @@ export function SalesEntryDate({label,value,onChange,minDate,disabled=false}:{
     onChange={onChange} onBlur={()=>{if(normal!==value)onChange(normal)}}/>
 }
 
-export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,issue}:{
+export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,poLocked,poHint,issue}:{
   order:SalesOrder; customerId:string; data:SalesEntryData; onCustomer:(customer:SalesEntryCustomer)=>void
-  onChange:(values:Partial<SalesOrder>)=>void; locked:boolean; issue?:string
+  onChange:(values:Partial<SalesOrder>)=>void; locked:boolean; poLocked:boolean; poHint?:string; issue?:string
 }) {
   const customers=useMemo(()=>data.customers.map(c=>({value:c.id,label:c.customerCode,keywords:c.customer})),[data.customers])
   const customer=data.customers.find(c=>c.id===customerId)
+  const numberHelp=poLocked?'已归档，保留原号':poHint||(order.po.endsWith('-')?'请在末尾补填序号':'年份-客户编号-序号')
   const field=(key:keyof SalesOrder,label:string,content:ReactNode,required=false)=>
     <div className="soe-field" data-field={key} data-invalid={key===issue}>
-      <span>{label}{['customerPo','collection','deliveryDate'].includes(key)?'（选填）':''}{required && <b> *</b>}</span>{content}
+      <span>{label}{['customerPo','collection','deliveryDate'].includes(key)?'（选填）':''}{required && <b> *</b>}
+        {key==='po'&&<small id="soe-po-help">　{numberHelp}</small>}</span>{content}
     </div>
   const pick=(key:keyof SalesOrder,label:string,options:ReturnType<typeof choices>,required=false)=>
     field(key,label,<SalesEntryPicker aria-label={label} options={options} value={order[key]||''}
@@ -46,7 +48,9 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,is
         placeholder="搜索客户编号或名称" onChange={id=>onCustomer(data.customers.find(c=>c.id===id)!)}/>,true)}
       {pick('orderType','订单类别',choices(orderTypes.filter(t=>!locked||t.startsWith(order.orderType.slice(0,2)))),true)}
       {pick('styleCode','类别代码',styles,true)}
-      {field('po','生产单号',<Input aria-label="生产单号" readOnly value={order.po} placeholder="审核通过后自动分配"/>)}
+      {field('po','生产单号',<Input aria-label="生产单号" aria-describedby="soe-po-help" aria-invalid={issue==='po'}
+        readOnly={poLocked} disabled={!customer} value={order.po} maxLength={256} placeholder="选择客户后预填"
+        onChange={e=>onChange({po:e.target.value.trim()})}/>,true)}
       {pick('salesperson','业务员',choices(customer?.salespeople||[]),true)}
       {field('billDate','单据日期',<SalesEntryDate label="单据日期" value={order.billDate} onChange={billDate=>onChange({billDate})}/>,true)}
       <div className="soe-field"><span>订单币种</span><Input aria-label="订单币种" readOnly value="USD · 美元"/></div>

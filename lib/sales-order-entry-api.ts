@@ -4,9 +4,9 @@ import {businessTeamHeader} from './business-team-scope'
 import {customerQuoteAccessPolicy} from './customer-quote-access'
 import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain'
-import {analyze,orderNoteImageLimit,orderNoteTextLimit,type SalesDraft} from './sales-order-entry'
+import {analyze,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,type SalesDraft} from './sales-order-entry'
 import type {
-  SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,
+  SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,
   SalesEntryRow,SalesEntrySaveGlossary,SalesEntryStatus,SalesEntryTranslate
 } from './sales-order-entry-contract'
 import {baseGlossary} from './sales-order-glossary'
@@ -17,7 +17,7 @@ import {AppError,audit,bucket,commit,database,json} from './store'
 import {publishWithNewObjects} from './workspace-object-publication'
 
 const orderKind='sales_entry_order', versionKind='sales_entry_version', glossaryKind='sales_entry_glossary', receiptKind='sales_entry_request'
-export const salesEntryReads=new Set(['sales-entry','sales-entry-detail','sales-entry-glossary'])
+export const salesEntryReads=new Set(['sales-entry','sales-entry-detail','sales-entry-glossary','sales-entry-number'])
 export const salesEntryWrites=new Set(['sales-entry-approve','sales-entry-status','sales-entry-glossary','sales-entry-translate'])
 export function salesEntryKinds(action:string,write=false) {
   if (action==='sales-entry-glossary') return write ? ['member',glossaryKind,receiptKind] : ['member',glossaryKind]
@@ -116,6 +116,14 @@ export async function salesEntryGet(action:string,req:Request,s:State,m:Member) 
   if (action==='sales-entry-glossary') return json(companyGlossary(s,m).dictionary)
   const params=new URL(req.url).searchParams
   const {teamId,teams,customers,orders,getOrder}=scope(req,s,m,params.get('teamId')?.trim())
+  if (action==='sales-entry-number') {
+    const customerId=params.get('customerId')?.trim()
+    if (!customerId) throw new AppError('请先选择客户。')
+    const customer=customers.find(c=>c.id===customerId)
+    if (!customer) throw new AppError('客户不在开单授权范围内。',403)
+    const prefix=numberPrefix(params.get('year') || '',customer.customerCode)
+    return json({po:await orderNumber(s,prefix,'')} satisfies SalesEntryNumber)
+  }
   if (action==='sales-entry-detail') {
     const item=getOrder(params.get('id') || '')
     return json(await detail(s,item,params.has('version') ? Number(params.get('version')) : item.row.version))
@@ -177,17 +185,37 @@ function checkImage(image:string,position:string) {
   throw new AppError(position+'图片格式无效，仅接受 2 MiB 以内的 PNG、JPEG 图片。')
 }
 
-async function nextPo(s:State,prefix:string) {
+function numberPrefix(year:string,customer:string) {
+  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(customer)) throw new AppError('客户编号须为字母、数字或短横线。')
+  const prefix=salesPoPrefix(year,customer)
+  if (!prefix) throw new AppError('请选择有效的单据年份。')
+  return prefix
+}
+
+async function orderNumber(s:State,prefix:string,requested:string) {
+  if (requested) {
+    const problem=salesPoIssue(requested,prefix)
+    if (problem) throw new AppError(problem)
+  }
   const legacy=await database().prepare(
-    "SELECT DISTINCT json_extract(data,'$.orderNo') AS po FROM records WHERE kind IN ('order','sales_order_source','kingdee_sales_draft') AND data LIKE ?"
-  ).bind('%'+prefix+'%').all<{po:string}>()
+    "SELECT DISTINCT json_extract(data,'$.orderNo') AS po, json_extract(data,'$.customer') AS customer FROM records WHERE kind IN ('order','sales_order_source','kingdee_sales_draft') AND data LIKE ?"
+  ).bind('%'+prefix+'%').all<{po:string;customer:string|null}>()
+  const serial=Number(requested.slice(prefix.length))
   let max=0
   for (const item of [...legacy.results,...all(s,orderKind).map(item=>item.row)]) {
     const po=clean(item.po).toUpperCase().replace(/^PO#\s*/,'')
     if (!po.startsWith(prefix)) continue
-    const tail=/^(\d+)(?:[A-Z]|$)/.exec(po.slice(prefix.length))
-    if (tail) max=Math.max(max,Number(tail[1]))
+    // 客户号可含短横线。用记录中的客户编号区分同前缀客户与历史分单。
+    const recorded=salesPoPrefix(prefix.slice(0,4),clean(item.customer).toUpperCase())
+    if (recorded && recorded!==prefix && po.startsWith(recorded)) continue
+    const tail=/^(?:WEB-)?(?:YB-)?(\d+)[A-Z]*(?:-\d+|复色\d+)?$/.exec(po.slice(prefix.length))
+    if (!tail) continue
+    const used=Number(tail[1])
+    if (requested && serial===used) throw new AppError('该生产单号的序号已使用，请返回核对并更换序号。',409)
+    max=Math.max(max,used)
   }
+  if (requested) return requested
+  if (!max) return prefix
   if (!Number.isSafeInteger(max+1)) throw new AppError('生产单号序列异常，请联系管理员核对。',409)
   return prefix+String(max+1).padStart(3,'0')
 }
@@ -229,12 +257,11 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
   const account=access.customers.find(c=>c.id===customerId)
   if (!account || account.customerCode!==customer || !account.salespeople.includes(salesperson))
     throw new AppError('客户、编号或业务员与工作组授权资料不符，请刷新后重选。',403)
-  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(customer)) throw new AppError('客户编号须为字母、数字或短横线。')
-  const prefix=billDate.slice(0,4)+'-'+customer+'-WEB-'+(orderType.startsWith('样板')?'YB-':'')
+  const prefix=numberPrefix(billDate.slice(0,4),customer)
   if (before && (before.row.customerId!==customerId || !before.row.po.startsWith(prefix) ||
     before.row.orderType.startsWith('样板')!==orderType.startsWith('样板')))
     throw new AppError('修订不能更换客户、单据年份或样板大货类别，请新建订单。',409)
-  if (order.po && order.po!==before?.row.po) throw new AppError('生产单号由系统审核后统一分配。')
+  if (before && order.po && order.po!==before.row.po) throw new AppError('修订须保留原生产单号。')
   draft.note?.images.forEach((image,i)=>checkImage(image,'整单备注第 '+(i+1)+' 张'))
   for (const {sourceRow,image,pFields} of resolved) {
     if (image) checkImage(image,'第 '+(sourceRow+1)+' 行')
@@ -243,7 +270,9 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
       if (value && !preservesCodes(source,value)) throw new AppError('第 '+(sourceRow+1)+' 行 '+code+' 译文必须保留料号和编码。')
     }
   }
-  const po=before?.row.po || await nextPo(s,prefix), reviewedAt=now(), reviewer=input.reviewer || m.name
+  const po=before?.row.po || await orderNumber(s,prefix,order.po)
+  if (po===prefix) throw new AppError('没有历史序号，请补填生产单号末尾的单据序号。')
+  const reviewedAt=now(), reviewer=input.reviewer || m.name
   const id=before?.id || newId(orderKind), version=(before?.version ?? 0)+1
   const distinct=(field:'drawing'|'model')=>[...new Set(resolved.map(line=>line[field].trim()).filter(Boolean))].join(' ')
   const row:SalesEntryRow={id,teamId,customerId,po,version,revision:(before?.row.revision ?? 0)+1,status:'approved',

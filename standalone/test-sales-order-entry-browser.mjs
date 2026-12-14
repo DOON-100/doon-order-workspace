@@ -20,7 +20,7 @@ const env={
   DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_PENDING_SYNC_ENABLED:'0'
 }
 const secret=()=>randomUUID()+'Ab7!'
-const customerCode='SYNWEB',salesName='合成开单业务'
+const customerCode='SYNWEB',secondCode='SYNALT',salesName='合成开单业务'
 let browser,page,server,stopped
 
 async function api(context,route,body) {
@@ -46,15 +46,16 @@ async function setup(sales) {
   const assigned={salesMemberIds:[seller.memberId],serviceMemberIds:[me.id],active:true}
   await api(admin,'workspace/customer-save',{...assigned,customer:'合成开单客户',customerCode,salesName,
     serviceName:me.name,pmcName:'',quoteMemberIds:[],notes:''})
-  const account=(await api(admin,'workspace/data')).customerAccounts.find(row=>row.customerCode===customerCode)
-  assert(account)
+  await api(admin,'workspace/customer-save',{...assigned,customer:'合成切换客户',customerCode:secondCode,salesName,
+    serviceName:me.name,pmcName:'',quoteMemberIds:[],notes:''})
+  const accounts=(await api(admin,'workspace/data')).customerAccounts.filter(row=>[customerCode,secondCode].includes(row.customerCode))
+  assert.equal(accounts.length,2)
   await api(admin,'workspace/customer-project-team-save',{...assigned,token:randomUUID(),name:'合成销售组',
-    leaderIds:[me.id],customerIds:[account.id]})
+    leaderIds:[me.id],customerIds:accounts.map(row=>row.id)})
   await admin.close()
   await login(sales,username,password)
   const data=await api(sales,'workspace/sales-entry')
-  assert.equal(data.customers.length,1)
-  assert.equal(data.customers[0].customerCode,customerCode)
+  assert.deepEqual(data.customers.map(row=>row.customerCode).sort(),[secondCode,customerCode])
   assert.equal(data.orders.length,0)
 }
 
@@ -88,7 +89,9 @@ async function workbook(button,po) {
     date.setUTCDate(date.getUTCDate()+105)
     assert.equal(sheet.N4.v,date.toISOString().slice(0,10))
   }
-  return XLSX.utils.sheet_to_json(sheet,{header:1,raw:true}).flat()
+  const cells=XLSX.utils.sheet_to_json(sheet,{header:1,raw:true}).flat()
+  assert(cells.includes(po),'单据中的生产单号须与归档单号一致')
+  return cells
 }
 
 try {
@@ -139,12 +142,28 @@ try {
     await calendar.getByText('2090年 1月',{exact:true}).waitFor()
   }
   const bill=dateField('billDate').locator('input'), requested=dateField('deliveryDate')
+  const po=panel.getByLabel('生产单号',{exact:true})
+  const waitForPo=value=>page.waitForFunction(expected=>
+    document.querySelector('[data-field="po"] input')?.value===expected,value)
+  const prefix=(await bill.inputValue()).slice(0,4)+'-'+customerCode+'-'
+  await waitForPo(prefix)
+  assert(await po.isEditable())
+  await panel.getByText('请在末尾补填序号',{exact:true}).waitFor()
+  await page.screenshot({path:path.join(artifacts,'first-number.png'),animations:'disabled'})
   await bill.fill('2090/1/15')
   await bill.press('Tab')
   assert.equal(await bill.inputValue(),'2090-01-15')
+  await waitForPo('2090-SYNWEB-')
+  await po.fill('2090-SYNWEB-007')
+  await bill.focus()
+  await bill.pressSequentially('2090-01-14')
+  await bill.press('Tab')
+  assert.equal(await bill.inputValue(),'2090-01-14')
+  assert.equal(await po.inputValue(),'2090-SYNWEB-007')
   await openDate('billDate')
   await day(16).click()
   assert.equal(await bill.inputValue(),'2090-01-16')
+  assert.equal(await po.inputValue(),'2090-SYNWEB-007')
   await openDate('deliveryDate')
   assert(await day(15).isDisabled())
   assert(await day(16).isEnabled())
@@ -188,6 +207,7 @@ try {
   await openDate('billDate')
   await calendar.getByRole('button',{name:'今天'}).click()
   assert.notEqual(await bill.inputValue(),'2090-01-16')
+  await waitForPo(prefix)
   console.log('PASS 单据日期、默认与本行交期复用日历，手输、禁用早期、今天、清空、待复和加急正常')
 
   await paste(cell(0,'drawing'),'D001\tM001\tAC\tDemo Lens\tC01\tPCS\tBlack\t1,200\tUS$1.25\r\nD002\tM002\tTI/Sun\t\tC02\tPRS\tTBC\t3\t$1.335')
@@ -202,8 +222,15 @@ try {
   assert.equal(await proof.locator('tbody tr').count(),2)
   assert.equal(await proof.locator('th').filter({hasText:/^(Image|Remark)$/}).count(),0)
   assert.equal(await review.count(),1)
-  await review.click()
   const dialog=page.getByRole('dialog',{name:'开单自动审核'})
+  await review.click()
+  await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.dataset.field==='po')
+  assert.equal(await dialog.count(),0)
+  assert.equal((await api(sales,'workspace/sales-entry')).orders.length,0)
+  const firstPo=prefix+'027'
+  await po.fill(firstPo)
+  await proof.getByText(firstPo,{exact:true}).waitFor()
+  await review.click()
   await dialog.waitFor()
   for (const text of ['英文单规范','PMC 中文转译','金蝶商品编码','交期完整性']) {
     assert.equal(await dialog.getByText(text,{exact:true}).count(),1)
@@ -215,14 +242,14 @@ try {
   ])
   assert.equal(approval.status(),200)
   const {row}=await approval.json()
-  assert.match(row.po,/^\d{4}-SYNWEB-WEB-001$/)
+  assert.equal(row.po,firstPo)
   assert.equal(row.reviewedBy,salesName)
   assert.equal(row.total,1504.01)
   assert.equal(row.lineCount,2)
   await download.waitFor()
   assert.equal(await review.count(),0)
-  assert.equal(await panel.getByLabel('生产单号',{exact:true}).inputValue(),row.po)
-  console.log('PASS Excel 粘贴、别名归一、金额按行舍入、实际审核发号和单按钮切换')
+  assert.equal(await po.inputValue(),firstPo)
+  console.log('PASS 无历史只填年和客户、跨年重取、未填序号阻止审核、手填单号预览与归档、金额按行舍入和单按钮切换')
 
   const exports=[
     ['客户确认单（英文）','客户确认单',['D001','Black','TBC','PCS']],
@@ -240,6 +267,8 @@ try {
   await cell(0,'quantity').fill('25')
   await review.waitFor()
   assert.equal(await download.count(),0)
+  assert.equal(await po.isEditable(),false)
+  assert.equal(await po.inputValue(),firstPo)
   const saved=await api(sales,'workspace/sales-entry')
   assert.equal(saved.orders.length,1)
   assert.equal(saved.orders[0].total,row.total)
@@ -282,7 +311,17 @@ try {
   }
   await button('复制翻单').click()
   await editor.waitFor()
-  assert.equal(await panel.getByLabel('生产单号',{exact:true}).inputValue(),'')
+  await waitForPo(prefix+'028')
+  assert(await po.isEditable())
+  await po.fill(firstPo)
+  await review.click()
+  await dialog.getByRole('button',{name:'审核通过并完成开单'}).click()
+  await dialog.getByRole('alert').filter({hasText:'序号已使用'}).waitFor()
+  await dialog.getByRole('button',{name:'返回核对'}).click()
+  assert.equal((await api(sales,'workspace/sales-entry')).orders.length,1)
+  const copiedPo=prefix+'039'
+  await po.fill(copiedPo)
+  await proof.getByText(copiedPo,{exact:true}).waitFor()
   assert.equal(await panel.getByRole('combobox',{name:'订单类别',exact:true}).inputValue(),'大货单-翻单')
   assert.equal(await image.count(),1)
   await review.click()
@@ -290,9 +329,22 @@ try {
   await download.waitFor()
   const copy=await api(sales,'workspace/sales-entry')
   assert.equal(copy.orders.length,2)
-  assert.notEqual(copy.orders[0].po,row.po)
+  assert.equal(copy.orders[0].po,copiedPo)
   assert.equal(copy.orders[0].version,1)
-  console.log('PASS 图片原件预览、词库改译、保号修订、旧版重导、作废与恢复、带图翻单')
+  await button('继续开单').click()
+  await pick('客户',customerCode)
+  await pick('订单类别','样板单')
+  await waitForPo(prefix+'040')
+  await page.screenshot({path:path.join(artifacts,'suggested-number.png'),animations:'disabled'})
+  await po.fill(prefix+'051')
+  await pick('客户',secondCode)
+  const otherPrefix=prefix.replace(customerCode,secondCode)
+  await waitForPo(otherPrefix)
+  await po.fill(otherPrefix+'005')
+  await pick('客户',customerCode)
+  await waitForPo(prefix+'040')
+  console.log('PASS 重号提示后可返回改号，切换客户会清除原客户的手填号并重新查询')
+  console.log('PASS 图片原件预览、词库改译、保号修订、旧版重导、作废与恢复、翻单可改预填号、样板与大货按客户年度续号')
   assert.deepEqual(errors,[])
   console.log('PASS 三张工作簿可读且内容匹配，编辑后须重新审核，已归档金额未被草稿修改')
   console.log('合成浏览器验收目录',artifacts)

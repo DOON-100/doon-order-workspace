@@ -2,7 +2,7 @@
 
 由 `node scripts/audit-api-inventory.mjs` 静态生成，请勿手改。原生认证、更新和调度接口见[部门分组清单](department-tools.md)。
 
-按 HTTP 方法 + action 去重，共 **595 项**，其中 GET 212、POST 383。所有 action 的路径前缀为 `/api/workspace/`。
+按 HTTP 方法 + action 去重，共 **596 项**，其中 GET 213、POST 383。所有 action 的路径前缀为 `/api/workspace/`。
 
 “动作索引”仅帮助检索，不是 CRUD 授权声明；保存可能仅更新或兼有新增，取消/退回/退货不是物理删除。GET 不自动证明零副作用。权限说明为模块入口摘要，完整判定仍需沿处理器及其调用的规则函数核对。页面引用仅证明存在字符串引用，不证明请求方法、页面可见性或执行成功。
 
@@ -31,7 +31,7 @@
 | [图号更正](#module-19) | 0 | 1 | 1 |
 | [工程 SOP](#module-20) | 3 | 8 | 11 |
 | [客服业务](#module-21) | 3 | 4 | 7 |
-| [销售开单](#module-22) | 3 | 4 | 7 |
+| [销售开单](#module-22) | 4 | 4 | 8 |
 | [客户报价](#module-23) | 7 | 7 | 14 |
 | [客户报价授权配置](#module-24) | 0 | 1 | 1 |
 | [报价模板](#module-25) | 4 | 3 | 7 |
@@ -460,13 +460,14 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:218](../../app/sales-order-entry-panel.tsx#L218) |
-| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:307](../../lib/sales-order-entry-api.ts#L307) | [app/sales-order-entry-panel.tsx:298](../../app/sales-order-entry-panel.tsx#L298) |
-| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:27](../../app/sales-order-entry-panel.tsx#L27) |
+| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:232](../../app/sales-order-entry-panel.tsx#L232) |
+| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:323](../../app/sales-order-entry-panel.tsx#L323) |
+| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:28](../../app/sales-order-entry-panel.tsx#L28) |
 | GET | `sales-entry-glossary` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:307](../../lib/sales-order-entry-api.ts#L307) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:307](../../lib/sales-order-entry-api.ts#L307) | [app/sales-order-entry-panel.tsx:343](../../app/sales-order-entry-panel.tsx#L343) |
-| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:307](../../lib/sales-order-entry-api.ts#L307) | [app/sales-order-entry-panel.tsx:271](../../app/sales-order-entry-panel.tsx#L271) |
+| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
+| GET | `sales-entry-number` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:135](../../app/sales-order-entry-panel.tsx#L135) |
+| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:368](../../app/sales-order-entry-panel.tsx#L368) |
+| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:336](../../lib/sales-order-entry-api.ts#L336) | [app/sales-order-entry-panel.tsx:294](../../app/sales-order-entry-panel.tsx#L294) |
 
 <a id="module-23"></a>
 

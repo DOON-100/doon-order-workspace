@@ -61,6 +61,19 @@ export function salesDate(date = new Date()) {
   return date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})
 }
 
+export function salesPoPrefix(year:string,customer:string) {
+  return customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
+}
+
+export function salesPoIssue(po:string,prefix:string) {
+  if (!po || po===prefix) return '请补填生产单号末尾的单据序号。'
+  if (!po.startsWith(prefix)) return '生产单号须以单据年份和客户编号“'+prefix+'”开头。'
+  const digits=po.slice(prefix.length)
+  if (!/^\d+$/.test(digits) || !Number.isSafeInteger(Number(digits)) || Number(digits)<1)
+    return '生产单号的单据序号须为有效的正整数。'
+  return ''
+}
+
 export function newOrder(): SalesOrder {
   return {
     po:'', customerPo:'', customer:'', salesperson:'', billDate:salesDate(), deliveryDate:'',

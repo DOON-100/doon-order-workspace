@@ -1,6 +1,7 @@
 'use client'
 
 import {useEffect,useEffectEvent,useMemo,useRef,useState} from 'react'
+import {useQuery} from '@tanstack/react-query'
 import {BookOpen,ClipboardCheck,Download,ImagePlus,Languages,Plus,RotateCcw,X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DialogFooter} from '@/components/ui/dialog'
@@ -8,8 +9,8 @@ import {Input} from '@/components/ui/input'
 import {Textarea} from '@/components/ui/textarea'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
-import {analyze,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,transactionTypes,type Issue,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
-import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
+import {analyze,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,transactionTypes,type Issue,type SalesDraft,type SalesLine,type SalesOrder} from '@/lib/sales-order-entry'
+import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
 import {glossaryKey,preservesCodes,zhKey} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type SheetKind} from '@/lib/sales-order-workbooks'
 import {useBusinessTeamScope} from './business-team-context'
@@ -22,7 +23,7 @@ import {downloads,OrderPreview,PreviewTabs,previewChecks,ReviewChecks,usd,type D
 import {EntryDialog,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,saveFile,type HistoryAction} from './sales-order-entry-history'
 
 const blank=():SalesDraft=>({order:newOrder(),lines:Array.from({length:8},newLine),pColumns:[],layoutReady:false,zhOverrides:{}})
-type LocalOrder={draft:SalesDraft;customerId:string;dirty:boolean;previous?:SalesEntryRow;approved?:SalesEntryDetail;source?:SalesEntryRow}
+type LocalOrder={draft:SalesDraft;customerId:string;dirty:boolean;fixedPoYear?:string;previous?:SalesEntryRow;approved?:SalesEntryDetail;source?:SalesEntryRow}
 const fresh=():LocalOrder=>({draft:blank(),customerId:'',dirty:false})
 const detailsPath=(r:SalesEntryRow,v=r.version)=>'sales-entry-detail?'+new URLSearchParams({id:r.id,version:String(v)})
 type Modal='review'|'detail'|'glossary'|'status'|'reset'|'replace'
@@ -126,11 +127,20 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   const [choosing,setChoosing]=useState<string[]>(),[retry,setRetry]=useState(0)
   const root=useRef<HTMLDivElement>(null),editor=useRef<HTMLElement>(null),token=useRef(''),pending=useRef<AbortController|null>(null)
   const read=useRef<AbortController|null>(null)
-  const {draft,approved,customerId,previous,source,dirty}=current
+  const {draft:entered,approved,customerId,previous,source,dirty}=current
+  const teamId=data?.teamId||data?.customers.find(c=>c.id===customerId)?.teamId||''
+  const year=entered.order.billDate.slice(0,4),prefix=salesPoPrefix(year,entered.order.customer)
+  const suggest=!!(teamId&&customerId&&prefix&&!previous&&current.fixedPoYear===undefined)
+  const number=useQuery<SalesEntryNumber>({
+    queryKey:['sales-entry-number',teamId,customerId,year,serial,refreshId],
+    enabled:suggest,gcTime:0,staleTime:Infinity,retry:false,
+    queryFn:({signal})=>request('sales-entry-number?'+new URLSearchParams({teamId,customerId,year}),undefined,{signal})
+  })
+  const po=suggest?number.data?.po??prefix:entered.order.po
+  const draft=useMemo(()=>entered.order.po===po?entered:{...entered,order:{...entered.order,po}},[entered,po])
   const {order}=draft
   const report=useMemo(()=>analyze(draft),[draft])
   const glossary=approved?.glossary??data?.glossary
-  const teamId=data?.teamId||data?.customers.find(c=>c.id===customerId)?.teamId||''
   const teamName=data?.teams.find(t=>t.id===teamId)?.name
   const ready=draft.layoutReady&&!choosing
   const hasChanges=dirty||!!choosing
@@ -145,12 +155,12 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     setNote('');setSerial(n=>n+1);token.current=''
     requestAnimationFrame(()=>root.current?.scrollIntoView({block:'start'}))
   }
-  function edit(patch:DraftPatch,id?:string){
+  function edit(patch:DraftPatch,changes:Partial<Pick<LocalOrder,'customerId'|'fixedPoYear'>>={}){
     setIssue(undefined);setNote('');setError('');token.current=''
     setCurrent(c=>{
       const updates=typeof patch==='function'?patch(c.draft):patch
       const edited={...c.draft,...updates,order:{...(updates.order||c.draft.order),reviewedAt:undefined}}
-      return {...c,dirty:true,customerId:id??c.customerId,approved:undefined,
+      return {...c,...changes,dirty:true,approved:undefined,
         draft:c.approved&&data?syncOverrides(edited,c.approved.glossary,data.glossary):edited}
     })
   }
@@ -172,6 +182,10 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     }
     setError(message)
   }
+  useEffect(()=>{
+    const error=number.error as (Error&{status?:number})|null
+    if(suggest&&(error?.status===401||error?.status===403))fail(error)
+  },[suggest,number.error])
   async function run(work:EntryWork){
     if(pending.current)return
     read.current?.abort()
@@ -232,7 +246,16 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     setData(d=>d&&{...d,orders:[row,...d.orders.filter(o=>o.id!==row.id)]})
   }
   function selectCustomer(c:SalesEntryCustomer){
-    edit({order:{...order,customer:c.customerCode,salesperson:c.salesName}},c.id)
+    if(c.id===customerId)return
+    edit({order:{...order,customer:c.customerCode,salesperson:c.salesName,po:''}},{customerId:c.id,fixedPoYear:undefined})
+  }
+  function changeHeader(values:Partial<SalesOrder>){
+    const next={...order,...values},nextYear=next.billDate.slice(0,4)
+    if(values.po!==undefined)return edit({order:next},{fixedPoYear:year})
+    // 逐键重输日期时，等年份完整后再决定是否撤销手填号。
+    if(!previous&&values.billDate!==undefined&&nextYear!==(current.fixedPoYear??year)&&salesPoPrefix(nextYear,next.customer))
+      return edit({order:{...next,po:''}},{fixedPoYear:undefined})
+    edit({order:next})
   }
   function confirmHeader(){
     if(choosing){
@@ -277,7 +300,8 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     })
   }
   function review(){
-    const first=report.issues[0]
+    const problem=!previous&&prefix&&salesPoIssue(order.po,prefix)
+    const first=problem?{text:problem,field:'po',row:null}:report.issues[0]
     if(first){
       setIssue({...first,row:first.field==='items'?0:first.row,field:first.field==='items'?'drawing':first.field})
       if(first.row===null&&first.field!=='items'){
@@ -286,6 +310,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
       }
       return
     }
+    if(suggest)setCurrent(c=>({...c,draft,fixedPoYear:year}))
     setReviewer(userName||order.salesperson);setModal('review');setError('')
   }
   function approve(){
@@ -370,7 +395,8 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     {history?<SalesHistory orders={db.orders} act={act} busy={busy} onNew={()=>{if(hasChanges)setModal('reset');else changeOrder(fresh())}}/>:<>
       <fieldset className="soe-stack" disabled={busy}>
         <OrderHeader order={order} customerId={customerId} data={db} locked={!!previous||!!source} onCustomer={selectCustomer}
-          onChange={values=>edit({order:{...order,...values}})} issue={issue?.field}/>
+          poLocked={!!previous} poHint={suggest&&number.isPending?'正在查询序号…':suggest&&number.isError?'查询失败，请手填序号':undefined}
+          onChange={changeHeader} issue={issue?.field}/>
         <HeaderPicker selected={choosing??draft.pColumns} enabled={!!customerId&&!!order.orderType} ready={ready}
           onSelect={codes=>choosing?setChoosing(codes):edit({pColumns:codes})}
           onConfirm={confirmHeader} onEdit={()=>setChoosing(draft.pColumns)}/>
@@ -404,8 +430,8 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
         </section>
       </>}
     </>}
-    {modal==='review'&&<EntryDialog {...modalProps} title="开单自动审核" description={'请核对三张单据。确认后'+(previous?'保留原单号并生成新版本。':'分配生产单号并自动归档。')}>
-      <div className="soe-facts">{[order.customer,order.orderType,report.resolved.length+' 条明细','订单数量 '+report.totalQuantity,'US$ '+usd(report.total)].map(v=><strong key={v}>{v}</strong>)}</div>
+    {modal==='review'&&<EntryDialog {...modalProps} title="开单自动审核" description={'请核对生产单号和三张单据。确认后'+(previous?'保留原单号并生成新版本。':'按填写的生产单号归档。')}>
+      <div className="soe-facts">{[order.po,order.customer,order.orderType,report.resolved.length+' 条明细','订单数量 '+report.totalQuantity,'US$ '+usd(report.total)].map(v=><strong key={v}>{v}</strong>)}</div>
       <ReviewChecks draft={draft} report={report} glossary={glossary}/>
       <label className="soe-field">审核人<Input value={reviewer} maxLength={256} onChange={e=>{token.current='';setReviewer(e.target.value)}}/></label>
       <DialogFooter><Button disabled={busy} variant="outline" onClick={close}>返回核对</Button>

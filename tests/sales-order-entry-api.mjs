@@ -10,6 +10,9 @@ const denied=[{...seller('SYN-OFF'),active:false},{...seller('SYN-SUPPLIER'),rol
 const teamId='SYN-TEAM-A', customerId='SYN-C'
 const team=(id,sales,customer)=>({kind:'customer_project_team',id,name:id,active:true,
   salesMemberIds:[sales.id],serviceMemberIds:[],leaderIds:[],customerIds:[customer]})
+const numberPath=(year,customer=customerId,team=teamId)=>'-number?'+new URLSearchParams({teamId:team,customerId:customer,year})
+const withPo=(input,po,billDate=input.draft.order.billDate)=>({...input,token:token(),
+  draft:{...input.draft,order:{...input.draft.order,billDate,po}}})
 const request=(path,body,user=alice,group='')=>h.request('sales-entry'+path,body,user,'https://synthetic.test',{'X-Workspace-Team':group})
 async function ok(...args) {
   const response=await request(...args), data=await response.json()
@@ -23,6 +26,13 @@ async function fails(status,...args) {
 try {
   for (const row of [alice,bob,...denied,team(teamId,alice,customerId),team('SYN-TEAM-B',bob,'SYN-C2'),
     {kind:'customer_account',id:'SYN-C2',customer:'Second',customerCode:'SYN-CODE-B',active:true},
+    {kind:'sales_order_source',id:'SYN-OLD-SAMPLE',orderNo:'PO#2026-SYN-CODE-WEB-YB-007'},
+    {kind:'kingdee_sales_draft',id:'SYN-OLD-STANDARD',orderNo:'PO#2026-SYN-CODE-010'},
+    {kind:'order',id:'SYN-OTHER-CUSTOMER',orderNo:'2026-SYN-CODE-B-999'},
+    {kind:'order',id:'SYN-NUMERIC-CUSTOMER',customer:'SYN-CODE-888',orderNo:'2026-SYN-CODE-888-01'},
+    {kind:'order',id:'SYN-SPLIT',orderNo:'2026-SYN-CODE-003-01'},
+    {kind:'order',id:'SYN-SAMPLE',orderNo:'2026-SYN-CODE-YB-004-2'},
+    {kind:'order',id:'SYN-COLOR',orderNo:'2026-SYN-CODE-005复色3'},
     {kind:'order',id:'SYN-PREV',orderNo:'2026-SYN-CODE-WEB-012'}]) h.put(row)
   const original=h.rows()
   await fails(401,'',undefined,null)
@@ -38,6 +48,16 @@ try {
   assert.equal(data.customers.length,1)
   assert.deepEqual(data.customers[0].salespeople,[alice.name])
   assert.equal((await ok('',undefined,h.admin)).teams.length,2)
+  await fails(401,numberPath('2026'),undefined,null)
+  await fails(403,numberPath('2026'),undefined,h.viewer)
+  await fails(403,numberPath('2026'),undefined,bob)
+  await fails(403,numberPath('2026','SYN-C2'))
+  await fails(409,numberPath('2026'),undefined,h.admin,'SYN-TEAM-B')
+  await fails(400,numberPath('2026-01'))
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-013'})
+  assert.deepEqual(await ok(numberPath('2026','SYN-C2','SYN-TEAM-B'),undefined,bob),{po:'2026-SYN-CODE-B-1000'})
+  assert.deepEqual(await ok(numberPath('2027')),{po:'2027-SYN-CODE-'})
+  assert.deepEqual(h.rows(),original)
   const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
   const order={po:'',customerPo:'SYN-PO',customer:'SYN-CODE',salesperson:alice.name,billDate:'2026-01-15',deliveryDate:'TBC',
     collection:'',orderType:'大货单',styleCode:'CP',customerGrade:'AAA',qualityGrade:'3Q'}
@@ -52,9 +72,16 @@ try {
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,image:'data:image/png;base64,YQ=='}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,sourcePrice:''}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,pFields:{P10:'Black SYN-123'}}]}})
-  await fails(400,'-approve',{...approve,draft:{...draft,order:{...order,po:'SYN-FORGED'}}})
+  for(const po of ['SYN-FORGED','2025-SYN-CODE-001','2026-SYN-CODE-B-001','2026-SYN-CODE-WEB-013',
+    '2026-SYN-CODE-','2026-SYN-CODE-000','2026-SYN-CODE--1','2026-SYN-CODE-1.5','2026-SYN-CODE-12X'])
+    await fails(400,'-approve',withPo(approve,po))
+  for(const po of ['','2027-SYN-CODE-'])await fails(400,'-approve',withPo(approve,po,'2027-01-15'))
+  for(const suffix of ['003','004','005','7','007','010','012'])await fails(409,'-approve',withPo(approve,'2026-SYN-CODE-'+suffix))
   const first=await ok('-approve',approve), {id,po}=first.row
-  assert.equal(po,'2026-SYN-CODE-WEB-013')
+  assert.equal(po,'2026-SYN-CODE-013')
+  assert.equal(first.draft.order.po,po)
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-014'})
+  await fails(409,'-approve',withPo(approve,'2026-SYN-CODE-0013'))
   assert.equal(first.row.reviewedBy,alice.name)
   assert.equal(first.row.reviewer,approve.reviewer)
   assert.equal(first.row.total,4.01)
@@ -87,6 +114,7 @@ try {
   }
   const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,note,lines:[{...line,quantity:'4'}]}}
   await fails(403,'-approve',revision,bob)
+  await fails(400,'-approve',withPo(revision,'2026-SYN-CODE-014'))
   const second=await ok('-approve',revision)
   assert.equal(second.row.po,po)
   assert.equal(second.glossary.black,'新黑')
@@ -120,12 +148,19 @@ try {
     draft:{...draft,order:{...order,orderType:'大货单-翻单'}}}
   await fails(403,'-approve',copy,h.viewer)
   await fails(403,'-approve',{...copy,teamId:'SYN-TEAM-B',customerId:'SYN-C2'},bob)
-  assert.equal((await ok('-approve',copy)).row.po,'2026-SYN-CODE-WEB-014')
+  const manual=withPo(copy,'2026-SYN-CODE-0027')
+  const copied=await ok('-approve',manual)
+  assert.equal(copied.row.po,manual.draft.order.po)
+  assert.equal(copied.draft.order.po,copied.row.po)
+  assert.deepEqual(await ok('-approve',manual),copied)
+  await fails(409,'-approve',{...manual,token:token()})
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-028'})
   const status={id,teamId,token:token(),revision:2,version:2,status:'void'}
   await fails(403,'-status',status,bob)
   assert.equal((await ok('-status',status)).status,'void')
   assert.equal((await ok('-status',status)).revision,3)
   await fails(409,'-approve',{...copy,token:token()})
+  await fails(409,'-approve',withPo({...approve,glossaryVersion:latest.glossaryVersion},po))
   const restored=await ok('-status',{...status,token:token(),revision:3,status:'approved'})
   assert.equal(restored.version,2)
   assert.equal(restored.revision,4)
@@ -169,10 +204,12 @@ try {
     if (++arrivals===2) resume()
     await ready
   }
-  const concurrent={...approve,glossaryVersion:latest.glossaryVersion,draft:{...draft,order:{...order,orderType:'样板单'}}}
+  const concurrent={...approve,glossaryVersion:latest.glossaryVersion,
+    draft:{...draft,order:{...order,orderType:'样板单',po:'2026-SYN-CODE-028'}}}
   const results=await Promise.all([1,2].map(()=>request('-approve',{...concurrent,token:token()})))
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
-  assert.equal((await results.find(r=>r.ok).json()).row.po,'2026-SYN-CODE-WEB-YB-001')
+  assert.equal((await results.find(r=>r.ok).json()).row.po,concurrent.draft.order.po)
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-029'})
   assert.equal(h.files.size,size+1)
   h.env.BUCKET.put=originalPut
   const service=seller('SYN-SERVICE'), other=seller('SYN-OTHER')
@@ -181,24 +218,39 @@ try {
   const canEnter=async user=>(await (await h.request('data?scope=navigation',undefined,user)).json()).canUseSalesEntry
   for (const item of [service,other,group]) h.put(item)
   assert.equal(await canEnter(service),false)
+  await fails(403,numberPath('2027'),undefined,service)
   h.put(grant)
   assert.equal(await canEnter(service),true)
   assert.equal(await canEnter(other),false)
   assert.deepEqual((await ok('',undefined,service)).teams.map(row=>row.id),[teamId])
   await fails(403,'',undefined,service,'SYN-TEAM-B')
   await fails(403,'-approve',{...concurrent,token:token(),teamId:'SYN-TEAM-B',customerId:'SYN-C2'},service)
-  const approved=await ok('-approve',{...concurrent,token:token()},service)
+  const serviceOrder=withPo(concurrent,'2027-SYN-CODE-7','2027-01-15')
+  assert.deepEqual(await ok(numberPath('2027'),undefined,service),{po:'2027-SYN-CODE-'})
+  const approved=await ok('-approve',serviceOrder,service)
+  assert.equal(approved.row.po,serviceOrder.draft.order.po)
   assert.equal(approved.row.reviewedBy,service.name)
+  assert.deepEqual(await ok(numberPath('2027')),{po:'2027-SYN-CODE-008'})
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-029'})
   h.put({...group,serviceMemberIds:[other.id]})
   await fails(403,'',undefined,service)
   h.put(group)
   h.put({...grant,active:false})
   assert.equal(await canEnter(service),false)
+  await fails(403,numberPath('2027'),undefined,service)
   await fails(403,'-detail?id='+approved.row.id,undefined,service)
+  const oldRow={...first.row,id:'SYN-LEGACY-ENTRY',po:'2026-SYN-CODE-WEB-035'}
+  h.put({kind:'sales_entry_order',id:oldRow.id,teamId,version:oldRow.version,row:oldRow})
+  const oldRevision={...approve,glossaryVersion:latest.glossaryVersion,id:oldRow.id,version:oldRow.version,revision:oldRow.revision}
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-036'})
+  assert.equal((await ok('-approve',withPo(oldRevision,oldRow.po))).row.po,oldRow.po)
+  const gap=withPo(concurrent,'2026-SYN-CODE-008')
+  assert.equal((await ok('-approve',gap)).row.po,gap.draft.order.po)
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-036'})
   const snap=rows.find(row=>row.kind==='sales_entry_version' && row.version===2)
   h.files.set(snap.fileKey,'{}')
   await fails(409,detail)
-  console.log('销售开单 API 权限、客户与工作组、审核归档、并发版本、复制翻单、公司共享词库与附件校验通过。')
+  console.log('销售开单 API 权限、生产单号预填与查重、审核归档、并发版本、复制翻单、公司共享词库与附件校验通过。')
 } finally {
   await h.close()
 }
