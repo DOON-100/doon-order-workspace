@@ -1,7 +1,7 @@
 'use client'
 
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent} from 'react'
-import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, Plus, Trash2, X} from 'lucide-react'
+import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, Plus, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
@@ -24,6 +24,8 @@ import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
+type HistoryEntry = {lines:SalesLine[];area:Area|null}
+type TypingState = {row:number;col:number;at:number}
 type FillPlan = {
   before:SalesLine[]
   after:SalesLine[]
@@ -49,7 +51,7 @@ type GridProps = {
   issue?: Issue|null
   disabled?: boolean
 }
-const maxRows = 1000, pageSize = 30
+const maxRows = 1000, pageSize = 30, maxHistory = 60, typingMergeMs = 800
 const collator = new Intl.Collator('zh-CN',{numeric:true})
 const baseColumns:Column[] = [
   {field:'item',en:'Item',zh:'件号',width:74},
@@ -151,13 +153,17 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const [notice,setNotice] = useState('')
   const [reading,setReading] = useState<number|null>(null)
   const [editingRows,setEditingRows] = useState<number[]|null>(null)
+  const [historySize,setHistorySize] = useState({undo:0,redo:0})
   const table = useRef<HTMLTableElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const upload = useRef<HTMLInputElement>(null)
   const uploadRow = useRef(0)
   const dragging = useRef(false)
-  const latest = useRef({lines,onChange,disabled})
-  useLayoutEffect(() => { latest.current = {lines,onChange,disabled} })
+  const undoStack = useRef<HistoryEntry[]>([])
+  const redoStack = useRef<HistoryEntry[]>([])
+  const lastTyping = useRef<TypingState|null>(null)
+  const latest = useRef({lines,onChange,disabled,area})
+  useLayoutEffect(() => { latest.current = {lines,onChange,disabled,area} })
   const rows = useMemo(() => {
     if (editingRows) return editingRows.map(index => records[index]).filter(Boolean)
     if (!sort) return filters.rows
@@ -222,18 +228,58 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     focus(row,issue.field === 'requestedDelivery' ? issue.field : keyOf(columns[col]))
   },[issue])
 
-  const replaceLine = useCallback((row:number,update:(line:SalesLine)=>SalesLine) => {
-    const {lines,onChange,disabled} = latest.current
+  const syncHistory = useCallback(() => {
+    setHistorySize({undo:undoStack.current.length,redo:redoStack.current.length})
+  },[])
+
+  const commitLines = useCallback((next:SalesLine[],typing?:{row:number;col:number}) => {
+    const {lines:before,onChange,area:currentArea} = latest.current
+    if (next === before) return
+    const now = Date.now()
+    const merge = typing && lastTyping.current &&
+      lastTyping.current.row === typing.row && lastTyping.current.col === typing.col &&
+      now - lastTyping.current.at <= typingMergeMs && undoStack.current.length > 0
+    if (!merge) {
+      undoStack.current.push({lines:before,area:currentArea})
+      if (undoStack.current.length > maxHistory) undoStack.current.shift()
+    }
+    redoStack.current = []
+    lastTyping.current = typing ? {...typing,at:now} : null
+    syncHistory()
+    onChange(next)
+  },[syncHistory])
+
+  const restoreHistory = useCallback((direction:'undo'|'redo') => {
+    const {lines:currentLines,onChange,disabled:isDisabled,area:currentArea} = latest.current
+    if (isDisabled) return
+    const source = direction === 'undo' ? undoStack.current : redoStack.current
+    const target = direction === 'undo' ? redoStack.current : undoStack.current
+    const entry = source.pop()
+    if (!entry) return
+    target.push({lines:currentLines,area:currentArea})
+    if (target.length > maxHistory) target.shift()
+    lastTyping.current = null
+    syncHistory()
+    setPending(null)
+    setMessage('')
+    setArea(entry.area)
+    setNotice(direction === 'undo' ? '已撤回上一步修改' : '已重做修改')
+    onChange(entry.lines)
+  },[syncHistory])
+
+  const replaceLine = useCallback((row:number,update:(line:SalesLine)=>SalesLine,typingCol?:number) => {
+    const {lines,disabled} = latest.current
     if (disabled || !lines[row]) return
     const next = lines.slice()
     next[row] = update(lines[row])
     setMessage('')
     setNotice('')
-    onChange(next)
-  },[])
+    commitLines(next,typingCol === undefined ? undefined : {row,col:typingCol})
+  },[commitLines])
   const change = useCallback((row:number,column:Column,value:string) => {
-    replaceLine(row,line=>editValue(line,column,value))
-  },[replaceLine])
+    const col = columns.indexOf(column)
+    replaceLine(row,line=>editValue(line,column,value),column.options ? undefined : col >= 0 ? col : undefined)
+  },[columns,replaceLine])
 
   async function insertImage(row:number,file:File) {
     if (disabled || reading !== null) return
@@ -269,7 +315,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     setPage(Math.floor(row/pageSize))
     setArea(cellArea({row,col:2}))
     setMessage('')
-    onChange(next)
+    commitLines(next)
     focus(row,'drawing')
   }
 
@@ -283,40 +329,49 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     }
     const next = plan.after.slice()
     if (blanksOnly) for (const row of plan.conflicts) next[row] = lines[row]
-    onChange(next)
+    commitLines(next)
     setNotice('已填充 '+count+' 个单元格')
   }
 
-  function batch(action:'down'|'column'|'clear'|'uniform'|'paste',matrix?:string[][]) {
-    if (!active || disabled) return
+  function batch(action:'down'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point) {
+    const targetArea = origin ? cellArea(origin) : active
+    if (!targetArea || disabled) return
+    const targetFirst = rows.findIndex(r=>r.row === targetArea.start.row)
+    const targetLast = rows.findIndex(r=>r.row === targetArea.end.row)
+    if (targetFirst < 0 || targetLast < 0) return
+    const targetTop = Math.min(targetFirst,targetLast), targetBottom = Math.max(targetFirst,targetLast)
+    const targetLeft = Math.min(targetArea.start.col,targetArea.end.col)
+    const targetRight = Math.max(targetArea.start.col,targetArea.end.col)
+    const targetMulti = targetLeft !== targetRight || targetTop !== targetBottom
+    const targetLine = lines[targetArea.start.row]
     setNotice('')
     setMessage('')
-    const from = active.start
+    const from = targetArea.start
     const next = lines.slice()
-    const cols = visible(left,right)
+    const cols = visible(targetLeft,targetRight)
     const clear = action === 'clear'
     const single = matrix?.length === 1 && matrix[0].length === 1
-    const pasted = matrix && !(single && multi)
-    const selected = pasted ? visible(left,columns.length-1) : action === 'column' ? visible(from.col,from.col) : cols
-    const source = readValue(line,columns[from.col],pColumns)
+    const pasted = matrix && !(single && targetMulti)
+    const selected = pasted ? visible(targetLeft,columns.length-1) : action === 'column' ? visible(from.col,from.col) : cols
+    const source = readValue(targetLine,columns[from.col],pColumns)
     const down = action === 'down'
     if (!clear && !matrix && !down && from.col === 1) return
-    const auto = down && !multi
+    const auto = down && !targetMulti
     const above = auto && !source.trim()
-    if (auto && (from.col < 2 || !selected.length || inactiveLensColor(keyOf(columns[from.col]),lensTypeFor(line,pColumns)))) {
+    if (auto && (from.col < 2 || !selected.length || inactiveLensColor(keyOf(columns[from.col]),lensTypeFor(targetLine,pColumns)))) {
       setNotice('请选择可填写的文字、数字或选项')
       return
     }
-    if (above && (!top || !readValue(rows[top-1].line,columns[from.col],pColumns).trim())) {
+    if (above && (!targetTop || !readValue(rows[targetTop-1].line,columns[from.col],pColumns).trim())) {
       setNotice('请先在当前格或上一格填写内容')
       return
     }
-    if (down && !auto && top === bottom) {
+    if (down && !auto && targetTop === targetBottom) {
       setNotice('请选中单个来源格，或向下框选多行')
       return
     }
-    const begin = action === 'column' ? 0 : down && !above ? top+1 : top
-    const end = pasted ? top + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : bottom
+    const begin = action === 'column' ? 0 : down && !above ? targetTop+1 : targetTop
+    const end = pasted ? targetTop + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : targetBottom
     const reserved = auto && !above && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
     const fill:FillPlan = {before:lines,after:next,conflicts:[],count:0,reserved}
     if (pasted && matrix[0].length > selected.length) throw new Error('粘贴列数超过表头，请先调整表头。')
@@ -326,12 +381,12 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       const row = rows[i]?.row ?? i
       let result = next[row] || newLine()
       if (auto && !above && !reserved && isBlankLine(result)) continue
-      const values = pasted ? matrix[i-top] : null
+      const values = pasted ? matrix[i-targetTop] : null
       for (let j = 0; j < (values?.length ?? selected.length); j++) {
         const column = columns[selected[j]]
         if (column.field === 'item' || column.field === 'amount') continue
         if (column.field === 'image' && !clear) continue
-        const raw = clear ? '' : down ? readValue(rows[above ? top-1 : top].line,column,pColumns)
+        const raw = clear ? '' : down ? readValue(rows[above ? targetTop-1 : targetTop].line,column,pColumns)
           : values?.[j] ?? matrix?.[0][0] ?? source
         if (!raw && values && column.field === 'lensType' && j > 0 && columns[selected[j-1]].field === 'material'
           && parseMaterial(values[j-1]).lensType) continue
@@ -354,13 +409,18 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       else applyFill(fill)
       return
     }
-    onChange(next)
-    if (pasted) setArea({start:{row:rows[top].row,col:left},end:{row:rows[end]?.row ?? end,col:selected[matrix[0].length-1]}})
+    commitLines(next)
+    if (pasted) {
+      setArea({start:{row:rows[targetTop].row,col:targetLeft},end:{row:rows[end]?.row ?? end,col:selected[matrix[0].length-1]}})
+      if (matrix.length > 1 || matrix[0].length > 1) setNotice('已粘贴 '+matrix.length+' 行 × '+matrix[0].length+' 列，可按 Ctrl + Z 撤回')
+    } else if (matrix && targetMulti) {
+      setNotice('已填入 '+(targetBottom-targetTop+1)+' 行 × '+cols.length+' 列，可按 Ctrl + Z 撤回')
+    }
   }
 
-  function run(action:Parameters<typeof batch>[0],text?:string) {
+  function run(action:Parameters<typeof batch>[0],text?:string,origin?:Point) {
     try {
-      batch(action,text ? parseExcelClipboard(text,maxRows) : undefined)
+      batch(action,text ? parseExcelClipboard(text,maxRows) : undefined,origin)
     } catch (error) {
       setMessage((error as Error).message + ' 本次未修改任何单元格。')
     }
@@ -377,11 +437,37 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       void insertImage(Number(target.dataset.soeRow),image)
       return
     }
-    if (!sheet || !active || !text || !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) return
-    const column = columns[active.start.col]
-    if (!matrix && !multi && !column.numeric && !column.options) return
+    if (!sheet || !text || !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) return
+    const cell = event.target.closest<HTMLElement>('[data-field]')
+    const targetRow = Number(target.dataset.soeRow)
+    const targetCol = cell ? columns.findIndex(c => keyOf(c) === cell.dataset.field) : -1
+    const origin = targetCol >= 0 ? {row:targetRow,col:targetCol} : active?.start
+    if (!origin) return
+    const column = columns[origin.col]
+    lastTyping.current = null
+    const inMulti = !!(multi && active && origin.row === active.start.row && origin.col === active.start.col)
+    if (!matrix && !inMulti && !column.numeric && !column.options) return
     event.preventDefault()
-    run('paste',text)
+    run('paste',text,inMulti ? undefined : origin)
+  }
+
+  function handleUndoKey(event:KeyboardEvent<HTMLElement>) {
+    if (disabled || pending || event.nativeEvent.isComposing || event.defaultPrevented) return
+    const ctrl = event.ctrlKey || event.metaKey
+    if (!ctrl || event.altKey) return
+    const key = event.key.toLowerCase()
+    if (key !== 'z' && key !== 'y') return
+    const target = event.target as HTMLElement
+    if (target.closest('thead,[data-excel-ui]') && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return
+    if (key === 'z' && !event.shiftKey) {
+      if (!undoStack.current.length) return
+      event.preventDefault()
+      restoreHistory('undo')
+    } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+      if (!redoStack.current.length) return
+      event.preventDefault()
+      restoreHistory('redo')
+    }
   }
 
   function keydown(event:KeyboardEvent<HTMLTableSectionElement>) {
@@ -407,6 +493,15 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     if (!cols.length || !current.length) return
     setArea({start:{row:current[0].row,col:cols[0]},end:{row:current[current.length-1].row,col:cols[cols.length-1]}})
     focus(current[0].row,keyOf(columns[cols[0]]))
+  }
+
+  function clearTextSelection() {
+    window.getSelection()?.removeAllRanges()
+    const focused = document.activeElement
+    if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
+      const pos = focused.selectionEnd ?? focused.value.length
+      focused.setSelectionRange(pos,pos)
+    }
   }
 
   function locate(row:number,col:number) {
@@ -453,7 +548,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const due = line?.requestedDelivery || ''
   const delivery = (requestedDelivery:string) => replaceLine(index,item=>({...item,requestedDelivery}))
 
-  return <div ref={root} className="soe-editor" onPaste={paste}>
+  return <div ref={root} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
     <div className="soe-grid-head">
       <span>颜色和工艺请优先填写英文，待客户确认可填 <strong>TBC / 待复</strong>。空行不计入订单。</span>
       <div className="soe-grid-actions">
@@ -481,6 +576,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           ? multi ? (bottom-top+1)+' 行 × '+(right-left+1)+' 列' : '第 '+(index+1)+' 行 · '+columns[active.start.col].zh
           : '未选中'}</output>
         <div className="soe-grid-actions">
+          <Button type="button" variant="ghost" size="sm" title="撤回上一步修改 (Ctrl+Z)"
+            disabled={disabled || !historySize.undo} onClick={()=>restoreHistory('undo')}><Undo2/>撤回</Button>
           <Button type="button" variant="ghost" size="sm" disabled={disabled || !current.length} onClick={selectAll}>全选本页</Button>
           <Button type="button" variant="outline" size="sm" title="向下填充明细，空格可从上一行复制 (Ctrl+D)"
             disabled={disabled || !active || (!multi && active.start.col < 2)}
@@ -493,7 +590,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       </div>
       <div className="soe-grid-hints">
         <span role="status">{notice}</span>
-        双击单元格右下角或 Ctrl + D 向下填充 · 拖拽或 Shift + 单击框选 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
+        双击单元格右下角或 Ctrl + D 向下填充 · Shift + 单击框选多格 · Ctrl + Z 撤回 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
       </div>
       {pending && <EntryDialog title={pending.reserved ? '填充预留行' : '确认向下填充'} close={()=>setPending(null)}
         description={pending.reserved ? '下方只有空白预留行。是否填入其中 '+pending.count+' 行？填入后请补齐这些行的订单信息。'
@@ -517,6 +614,9 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           </thead>
           <tbody onKeyDown={keydown} onCopy={event=>{
             if (!multi) return
+            const target = event.target
+            if ((target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) &&
+              target.selectionStart !== null && target.selectionEnd !== null && target.selectionStart !== target.selectionEnd) return
             const cols = visible(left,right)
             event.clipboardData.setData('text/plain',rows.slice(top,bottom+1).map(record=>toTsvLine(cols.map(col=>
               columns[col].field === 'image' ? '' : readValue(record.line,columns[col],pColumns)
@@ -537,14 +637,19 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
                     if (!editable || event.button !== 0 || disabled) return
                     if (event.shiftKey && active) {
                       event.preventDefault()
+                      clearTextSelection()
                       setArea({start:active.start,end:{row,col}})
                     } else {
-                      dragging.current = event.pointerType === 'mouse'
+                      const input = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement ? event.target : null
+                      const selectingText = !!input && (document.activeElement === input || input.value.length > 0)
+                      dragging.current = event.pointerType === 'mouse' && !selectingText
                       locate(row,col)
                     }
                   }}
                   onPointerEnter={event=>{
-                    if (dragging.current && event.buttons === 1 && active && editable) setArea({start:active.start,end:{row,col}})
+                    if (!dragging.current || event.buttons !== 1 || !active || !editable) return
+                    if (row !== active.start.row || col !== active.start.col) clearTextSelection()
+                    setArea({start:active.start,end:{row,col}})
                   }}
                   onFocus={()=>{
                     if (!editable) return
