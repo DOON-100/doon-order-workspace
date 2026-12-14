@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
-import {dailySchedule,intervalSchedule,scheduleDelay} from '../standalone/fixed-schedule.mjs';
+import {dailySchedule,intervalSchedule,weeklySchedule,scheduleDelay} from '../standalone/fixed-schedule.mjs';
 import {createFixedScheduler} from '../standalone/fixed-scheduler.mjs';
 const t=value=>Date.parse(value),daily=dailySchedule();
 assert.equal(scheduleDelay(daily,t('2026-01-01T22:59:00Z'),NaN),60000);
@@ -16,6 +16,26 @@ const alternate=dailySchedule({dayInterval:2});assert(scheduleDelay(alternate,t(
 const registered=t('2026-01-01T22:00:00Z');assert.equal(scheduleDelay(alternate,registered,registered,registered),3600000);assert.equal(scheduleDelay(alternate,t('2026-01-02T00:00:00Z'),t('2026-01-01T23:00:00Z'),registered),47*3600000);
 for(const value of [{start:'24:00'},{count:0},{count:25},{start:'23:00',count:2,spacingMinutes:61},{dayInterval:0}])assert.throws(()=>dailySchedule(value));
 assert.throws(()=>intervalSchedule(59));assert.throws(()=>intervalSchedule(60,0));assert.equal(scheduleDelay(intervalSchedule(60),100000,70000),30000);
+const weeklyRule={weekday:6,start:'22:00',retryMinutes:30},weekly=weeklySchedule(weeklyRule);
+assert.deepEqual(weekly,{kind:'weekly',weekday:6,startMinute:1320,retryMinutes:30});
+for(const invalid of [{weekday:-1},{weekday:7},{weekday:1.5},{start:'24:00'},{retryMinutes:0},{retryMinutes:1.5},{retryMinutes:7*1440}]){
+ assert.throws(()=>weeklySchedule({...weeklyRule,...invalid}));
+}
+const saturday=t('2026-01-03T14:00:00Z'),retry=t('2026-01-03T14:30:00Z'),week=7*86400000;
+assert.equal(scheduleDelay(weekly,saturday-1,NaN),1);
+assert.equal(scheduleDelay(weekly,saturday,NaN),0);
+assert.equal(scheduleDelay(weekly,saturday+1,NaN),week-1);
+assert.equal(scheduleDelay(weekly,retry,saturday,undefined,'complete'),week-30*60000);
+for(const result of ['failed','started']){
+ assert.equal(scheduleDelay(weekly,retry-1,saturday+60000,undefined,result),1);
+ assert.equal(scheduleDelay(weekly,retry,saturday,undefined,result),0);
+ assert.equal(scheduleDelay(weekly,retry+1,saturday,undefined,result),0);
+ assert.equal(scheduleDelay(weekly,retry+1,retry,undefined,result),week-30*60000-1);
+}
+const sundayMidnight=t('2026-01-03T16:00:00Z');
+assert.equal(scheduleDelay(weekly,sundayMidnight,saturday-1),0);
+assert.equal(scheduleDelay(weekly,sundayMidnight,saturday,undefined,'complete'),week-2*3600000);
+assert.equal(scheduleDelay(weeklySchedule({...weeklyRule,weekday:0,start:'00:00'}),sundayMidnight,NaN),0);
 const db=new DatabaseSync(':memory:');db.exec("CREATE TABLE business(id TEXT PRIMARY KEY);INSERT INTO business VALUES('keep')");
 const config={schedule:dailySchedule(),leaseMs:45000,renewMs:10000,bindingHash:'synthetic'},log={info(){},error(){}};let calls=0;
 const first=createFixedScheduler({db,config,runWorker:async()=>{calls++},leaseTable:'fixed_a_lease',statusTable:'fixed_a_status',taskLabel:'合成任务甲',logger:log});
@@ -40,4 +60,51 @@ const longDb=new DatabaseSync(':memory:');let longDelay;const longTimers={setTim
 const longTask=createFixedScheduler({db:longDb,config:{...config,schedule:dailySchedule({dayInterval:365})},runWorker:async()=>{},leaseTable:'long_lease',statusTable:'long_status',taskLabel:'合成长周期',logger:log,clock:()=>t('2026-01-02T01:00:00Z'),timers:longTimers});longTask.start();assert.equal(longDelay,2147483647);longTask.stop();longDb.close();
 const existingDb=new DatabaseSync(':memory:');existingDb.exec("CREATE TABLE existing_status(id TEXT PRIMARY KEY,binding_hash TEXT NOT NULL,last_attempt_at TEXT NOT NULL,last_result TEXT NOT NULL,last_success_at TEXT NOT NULL);INSERT INTO existing_status VALUES('scheduler','synthetic','2020-01-01T00:00:00Z','complete','2020-01-01T00:00:00Z')");let firstDelay;const existingTimers={setTimeout(fn,ms){firstDelay=ms;return {unref(){}}},clearTimeout(){}};
 const existingTask=createFixedScheduler({db:existingDb,config,runWorker:async()=>{},leaseTable:'existing_lease',statusTable:'existing_status',taskLabel:'合成新任务',logger:log,clock:()=>t('2026-01-02T00:00:00Z'),timers:existingTimers});existingTask.start();assert.equal(firstDelay,23*3600000);existingTask.stop();assert.equal(existingDb.prepare('select last_attempt_at from existing_status').get().last_attempt_at,'2020-01-01T00:00:00Z');existingDb.close();
-console.log('PASS fixed schedules: Shanghai slots, frequency, daily count, missed slots, validation and independent fixed tasks');
+const weeklyDb=new DatabaseSync(':memory:'),weeklyRuns=[];
+let weeklyTime=saturday-60000;
+function startWeekly(){
+ let timer;
+ const timers={setTimeout(fn,ms){timer={fn,ms};return timer;},clearTimeout(){timer=null;}};
+ const scheduler=createFixedScheduler({
+  db:weeklyDb,config:{...config,schedule:weekly},leaseTable:'weekly_lease',statusTable:'weekly_status',
+  taskLabel:'合成周任务',clock:()=>weeklyTime,timers,logger:log,
+  runWorker:async()=>{weeklyRuns.push(weeklyTime);if(weeklyRuns.length<=2)throw Error('synthetic failure');}
+ });
+ scheduler.start();
+ return {...scheduler,delay:()=>timer.ms,fire:()=>timer.fn()};
+}
+const primary=startWeekly(),peer=startWeekly();
+assert.equal(primary.delay(),60000);
+assert.equal((await primary.runOnce(true)).status,'not_due');
+weeklyTime=saturday;
+await primary.fire();await peer.fire();
+assert.deepEqual(weeklyRuns,[saturday]);
+assert.equal(primary.delay(),30*60000);
+assert.equal(peer.delay(),30*60000);
+primary.stop();peer.stop();
+weeklyTime=saturday+10*60000;
+const retrying=startWeekly();
+assert.equal(retrying.delay(),20*60000);
+weeklyTime=retry;
+await retrying.fire();
+assert.deepEqual(weeklyRuns,[saturday,retry]);
+assert.equal(retrying.delay(),week-30*60000);
+retrying.stop();
+weeklyTime=retry+60000;
+const exhausted=startWeekly();
+assert.equal(exhausted.delay(),week-31*60000);
+assert.equal((await exhausted.runOnce(true)).status,'not_due');
+exhausted.stop();
+weeklyTime=sundayMidnight+3*week;
+const missed=startWeekly();
+assert.equal(missed.delay(),1000);
+weeklyTime+=1000;
+await missed.fire();
+assert.deepEqual(weeklyRuns,[saturday,retry,weeklyTime]);
+assert.equal(missed.delay(),week-2*3600000-1000);
+missed.stop();
+const caughtUp=startWeekly();
+assert.equal((await caughtUp.runOnce(true)).status,'not_due');
+assert.equal(weeklyRuns.length,3);
+caughtUp.stop();weeklyDb.close();
+console.log('PASS fixed schedules: Shanghai slots, weekly retry and restart, missed slots, validation and independent fixed tasks');

@@ -10,13 +10,17 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
  db.exec(`CREATE TABLE IF NOT EXISTS ${registrationTable}(binding_hash TEXT NOT NULL,mode TEXT NOT NULL,registered_at INTEGER NOT NULL,last_attempt_at INTEGER,PRIMARY KEY(binding_hash,mode))`);
  const limited=config.schedule.kind==='interval'&&config.schedule.maxRuns!==null,counterTable=statusTable+'_runs';
  if(limited)db.exec(`CREATE TABLE IF NOT EXISTS ${counterTable}(binding_hash TEXT PRIMARY KEY,attempts INTEGER NOT NULL)`);
- let stopped=true,running=false,timer=null,heartbeat=null,active=null,registeredAt=clock()-(config.schedule.kind==='daily'?1:0);
+ const registrationTime=()=>clock()-(config.schedule.kind==='interval'?0:1);
+ let stopped=true,running=false,timer=null,heartbeat=null,active=null,registeredAt=registrationTime();
  function transaction(fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result;}catch(error){db.exec('ROLLBACK');throw error;}}
  function delayUntilDue(){
   if(limitReached())return Infinity;
   const row=ensureRegistration();
   const attempt=row?.last_attempt_at??row?.registered_at??registeredAt;
-  return scheduleDelay(config.schedule,clock(),attempt,row?.registered_at??registeredAt);
+  const lastResult=config.schedule.kind==='weekly'&&row.last_attempt_at!=null
+   ?db.prepare(`SELECT last_result FROM ${statusTable} WHERE id='scheduler' AND binding_hash=? AND last_attempt_at=?`).get(config.bindingHash,new Date(row.last_attempt_at).toISOString())?.last_result
+   :undefined;
+  return scheduleDelay(config.schedule,clock(),attempt,row.registered_at,lastResult);
  }
  function ensureRegistration(){
   let row=db.prepare(`SELECT registered_at,last_attempt_at FROM ${registrationTable} WHERE binding_hash=? AND mode=?`).get(config.bindingHash,config.schedule.kind);
@@ -62,7 +66,7 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
   if(!Number.isFinite(delay))return;
   timer=timers.setTimeout(async()=>{timer=null;const result=await runOnce(true);schedule(result.status==='busy'?10000:0);},Math.min(2147483647,Math.max(1000,delay)));timer.unref?.();
  }
- function start(){if(!stopped)return;registeredAt=clock()-(config.schedule.kind==='daily'?1:0);stopped=false;schedule();}
+ function start(){if(!stopped)return;registeredAt=registrationTime();stopped=false;schedule();}
  function stop(){stopped=true;if(timer){timers.clearTimeout(timer);timer=null;}if(heartbeat){clearInterval(heartbeat);heartbeat=null;}if(active)try{release(active);}catch{}}
  return {start,stop,runOnce};
 }

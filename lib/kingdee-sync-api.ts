@@ -56,8 +56,9 @@ export async function kingdeeSyncPost(action:string,req:Request,s:State,m:Member
   if(source.rows.length>KINGDEE_SYNC_LIMIT)throw new AppError('一次最多同步 30 条采购商品行。');
   const plan=await planKingdeeCurrent(currentState,config,source.rows,{full:false,window,sourceAsOf:source.sourceAsOf,actorId:m.id,batchId:id});
   const {inserted,updated,unchanged:skipped,held}=plan.result,createdAt=String(plan.marker.createdAt);
-  const result:Receipt={id,kind:'kingdee_sync_receipt',actorId:m.id,inserted,updated,skipped,held,selected:source.selected,excludedUnknownOrders:source.excludedUnknownOrders,sourceAsOf:source.sourceAsOf,durationMs:Date.now()-startedAt,createdAt,records:[]};
+  const result:Receipt={id,kind:'kingdee_sync_receipt',actorId:m.id,inserted,updated,skipped,held,selected:source.selected,excludedUnknownOrders:source.excludedUnknownOrders,sourceAsOf:source.sourceAsOf,receiptReads:source.receiptReads,durationMs:Date.now()-startedAt,createdAt,records:[]};
   if(currentState.records.some(item=>item.id===id))throw new AppError('同步回执标识冲突，请核查原批次。',409);
+  signal.throwIfAborted();
   await commitKingdeeCurrent(currentState,plan,[result,audit(m,result,null,'金蝶采购最近30条同步','金蝶只读 API',{inserted,updated,skipped,held,selected:source.selected,excludedUnknownOrders:source.excludedUnknownOrders,batchId:id})]);
   return json(await checkedReceipt(await kingdeeSyncState(),result));
  }finally{running.delete(sourceBinding);}

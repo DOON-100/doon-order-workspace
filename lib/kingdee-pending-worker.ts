@@ -53,27 +53,33 @@ async function scan(c:KingdeeConfig,signal:AbortSignal,lease:Lease,cutoff:number
   }
   if(page*30>=count){
    await leaseValid(lease);
-   await resolveKingdeePendingReceipts(c,receiptLookups,signal,true,()=>leaseValid(lease));
-   return {rows,sourceAsOf:new Date(cutoff).toISOString()};
+   const receiptReads=await resolveKingdeePendingReceipts(c,receiptLookups,signal,true,()=>leaseValid(lease));
+   return {rows,sourceAsOf:new Date(cutoff).toISOString(),receiptReads};
   }
  }throw new AppError('金蝶采购全量分页未完成。',502);
 }
 async function checked(s:State,receipt:Entity){
  return {inserted:receipt.inserted,existing:receipt.existing,held:receipt.held,changed:receipt.changed,removed:receipt.removed||0,total:receipt.total};
 }
-export async function runKingdeePendingWorker(input:{requestId:string;lease:Lease}){
- const parsed=z.object({requestId:z.string().uuid(),lease:z.object({workerId:z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),fence:z.number().int().positive().safe()}).strict()}).strict().parse(input);
+export async function runKingdeePendingWorker(input:{requestId:string;lease:Lease;weekly?:boolean}){
+ const parsed=z.object({requestId:z.string().uuid(),weekly:z.boolean().default(false),lease:z.object({workerId:z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),fence:z.number().int().positive().safe()}).strict()}).strict().parse(input);
  const c=configuration(),sourceBinding=binding(c),id='kingdee_pending_schedule_receipt_'+await sha(JSON.stringify([sourceBinding,parsed.requestId]));
  await leaseValid(parsed.lease);
- const initial=await state(),prior=recordById(initial,id);if(prior){if(prior.kind!=='kingdee_pending_schedule_receipt'||prior.binding!==sourceBinding)throw new AppError('采购定时批次冲突。',409);return checked(initial,prior);}
- const cutoff=Date.now(),window=kingdeePendingWindow(initial,c,cutoff);
- const source=await scan(c,AbortSignal.timeout(900000),parsed.lease,cutoff,window),current=await state();
+ const replay=(s:State,receipt:Entity)=>{
+  if(receipt.kind!=='kingdee_pending_schedule_receipt'||receipt.binding!==sourceBinding||(receipt.weekly??false)!==parsed.weekly)throw new AppError('采购定时批次冲突。',409);
+  return checked(s,receipt);
+ };
+ const initial=await state(),prior=recordById(initial,id);if(prior)return replay(initial,prior);
+ const cutoff=Date.now(),window=kingdeePendingWindow(initial,c,cutoff,parsed.weekly);
+ const signal=AbortSignal.timeout(parsed.weekly||window.initial?3600000:900000);
+ const source=await scan(c,signal,parsed.lease,cutoff,window),current=await state();
  if(await kingdeeCurrentVersion(current,c)!==await kingdeeCurrentVersion(initial,c))throw new AppError('全量读取期间采购来源已变化，本次未同步，请重新执行。',409);
  if(binding(configuration())!==sourceBinding)throw new AppError('金蝶账套配置已变化，本次未写入。',409);
- const previous=recordById(current,id);if(previous){if(previous.kind!=='kingdee_pending_schedule_receipt'||previous.binding!==sourceBinding)throw new AppError('采购定时批次冲突。',409);return checked(current,previous);}
+ const previous=recordById(current,id);if(previous)return replay(current,previous);
  const plan=await planKingdeeCurrent(current,c,source.rows,{full:true,window,sourceAsOf:source.sourceAsOf,actorId,batchId:id}),createdAt=String(plan.marker.createdAt);
  const {inserted,updated:changed,removed,unchanged:existing,held}=plan.result;
- const receipt:Entity={id,kind:'kingdee_pending_schedule_receipt',binding:sourceBinding,actorId,createdAt,sourceAsOf:source.sourceAsOf,inserted,existing,held,changed,removed,total:source.rows.length};
- const audit:Entity={id:newId('audit'),kind:'audit',targetId:id,lineId:'',actorId,actor:'金蝶采购未上货定时同步',action:'全量同步金蝶当前未上货明细',source:'固定程序定时任务',before:null,after:plan.result,createdAt};
+ const receipt:Entity={id,kind:'kingdee_pending_schedule_receipt',binding:sourceBinding,actorId,createdAt,sourceAsOf:source.sourceAsOf,weekly:parsed.weekly,windowFrom:window.start,windowTo:window.end,receiptReads:source.receiptReads,inserted,existing,held,changed,removed,total:source.rows.length};
+ const audit:Entity={id:newId('audit'),kind:'audit',targetId:id,lineId:'',actorId,actor:'金蝶采购未上货定时同步',action:parsed.weekly?'每周全量核对金蝶未上货明细':'全量同步金蝶当前未上货明细',source:'固定程序定时任务',before:null,after:plan.result,createdAt};
+ signal.throwIfAborted();
  await commitKingdeeCurrent(current,plan,[receipt,audit],parsed.lease);return checked(await state(),receipt);
 }

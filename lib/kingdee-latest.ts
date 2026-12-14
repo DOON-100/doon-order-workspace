@@ -42,6 +42,6 @@ export async function latestKingdeeRows(config:KingdeeConfig,signal:AbortSignal,
   }
   if(page*KINGDEE_SYNC_LIMIT>=count)break;
  }
- await resolveKingdeePendingReceipts(config,receiptLookups,signal,false);
- return {rows,selected:rows.length,excludedUnknownOrders,sourceAsOf};
+ const receiptReads=await resolveKingdeePendingReceipts(config,receiptLookups,signal,false);
+ return {rows,selected:rows.length,excludedUnknownOrders,sourceAsOf,receiptReads};
 }

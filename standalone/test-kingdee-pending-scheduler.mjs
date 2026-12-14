@@ -24,13 +24,43 @@ async function start(extra={},headers={}){
 async function stop(server){server.child.kill();await server.done;}
 async function expectOutput(server,message){for(let i=0;i<40;i++){if(server.getOutput().includes(message))return;await new Promise(resolve=>setTimeout(resolve,25));}assert(server.getOutput().includes(message));}
 
-let server=await start();await stop(server);
-let db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='kingdee_pending_schedule_lease'").get().n,0);db.close();
-server=await start({DOON_KINGDEE_PENDING_SYNC_ENABLED:'1'});await new Promise(resolve=>setTimeout(resolve,1500));await stop(server);
-db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('kingdee_pending_schedule_lease','kingdee_pending_schedule_status')").get().n,2);assert.equal(db.prepare("SELECT count(*) AS n FROM kingdee_pending_schedule_status WHERE last_result='complete'").get().n,0);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='kingdee_pending_api_row'").get().n,0);db.close();
-server=await start({DOON_KINGDEE_PENDING_SYNC_ENABLED:'1'});await new Promise(resolve=>setTimeout(resolve,1500));await stop(server);
-db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare("SELECT count(*) AS n FROM kingdee_pending_schedule_status WHERE last_result='complete'").get().n,0);db.close();
-server=await start({DOON_REVIEW_MODE:'1',DOON_KINGDEE_PENDING_SYNC_ENABLED:'1'});await expectOutput(server,'当前入口未启动金蝶采购未上货定时同步');await stop(server);
-server=await start({DOON_SERVER_MODE:'supplier',DOON_SUPPLIER_PUBLIC_ORIGIN:'https://example.test',DOON_KINGDEE_PENDING_SYNC_ENABLED:'1'},{Host:'example.test','X-Forwarded-Proto':'https'});await expectOutput(server,'当前入口未启动金蝶采购未上货定时同步');await stop(server);
-db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare("SELECT count(*) AS n FROM kingdee_pending_schedule_status WHERE last_result='complete'").get().n,0);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='kingdee_pending_api_row'").get().n,0);db.close();
-console.log('PASS pending scheduled task: default off, persisted startup, review/supplier disabled, no business writes');
+const enabled={DOON_KINGDEE_PENDING_SYNC_ENABLED:'1'};
+const statuses={daily:'kingdee_pending_schedule_status',weekly:'kingdee_pending_weekly_status'};
+const tables=['kingdee_pending_schedule_lease',...Object.values(statuses).flatMap(name=>[name,name+'_registration'])];
+function checkSchedules(active){
+ const db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});
+ try{
+  const exists=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  for(const table of tables)assert.equal(Boolean(exists.get(table)),active,table);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind IN ('kingdee_pending_api_row','kingdee_pending_sync_state')").get().n,0);
+  if(!active)return;
+  return Object.entries(statuses).map(([mode,table])=>{
+   assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE last_result='complete'`).get().n,0);
+   const rows=db.prepare(`SELECT mode,binding_hash,registered_at FROM ${table}_registration`).all();
+   assert.equal(rows.length,1);
+   assert.equal(rows[0].mode,mode);
+   return rows[0];
+  });
+ }finally{db.close();}
+}
+for(const [extra,headers] of [
+ [{}],
+ [{DOON_KINGDEE_PENDING_SYNC_ENABLED:'0'}],
+ [{...enabled,DOON_REVIEW_MODE:'1'}],
+ [{...enabled,DOON_SERVER_MODE:'supplier',DOON_SUPPLIER_PUBLIC_ORIGIN:'https://example.test'},{Host:'example.test','X-Forwarded-Proto':'https'}]
+]){
+ const server=await start(extra,headers);
+ try{
+  if(extra.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1')await expectOutput(server,'当前入口未启动金蝶采购未上货定时同步');
+ }finally{await stop(server);}
+ checkSchedules(false);
+}
+async function startEnabled(){
+ const server=await start(enabled);
+ try{await new Promise(resolve=>setTimeout(resolve,1500));}finally{await stop(server);}
+ return checkSchedules(true);
+}
+const registered=await startEnabled();
+assert.equal(registered[0].binding_hash,registered[1].binding_hash);
+assert.deepEqual(await startEnabled(),registered);
+console.log('PASS pending schedules: daily and weekly registrations persist, default/off/review/supplier never schedule, no business writes');

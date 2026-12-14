@@ -1,22 +1,31 @@
 import {all,strictDate,type State} from './domain';
 import {sourceText,type KingdeeConfig} from './kingdee-client';
 import type {KingdeePendingOrderScope} from './kingdee-readonly-types';
-import {KINGDEE_SYNC_RULE} from './kingdee-sync-records';
+import {apiRecords,KINGDEE_SYNC_RULE} from './kingdee-sync-records';
 import {AppError} from './store';
 
 export type KingdeePendingWindow={start:string;end:string;initial:boolean};
 
-export function kingdeePendingWindow(s:State,c:KingdeeConfig,cutoff:number):KingdeePendingWindow{
+export function kingdeePendingWindow(s:State,c:KingdeeConfig,cutoff:number,weekly=false):KingdeePendingWindow{
  const initial=!all(s,'kingdee_pending_sync_state').some(marker=>marker.accountId===c.accountId&&
   marker.instanceId===c.instanceId&&marker.clientId===c.clientId&&marker.fullSyncRule===KINGDEE_SYNC_RULE&&!!marker.fullSyncedAt);
  const end=new Date(cutoff).toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
  const start=new Date(end+'T00:00:00Z');
- if(initial){
+ if(initial||weekly){
   const year=start.getUTCFullYear()-1,month=start.getUTCMonth(),day=start.getUTCDate();
   const lastDay=new Date(Date.UTC(year,month+1,0)).getUTCDate();
   start.setUTCFullYear(year,month,Math.min(day,lastDay));
  }else start.setUTCDate(start.getUTCDate()-29);
- return {start:start.toISOString().slice(0,10),end,initial};
+ let from=start.toISOString().slice(0,10);
+ if(weekly){
+  for(const record of apiRecords(s)){
+   if(record.accountId!==c.accountId||record.clientId!==c.clientId||record.instanceId!==c.instanceId)continue;
+   const date=record.row.values[1];
+   if(!date||strictDate(date)!==date||date>end)throw new AppError('采购来源单据日期异常，每周全量同步未执行。',409);
+   if(date<from)from=date;
+  }
+ }
+ return {start:from,end,initial};
 }
 
 export function kingdeePendingListQuery(page:number,pageSize:number,cutoff:number,window:KingdeePendingWindow){

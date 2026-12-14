@@ -10,12 +10,25 @@ export function intervalSchedule(seconds,maxRuns=null){
  if(!Number.isInteger(seconds)||seconds<60||seconds>86400||!(maxRuns===null||Number.isSafeInteger(maxRuns)&&maxRuns>=1&&maxRuns<=1000000))throw Error('定时间隔或执行次数无效。');
  return Object.freeze({kind:'interval',intervalMs:seconds*1000,maxRuns});
 }
-export function scheduleDelay(schedule,now,lastAttempt,registeredAt){
+export function weeklySchedule({weekday,start,retryMinutes}){
+ if(!Number.isInteger(weekday)||weekday<0||weekday>6||!Number.isInteger(retryMinutes)||retryMinutes<1||retryMinutes>=7*1440)throw Error('每周执行日期或重试间隔无效。');
+ return Object.freeze({kind:'weekly',weekday,startMinute:dailySchedule({start}).startMinute,retryMinutes});
+}
+export function scheduleDelay(schedule,now,lastAttempt,registeredAt,lastResult){
  if(!Number.isFinite(now))throw Error('定时时钟无效。');
  const last=Number.isFinite(lastAttempt)?lastAttempt:null;
  if(schedule.kind==='interval')return last===null?0:Math.max(0,Math.min(schedule.intervalMs,last+schedule.intervalMs-now));
- if(schedule.kind!=='daily')throw Error('定时规则无效。');
  const day=Math.floor((now+OFFSET)/DAY),dayStart=day*DAY-OFFSET;
+ if(schedule.kind==='weekly'){
+  const weekday=new Date(now+OFFSET).getUTCDay();
+  let slot=dayStart-((weekday-schedule.weekday+7)%7)*DAY+schedule.startMinute*MINUTE;
+  if(slot>now)slot-=7*DAY;
+  if(last===null?slot===now:last<slot)return 0;
+  const retry=slot+schedule.retryMinutes*MINUTE;
+  if((lastResult==='failed'||lastResult==='started')&&last<retry)return Math.max(0,retry-now);
+  return slot+7*DAY-now;
+ }
+ if(schedule.kind!=='daily')throw Error('定时规则无效。');
  const anchor=Number.isFinite(registeredAt)?Math.floor((registeredAt+OFFSET)/DAY):0;
  const isActive=value=>((value-anchor)%schedule.dayInterval+schedule.dayInterval)%schedule.dayInterval===0;
  const active=isActive(day);
