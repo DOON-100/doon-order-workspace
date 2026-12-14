@@ -123,7 +123,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const columns = useMemo<Column[]>(() => [
     ...baseColumns,
     ...pOptions.filter(p => pColumns.includes(p.code)).map<Column>(({code,zh,en}) =>
-      ({field:'part',code,en,zh,width:167,placeholder:'中文 / 英文 · 待复 / TBC'})),
+      ({field:'part',code,en,zh,width:167})),
     ...moneyColumns
   ],[pColumns])
   const records = useMemo(() => lines.map((line,row) => ({
@@ -571,7 +571,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
 
   return <div ref={root} tabIndex={-1} className="soe-editor" onPaste={paste} onKeyDown={handleUndoKey}>
     <div className="soe-grid-head">
-      <span>颜色和工艺可直接填写中文或英文，自动双向互译生成 PMC 中文单与客户英文单；待复项可填 <strong>待复 / TBC</strong>。空行不计入订单。</span>
+      <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。空行不计入订单。</span>
       <div className="soe-grid-actions">
         <Tabs value={mode} onValueChange={switchMode}>
           <TabsList aria-label="明细填写方式">
