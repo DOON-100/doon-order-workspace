@@ -1,58 +1,16 @@
-import {isTbc, pOptions, unitNames} from './sales-order-translate'
-
-export type SalesOrder = {
-  po: string
-  customerPo: string
-  customer: string
-  salesperson: string
-  billDate: string
-  deliveryDate: string
-  urgent?: boolean
-  collection: string
-  orderType: string
-  transactionType?: string
-  styleCode: string
-  customerGrade: string
-  qualityGrade: string
-  reviewedAt?: string
-  formatVersion?: number
-}
-
-export type SalesLine = {
-  image: string
-  drawing: string
-  model: string
-  color: string
-  material: string
-  lensType: string
-  quantity: string
-  sourcePrice: string
-  unit: string
-  requestedDelivery: string
-  urgent: boolean
-  remark: string
-  pFields: Record<string,string>
-}
+import {isTbc, orderTypeNames, pOptions, unitNames} from './sales-order-translate'
+import type {SalesDraft} from './sales-order-entry-contract'
+export type {SalesDraft}
+export type SalesOrder = SalesDraft['order']
+export type SalesLine = SalesDraft['lines'][number]
 
 export const orderNoteTextLimit=2000
 export const orderNoteImageLimit=4
 export const currentSalesFormatVersion=3
 
-export type SalesDraft = {
-  note?: {text:string;images:string[]}
-  order: SalesOrder
-  lines: SalesLine[]
-  pColumns: string[]
-  /** 录入表末尾自动追加的镜片列，翻单和修订保留位置，导出仍按工艺排序。 */
-  autoLensColumns?: string[]
-  zhOverrides: Record<string,string>
-  enOverrides?: Record<string,string>
-  layoutReady: boolean
-}
-
 export type Issue = {text:string;field:string;row:number|null}
 
-export const orderTypes = ['样板单', '样板单-翻单', '大货单', '大货单-翻单']
+export const orderTypes = Object.keys(orderTypeNames)
 export const transactionTypes = ['赊销','现销']
 export const styleCodes: [string,string][] = [['CP','成品'],['BCP','半成品'],['PJ','配件'],['BC','包装材料'],['SB','色办']]
 export const lensTypes: [string,string][] = [['optical','白片'],['sun','太阳片']]
@@ -63,15 +21,10 @@ export const materials = Object.entries({
   'NJ+CP':'牛角银架', NJ:'牛角架', 'MU+SS':'木配不锈钢架', CP:'银架', PJ:'眼镜架配件'
 }).map(([value,label]) => ({value,label}))
 
-export function salesDate(date = new Date()) {
-  return date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})
-}
-
-export function addSalesDays(baseDate:string,days:number) {
-  const base = validSalesDate(baseDate) ? baseDate : salesDate()
-  const date = new Date(base+'T00:00:00Z')
-  date.setUTCDate(date.getUTCDate()+days)
-  return date.toISOString().slice(0,10)
+export const salesDate = (date=new Date()) => date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})
+export function addSalesDays(value:string,days:number,fallback=salesDate()) {
+  const date = validSalesDate(value) ? value : fallback
+  return date && new Date(Date.parse(date)+days*86400000).toISOString().slice(0,10)
 }
 
 export const isUrgentDelivery = (value:string) => /^(?:加急|URGENT)$/i.test(value.trim())
@@ -81,10 +34,10 @@ export function formatUrgentNoteLine(deliveryDate:string) {
   return validSalesDate(clean) ? '加急订单，要求出货日期：'+clean : '加急订单（请补充要求出货日期）'
 }
 
+const urgentNote = /^(?:加急订单，要求出货日期：(\d{4}-\d{2}-\d{2})|加急订单（请补充要求出货日期）|加急订单（(\d{4}-\d{2}-\d{2})）)$/
 export function syncUrgentNote(note:SalesDraft['note'],urgent:boolean,deliveryDate:string):SalesDraft['note'] {
-  const autoPattern = /^(?:加急订单，要求出货日期：\d{4}-\d{2}-\d{2}|加急订单（请补充要求出货日期）|加急订单（\d{4}-\d{2}-\d{2}）)$/
   const lines = note?.text ? note.text.split(/\r?\n/) : []
-  const kept = lines.filter(line=>!autoPattern.test(line.trim()))
+  const kept = lines.filter(line=>!urgentNote.test(line.trim()))
   if (!urgent && kept.length===lines.length) return note
   if (urgent) kept.push(formatUrgentNoteLine(deliveryDate))
   const text = kept.join('\n'), images = note?.images ?? []
@@ -93,19 +46,15 @@ export function syncUrgentNote(note:SalesDraft['note'],urgent:boolean,deliveryDa
 
 export function translateOrderNoteForEnglish(text:string) {
   return text.split(/\r?\n/).map(line => {
-    const trimmed = line.trim()
-    const dated = /^加急订单，要求出货日期：(\d{4}-\d{2}-\d{2})$/.exec(trimmed)
-    if (dated) return 'URGENT ORDER, Requested Delivery Date: ' + dated[1]
-    if (trimmed === '加急订单（请补充要求出货日期）') return 'URGENT ORDER (Requested Delivery Date TBC)'
-    const legacy = /^加急订单（(\d{4}-\d{2}-\d{2})）$/.exec(trimmed)
-    if (legacy) return 'URGENT ORDER (' + legacy[1] + ')'
-    return line
+    const match = urgentNote.exec(line.trim())
+    if (!match) return line
+    if (match[1]) return 'URGENT ORDER, Requested Delivery Date: '+match[1]
+    return 'URGENT ORDER ('+(match[2] || 'Requested Delivery Date TBC')+')'
   }).join('\n')
 }
 
-export function salesPoPrefix(year:string,customer:string) {
-  return customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
-}
+export const salesPoPrefix = (year:string,customer:string) =>
+  customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
 
 export function salesPoIssue(po:string,prefix:string) {
   if (!po || po===prefix) return '请补填生产单号末尾的单据序号。'
@@ -161,38 +110,23 @@ export function normalizeMoney(raw:string) {
   return /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(clean) ? clean.replaceAll(',','') : clean
 }
 
-function orderQuantity(raw:string) {
-  const value = raw.trim()
-  const number = Number(value)
-  return /^\d+(?:\.0+)?$/.test(value) && number>0 && number<=1e9 ? number:null
+const micros = (value:number) => BigInt(value.toFixed(6).replace('.',''))
+const roundTenThousand = (value:bigint) => (value+BigInt(5000))/BigInt(10000)
+
+function amounts(line:SalesLine) {
+  const qty = Number(line.quantity), usd = Number(line.sourcePrice)
+  const quantity = /^\d+(?:\.0+)?$/.test(line.quantity.trim()) && qty>0 && qty<=1e9 ? qty : null
+  const sourcePrice = /^(?:\d+|\d*\.\d{1,6}0*)$/.test(line.sourcePrice.trim()) && usd<=1e9 ? usd : null
+  const amount = quantity===null || sourcePrice===null ? null : roundTenThousand(BigInt(quantity)*micros(sourcePrice))
+  return {quantity,sourcePrice,amount}
 }
 
-function usdPrice(raw:string) {
-  const value = raw.trim()
-  if (!/^(?:\d+|\d*\.\d{1,6}0*)$/.test(value)) return null
-  const number = Number(value)
-  return number <= 1e9 ? number : null
-}
-
-function micros(value:number) {
-  return BigInt(value.toFixed(6).replace('.',''))
-}
-
-function amountCents(quantity:number,price:number) {
-  return (BigInt(quantity)*micros(price)+BigInt(5000))/BigInt(10000)
-}
-
-export function doonUnitPrice(usd:number|null) {
-  if (usd===null) return null
-  const conversion = micros(usd)*BigInt(7)*BigInt(89)
-  return Number((conversion+BigInt(5000))/BigInt(10000))/10000
-}
+export const doonUnitPrice = (usd:number|null) =>
+  usd===null ? null : Number(roundTenThousand(micros(usd)*BigInt(7)*BigInt(89)))/10000
 
 export function lineAmount(line:SalesLine) {
-  const qty = orderQuantity(line.quantity), price = usdPrice(line.sourcePrice)
-  if (qty===null || price===null) return null
-  const cents = amountCents(qty,price)
-  return cents <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(cents)/100 : null
+  const {amount} = amounts(line)
+  return amount!==null && amount<=BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount)/100 : null
 }
 
 const bands = [[50,5,0],[100,8,0],[200,10,0],[300,0,50],[500,0,40],[1000,0,30],[2000,0,20],[3000,0,10],[4499,0,8],[Infinity,0,6]]
@@ -202,7 +136,7 @@ export function calcProductionQty(orderType:string, quantity:number|null) {
   const [,fixed,perThousand] = bands.find(([max])=>quantity<=max)!
   const sample = orderType.startsWith('样板') && quantity<5
   const lossQty = sample ? 5-quantity : fixed || Math.ceil(quantity*perThousand/1000)
-  const productionQty = Number((quantity+lossQty).toFixed(6))
+  const productionQty = quantity+lossQty
   const rule = sample ? '样板单补至5副' : fixed ? '固定+'+fixed+'副' : '加'+(perThousand/10)+'%'
   return {productionQty,lossQty,lossRule:rule+'（'+quantity+' + '+lossQty+' = '+productionQty+'）'}
 }
@@ -214,9 +148,8 @@ export function lensTypeFor(line:SalesLine,columns:string[]) {
   return optical === sun ? '' : optical ? 'optical':'sun'
 }
 
-export function inactiveLensColor(field:string,lensType:string) {
-  return field==='P38' && lensType==='sun' || field==='P39' && lensType==='optical'
-}
+export const inactiveLensColor = (field:string,lensType:string) =>
+  field==='P38' && lensType==='sun' || field==='P39' && lensType==='optical'
 
 export function validSalesDate(value:string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value<'1900-01-01') return false
@@ -255,7 +188,8 @@ export function analyze(draft:SalesDraft) {
   const outputOrder = {...order, transactionType:order.transactionType??transactionTypes[0],
     customer:order.customer.trim().toUpperCase(), salesperson:order.salesperson.trim()}
   const selected = new Set(pColumns)
-  const columns = pOptions.filter(({code})=>selected.has(code)).map(({code})=>code)
+  const selectedColumns = () => pOptions.filter(p=>selected.has(p.code)).map(p=>p.code)
+  const columns = selectedColumns()
   const invalidDue = (value:string) => value && !isTbc(value) && !isUrgentDelivery(value) && (!validSalesDate(value) || value<order.billDate)
   if (!outputOrder.customer) issue('请选择客户','customer')
   if (!orderTypes.includes(order.orderType)) issue('请选择订单类别','orderType')
@@ -290,10 +224,9 @@ export function analyze(draft:SalesDraft) {
     }
     if (!line.color.trim()) issue('请填写度昂色号以生成金蝶编码','color',index)
     if (!unitTypes.includes(line.unit)) issue('请选择有效的订单单位','unit',index)
-    const quantity = orderQuantity(line.quantity), sourcePrice = usdPrice(line.sourcePrice)
+    const {quantity,sourcePrice,amount} = amounts(line)
     if (quantity===null) issue('数量须为不超过 10 亿的正整数','quantity',index)
     if (sourcePrice===null) issue('请填写 0 至 10 亿的美元单价，最多六位小数','sourcePrice',index)
-    const amount = quantity===null || sourcePrice===null ? null : amountCents(quantity,sourcePrice)
     if (amount!==null) cents += amount
     if (quantity!==null) totalQuantity += quantity
     if (cents>BigInt(Number.MAX_SAFE_INTEGER)) issue('金额超过安全精度，请拆分订单','sourcePrice',index)
@@ -310,6 +243,6 @@ export function analyze(draft:SalesDraft) {
     return {...line,...production,urgent,item:seq+1,sourceRow:index,lensType,pFields,quantity,sourcePrice,kingdeePrice,
       sourceAmount:amount===null?null:Number(amount)/100,requestedDelivery}
   })
-  return {issues,outputOrder,resolved,format,pColumns:pOptions.filter(p=>selected.has(p.code)).map(p=>p.code),
+  return {issues,outputOrder,resolved,format,pColumns:selectedColumns(),
     total:Number(cents)/100,totalQuantity,totalProductionQty:totalQuantity+losses}
 }

@@ -145,6 +145,5 @@ export const baseGlossary: Record<string,string> = {
   "front": "前圈",
   "temple": "镜腿",
   "urgent": "加急",
-  "tbc": "待复",
-  "tbd": "待复"
+  "tbc": "待复"
 }

@@ -2,7 +2,7 @@ import {strToU8,zipSync} from 'fflate'
 import {escapeXml} from './markup-escape'
 import {orderTypeNames} from './sales-order-translate'
 import {salesDate,type analyze,type SalesDraft} from './sales-order-entry'
-import {imageRatio} from './sales-order-image'
+import {decodeOrderImage,imageRatio} from './sales-order-image'
 import type {OrderSheet,SheetKind} from './sales-order-workbooks'
 
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -121,10 +121,8 @@ type ImageCell = {row:number;url:string;box?:{column:number;width:number}}
 function drawings(images:ImageCell[],files:Record<string,Uint8Array>) {
   const links:string[][] = []
   const anchors = images.map(({row,url,box},i)=>{
-    const [header,data] = url.split(',',2)
-    if (!/^data:image\/(jpeg|png);base64$/.test(header) || !data) throw new Error('请使用 JPEG 或 PNG 图片')
-    const name = 'image'+(i+1)+(header.includes('png')?'.png':'.jpeg')
-    const bytes = Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+    const {format,bytes} = decodeOrderImage(url)
+    const name = 'image'+(i+1)+'.'+format
     files['xl/media/'+name] = bytes
     links.push(['image','../media/'+name])
     const picture = `<xdr:pic>
@@ -151,10 +149,10 @@ function drawings(images:ImageCell[],files:Record<string,Uint8Array>) {
   files['xl/worksheets/_rels/sheet1.xml.rels'] = strToU8(relationships([['drawing','../drawings/drawing1.xml']]))
 }
 
-export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyze>,kind:SheetKind,reviewer:string,note?:SalesDraft['note'],legacy=false) {
+export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyze>,kind:SheetKind,reviewer:string,note?:SalesDraft['note']) {
   const {columns,rows} = sheet
   const {format,content} = note ? noteStyles : regularStyles
-  const {outputOrder:order,total,totalQuantity,totalProductionQty} = report
+  const {outputOrder:order,total,totalQuantity,totalProductionQty,format:{legacyLayout:legacy}} = report
   const english = kind==='customer', kingdee = kind==='kingdee', pmc = kind==='pmc'
   const last = columns.length-(pmc?2:1), right = last-2
   const freeze = kingdee?3:6
@@ -200,13 +198,10 @@ export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyz
   if (!kingdee) row(6,30,columns.map(col=>col.code||''),c=>edge(c,format.code))
   const imageColumn = keys.indexOf('image')
   rows.forEach((values,i)=>{
-    const n = freeze+1+i
-    const cells = values.slice()
-    if (imageColumn>=0 && cells[imageColumn]) {
-      images.push({row:n-1,url:String(cells[imageColumn])})
-      cells[imageColumn] = ''
-    }
-    row(n,kingdee?24:imageColumn>=0?42:28,cells,c=>{
+    const image = values[imageColumn]
+    if (image) images.push({row:freeze+i,url:String(image)})
+    const cells = image ? values.map((value,c)=>c===imageColumn?'':value) : values
+    row(freeze+1+i,kingdee?24:imageColumn>=0?42:28,cells,c=>{
       if (c>last) return format.outsidePrice
       if (keys[c]==='price') return format.cny
       if (keys[c]==='sourceAmount' || keys[c]==='sourcePrice') return format.money
@@ -216,22 +211,16 @@ export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyz
   const bottom = freeze+rows.length+1
   let endRow = kingdee?bottom-1:bottom+3
   if (!kingdee) {
-    const qtyCol = keys.indexOf('quantity'), prodCol = keys.indexOf('productionQty'), amount = keys.indexOf('sourceAmount')
-    const firstSum = qtyCol >= 0 ? qtyCol : prodCol
-    const sums = Array<Cell>(last+1).fill('')
-    sums[0] = english?'TOTAL':'合计'
-    if (qtyCol >= 0) sums[qtyCol] = totalQuantity
-    if (!english && prodCol >= 0) sums[prodCol] = totalProductionQty
-    if (english) sums[amount] = total
-    merge(0,firstSum-1,bottom)
-    row(bottom,26,sums,c=>c===0?format.sumLabel:c===amount?format.sumMoney:edge(c,format.sum))
-    for (const n of [bottom+2,bottom+3]) {
-      const footer = Array<Cell>(last+1).fill('')
-      footer[right] = n===bottom+2?(english?'Approved by:':'审核：'):(english?'Date:':'日期：')
-      footer[right+1] = n===bottom+2?reviewer:order.reviewedAt?salesDate(new Date(order.reviewedAt)):order.billDate
-      merge(right+1,last,n)
-      row(n,22,footer,c=>c===right?format.label:format.signer)
-    }
+    const totals:Record<string,Cell> = {item:english?'TOTAL':'合计',quantity:totalQuantity,productionQty:totalProductionQty,sourceAmount:total}
+    const sums = keys.slice(0,last+1).map(key=>totals[key]??'')
+    merge(0,sums.findIndex(value=>typeof value==='number')-1,bottom)
+    row(bottom,26,sums,c=>c===0?format.sumLabel:keys[c]==='sourceAmount'?format.sumMoney:edge(c,format.sum))
+    const date = order.reviewedAt?salesDate(new Date(order.reviewedAt)):order.billDate
+    const signature = [[english?'Approved by:':'审核：',reviewer],[english?'Date:':'日期：',date]]
+    signature.forEach(([label,value],i)=>{
+      merge(right+1,last,bottom+2+i)
+      row(bottom+2+i,22,[...Array(right).fill(''),label,value,''],c=>c===right?format.label:format.signer)
+    })
     if (note) {
       const offsets = [0]
       for (let c=0;c<last && offsets[c]<76;c++) offsets.push(offsets[c]+columns[c].width)

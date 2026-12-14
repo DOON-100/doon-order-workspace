@@ -2,13 +2,9 @@
 
 import {ServiceSearchSelect} from './service-search-select'
 
-type PickerProps = {
-  value: string
+type PickerProps = Pick<React.ComponentProps<typeof ServiceSearchSelect>,'value'|'placeholder'|'disabled'|'aria-label'> & {
   options: {value:string;label:string;keywords?:string}[]
   onChange: (value:string) => void
-  placeholder?: string
-  disabled?: boolean
-  'aria-label': string
 }
 
 export function SalesEntryPicker({options,onChange,...props}:PickerProps) {

@@ -23,3 +23,11 @@ export function imageRatio(bytes:Uint8Array) {
   if (!width || !height) throw new Error('无法读取图片尺寸，请重新选择 PNG 或 JPEG 图片')
   return width/height
 }
+export function decodeOrderImage(url:string) {
+  const match = /^data:image\/(png|jpeg);base64,([a-zA-Z0-9+/]+={0,2})$/.exec(url)
+  const data = match && match[2].length%4===0 ? atob(match[2]) : ''
+  const signature = match?.[1]==='png' ? '\x89PNG\r\n\x1a\n' : '\xff\xd8\xff'
+  if (!match || !data.startsWith(signature) || data.length>2*1024*1024)
+    throw new Error('图片格式无效，仅接受 2 MiB 以内的 PNG、JPEG 图片。')
+  return {format:match[1],bytes:Uint8Array.from(data,c=>c.charCodeAt(0))}
+}

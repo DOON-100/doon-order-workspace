@@ -81,168 +81,104 @@ export const orderTypeNames: Record<string,string> = {
 }
 export const zhKey = (sourceRow:number,code:string) => sourceRow + ':' + code
 export const isTbc = (value:string) => /^(?:TBC|TBD|待复|待确认|待定)$/i.test(value.trim())
-export const glossaryKey = (source:string) => source.trim().replace(/\s+/g,' ').toLowerCase()
+const clean = (text:string) => text.trim().replace(/\s+/g,' ')
+export const glossaryKey = (source:string) => clean(source).toLowerCase()
 
 const protectedTerms = /\b(?=[\w.-]*\d)[\w.-]*\w\b|\b(?:IP|UV|AR|TAC|TI|AC|SS|CP|POL|ip|uv|ar|tac|ti|ac|ss|cp|pol)\b|\b(?!SEMI-MATT\b)[A-Z]{1,4}(?:-[A-Z]{1,4})+\b/g
 const protectedParts = new RegExp('(' + protectedTerms.source + ')','g')
 const terms = (value:string) => (value.match(protectedTerms) || []).sort().join(' ')
 
-export function preservesCodes(source:string, translated:string) {
-  return terms(source) === terms(translated)
-}
-
+export const preservesCodes = (source:string, translated:string) => terms(source) === terms(translated)
 export const hasChinese = (value:string) => /[\u3400-\u9fff]/.test(value)
 export const hasTranslatableEnglish = (value:string) => /[a-zA-Z]{2,}/.test(value.replace(protectedTerms,' '))
-export function validZhTranslation(source:string, translated:string) {
-  const value = translated.trim()
-  return !!value && hasChinese(value) && preservesCodes(source,value) && !hasTranslatableEnglish(value)
-}
-export function validEnTranslation(source:string, translated:string) {
-  const value = translated.trim()
-  return !!value && /[a-zA-Z]/.test(value) && !hasChinese(value) && preservesCodes(source,value)
-}
+export const validZhTranslation = (source:string,value:string) =>
+  hasChinese(value) && !hasTranslatableEnglish(value) && preservesCodes(source,value)
+export const validEnTranslation = (source:string,value:string) =>
+  /[a-zA-Z]/.test(value) && !hasChinese(value) && preservesCodes(source,value)
 
 type Glossary = Record<string,string>
 type Phrase = {next:Map<string,Phrase>;value?:string}
-const dictionaries = new WeakMap<Glossary,Phrase>()
-const reverseDictionaries = new WeakMap<Glossary,{exact:Map<string,string>;root:Phrase}>()
-const originalReverseDictionaries:typeof reverseDictionaries = new WeakMap()
+type Index = {exact:Map<string,string>;root:Phrase}
+const forward = new WeakMap<Glossary,Index>(), reverse = new WeakMap<Glossary,Index>(), legacy = new WeakMap<Glossary,Index>()
 const upperAcronyms = new Set(['ip','uv','ar','tac','ti','ac','ss','cp','pol','tbc','tbd','logo','up'])
+const capitalizeWord = (word:string) =>
+  upperAcronyms.has(word.toLowerCase()) ? word.toUpperCase() : word[0].toUpperCase()+word.slice(1)
+export const glossaryLabel = (key:string) => key.replace(/\b[a-z][a-z0-9']*/gi,capitalizeWord)
 
-function formatEnglish(source:string) {
-  return source.trim().replace(/\s+/g,' ').split(' ').map(word =>
-    word.split('-').map(part =>
-      upperAcronyms.has(part.toLowerCase()) ? part.toUpperCase() : part ? part[0].toUpperCase() + part.slice(1) : part
-    ).join('-')
-  ).join(' ')
-}
-
-function phraseIndex(dict:Glossary) {
-  const existing = dictionaries.get(dict)
+function dictionary(dict:Glossary,english:boolean,original:boolean) {
+  const cache = !english ? forward : original ? legacy : reverse
+  const existing = cache.get(dict)
   if (existing) return existing
-  const root:Phrase = {next:new Map()}
-  for (const [source,value] of Object.entries(dict)) {
-    if (!value || terms(source)) continue
+  const exact = new Map<string,string>(), root:Phrase = {next:new Map()}
+  // 首版双语按词库原序取词。新版自定义译文覆盖内置译文。
+  const entries = Object.entries(dict)
+  // 旧快照含内置 tbd。新词库只保留 tbc，输入别名不改变中文转英文的首选词。
+  if (!english && dict.tbc && !dict.tbd) entries.unshift(['tbd',dict.tbc])
+  const custom = (en:string,zh:string) => (en==='tbd'?'待复':baseGlossary[en])!==zh
+  if (english && !original) entries.sort((a,b)=>Number(custom(...a))-Number(custom(...b)))
+  for (const [en,zh] of entries) {
+    const key = english ? clean(zh) : glossaryKey(en)
+    // 历史订单重导仍按原来的空格和连字符分词。
+    const value = english ? clean(en).replace(/[^ -]+/g,capitalizeWord) : zh
+    if (!key || !value || (english && !original && (hasChinese(en) || !hasChinese(zh)))) continue
+    const replace = (prev?:string) => !english || !prev || (!original && custom(en,zh)) ||
+      (prev.includes('.') && !value.includes('.'))
+    if (english && replace(exact.get(key))) exact.set(key,value)
+    if (terms(en)) continue
     let node = root
-    for (const letter of glossaryKey(source)) {
+    for (const letter of key) {
       if (!node.next.has(letter)) node.next.set(letter,{next:new Map()})
       node = node.next.get(letter)!
     }
-    node.value = value
+    if (replace(node.value)) node.value = value
   }
-  dictionaries.set(dict,root)
-  return root
+  const index = {exact,root}
+  cache.set(dict,index)
+  return index
 }
 
-function reverseIndex(dict:Glossary,original:boolean) {
-  const cache = original ? originalReverseDictionaries : reverseDictionaries
-  const existing = cache.get(dict)
-  if (existing) return existing
-  const exact = new Map<string,string>()
-  const preferred = new Map<string,string>()
-  const entries = Object.entries(dict)
-  function insert(en:string, zh:string, custom:boolean) {
-    const cleanZh = zh.trim().replace(/\s+/g,' ')
-    const cleanEn = en.trim().replace(/\s+/g,' ')
-    if (!cleanZh || !cleanEn || (!original && (hasChinese(cleanEn) || !hasChinese(cleanZh)))) return
-    const formatted = formatEnglish(cleanEn)
-    const prev = exact.get(cleanZh)
-    if (custom || !prev || (prev.includes('.') && !formatted.includes('.'))) exact.set(cleanZh,formatted)
-    if (terms(cleanEn)) return
-    const prevWord = preferred.get(cleanZh)
-    if (custom || !prevWord || (prevWord.includes('.') && !formatted.includes('.'))) preferred.set(cleanZh,formatted)
-  }
-  // 首版双语快照按词库原顺序取词；后续格式中的自定义词条优先。
-  for (const [en,zh] of entries) if (original || baseGlossary[en] === zh) insert(en,zh,false)
-  if (!original) for (const [en,zh] of entries) if (baseGlossary[en] !== zh) insert(en,zh,true)
-  const root:Phrase = {next:new Map()}
-  for (const [zh,en] of preferred.entries()) {
-    let node = root
-    for (const ch of zh) {
-      if (!node.next.has(ch)) node.next.set(ch,{next:new Map()})
-      node = node.next.get(ch)!
-    }
-    node.value = en
-  }
-  const built = {exact,root}
-  cache.set(dict,built)
-  return built
-}
-
-export function translate(text:string, glossary:Glossary = baseGlossary) {
-  const input = text.trim().replace(/\s+/g,' ')
-  if (isTbc(input)) return {value:'待复',unknown:false}
-  const lookup = input.toLowerCase()
-  if (lookup==='demo lens' || lookup==='sun lens') return {value:lookup==='demo lens'?'白片':'太阳片',unknown:false}
-  const direct = Object.hasOwn(glossary,lookup) ? glossary[lookup] : ''
-  if (direct && preservesCodes(input,direct)) return {value:direct,unknown:false}
-  const index = phraseIndex(glossary)
-  let unknown = false
-  const value = input.split(protectedParts).map((part,i) => {
-    if (i % 2) return part
-    const lower = part.toLowerCase()
-    let result = ''
-    for (let pos=0; pos<part.length;) {
-      let cursor:Phrase|undefined = index, match = '', end = pos
-      if (!pos || !/[a-z]/.test(lower[pos-1])) {
-        for (let j=pos;j<part.length;j++) {
-          cursor = cursor.next.get(lower[j])
-          if (!cursor) break
-          if (cursor.value && !/[a-z]/.test(lower[j+1] || '')) {
-            match = cursor.value
-            end = j+1
-          }
-        }
-      }
-      if (match) {
-        result += match
-        pos = end
-      } else {
-        if (/[a-z]/.test(lower[pos]) && /[a-z]/.test(lower[pos+1] || '')) unknown = true
-        result += part[pos++]
-      }
-    }
-    return result
-  }).join('').replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1')
-  return {value,unknown}
-}
-
-export function translateToEnglish(text:string, glossary:Glossary = baseGlossary,mode:'current'|'v1'='current') {
-  const input = text.trim().replace(/\s+/g,' ')
-  if (isTbc(input)) return {value:'TBC',unknown:false}
-  if (input==='白片') return {value:'Demo Lens',unknown:false}
-  if (input==='太阳片') return {value:'Sun Lens',unknown:false}
-  if (!/[\u3400-\u9fff]/.test(input)) return {value:input,unknown:false}
-  const {exact,root} = reverseIndex(glossary,mode==='v1')
-  const direct = exact.get(input)
+function translatePart(text:string,dict:Glossary,english:boolean,original=false) {
+  const input = clean(text), lookup = english ? input : input.toLowerCase()
+  if (isTbc(input)) return {value:english?'TBC':'待复',unknown:false}
+  if (lookup===(english?'白片':'demo lens')) return {value:english?'Demo Lens':'白片',unknown:false}
+  if (lookup===(english?'太阳片':'sun lens')) return {value:english?'Sun Lens':'太阳片',unknown:false}
+  if (english && !hasChinese(input)) return {value:input,unknown:false}
+  const {exact,root} = dictionary(dict,english,original)
+  const direct = english ? exact.get(lookup) : Object.hasOwn(dict,lookup) && dict[lookup]
   if (direct && preservesCodes(input,direct)) return {value:direct,unknown:false}
   let unknown = false
-  const value = input.split(protectedParts).map((part,i) => {
-    if (i % 2) return ' ' + part + ' '
-    let result = ''
-    for (let pos=0; pos<part.length;) {
+  const result = input.split(protectedParts).map((part,i) => {
+    if (i%2) return english ? ' '+part+' ' : part
+    const key = english ? part : part.toLowerCase()
+    const letter = (pos:number) => /[a-z]/.test(key[pos] || '')
+    let value = ''
+    for (let pos=0;pos<part.length;) {
       let cursor:Phrase|undefined = root, match = '', end = pos
-      for (let j=pos;j<part.length;j++) {
-        cursor = cursor.next.get(part[j])
+      // 两个方向共用最长匹配，英文原文还须匹配完整单词。
+      if (english || !letter(pos-1)) for (let j=pos;j<part.length;j++) {
+        cursor = cursor.next.get(key[j])
         if (!cursor) break
-        if (cursor.value) {
+        if (cursor.value && (english || !letter(j+1))) {
           match = cursor.value
           end = j+1
         }
       }
       if (match) {
-        result += (result && !result.endsWith(' ') ? ' ' : '') + match + ' '
+        value += english ? ' '+match+' ' : match
         pos = end
       } else {
-        const ch = part[pos++]
-        if (/[\u3400-\u9fff]/.test(ch)) unknown = true
-        result += ch
+        if (english ? hasChinese(part[pos]) : letter(pos) && letter(pos+1)) unknown = true
+        value += part[pos++]
       }
     }
-    return result
-  }).join('').replace(/\s+/g,' ').trim()
-  return {value,unknown}
+    return value
+  }).join('')
+  return {value:english ? clean(result) : result.replace(/([\u3400-\u9fff])\s+(?=[\u3400-\u9fff])/g,'$1'),unknown}
 }
+
+export const translate = (text:string,glossary=baseGlossary) => translatePart(text,glossary,false)
+export const translateToEnglish = (text:string,glossary=baseGlossary,mode:'current'|'v1'='current') =>
+  translatePart(text,glossary,true,mode==='v1')
 
 function csvValue(value:string) {
   const safe = /^\s*[=+\-@]/.test(value) ? "'" + value : value
@@ -250,7 +186,7 @@ function csvValue(value:string) {
 }
 
 export function glossaryCsv(dict:Glossary) {
-  const rows = Object.entries(dict).map(([en,zh]) => [en,zh,baseGlossary[en] === zh ? '内置':'自定义'])
+  const rows = Object.entries(dict).map(([en,zh]) => [glossaryLabel(en),zh,baseGlossary[en] === zh ? '内置':'自定义'])
   return '\uFEFF英文原文,中文译文,来源\r\n' + rows.map(row=>row.map(csvValue).join(',')).join('\r\n')
 }
 
