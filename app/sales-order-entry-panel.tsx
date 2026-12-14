@@ -1,6 +1,6 @@
 'use client'
 
-import {useEffect,useMemo,useRef,useState} from 'react'
+import {useEffect,useEffectEvent,useMemo,useRef,useState} from 'react'
 import {BookOpen,ClipboardCheck,Download,Languages,Plus,RotateCcw} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DialogFooter} from '@/components/ui/dialog'
@@ -17,16 +17,26 @@ import {SalesEntryPicker} from './sales-order-entry-picker'
 import {OrderHeader,HeaderPicker,choices} from './sales-order-entry-header'
 import {SalesOrderEntryGrid} from './sales-order-entry-grid'
 import {downloads,OrderPreview,PreviewTabs,previewChecks,ReviewChecks,usd,type Dictionary} from './sales-order-entry-preview'
-import {EntryDialog,FrozenOrder,GlossaryEditor,SalesHistory,saveFile,type HistoryAction} from './sales-order-entry-history'
-import './styles/sales-order-entry.css'
+import {EntryDialog,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,saveFile,type HistoryAction} from './sales-order-entry-history'
 
 const blank=():SalesDraft=>({order:newOrder(),lines:Array.from({length:8},newLine),pColumns:[],layoutReady:false,zhOverrides:{}})
 type LocalOrder={draft:SalesDraft;customerId:string;dirty:boolean;previous?:SalesEntryRow;approved?:SalesEntryDetail;source?:SalesEntryRow}
 const fresh=():LocalOrder=>({draft:blank(),customerId:'',dirty:false})
-const teamPath=(id:string)=>'sales-entry'+(id?'?teamId='+encodeURIComponent(id):'')
 const detailsPath=(r:SalesEntryRow,v=r.version)=>'sales-entry-detail?'+new URLSearchParams({id:r.id,version:String(v)})
 type Modal='review'|'detail'|'glossary'|'status'|'reset'|'replace'
 type Props={userName:string;refreshId:number;onDirtyChange:(dirty:boolean)=>void}
+
+function syncOverrides(draft:SalesDraft,before:Dictionary,next:Dictionary){
+  if(before===next||!Object.keys(draft.zhOverrides).length)return draft
+  const zhOverrides=Object.fromEntries(Object.entries(draft.zhOverrides).filter(([id,zh])=>{
+    const [row,code]=id.split(':')
+    const source=draft.lines[Number(row)]?.pFields[code]
+    if(!source)return false
+    const key=glossaryKey(source)
+    return before[key]===next[key]||next[key]===zh
+  }))
+  return {...draft,zhOverrides}
+}
 
 function newLines(draft:SalesDraft,lines:SalesLine[]){
   const zhOverrides:Dictionary={}
@@ -47,7 +57,7 @@ function newLines(draft:SalesDraft,lines:SalesLine[]){
 
 export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   const scope=useBusinessTeamScope()
-  const [data,setData]=useState<SalesEntryData>(),[dictionary,setDictionary]=useState<SalesEntryGlossary>()
+  const [data,setData]=useState<SalesEntryData>()
   const [current,setCurrent]=useState(fresh),[serial,setSerial]=useState(0)
   const [history,setHistory]=useState(false),[kind,setKind]=useState<SheetKind>('customer')
   const [modal,setModal]=useState<Modal>(),[detail,setDetail]=useState<SalesEntryDetail>()
@@ -56,10 +66,11 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   const [issue,setIssue]=useState<Issue>(),[reviewer,setReviewer]=useState(userName)
   const [choosing,setChoosing]=useState<string[]>(),[retry,setRetry]=useState(0)
   const root=useRef<HTMLDivElement>(null),editor=useRef<HTMLElement>(null),token=useRef(''),pending=useRef<AbortController|null>(null)
+  const read=useRef<AbortController|null>(null)
   const {draft,approved,customerId,previous,source,dirty}=current
   const {order}=draft
   const report=useMemo(()=>analyze(draft),[draft])
-  const glossary=approved?.glossary??dictionary?.glossary??data?.glossary
+  const glossary=approved?.glossary??data?.glossary
   const teamId=data?.teamId||data?.customers.find(c=>c.id===customerId)?.teamId||''
   const teamName=data?.teams.find(t=>t.id===teamId)?.name
   const ready=draft.layoutReady&&!choosing
@@ -77,22 +88,46 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   }
   function edit(patch:Partial<SalesDraft>,id=customerId){
     setIssue(undefined);setNote('');setError('');token.current=''
-    setCurrent(c=>({...c,dirty:true,customerId:id,approved:undefined,draft:{...c.draft,...patch,order:{...(patch.order||c.draft.order),reviewedAt:undefined}}}))
+    setCurrent(c=>{
+      const edited={...c.draft,...patch,order:{...(patch.order||c.draft.order),reviewedAt:undefined}}
+      return {...c,dirty:true,customerId:id,approved:undefined,
+        draft:c.approved&&data?syncOverrides(edited,c.approved.glossary,data.glossary):edited}
+    })
+  }
+  function updateGlossary({glossary,glossaryVersion}:SalesEntryGlossary){
+    if(!data||glossaryVersion<=data.glossaryVersion)return
+    setData(d=>d&&glossaryVersion>d.glossaryVersion?{...d,glossary,glossaryVersion}:d)
+    setCurrent(c=>c.approved?c:{...c,draft:syncOverrides(c.draft,data.glossary,glossary)})
+    token.current=''
+    if(modal==='review'){
+      close()
+      setError('公司词库已更新，请核对最新译文后重新审核。')
+    }
   }
   function fail(err:unknown){
     const {message,status,name}=err as Error&{status?:number}
     if(name==='AbortError')return
     if(status===401||status===403){
-      close();setData(undefined);setDictionary(undefined);setCurrent(fresh());setChoosing(undefined)
+      close();setData(undefined);setCurrent(fresh());setChoosing(undefined)
     }
     setError(message)
   }
   async function run(work:(signal:AbortSignal)=>Promise<void>){
     if(pending.current)return
+    read.current?.abort()
     const controller=new AbortController()
     pending.current=controller
     setBusy(true);setError('');setNote('')
-    try{await work(controller.signal)}catch(e){fail(e)}
+    try{await work(controller.signal)}catch(e){
+      if(controller.signal.aborted)return
+      fail(e)
+      if((e as {status?:number}).status===409){
+        try{
+          const latest=await companyGlossary(controller.signal)
+          if(!controller.signal.aborted)updateGlossary(latest)
+        }catch(err){if(!controller.signal.aborted)fail(err)}
+      }
+    }
     finally{pending.current=null;setBusy(false)}
   }
   useEffect(()=>()=>{pending.current?.abort();onDirtyChange(false)},[onDirtyChange])
@@ -103,25 +138,26 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     window.addEventListener('beforeunload',warn)
     return ()=>window.removeEventListener('beforeunload',warn)
   },[hasChanges,busy,onDirtyChange])
+  const refreshData=useEffectEvent((next:SalesEntryData)=>{
+    updateGlossary(next)
+    setData(d=>d&&d.glossaryVersion>next.glossaryVersion?{...next,glossary:d.glossary,glossaryVersion:d.glossaryVersion}:next)
+    if(detail&&!next.orders.some(row=>row.id===detail.row.id)){
+      close();setError('订单授权已变更。')
+    }
+    if(customerId&&!next.customers.some(c=>c.id===customerId&&c.teamId===teamId)){
+      changeOrder(fresh());setError('客户授权已变更，请重新选择。')
+    }
+  })
   useEffect(()=>{
     const controller=new AbortController()
+    read.current=controller
     const {signal}=controller
     async function refresh(){
       if(pending.current)return
       try{
         const next:SalesEntryData=await request('sales-entry',undefined,{signal})
         if(signal.aborted||pending.current)return
-        setData(next)
-        if(detail&&!next.orders.some(row=>row.id===detail.row.id)){
-          close();setError('订单授权已变更。')
-        }
-        if(!customerId){setDictionary(next);return}
-        if(!next.customers.some(c=>c.id===customerId&&c.teamId===teamId)){
-          changeOrder(fresh());setDictionary(next);setError('客户授权已变更，请重新选择。')
-          return
-        }
-        const terms=next.teamId===teamId?next:await request(teamPath(teamId),undefined,{signal}) as SalesEntryData
-        if(!signal.aborted&&!pending.current)setDictionary(terms)
+        refreshData(next)
       }catch(e){if(!signal.aborted)fail(e)}
     }
     void refresh()
@@ -131,17 +167,12 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   if(!data||!glossary)return error?<Empty title="销售开单暂时无法打开" detail={error}>
     <Button variant="outline" onClick={()=>{setError('');setRetry(n=>n+1)}}>重试</Button></Empty>:
     <div className="workspace-loading-state" role="status">正在读取客户和开单权限…</div>
-  const db=data,dict=dictionary??data
+  const db=data
   function updateRow(row:SalesEntryRow){
     setData(d=>d&&{...d,orders:[row,...d.orders.filter(o=>o.id!==row.id)]})
   }
   function selectCustomer(c:SalesEntryCustomer){
-    const choose=()=>edit({order:{...order,customer:c.customerCode,salesperson:c.salesName}},c.id)
-    if(c.teamId===teamId)return choose()
-    void run(async signal=>{
-      const next:SalesEntryData=await request(teamPath(c.teamId),undefined,{signal})
-      setDictionary(next);choose()
-    })
+    edit({order:{...order,customer:c.customerCode,salesperson:c.salesName}},c.id)
   }
   function confirmHeader(){
     if(choosing){
@@ -156,17 +187,15 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     requestAnimationFrame(()=>editor.current?.scrollIntoView({block:'start'}))
   }
   async function saveGlossary(value:Dictionary,signal:AbortSignal){
-    const next:SalesEntryGlossary=await request('sales-entry-glossary',{teamId,token:clientId(),glossaryVersion:dict.glossaryVersion,glossary:value},{signal})
-    setDictionary(next)
-    if(db.teamId===teamId)setData(d=>d&&{...d,...next})
-    return next
+    const next=await saveCompanyGlossary(value,db.glossaryVersion,signal)
+    if(!signal.aborted)updateGlossary(next)
   }
   function manual(key:string,en:string,zh:string){
     if(!preservesCodes(en,zh)){setSerial(n=>n+1);setError('中文译文必须保留原文的料号和编码。');return}
     edit({zhOverrides:{...draft.zhOverrides,[key]:zh}})
     void run(async signal=>{
-      await saveGlossary({...dict.glossary,[glossaryKey(en)]:zh},signal)
-      setNote('译文已记入'+(teamName||'本组')+'词库。')
+      await saveGlossary({...db.glossary,[glossaryKey(en)]:zh},signal)
+      setNote('译文已记入全公司共享词库。')
     })
   }
   function translateMissing(){
@@ -179,12 +208,12 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
           length+=texts[i].length;batch.push(texts[i++])
         }
         if(!batch.length)throw new Error('单条工艺内容过长，请先缩短后再翻译。')
-        const result:SalesEntryTranslations=await request('sales-entry-translate',{teamId,texts:batch},{signal})
+        const result:SalesEntryTranslations=await request('sales-entry-translate',{texts:batch},{signal})
         for(const [en,zh] of Object.entries(result.translations))added[glossaryKey(en)]=zh
       }
       if(!Object.keys(added).length)throw new Error('未获得可用译文，请核对标黄内容。')
-      await saveGlossary({...dict.glossary,...added},signal)
-      edit({});setNote('已补译 '+Object.keys(added).length+' 个词条，并写入本组词库。')
+      await saveGlossary({...db.glossary,...added},signal)
+      edit({});setNote('已补译 '+Object.keys(added).length+' 个词条，并写入全公司共享词库。')
     })
   }
   function review(){
@@ -201,7 +230,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
   }
   function approve(){
     const body:SalesEntryApprove={
-      token:token.current||=clientId(),teamId,draft,customerId,reviewer,glossaryVersion:dict.glossaryVersion,
+      token:token.current||=clientId(),teamId,draft,customerId,reviewer,glossaryVersion:db.glossaryVersion,
       ...previous?{id:previous.id,version:previous.version,revision:previous.revision}:
         source?{sourceId:source.id,sourceVersion:source.version}:{}
     }
@@ -231,12 +260,13 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
       const value:SalesEntryDetail=await request(detailsPath(row),undefined,{signal})
       if(value.row.status==='void'||value.versions[0]!==row.version||value.row.revision!==row.revision)
         throw new Error('订单状态或版本已变化，请刷新历史订单。')
-      const next:SalesEntryData=await request(teamPath(row.teamId),undefined,{signal})
-      const before=value.draft,original=before.order
+      const next=await companyGlossary(signal)
+      if(signal.aborted)return
+      updateGlossary(next)
+      const before=syncOverrides(value.draft,value.glossary,next.glossary),original=before.order
       const order=copy?{...original,po:'',billDate:newOrder().billDate,customerPo:'',reviewedAt:undefined,deliveryDate:'',
         orderType:original.orderType.slice(0,3)+'-翻单'}:{...original,reviewedAt:undefined}
       const lines=copy?before.lines.map(l=>({...l,requestedDelivery:'',urgent:false})):before.lines
-      setDictionary(next)
       changeOrder({dirty:true,customerId:row.customerId,draft:{...before,order,lines},...copy?{source:row}:{previous:row}})
     })
   }
@@ -252,7 +282,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
       const {id,version,revision,teamId}=row
       const next:SalesEntryRow=await request('sales-entry-status',{id,version,revision,teamId,token:clientId(),status:row.status==='void'?'approved':'void'},{signal})
       updateRow(next)
-      if(previous?.id===row.id&&!dirty){setCurrent(fresh());setDictionary(db);setSerial(n=>n+1)}
+      if(previous?.id===row.id&&!dirty){setCurrent(fresh());setSerial(n=>n+1)}
       close()
     })
   }
@@ -269,15 +299,15 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
           <TabsList aria-label="开单视图"><TabsTrigger disabled={busy} value="new">新建开单</TabsTrigger>
             <TabsTrigger disabled={busy} value="history">历史订单 ({db.orders.length})</TabsTrigger></TabsList>
         </Tabs>
-        <Button variant="outline" disabled={busy} onClick={()=>{setError('');setModal('glossary')}}><BookOpen/>词库维护 ({Object.keys(dict.glossary).length})</Button>
+        <Button variant="outline" disabled={busy} onClick={()=>{setError('');setModal('glossary')}}><BookOpen/>词库维护 ({Object.keys(db.glossary).length})</Button>
         {!history&&<Button variant="outline" disabled={busy||(!hasChanges&&!approved)} onClick={()=>{
           if(hasChanges)setModal('reset')
-          else {setDictionary(db);changeOrder(fresh())}
+          else changeOrder(fresh())
         }}>{approved?<><Plus/>继续开单</>:<><RotateCcw/>清空当前草稿</>}</Button>}
       </div>
     </div>
     {!modal&&error&&<div className="soe-warning" role="alert">{error} <button onClick={()=>setError('')}>关闭</button></div>}
-    {history?<SalesHistory orders={db.orders} act={act} busy={busy} onNew={()=>{if(hasChanges)setModal('reset');else{setDictionary(db);changeOrder(fresh())}}}/>:<>
+    {history?<SalesHistory orders={db.orders} act={act} busy={busy} onNew={()=>{if(hasChanges)setModal('reset');else changeOrder(fresh())}}/>:<>
       <fieldset className="soe-stack" disabled={busy}>
         <OrderHeader order={order} customerId={customerId} data={db} locked={!!previous||!!source} onCustomer={selectCustomer}
           onChange={values=>edit({order:{...order,...values}})} issue={issue?.field}/>
@@ -295,7 +325,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
         <section className="soe-section">
           <header><h3>单据预览与导出 <em>{approved?'已审核':'一键审核后可下载'}</em></h3><span>一次录入，生成客户英文确认单、PMC 中文生产单与金蝶模板。</span><div className="soe-actions"><PreviewTabs kind={kind} setKind={setKind}/></div></header>
           {kind==='pmc'&&<div className="soe-tip">
-            <span>点击工艺格可修改译文并记入本组词库。{unknown.length?'还有 '+unknown.length+' 处标黄英文待核对。':''}
+            <span>点击工艺格可修改译文，修改后将写入全公司共享词库。{unknown.length?'还有 '+unknown.length+' 处标黄英文待核对。':''}
               {!db.aiAvailable&&'当前环境未启用 AI 补翻。'}</span>
             <Button variant="outline" size="sm" disabled={busy||!unknown.length||!db.aiAvailable} onClick={translateMissing}><Languages/>AI 重翻本单</Button>
           </div>}
@@ -320,9 +350,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
       <DialogFooter><Button disabled={busy} variant="outline" onClick={close}>返回核对</Button>
         <Button disabled={!reviewer.trim()||busy} onClick={approve}>审核通过并完成开单</Button></DialogFooter>
     </EntryDialog>}
-    {modal==='glossary'&&<EntryDialog {...modalProps} title="词库维护" description={teamName?teamName+' · 维护英文颜色、工艺及对应的中文译文。':'请先通过顶栏选择业务组，或在抬头选择本单客户。'}>
-      {teamId&&<GlossaryEditor glossary={dict.glossary} busy={busy} save={value=>void run(async signal=>{await saveGlossary(value,signal);close()})}/>}
-    </EntryDialog>}
+    {modal==='glossary'&&<CompanyGlossaryDialog close={close} onUpdate={updateGlossary}/>}
     {modal==='detail'&&<EntryDialog {...modalProps} wide title={detail?detail.row.po+' · v'+detail.row.version:'订单详情'}
       description={detail?.row.status==='void'?'此单已作废，保留历史版本供核对。':'已归档的只读版本，查看和下载不会修改订单。'}>
       {detail?<FrozenOrder data={detail} busy={busy} changeVersion={v=>openDetail(detail.row,v)} download={k=>download(detail.row,k,true)}/>:!error&&<p role="status">正在核对订单快照…</p>}
@@ -333,7 +361,7 @@ export function SalesOrderEntryPanel({userName,refreshId,onDirtyChange}:Props){
     </EntryDialog>}
     {(modal==='reset'||modal==='replace')&&<EntryDialog {...modalProps} title={modal==='reset'?'清空当前草稿':'替换当前草稿'} description="未审核的本次编辑将丢失。已归档的历史版本不受影响。">
       <DialogFooter><Button variant="outline" onClick={close} disabled={busy}>取消</Button>
-        <Button disabled={busy} onClick={()=>{if(action)loadOrder(action.row,action.type==='copy');else{setDictionary(db);changeOrder(fresh())}}}>
+        <Button disabled={busy} onClick={()=>{if(action)loadOrder(action.row,action.type==='copy');else changeOrder(fresh())}}>
           {action?'确认替换':'确认清空'}</Button></DialogFooter>
     </EntryDialog>}
   </div>

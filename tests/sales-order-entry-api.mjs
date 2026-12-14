@@ -5,6 +5,8 @@ import './deepseek-config.mjs'
 const h=await createProcessChangeHarness(), token=()=>crypto.randomUUID()
 const seller=id=>({...h.viewer,id,userId:id,username:id,name:id,role:'sales'})
 const alice=seller('SYN-A'), bob=seller('SYN-B')
+const denied=[{...seller('SYN-OFF'),active:false},{...seller('SYN-SUPPLIER'),role:'supplier'},
+  {...seller('SYN-EXTERNAL'),personnelType:'external'}]
 const teamId='SYN-TEAM-A', customerId='SYN-C'
 const team=(id,sales,customer)=>({kind:'customer_project_team',id,name:id,active:true,
   salesMemberIds:[sales.id],serviceMemberIds:[],leaderIds:[],customerIds:[customer]})
@@ -19,7 +21,7 @@ async function fails(status,...args) {
   assert.equal(response.status,status,(await response.json()).error)
 }
 try {
-  for (const row of [alice,bob,team(teamId,alice,customerId),team('SYN-TEAM-B',bob,'SYN-C2'),
+  for (const row of [alice,bob,...denied,team(teamId,alice,customerId),team('SYN-TEAM-B',bob,'SYN-C2'),
     {kind:'customer_account',id:'SYN-C2',customer:'Second',customerCode:'SYN-CODE-B',active:true},
     {kind:'order',id:'SYN-PREV',orderNo:'2026-SYN-CODE-WEB-012'}]) h.put(row)
   const original=h.rows()
@@ -65,12 +67,18 @@ try {
   await fails(403,detail,undefined,h.admin,'SYN-TEAM-B')
   assert.deepEqual((await ok('',undefined,bob)).orders,[])
   assert.deepEqual((await ok('',undefined,h.admin)).orders,[first.row])
-  const dict={token:token(),teamId,glossaryVersion:0,glossary:{...data.glossary,black:'新黑'}}
+  const dict={token:token(),glossaryVersion:0,glossary:{...data.glossary,black:'新黑'}}
+  for (const user of [null,...denied]) {
+    await fails(user ? 403 : 401,'-glossary',undefined,user)
+    await fails(user ? 403 : 401,'-glossary',dict,user)
+  }
+  assert.deepEqual(await ok('-glossary',undefined,h.viewer),{glossary:data.glossary,glossaryVersion:0})
   const saved=await ok('-glossary',dict)
   assert.equal(saved.glossaryVersion,1)
-  assert.deepEqual(await ok('-glossary',dict),saved)
-  await fails(409,'-glossary',{...dict,token:token()})
-  await fails(403,'-glossary',dict,bob)
+  assert.deepEqual(await ok('-glossary',dict,alice,'SYN-TEAM-B'),saved)
+  assert.deepEqual(await ok('-glossary?teamId='+teamId,undefined,bob,'SYN-TEAM-B'),saved)
+  await fails(409,'-glossary',{...dict,token:token()},bob)
+  await fails(409,'-glossary',dict,bob)
   await fails(409,'-approve',{...approve,token:token()})
   assert.deepEqual(await ok(detail+'&version=1'),first)
   const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,lines:[{...line,quantity:'4'}]}}
@@ -79,11 +87,33 @@ try {
   assert.equal(second.row.po,po)
   assert.equal(second.glossary.black,'新黑')
   assert.deepEqual(second.versions,[2,1])
-  assert.deepEqual((await ok(detail+'&version=1')).draft,first.draft)
   await fails(409,'-approve',{...revision,token:token()})
-  const copy={...approve,token:token(),sourceId:id,sourceVersion:1,glossaryVersion:1,
+  const edit={token:token(),glossaryVersion:1,glossary:{...saved.glossary,black:'墨黑'}}
+  const shared=await ok('-glossary',edit,h.viewer)
+  assert.equal(shared.glossaryVersion,2)
+  assert.equal(shared.glossary.black,'墨黑')
+  assert.deepEqual(await ok('-glossary',undefined,bob),shared)
+  assert.deepEqual(await ok('-glossary',edit,h.viewer,teamId),shared)
+  await fails(409,'-glossary',{...edit,glossary:saved.glossary},h.viewer)
+  await fails(409,'-glossary',{...edit,token:token()},alice)
+  const legacy={...edit,token:token(),teamId,glossaryVersion:2,glossary:{...edit.glossary,black:'深黑'}}
+  const latest=await ok('-glossary',legacy,bob,'SYN-TEAM-B')
+  assert.equal(latest.glossaryVersion,3)
+  assert.equal(latest.glossary.black,'深黑')
+  assert.deepEqual(await ok('-glossary',undefined,h.viewer),latest)
+  for (const user of [alice,bob,h.admin]) {
+    const {glossary,glossaryVersion}=await ok('',undefined,user)
+    assert.deepEqual({glossary,glossaryVersion},latest)
+  }
+  const originalOrder=await ok(detail+'&version=1')
+  assert.deepEqual(originalOrder.draft,first.draft)
+  assert.deepEqual(originalOrder.glossary,first.glossary)
+  assert.deepEqual((await ok(detail)).glossary,second.glossary)
+  await fails(403,detail,undefined,h.viewer)
+  const copy={...approve,token:token(),sourceId:id,sourceVersion:1,glossaryVersion:latest.glossaryVersion,
     draft:{...draft,order:{...order,orderType:'大货单-翻单'}}}
-  await fails(403,'-approve',{...copy,teamId:'SYN-TEAM-B',customerId:'SYN-C2',glossaryVersion:0},bob)
+  await fails(403,'-approve',copy,h.viewer)
+  await fails(403,'-approve',{...copy,teamId:'SYN-TEAM-B',customerId:'SYN-C2'},bob)
   assert.equal((await ok('-approve',copy)).row.po,'2026-SYN-CODE-WEB-014')
   const status={id,teamId,token:token(),revision:2,version:2,status:'void'}
   await fails(403,'-status',status,bob)
@@ -120,6 +150,8 @@ try {
   }
   const rows=h.rows()
   assert.deepEqual(rows.filter(row=>original.some(o=>o.id===row.id)),original)
+  assert.equal(rows.filter(row=>row.kind==='sales_entry_glossary').length,1)
+  for (const user of [bob,h.viewer]) assert.equal(rows.filter(row=>row.kind==='audit' && row.actorId===user.id).length,1)
   assert.equal(rows.filter(row=>row.kind==='audit' && row.actorId===alice.id).length,6)
   assert.equal(rows.filter(row=>row.kind==='sales_entry_version').length,3)
   assert.ok(!JSON.stringify(rows).includes(image))
@@ -131,16 +163,36 @@ try {
     if (++arrivals===2) resume()
     await ready
   }
-  const concurrent={...approve,glossaryVersion:1,draft:{...draft,order:{...order,orderType:'样板单'}}}
+  const concurrent={...approve,glossaryVersion:latest.glossaryVersion,draft:{...draft,order:{...order,orderType:'样板单'}}}
   const results=await Promise.all([1,2].map(()=>request('-approve',{...concurrent,token:token()})))
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
   assert.equal((await results.find(r=>r.ok).json()).row.po,'2026-SYN-CODE-WEB-YB-001')
   assert.equal(h.files.size,size+1)
   h.env.BUCKET.put=originalPut
+  const service=seller('SYN-SERVICE'), other=seller('SYN-OTHER')
+  const group={...team(teamId,alice,customerId),serviceMemberIds:[service.id,other.id]}
+  const grant={kind:'sales_entry_grant',id:'SYN-GRANT',memberId:service.id,teamId,active:true}
+  const canEnter=async user=>(await (await h.request('data?scope=navigation',undefined,user)).json()).canUseSalesEntry
+  for (const item of [service,other,group]) h.put(item)
+  assert.equal(await canEnter(service),false)
+  h.put(grant)
+  assert.equal(await canEnter(service),true)
+  assert.equal(await canEnter(other),false)
+  assert.deepEqual((await ok('',undefined,service)).teams.map(row=>row.id),[teamId])
+  await fails(403,'',undefined,service,'SYN-TEAM-B')
+  await fails(403,'-approve',{...concurrent,token:token(),teamId:'SYN-TEAM-B',customerId:'SYN-C2'},service)
+  const approved=await ok('-approve',{...concurrent,token:token()},service)
+  assert.equal(approved.row.reviewedBy,service.name)
+  h.put({...group,serviceMemberIds:[other.id]})
+  await fails(403,'',undefined,service)
+  h.put(group)
+  h.put({...grant,active:false})
+  assert.equal(await canEnter(service),false)
+  await fails(403,'-detail?id='+approved.row.id,undefined,service)
   const snap=rows.find(row=>row.kind==='sales_entry_version' && row.version===2)
   h.files.set(snap.fileKey,'{}')
   await fails(409,detail)
-  console.log('销售开单 API 权限、客户与工作组、审核归档、并发版本、复制翻单、词库与附件校验通过。')
+  console.log('销售开单 API 权限、客户与工作组、审核归档、并发版本、复制翻单、公司共享词库与附件校验通过。')
 } finally {
   await h.close()
 }

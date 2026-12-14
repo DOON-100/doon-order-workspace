@@ -2,7 +2,7 @@
 
 由 `node scripts/audit-api-inventory.mjs` 静态生成，请勿手改。原生认证、更新和调度接口见[部门分组清单](department-tools.md)。
 
-按 HTTP 方法 + action 去重，共 **594 项**，其中 GET 211、POST 383。所有 action 的路径前缀为 `/api/workspace/`。
+按 HTTP 方法 + action 去重，共 **595 项**，其中 GET 212、POST 383。所有 action 的路径前缀为 `/api/workspace/`。
 
 “动作索引”仅帮助检索，不是 CRUD 授权声明；保存可能仅更新或兼有新增，取消/退回/退货不是物理删除。GET 不自动证明零副作用。权限说明为模块入口摘要，完整判定仍需沿处理器及其调用的规则函数核对。页面引用仅证明存在字符串引用，不证明请求方法、页面可见性或执行成功。
 
@@ -10,7 +10,7 @@
 
 | 模块 | GET | POST | 总计 |
 | --- | ---: | ---: | ---: |
-| [订单总表、导入、附件与成员](#module-1) | 10 | 14 | 24 |
+| [订单总表、导入、附件与成员](#module-1) | 10 | 15 | 25 |
 | [订单工序、外发收货与原表](#module-2) | 3 | 8 | 11 |
 | [客户主档、工厂订单与金蝶模板](#module-3) | 8 | 9 | 17 |
 | [销售颜色字段库](#module-4) | 1 | 1 | 2 |
@@ -31,7 +31,7 @@
 | [图号更正](#module-19) | 0 | 1 | 1 |
 | [工程 SOP](#module-20) | 3 | 8 | 11 |
 | [客服业务](#module-21) | 3 | 4 | 7 |
-| [销售开单](#module-22) | 2 | 4 | 6 |
+| [销售开单](#module-22) | 3 | 4 | 7 |
 | [客户报价](#module-23) | 7 | 7 | 14 |
 | [客户报价授权配置](#module-24) | 0 | 1 | 1 |
 | [报价模板](#module-25) | 4 | 3 | 7 |
@@ -89,7 +89,7 @@
 | [金蝶销售订单](#module-77) | 4 | 8 | 12 |
 | [金蝶供应商来源目录](#module-78) | 2 | 1 | 3 |
 | [金蝶供应商连接检查](#module-79) | 1 | 0 | 1 |
-| [MES 报工看板](#module-80) | 1 | 1 | 2 |
+| [MES 报工看板](#module-80) | 1 | 0 | 1 |
 | [金属外发与结算](#module-81) | 1 | 32 | 33 |
 | [外发资料目录](#module-82) | 2 | 5 | 7 |
 | [外发原工作簿](#module-83) | 3 | 2 | 5 |
@@ -117,13 +117,14 @@
 | GET | `data` | 查询/历史/能力 | [workspaceGet:277](../../app/api/workspace/%5Baction%5D/route.ts#L277) | [app/customer-directory-panel.tsx:104](../../app/customer-directory-panel.tsx#L104) |
 | GET | `delivery-dashboard-export` | 读取/文件/导出 | [GET:328](../../app/api/workspace/%5Baction%5D/route.ts#L328) | [app/delivery-dashboard-panel.tsx:92](../../app/delivery-dashboard-panel.tsx#L92) |
 | POST | `edit-order` | 修改/关联/指派 | [POST:465](../../app/api/workspace/%5Baction%5D/route.ts#L465) | [app/detail-panel.tsx:23](../../app/detail-panel.tsx#L23) |
-| POST | `enroll` | 专用业务动作 | [POST:391](../../app/api/workspace/%5Baction%5D/route.ts#L391) | [app/assignment-panel.tsx:16](../../app/assignment-panel.tsx#L16) |
+| POST | `enroll` | 专用业务动作 | [POST:392](../../app/api/workspace/%5Baction%5D/route.ts#L392) | [app/assignment-panel.tsx:16](../../app/assignment-panel.tsx#L16) |
 | POST | `export` | 专用业务动作 | [POST:442](../../app/api/workspace/%5Baction%5D/route.ts#L442) | [app/kingdee-sales-panel.tsx:73](../../app/kingdee-sales-panel.tsx#L73) |
 | GET | `file` | 读取/文件/导出 | [workspaceGet:310](../../app/api/workspace/%5Baction%5D/route.ts#L310) | [app/ar-field-catalog-panel.tsx:16](../../app/ar-field-catalog-panel.tsx#L16) |
 | POST | `inspect` | 解析/预览/导入（不能假定无副作用） | [POST:443](../../app/api/workspace/%5Baction%5D/route.ts#L443) | [app/fixed-data-tools-panel.tsx:22](../../app/fixed-data-tools-panel.tsx#L22) |
 | GET | `job` | 查询/历史/能力 | [workspaceGet:309](../../app/api/workspace/%5Baction%5D/route.ts#L309) | [app/import-panel.tsx:29](../../app/import-panel.tsx#L29) |
 | POST | `match` | 修改/关联/指派 | [POST:502](../../app/api/workspace/%5Baction%5D/route.ts#L502) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
 | POST | `member` | 保存（具体新增/修改见实现） | [POST:483](../../app/api/workspace/%5Baction%5D/route.ts#L483) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
+| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:776](../../app/mes-dashboard-panel.tsx#L776) |
 | GET | `order-detail` | 查询/历史/能力 | [GET:330](../../app/api/workspace/%5Baction%5D/route.ts#L330) | [app/drawing-correction-panel.tsx:25](../../app/drawing-correction-panel.tsx#L25) |
 | GET | `order-history` | 查询/历史/能力 | [GET:334](../../app/api/workspace/%5Baction%5D/route.ts#L334) | [app/detail-panel.tsx:44](../../app/detail-panel.tsx#L44) |
 | POST | `pack` | 专用业务动作 | [POST:441](../../app/api/workspace/%5Baction%5D/route.ts#L441) | 未找到精确静态引用；不能据此认定未使用 |
@@ -459,12 +460,13 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:104](../../lib/sales-order-entry-api.ts#L104) | [app/sales-order-entry-panel.tsx:26](../../app/sales-order-entry-panel.tsx#L26) |
-| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:284](../../lib/sales-order-entry-api.ts#L284) | [app/sales-order-entry-panel.tsx:209](../../app/sales-order-entry-panel.tsx#L209) |
-| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:104](../../lib/sales-order-entry-api.ts#L104) | [app/sales-order-entry-panel.tsx:27](../../app/sales-order-entry-panel.tsx#L27) |
-| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:284](../../lib/sales-order-entry-api.ts#L284) | [app/sales-order-entry-panel.tsx:159](../../app/sales-order-entry-panel.tsx#L159) |
-| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:284](../../lib/sales-order-entry-api.ts#L284) | [app/sales-order-entry-panel.tsx:253](../../app/sales-order-entry-panel.tsx#L253) |
-| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:284](../../lib/sales-order-entry-api.ts#L284) | [app/sales-order-entry-panel.tsx:182](../../app/sales-order-entry-panel.tsx#L182) |
+| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:114](../../lib/sales-order-entry-api.ts#L114) | [app/sales-order-entry-panel.tsx:158](../../app/sales-order-entry-panel.tsx#L158) |
+| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:295](../../lib/sales-order-entry-api.ts#L295) | [app/sales-order-entry-panel.tsx:238](../../app/sales-order-entry-panel.tsx#L238) |
+| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:114](../../lib/sales-order-entry-api.ts#L114) | [app/sales-order-entry-panel.tsx:25](../../app/sales-order-entry-panel.tsx#L25) |
+| GET | `sales-entry-glossary` | 查询/历史/能力 | [salesEntryGet:114](../../lib/sales-order-entry-api.ts#L114) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
+| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:295](../../lib/sales-order-entry-api.ts#L295) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
+| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:295](../../lib/sales-order-entry-api.ts#L295) | [app/sales-order-entry-panel.tsx:283](../../app/sales-order-entry-panel.tsx#L283) |
+| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:295](../../lib/sales-order-entry-api.ts#L295) | [app/sales-order-entry-panel.tsx:211](../../app/sales-order-entry-panel.tsx#L211) |
 
 <a id="module-23"></a>
 
@@ -1337,8 +1339,7 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:106](../../lib/mes-dashboard-api.ts#L106) | [app/mes-dashboard-panel.tsx:554](../../app/mes-dashboard-panel.tsx#L554) |
-| POST | `mes-dashboard-refresh` | 专用业务动作 | [mesDashboardPost:149](../../lib/mes-dashboard-api.ts#L149) | [app/mes-dashboard-panel.tsx:776](../../app/mes-dashboard-panel.tsx#L776) |
+| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:114](../../lib/mes-dashboard-api.ts#L114) | [app/mes-dashboard-panel.tsx:554](../../app/mes-dashboard-panel.tsx#L554) |
 
 <a id="module-81"></a>
 
@@ -1497,7 +1498,7 @@
 
 ## 静态核对
 
-- 追踪 169 个方法/处理器组合；支持字面量、允许列表、前缀拼接、后缀分发、schema 键和动作映射。
+- 追踪 168 个方法/处理器组合；支持字面量、允许列表、前缀拼接、后缀分发、schema 键和动作映射。
 - 无法解析的允许列表：0；页面直接工作区 URL 未匹配项：0。
 - 另有 4 组页面动态拼接前缀，已单列到 JSON 的 dynamicClientPrefixes；它们不计为未匹配完整路径，也不构成逐参数运行验收。
 - 完整分发链、全部证据和引用位置、参与扫描文件的 SHA-256 见同目录 JSON。源码按 UTF-8、CRLF 统一为 LF 后计算哈希，不含业务记录。

@@ -1,18 +1,20 @@
-import {useEffect,useMemo,useState,type ReactNode} from 'react'
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {Download,Plus,Search} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Dialog,DialogContent,DialogHeader,DialogDescription,DialogTitle,DialogFooter} from '@/components/ui/dialog'
 import {Input} from '@/components/ui/input'
 import {analyze,orderTypes} from '@/lib/sales-order-entry'
-import type {SalesEntryDetail,SalesEntryRow} from '@/lib/sales-order-entry-contract'
+import type {SalesEntryDetail,SalesEntryGlossary,SalesEntryRow} from '@/lib/sales-order-entry-contract'
+import {clientId} from '@/lib/client-id'
 import type {SheetKind} from '@/lib/sales-order-workbooks'
 import {glossaryCsv,glossaryKey,parseGlossaryCsv} from '@/lib/sales-order-translate'
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table'
 import {Pager} from './ledger-panels'
-import {dateTime,Empty} from './ui'
+import {dateTime,Empty,request} from './ui'
 import {choices} from './sales-order-entry-header'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {kinds,OrderPreview,PreviewTabs,sheets,usd,type Dictionary} from './sales-order-entry-preview'
+import './styles/sales-order-entry.css'
 
 export function saveFile(content:Blob,filename:string){
   const url=URL.createObjectURL(content),link=document.createElement('a')
@@ -110,21 +112,86 @@ export function FrozenOrder({data,changeVersion,download,busy}:{
   </>
 }
 
-export function GlossaryEditor({glossary,save,busy}:{glossary:Dictionary;save:(value:Dictionary)=>void;busy:boolean}){
-  const [terms,setTerms]=useState(glossary),[query,setQuery]=useState(''),[en,setEn]=useState(''),[zh,setZh]=useState(''),[message,setMessage]=useState('')
+export function companyGlossary(signal:AbortSignal):Promise<SalesEntryGlossary>{
+  return request('sales-entry-glossary',undefined,{signal})
+}
+
+export function saveCompanyGlossary(glossary:Dictionary,glossaryVersion:number,signal:AbortSignal):Promise<SalesEntryGlossary>{
+  return request('sales-entry-glossary',{token:clientId(),glossaryVersion,glossary},{signal})
+}
+
+export function CompanyGlossaryDialog({close,onUpdate}:{
+  close:()=>void;onUpdate?:(next:SalesEntryGlossary)=>void
+}){
+  const [base,setBase]=useState<SalesEntryGlossary>(),[terms,setTerms]=useState<Dictionary>({})
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0)
+  const [conflicts,setConflicts]=useState<string[]>([])
+  const active=useRef<AbortController|null>(null)
+  useEffect(()=>{
+    const controller=new AbortController()
+    active.current=controller
+    companyGlossary(controller.signal).then(next=>{
+      if(controller.signal.aborted)return
+      setBase(next);setTerms(next.glossary);onUpdate?.(next)
+    },err=>{if(!controller.signal.aborted)setError(err.message)})
+    return ()=>active.current?.abort()
+  },[retry])
+  async function save(){
+    if(!base||busy)return
+    const controller=new AbortController(),{signal}=controller
+    active.current=controller
+    setBusy(true);setError('')
+    try{
+      try{
+        const next=await saveCompanyGlossary(terms,base.glossaryVersion,signal)
+        if(!signal.aborted){onUpdate?.(next);close()}
+      }catch(err){
+        if((err as {status?:number}).status!==409)throw err
+        const next=await companyGlossary(signal)
+        if(signal.aborted)return
+        const merged={...next.glossary},overlap:string[]=[]
+        for(const key of new Set([...Object.keys(base.glossary),...Object.keys(terms)])){
+          if(terms[key]===base.glossary[key])continue
+          if(next.glossary[key]!==base.glossary[key]&&next.glossary[key]!==terms[key])overlap.push(key)
+          if(Object.hasOwn(terms,key))merged[key]=terms[key]
+          else delete merged[key]
+        }
+        onUpdate?.(next);setBase(next);setTerms(merged);setConflicts(overlap)
+        setError('已载入公司词库的最新修改，并保留你的编辑。请核对后重新保存。')
+      }
+    }catch(err){
+      if(!signal.aborted)setError((err as Error).message)
+    }finally{if(!signal.aborted)setBusy(false)}
+  }
+  return <EntryDialog title="词库维护" description="全公司共用英文颜色、工艺及中文译文。修改将用于未审核订单，已归档的单据保留审核时的译文。"
+    close={close} busy={busy} error={error}>
+    {!base?error?<Button variant="outline" onClick={()=>{setError('');setRetry(r=>r+1)}}>重试</Button>:
+      <p role="status">正在读取公司词库…</p>:<>
+      {conflicts.length>0&&<p className="soe-warning" role="alert">以下词条也被其他人修改，重新保存将采用你的编辑。{conflicts.map(key=>key+'（公司当前译文 '+(base.glossary[key]||'已删除')+'）').join('、')}</p>}
+      <GlossaryEditor terms={terms} setTerms={setTerms} busy={busy} changed={terms!==base.glossary} save={save}/>
+    </>}
+  </EntryDialog>
+}
+
+function GlossaryEditor({terms,setTerms,save,busy,changed}:{
+  terms:Dictionary;setTerms:React.Dispatch<React.SetStateAction<Dictionary>>;save:()=>void;busy:boolean;changed:boolean
+}){
+  const [query,setQuery]=useState(''),[en,setEn]=useState(''),[zh,setZh]=useState(''),[message,setMessage]=useState('')
+  const [reading,setReading]=useState(false)
   const entries=Object.entries(terms).filter(pair=>pair.join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   async function read(file:File){
+    setReading(true)
     try{
       const next=parseGlossaryCsv(await file.text())
       if(!Object.keys(next).length)throw new Error('未识别到有效词条，请检查 CSV 的英文、中文两列。')
       setTerms(prev=>({...prev,...next}))
       setMessage('已合并 '+Object.keys(next).length+' 条，保存后生效。')
-    }catch(e){setMessage((e as Error).message)}
+    }catch(e){setMessage((e as Error).message)}finally{setReading(false)}
   }
   return <>
     <div className="soe-actions">
       <Input type="search" aria-label="搜索词库" placeholder="搜索英文或中文" value={query} onChange={e=>setQuery(e.target.value)}/>
-      <Button asChild variant="outline"><label>导入 CSV<input className="sr-only" type="file" accept=".csv" onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);e.target.value=''}}/></label></Button>
+      <Button asChild variant="outline"><label>导入 CSV<input className="sr-only" type="file" accept=".csv" disabled={busy||reading} onChange={e=>{const file=e.target.files?.[0];if(file)void read(file);e.target.value=''}}/></label></Button>
       <Button variant="outline" onClick={()=>saveFile(new Blob([glossaryCsv(terms)],{type:'text/csv;charset=utf-8'}),'销售开单词库.csv')}>导出 CSV</Button>
     </div>
     <form className="soe-term" onSubmit={e=>{
@@ -133,15 +200,15 @@ export function GlossaryEditor({glossary,save,busy}:{glossary:Dictionary;save:(v
     }}>
       <Input placeholder="英文原文" aria-label="英文原文" value={en} onChange={e=>setEn(e.target.value)}/>
       <Input placeholder="中文译文" aria-label="中文译文" value={zh} onChange={e=>setZh(e.target.value)}/>
-      <Button variant="outline" disabled={!en.trim()||!zh.trim()}>添加</Button>
+      <Button variant="outline" disabled={busy||!en.trim()||!zh.trim()}>添加</Button>
     </form>
     {message&&<p role="status">{message}</p>}
     <div className="soe-terms">{entries.map(([source,target])=><div className="soe-term" key={source}>
-      <span>{source}</span><Input aria-label={source+' 的译文'} value={target} onChange={e=>setTerms({...terms,[source]:e.target.value})}/>
-      <Button size="sm" variant="ghost" onClick={()=>{const next={...terms};delete next[source];setTerms(next)}}>删除</Button>
+      <span>{source}</span><Input aria-label={source+' 的译文'} disabled={busy} value={target} onChange={e=>setTerms({...terms,[source]:e.target.value})}/>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={()=>{const next={...terms};delete next[source];setTerms(next)}}>删除</Button>
     </div>)}</div>
     <DialogFooter><span>显示 {entries.length} / {Object.keys(terms).length} 条</span>
-      <Button disabled={busy||terms===glossary} onClick={()=>save(terms)}>保存词库</Button>
+      <Button disabled={busy||reading||!changed} onClick={save}>保存词库</Button>
     </DialogFooter>
   </>
 }

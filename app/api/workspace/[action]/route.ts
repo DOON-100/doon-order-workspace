@@ -79,7 +79,7 @@ import {outsourcingCatalogGet,outsourcingCatalogPost} from '@/lib/outsourcing-ca
 import {outsourcingWorkbookGet,outsourcingWorkbookPost} from '@/lib/outsourcing-workbook-api';
 import {metalOutsourcingGet,metalOutsourcingPost} from '@/lib/metal-outsourcing-api';
 export const dynamic='force-dynamic';
-const navigationReadKinds=['member','customer_account','customer_project_team','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
+const navigationReadKinds=['member','customer_account','customer_project_team','sales_entry_grant','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
 const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
 const quoteRequestReadKinds=['member','customer_account','customer_quote_access','ar_access_grant','ie_quote_policy','quote_request','quote_request_attachment','ie_quote'] as const;
 const drawingReadKinds=['engineering_drawing','engineering_drawing_event','engineering_drawing_detail','engineering_drawing_person'] as const;
@@ -387,7 +387,7 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
  if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
- if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action));return await salesEntryPost(action,req,s,await actor(s));}
+ if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s));}
  if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
  let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}
