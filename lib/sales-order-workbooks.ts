@@ -18,17 +18,19 @@ const kingdeeFields:Field[] = KINGDEE_SALES_TEMPLATE_HEADERS.map((label,i)=>({ke
 
 function orderColumns({resolved,pColumns}:Analysis,english:boolean) {
   const fields:Field[] = []
+  const hasPart = (code:string) => resolved.some(row=>!!row.pFields[code]?.trim())
   function column(key:string,zh:string,en:string,width:number) {
     fields.push({key,label:english?en:zh,width})
   }
   function part(code:string) {
+    if (!hasPart(code)) return
     const item = parts.get(code)!
     fields.push({code,key:code,label:english?item.en:item.zh,width:code==='P67'?12:14})
   }
   column('item','件号','Item',8)
   if (resolved.some(row=>row.image)) column('image','图片','Image',16.5)
   column('drawing','图纸号','Drawing No.',14)
-  column('model','客款号','Model Code',12)
+  if (!resolved.length || resolved.some(row=>!!row.model.trim())) column('model','客款号','Model Code',12)
   if (pColumns.includes('P67')) part('P67')
   column('color','度昂色号','Doon Colour Code',11)
   column('material','材料代码','Base Material',11)
@@ -42,7 +44,9 @@ function orderColumns({resolved,pColumns}:Analysis,english:boolean) {
     column('productionQty','生产数量','',11)
   }
   column('unit','单位','Unit',8)
-  column('requestedDelivery','要求交货期','Requested Delivery',english?15:13)
+  if (!resolved.length || resolved.some(row=>!!row.requestedDelivery.trim())) {
+    column('requestedDelivery','要求交货期','Requested Delivery',english?15:13)
+  }
   if (resolved.some(row=>row.remark.trim())) column('remark','备注','Remark',18)
   if (!english) column('sourcePrice','单价','',12)
   return fields

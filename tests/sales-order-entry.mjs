@@ -267,6 +267,16 @@ assert.equal(cash.K4.w,'77.875')
 assert.equal(cash.K5.v,8.3171)
 assert.equal(cash.K5.w,'8.3171')
 draft.pColumns = pOptions.map(p=>p.code)
+const prunedPmc = buildSalesOrderPreview(draft,'pmc',baseGlossary).columns.map(c=>c.key)
+assert.ok(prunedPmc.includes('P10') && prunedPmc.includes('P67') && !prunedPmc.includes('P1') && !prunedPmc.includes('P2'))
+const sparseDraft = {
+  ...draft,order:{...draft.order,deliveryDate:''},pColumns:['P1','P10'],
+  lines:[{...first,model:'',requestedDelivery:'',urgent:false,image:'',remark:'',pFields:{P10:'Black'}}]
+}
+for (const kind of ['pmc','customer']) {
+  const cols = buildSalesOrderPreview(sparseDraft,kind,baseGlossary).columns.map(c=>c.key)
+  assert.ok(cols.includes('P10') && !cols.includes('P1') && !cols.includes('model') && !cols.includes('requestedDelivery'))
+}
 assert.equal(workbook('customer').sheet['!ref'].split(':')[0],'A1')
 const textOnly=workbook('customer',{text:'标签'.repeat(1000),images:[]}).sheet
 assert.equal(XLSX.utils.sheet_to_json(textOnly,{header:1}).slice(15).map(row=>row[0]).join(''),'标签'.repeat(1000))
