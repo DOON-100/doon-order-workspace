@@ -1,7 +1,7 @@
 'use client'
 
 import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent} from 'react'
-import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, Plus, Trash2, Undo2, X} from 'lucide-react'
+import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, ListOrdered, Plus, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Input} from '@/components/ui/input'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
@@ -24,6 +24,8 @@ type Point = {row:number;col:number}
 type Area = {start:Point;end:Point}
 type HistoryEntry = {lines:SalesLine[];zhOverrides:Record<string,string>;enOverrides?:Record<string,string>;area:Area|null}
 type TypingState = {row:number;col:number;at:number}
+type SeriesSpec = {prefix:string;start:number;width:number;suffix:string;step:number}
+type FillDrag = {startRow:number;endRow:number;col:number;series:boolean}
 type Column = {
   field: Exclude<keyof SalesLine,'urgent'|'pFields'> | 'item' | 'amount' | 'part'
   en: string
@@ -66,6 +68,30 @@ const moneyColumns:Column[] = [
 const keyOf = (column:Column) => column.code || column.field
 const maxLength = (column:Column) => column.code ? 1000 : column.field === 'remark' ? 4000 : 256
 const cellArea = (point:Point):Area => ({start:point,end:point})
+
+function parseSeriesToken(raw:string) {
+  const match = /^(.*?)(\d+)([^\d]*)$/.exec(raw.trim())
+  if (!match) return null
+  const num = Number(match[2])
+  if (!Number.isSafeInteger(num)) return null
+  return {prefix:match[1],num,width:match[2].length,suffix:match[3]}
+}
+
+function detectSeries(first:string,second?:string):SeriesSpec|null {
+  const a = parseSeriesToken(first)
+  if (!a) return null
+  if (second === undefined) return {prefix:a.prefix,start:a.num,width:a.width,suffix:a.suffix,step:1}
+  const b = parseSeriesToken(second)
+  if (!b || a.prefix !== b.prefix || a.suffix !== b.suffix || b.num === a.num) return null
+  return {prefix:a.prefix,start:a.num,width:Math.min(a.width,b.width),suffix:a.suffix,step:b.num-a.num}
+}
+
+function formatSeries(spec:SeriesSpec,offset:number) {
+  const value = spec.start + spec.step * offset
+  if (value < 0 || !Number.isSafeInteger(value)) return null
+  const digits = String(value)
+  return spec.prefix + (spec.width > digits.length ? digits.padStart(spec.width,'0') : digits) + spec.suffix
+}
 
 function readValue(line:SalesLine,column:Column,pColumns:string[]) {
   switch (column.field) {
@@ -149,6 +175,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const upload = useRef<HTMLInputElement>(null)
   const uploadRow = useRef(0)
   const dragging = useRef(false)
+  const fillDrag = useRef<FillDrag|null>(null)
   const undoStack = useRef<HistoryEntry[]>([])
   const redoStack = useRef<HistoryEntry[]>([])
   const lastTyping = useRef<TypingState|null>(null)
@@ -180,6 +207,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
   const sheet = mode === 'sheet'
   const latest = useRef({lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows})
   useLayoutEffect(() => { latest.current = {lines,zhOverrides:draft.zhOverrides,enOverrides:draft.enOverrides,onChange,disabled,area,sheet,columns,rows} })
+  const runRef = useRef<(action:'down'|'series'|'column'|'clear'|'uniform'|'paste',text?:string,origin?:Point)=>void>(() => {})
   const hidden = (col:number) => table.current?.tHead?.rows[0].cells[col]?.hasAttribute('data-excel-hidden')
   const visible = (from:number,to:number) => columns.map((_,i)=>i).filter(i=>i>=from && i<=to && !hidden(i))
   const reset = () => {setArea(null);setEditingRows(null);setPage(0);setNotice('')}
@@ -189,7 +217,21 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     sort:{value:sort,set:(value:ExcelSortState)=>{reset();setSort(value)}}}
 
   useEffect(() => {
-    const stop = () => {dragging.current = false}
+    const stop = () => {
+      dragging.current = false
+      const drag = fillDrag.current
+      fillDrag.current = null
+      if (!drag) return
+      const currentArea = latest.current.area
+      if (!currentArea) return
+      const curRows = latest.current.rows
+      const s0 = curRows.findIndex(r => r.row === drag.startRow)
+      const s1 = curRows.findIndex(r => r.row === drag.endRow)
+      const target = curRows.findIndex(r => r.row === currentArea.end.row)
+      if (s0 >= 0 && target > Math.max(s0,s1)) {
+        runRef.current(drag.series ? 'series' : 'down')
+      }
+    }
     window.addEventListener('pointerup',stop)
     window.addEventListener('pointercancel',stop)
     return () => {
@@ -344,7 +386,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     focus(row,'drawing')
   }
 
-  function batch(action:'down'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point) {
+  function batch(action:'down'|'series'|'column'|'clear'|'uniform'|'paste',matrix?:string[][],origin?:Point) {
     const targetArea = origin ? cellArea(origin) : active
     if (!targetArea || disabled) return
     const targetFirst = rows.findIndex(r=>r.row === targetArea.start.row)
@@ -365,7 +407,8 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     const pasted = matrix && !(single && targetMulti)
     const selected = pasted ? visible(targetLeft,columns.length-1) : action === 'column' ? visible(from.col,from.col) : cols
     const source = readValue(targetLine,columns[from.col],pColumns)
-    const down = action === 'down'
+    const seriesMode = action === 'series'
+    const down = action === 'down' || seriesMode
     if (!clear && !matrix && !down && from.col === 1) return
     const auto = down && !targetMulti
     const above = auto && !source.trim()
@@ -381,6 +424,24 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       setNotice('请选中单个来源格，或向下框选多行')
       return
     }
+    const baseRow = above ? targetTop-1 : targetTop
+    const colSeries = new Map<number,SeriesSpec>()
+    if (down) {
+      for (const colIndex of selected) {
+        const column = columns[colIndex]
+        if (column.options || column.field === 'item' || column.field === 'amount' || column.field === 'image') continue
+        const firstVal = readValue(rows[baseRow].line,column,pColumns)
+        if (!firstVal.trim()) continue
+        const hasTwo = !auto && targetBottom >= targetTop + 2
+        const secondVal = hasTwo ? readValue(rows[targetTop+1].line,column,pColumns) : ''
+        const detected = hasTwo && secondVal.trim() ? detectSeries(firstVal,secondVal) : seriesMode ? detectSeries(firstVal) : null
+        if (detected) colSeries.set(colIndex,detected)
+      }
+      if (seriesMode && !colSeries.size) {
+        setNotice('序列递增需要包含数字的起始值（如 C1、C01 或 1）')
+        return
+      }
+    }
     const begin = action === 'column' ? 0 : down && !above ? targetTop+1 : targetTop
     const end = pasted ? targetTop + matrix.length - 1 : action === 'column' || (auto && !above) ? rows.length - 1 : targetBottom
     const reserved = auto && !above && begin<=end && rows.slice(begin).every(record=>isBlankLine(record.line))
@@ -388,17 +449,31 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
     if (pasted && matrix[0].length > selected.length) throw new Error('粘贴列数超过表头，请先调整表头。')
     if (end >= rows.length && (sort || filtered)) throw new Error('粘贴范围超过当前可见行，请先取消筛选和排序。')
     if (end >= maxRows) throw new Error('粘贴后将超过 1000 行，请拆分订单。')
+    const stepBase = new Map<number,number>()
     for (let i = begin; i <= end; i++) {
       const row = rows[i]?.row ?? i
       let result = next[row] || newLine()
       if (auto && !above && !reserved && isBlankLine(result)) continue
       const values = pasted ? matrix[i-targetTop] : null
       for (let j = 0; j < (values?.length ?? selected.length); j++) {
-        const column = columns[selected[j]]
+        const colIndex = selected[j]
+        const column = columns[colIndex]
         if (column.field === 'item' || column.field === 'amount') continue
         if (column.field === 'image' && !clear) continue
-        const raw = clear ? '' : down ? readValue(rows[above ? targetTop-1 : targetTop].line,column,pColumns)
-          : values?.[j] ?? matrix?.[0][0] ?? source
+        let raw:string
+        if (clear) raw = ''
+        else if (down) {
+          const spec = colSeries.get(colIndex)
+          if (spec) {
+            const offset = (stepBase.get(colIndex) ?? 0) + 1
+            stepBase.set(colIndex,offset)
+            raw = formatSeries(spec,offset) ?? readValue(rows[baseRow].line,column,pColumns)
+          } else {
+            raw = readValue(rows[baseRow].line,column,pColumns)
+          }
+        } else {
+          raw = values?.[j] ?? matrix?.[0][0] ?? source
+        }
         if (!raw && values && column.field === 'lensType' && j > 0 && columns[selected[j-1]].field === 'material'
           && parseMaterial(values[j-1]).lensType) continue
         if (!clear && column.code && inactiveLensColor(column.code,lensTypeFor(result,pColumns))) {
@@ -420,7 +495,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
         return
       }
       commitLines(next)
-      setNotice('已填充 '+filled+' 个单元格，可按 Ctrl + Z 撤回')
+      setNotice((colSeries.size ? '已按序列递增填充 ' : '已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回')
       return
     }
     commitLines(next)
@@ -439,6 +514,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       setMessage((error as Error).message + ' 本次未修改任何单元格。')
     }
   }
+  runRef.current = run
 
   function paste(event:ClipboardEvent<HTMLDivElement>) {
     const target = (event.target as HTMLElement).closest<HTMLElement>('[data-soe-row]')
@@ -600,9 +676,12 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
           <Button type="button" variant="ghost" size="sm" title="撤回上一步修改 (Ctrl+Z)"
             disabled={disabled || !historySize.undo} onMouseDown={event=>event.preventDefault()} onClick={()=>restoreHistory('undo')}><Undo2/>撤回</Button>
           <Button type="button" variant="ghost" size="sm" disabled={disabled || !current.length} onClick={selectAll}>全选本页</Button>
-          <Button type="button" variant="outline" size="sm" title="向下填充明细，空格可从上一行复制 (Ctrl+D)"
+          <Button type="button" variant="outline" size="sm" title="向下填充明细，选 C1、C2 两行向下填充可自动按步长递增 (Ctrl+D)"
             disabled={disabled || !active || (!multi && active.start.col < 2)}
             onMouseDown={event=>event.preventDefault()} onClick={()=>run('down')}><ArrowDownToLine/>向下填充</Button>
+          <Button type="button" variant="outline" size="sm" title="按数字序号向下递增填充（如 C1 → C2 → C3）"
+            disabled={disabled || !active || (!multi && active.start.col < 2)}
+            onMouseDown={event=>event.preventDefault()} onClick={()=>run('series')}><ListOrdered/>序列递增</Button>
           <Button type="button" variant="outline" size="sm" title="将当前格的值填入筛选后的所有行"
             disabled={disabled || !active || active.start.col < 2} onClick={()=>run('column')}><Columns3/>整列同填</Button>
           <Button type="button" variant="ghost" size="sm" title="Delete" disabled={disabled || !active} onClick={()=>run('clear')}><Eraser/>清空选区</Button>
@@ -611,7 +690,7 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
       </div>
       <div className="soe-grid-hints">
         <span role="status">{notice}</span>
-        双击单元格右下角或 Ctrl + D 向下填充 · Shift + 单击框选多格 · Ctrl + Z 撤回 · Ctrl + Enter 统一填入 · 支持从 Excel 粘贴 · 点击件号设置交期
+        拖动或双击右下角十字柄向下填充（按住 Alt 或点「序列递增」生成 C1→C5）· 选 C1、C2 两行按 Ctrl + D 自动续号 · Shift + 单击框选多格 · Ctrl + Z 撤回 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
         <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
@@ -658,6 +737,13 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
                     }
                   }}
                   onPointerEnter={event=>{
+                    if (fillDrag.current && event.buttons === 1 && editable) {
+                      const start = {row:fillDrag.current.startRow,col:fillDrag.current.col}
+                      const nextArea = {start,end:{row,col:fillDrag.current.col}}
+                      latest.current.area = nextArea
+                      setArea(nextArea)
+                      return
+                    }
                     if (!dragging.current || event.buttons !== 1 || !active || !editable) return
                     if (row !== active.start.row || col !== active.start.col) clearTextSelection()
                     setArea({start:active.start,end:{row,col}})
@@ -671,15 +757,18 @@ export function SalesOrderEntryGrid({draft,onChange,summary,issue,disabled = fal
                   {col === 0 ? <button type="button" className="soe-row-number" title="逐行填写与交期" aria-label={'填写第 '+(row+1)+' 行'}
                     onClick={()=>switchMode('form',row)}>{row+1}</button> : editor(row,column)}
                   {!disabled && col>=2 && editable && values[col].trim() &&
-                    <span className="soe-fill-handle" data-excel-ui="" aria-hidden="true" title="双击向下填充此列"
+                    <span className="soe-fill-handle" data-excel-ui="" aria-hidden="true" title="向下拖动或双击填充（按住 Alt 序列递增，如 C1→C5）"
                       onPointerDown={event=>{
                         event.stopPropagation()
                         event.preventDefault()
                         if (event.button !== 0) return
-                        locate(row,col)
+                        const keepRange = !!(active && active.start.col === col && active.end.col === col && active.end.row === row)
+                        const startRow = keepRange ? active.start.row : row
+                        fillDrag.current = {startRow,endRow:row,col,series:event.altKey}
+                        if (!keepRange) locate(row,col)
                         event.currentTarget.parentElement?.querySelector<HTMLElement>('input,textarea')?.focus({preventScroll:true})
                       }}
-                      onDoubleClick={event=>{event.preventDefault();run('down')}}/>}
+                      onDoubleClick={event=>{event.preventDefault();run(event.altKey?'series':'down')}}/>}
                 </td>
               })}
             </tr>)}

@@ -253,6 +253,29 @@ try {
   assert.equal(await cell(5,'model').inputValue(),'M002')
   await page.keyboard.press('Control+z')
   assert.equal(await cell(5,'model').inputValue(),'')
+  // 序列递增：度昂色号填 C1，框选 5 行点「序列递增」生成 C1~C5；再测 C1、C2 框选 5 行 Ctrl+D 自动按步长续号
+  await cell(0,'color').fill('C1')
+  await cell(4,'color').click({modifiers:['Shift']})
+  await editor.locator('.soe-grid-toolbar').getByRole('button',{name:'序列递增',exact:true}).click()
+  assert.deepEqual(
+    await editor.locator('[data-soe-row] [data-field="color"] input[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
+    ['C1','C2','C3','C4','C5']
+  )
+  await page.keyboard.press('Control+z')
+  await cell(0,'color').fill('C1')
+  await cell(1,'color').fill('C2')
+  await cell(0,'color').click()
+  await cell(4,'color').click({modifiers:['Shift']})
+  await page.keyboard.press('Control+d')
+  assert.deepEqual(
+    await editor.locator('[data-soe-row] [data-field="color"] input[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
+    ['C1','C2','C3','C4','C5']
+  )
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  await cell(0,'color').fill('C01')
+  await cell(1,'color').fill('C02')
   await paste(cell(2,'drawing'),'\t\r\n\t\r\n\t')
   console.log('PASS 单格双击十字填充柄、按钮和 Ctrl+D 直接填充（无弹窗），覆盖与预留行均可 Ctrl+Z 撤回')
   await cell(0,'drawing').click()
