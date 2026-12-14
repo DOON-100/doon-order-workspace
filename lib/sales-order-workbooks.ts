@@ -108,8 +108,9 @@ function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Rec
       const qty = moni ? line.quantity : line.productionQty
       const price = moni ? line.sourcePrice : line.kingdeePrice
       const tax = moni ? 0 : 13
+      const custBillNo = legacy ? order.customerPo : order.po
       return [order.po,order.billDate,order.customer,order.salesperson,currency,rate,order.transactionType,materialCode(line),
-        line.unit,qty,price,tax,line.sourcePrice===0?'是':'否',date,order.customerPo]
+        line.unit,qty,price,tax,line.sourcePrice===0?'是':'否',date,custBillNo]
     }
     const due = line.requestedDelivery
     const values:Record<string,Cell> = {

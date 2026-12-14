@@ -360,7 +360,7 @@ try {
   const exports=[
     ['PMC 生产单（中文）','生产单',['D001','黑','待复','订单数量','生产数量']],
     ['客户确认单（英文）','客户确认单',['D001','Black','TBC','PCS']],
-    ['金蝶模板','金蝶模板',['CP-AC-SYNWEB-D001-M001-黑-C01','SYN-PO-01']]
+    ['金蝶模板','金蝶模板',['CP-AC-SYNWEB-D001-M001-黑-C01',firstPo]]
   ]
   for (const [label,title,values] of exports) {
     await panel.getByRole('tab',{name:label,exact:true}).click()
