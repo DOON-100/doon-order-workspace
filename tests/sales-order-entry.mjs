@@ -9,9 +9,9 @@ const output = await build({
 })
 const sales = await import('data:text/javascript;base64,'+Buffer.from(output.outputFiles[0].contents).toString('base64'))
 const {
-  newOrder,newLine,analyze,currentSalesFormatVersion,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
+  newOrder,newLine,analyze,currentSalesFormatVersion,formatUrgentNoteLine,isBlankLine,lineAmount,lensTypeFor,normalizeLens,normalizeMoney,normalizeUnit,parseMaterial,
   transactionTypes,doonUnitPrice,calcProductionQty,kingdeeDeliveryDate,buildSalesOrderPreview,buildSalesOrderXlsx,baseGlossary,pOptions,
-  translate,translateToEnglish,preservesCodes,validZhTranslation,validEnTranslation,zhKey,glossaryCsv,parseGlossaryCsv
+  translate,translateOrderNoteForEnglish,translateToEnglish,preservesCodes,validZhTranslation,validEnTranslation,zhKey,glossaryCsv,parseGlossaryCsv
 } = sales
 
 assert.equal(newOrder().styleCode,'CP')
@@ -108,11 +108,14 @@ assert.equal(report.totalProductionQty,64)
 assert.equal(report.total,155.96)
 assert.equal(analyze({...draft,order:{...draft.order,billDate:'2026-02-29'}}).issues[0].field,'billDate')
 assert.equal(analyze({...draft,order:{...draft.order,deliveryDate:'2025-12-31'}}).issues[0].field,'deliveryDate')
-const urgentHeaderDraft = {...draft,order:{...draft.order,deliveryDate:'加急'},lines:[{...first,requestedDelivery:'',urgent:false}]}
+const urgentHeaderDraft = {...draft,order:{...draft.order,deliveryDate:'2026-01-20',urgent:true},lines:[{...first,requestedDelivery:'',urgent:false}]}
 assert.deepEqual(analyze(urgentHeaderDraft).issues,[])
 assert.equal(analyze(urgentHeaderDraft).resolved[0].urgent,true)
-assert.equal(analyze(urgentHeaderDraft).resolved[0].requestedDelivery,'加急')
-assert.equal(buildSalesOrderPreview(urgentHeaderDraft,'customer',baseGlossary).rows[0][buildSalesOrderPreview(urgentHeaderDraft,'customer',baseGlossary).columns.findIndex(c=>c.key==='requestedDelivery')],'URGENT')
+assert.equal(analyze(urgentHeaderDraft).resolved[0].requestedDelivery,'加急 2026-01-20')
+assert.equal(buildSalesOrderPreview(urgentHeaderDraft,'customer',baseGlossary).rows[0][buildSalesOrderPreview(urgentHeaderDraft,'customer',baseGlossary).columns.findIndex(c=>c.key==='requestedDelivery')],'URGENT 2026-01-20')
+assert.equal(formatUrgentNoteLine('2026-01-20'),'加急订单，要求出货日期：2026-01-20')
+assert.equal(translateOrderNoteForEnglish(formatUrgentNoteLine('2026-01-20')),'URGENT ORDER, Requested Delivery Date: 2026-01-20')
+assert.equal(translateOrderNoteForEnglish(formatUrgentNoteLine('')),'URGENT ORDER (Requested Delivery Date TBC)')
 assert.equal(analyze({...draft,lines:[newLine(),{...first,quantity:''}]}).issues[0].row,1)
 assert.equal(analyze({...draft,lines:[{...first,quantity:'0.5'}]}).issues[0].field,'quantity')
 assert.equal(analyze({...draft,order:{...draft.order,transactionType:'其他'}}).issues[0].field,'transactionType')

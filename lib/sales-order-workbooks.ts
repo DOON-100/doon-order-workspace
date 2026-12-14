@@ -1,4 +1,4 @@
-import {analyze,salesDate,validSalesDate,type SalesDraft} from './sales-order-entry'
+import {analyze,salesDate,translateOrderNoteForEnglish,validSalesDate,type SalesDraft} from './sales-order-entry'
 import {isTbc,pOptions,translate,translateToEnglish,unitNames,validEnTranslation,validZhTranslation,zhKey} from './sales-order-translate'
 import {baseGlossary} from './sales-order-glossary'
 import {KINGDEE_SALES_TEMPLATE_HEADERS} from './sales-order-kingdee-fields'
@@ -65,9 +65,11 @@ function plusDays(value:string,days:number) {
 }
 
 export function kingdeeDeliveryDate(billDate:string,delivery:string,urgent:boolean,today=salesDate()) {
-  if (urgent) return plusDays(today,10)
+  const clean = delivery.replace(/^加急\s*/,'').trim()
   const cap = plusDays(billDate,105)
-  return validSalesDate(delivery) && delivery<cap ? delivery:cap
+  if (validSalesDate(clean)) return clean<cap ? clean:cap
+  if (urgent) return plusDays(today,10)
+  return cap
 }
 
 function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Record<string,string>,account:KingdeeAccount='doon'):OrderSheet {
@@ -117,7 +119,7 @@ function buildSheet(report:Analysis,draft:SalesDraft,kind:SheetKind,glossary:Rec
       item:line.item,image:line.image,drawing:line.drawing,model:line.model,color:line.color,material:line.material,
       sourcePrice:line.sourcePrice,quantity:line.quantity,sourceAmount:line.sourceAmount,productionQty:line.productionQty,
       unit:english?unitNames[line.unit]||line.unit:line.unit,remark:line.remark,
-      requestedDelivery:isTbc(due)?(english?'TBC':'待复'):line.urgent&&english?'URGENT':due,
+      requestedDelivery:isTbc(due)?(english?'TBC':'待复'):line.urgent&&english?due.replace(/^加急/,'URGENT'):due,
     }
     return columns.map(({key,code})=>code?partValue(line,code):values[key])
   })
@@ -134,7 +136,8 @@ export function buildSalesOrderXlsx(draft:SalesDraft,kind:SheetKind,glossary:Rec
   const po = report.outputOrder.po.trim().replace(/[\\/:*?"<>|]/g,'_')
   if (!po || !reviewer.trim()) throw new Error('请先完成开单审核')
   const filename = kind==='kingdee'?(account==='moni'?'销售订单-'+po+'-魔你账套-金蝶导入.xlsx':'销售订单-'+po+'-金蝶导入.xlsx'):'PO#'+po+(kind==='customer'?'-EN':'-PMC')+'.xlsx'
-  const note = kind!=='kingdee' && (draft.note?.text.trim() || draft.note?.images.length) ? draft.note : undefined
+  const rawNote = kind!=='kingdee' && (draft.note?.text.trim() || draft.note?.images.length) ? draft.note : undefined
+  const note = rawNote && kind==='customer' ? {...rawNote,text:translateOrderNoteForEnglish(rawNote.text)} : rawNote
   const bytes = writeOrderSheet(buildSheet(report,draft,kind,glossary,account),report,kind,reviewer,note,isLegacySalesFormat(draft))
   return {filename,bytes}
 }

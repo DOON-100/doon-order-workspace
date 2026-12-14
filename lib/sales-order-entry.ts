@@ -7,6 +7,7 @@ export type SalesOrder = {
   salesperson: string
   billDate: string
   deliveryDate: string
+  urgent?: boolean
   collection: string
   orderType: string
   transactionType?: string
@@ -64,7 +65,31 @@ export function salesDate(date = new Date()) {
   return date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})
 }
 
+export function addSalesDays(baseDate:string,days:number) {
+  const base = validSalesDate(baseDate) ? baseDate : salesDate()
+  const date = new Date(base+'T00:00:00Z')
+  date.setUTCDate(date.getUTCDate()+days)
+  return date.toISOString().slice(0,10)
+}
+
 export const isUrgentDelivery = (value:string) => /^(?:加急|URGENT)$/i.test(value.trim())
+
+export function formatUrgentNoteLine(deliveryDate:string) {
+  const clean = deliveryDate.trim()
+  return validSalesDate(clean) ? '加急订单，要求出货日期：'+clean : '加急订单（请补充要求出货日期）'
+}
+
+export function translateOrderNoteForEnglish(text:string) {
+  return text.split(/\r?\n/).map(line => {
+    const trimmed = line.trim()
+    const dated = /^加急订单，要求出货日期：(\d{4}-\d{2}-\d{2})$/.exec(trimmed)
+    if (dated) return 'URGENT ORDER, Requested Delivery Date: ' + dated[1]
+    if (trimmed === '加急订单（请补充要求出货日期）') return 'URGENT ORDER (Requested Delivery Date TBC)'
+    const legacy = /^加急订单（(\d{4}-\d{2}-\d{2})）$/.exec(trimmed)
+    if (legacy) return 'URGENT ORDER (' + legacy[1] + ')'
+    return line
+  }).join('\n')
+}
 
 export function salesPoPrefix(year:string,customer:string) {
   return customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
@@ -234,8 +259,10 @@ export function analyze({order,lines,pColumns,layoutReady}:SalesDraft) {
     if (amount!==null) cents += amount
     if (quantity!==null) totalQuantity += quantity
     if (cents>BigInt(Number.MAX_SAFE_INTEGER)) issue('金额超过安全精度，请拆分订单','sourcePrice',index)
-    const urgent = line.urgent || (!line.requestedDelivery.trim() && isUrgentDelivery(order.deliveryDate))
-    const requestedDelivery = urgent?'加急':line.requestedDelivery.trim() || order.deliveryDate
+    const headerUrgent = !!order.urgent || isUrgentDelivery(order.deliveryDate)
+    const urgent = line.urgent || (!line.requestedDelivery.trim() && headerUrgent)
+    const rawDue = line.requestedDelivery.trim() || (isUrgentDelivery(order.deliveryDate) ? '' : order.deliveryDate)
+    const requestedDelivery = urgent ? (rawDue && !isTbc(rawDue) ? '加急 '+rawDue : '加急') : rawDue
     if (!urgent && invalidDue(line.requestedDelivery.trim())) issue('要求交期须为有效日期或 TBC，且不早于单据日期','requestedDelivery',index)
     const production = calcProductionQty(order.orderType,quantity)
     if (production.productionQty!==null && production.productionQty>1e9) issue('含损耗生产数量不能超过 10 亿','quantity',index)

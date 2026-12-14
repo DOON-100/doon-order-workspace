@@ -144,7 +144,7 @@ const draftSchema=z.object({
     images:z.array(imageData.min(1)).max(orderNoteImageLimit)
   }).strict().optional(),
   order:z.object({
-    po:field,customerPo:field,customer:field,salesperson:field,billDate:field,deliveryDate:field,
+    po:field,customerPo:field,customer:field,salesperson:field,billDate:field,deliveryDate:field,urgent:z.boolean().optional(),
     collection:field,orderType:field,styleCode:field,transactionType:z.enum(['赊销','现销']).optional(),customerGrade:field,qualityGrade:field,reviewedAt:field.optional(),formatVersion:z.number().int().positive().optional()
   }).strict(),
   lines:z.array(z.object({

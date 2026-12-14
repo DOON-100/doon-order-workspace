@@ -3,7 +3,7 @@ import {ArrowRight, Check, ListFilter, Search} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {DatePickerInput,normalizedPickerDate} from '@/components/ui/date-picker-input'
 import {Input} from '@/components/ui/input'
-import {isUrgentDelivery,orderTypes,styleCodes,type SalesOrder} from '@/lib/sales-order-entry'
+import {addSalesDays,isUrgentDelivery,orderTypes,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryCustomer,SalesEntryData} from '@/lib/sales-order-entry-contract'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {SalesEntryPicker} from './sales-order-entry-picker'
@@ -16,11 +16,9 @@ export function SalesEntryDate({label,value,onChange,minDate,disabled=false}:{
   label:string;value:string;onChange:(value:string)=>void;minDate?:string;disabled?:boolean
 }) {
   const tbc=minDate!==undefined && isTbc(value)
-  const urgent=minDate!==undefined && isUrgentDelivery(value)
-  const locked=tbc||urgent
   const normal=normalizedPickerDate(value)??value.trim()
-  return <DatePickerInput ariaLabel={label} value={locked?'':value} minDate={minDate}
-    disabled={disabled||locked} placeholder={urgent?'加急':tbc?'TBC 待复':'YYYY-MM-DD'} selectOnFocus
+  return <DatePickerInput ariaLabel={label} value={tbc?'':value} minDate={minDate}
+    disabled={disabled||tbc} placeholder={tbc?'TBC 待复':'YYYY-MM-DD'} selectOnFocus
     onChange={onChange} onBlur={()=>{if(normal!==value)onChange(normal)}}/>
 }
 
@@ -60,10 +58,16 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,po
       {pick('qualityGrade','品质等级',choices(['3Q+','3Q','2Q','1Q','Q','']))}
       {input('customerPo','客户原 PO','有客户原 PO 时填写')}
       {field('deliveryDate','默认要求交期',<div className="soe-due">
-        <SalesEntryDate label="默认要求交期" minDate={order.billDate} value={order.deliveryDate} onChange={deliveryDate=>onChange({deliveryDate})}/>
+        <SalesEntryDate label="默认要求交期" minDate={order.billDate} value={isUrgentDelivery(order.deliveryDate)?'':order.deliveryDate}
+          onChange={deliveryDate=>onChange({deliveryDate})}/>
         <div className="soe-due-checks">
-          <label><input type="checkbox" checked={isTbc(order.deliveryDate)} onChange={e=>onChange({deliveryDate:e.target.checked?'TBC':''})}/>TBC 待复</label>
-          <label><input type="checkbox" checked={isUrgentDelivery(order.deliveryDate)} onChange={e=>onChange({deliveryDate:e.target.checked?'加急':''})}/>加急</label>
+          <label><input type="checkbox" checked={isTbc(order.deliveryDate)} onChange={e=>onChange({deliveryDate:e.target.checked?'TBC':'',urgent:false})}/>TBC 待复</label>
+          <label><input type="checkbox" checked={!!order.urgent||isUrgentDelivery(order.deliveryDate)} onChange={e=>onChange({
+            urgent:e.target.checked,
+            deliveryDate:e.target.checked
+              ?(validSalesDate(order.deliveryDate)?order.deliveryDate:addSalesDays(order.billDate,10))
+              :(isUrgentDelivery(order.deliveryDate)?'':order.deliveryDate)
+          })}/>加急</label>
         </div>
       </div>)}
       {input('collection','Collection / 系列','如 2026 AW')}
