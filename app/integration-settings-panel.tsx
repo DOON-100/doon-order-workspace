@@ -2,11 +2,12 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
-import {RefreshCw} from 'lucide-react';
+import {ChevronRight,History,RefreshCw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Textarea} from '@/components/ui/textarea';
-import {personnelTypeOf,type Member} from '@/lib/domain';
+import {personnelTypeOf,type CustomerAccount,type Member} from '@/lib/domain';
+import {CPSearchSelect} from './customer-project-search-select';
 import {Field,Input,dateTime} from './ui';
 import {useDirtyChange} from './use-dirty-change';
 import './styles/integration-settings.css';
@@ -60,8 +61,8 @@ function parseScopes(value:string):Record<string,string[]>|null{
  }catch{return null;}
 }
 
-type ControlProps={field:SettingField;value:string;members:Member[];disabled:boolean;onChange:(value:string)=>void};
-function MemberScopes({field,value,members,onChange}:ControlProps){
+type ControlProps={field:SettingField;value:string;members:Member[];accounts:CustomerAccount[];onChange:(value:string)=>void};
+function MemberScopes({field,value,members,accounts,onChange}:ControlProps){
  const people=members.filter(m=>m.active&&m.role!=='admin'&&personnelTypeOf(m)==='internal');
  const scopes=parseScopes(value);
  const [selected,setSelected]=useState('');
@@ -81,27 +82,43 @@ function MemberScopes({field,value,members,onChange}:ControlProps){
   setDraft({memberId,encoded,text});
   onChange(encoded);
  }
- const text=draft?.memberId===memberId&&draft.encoded===value?draft.text:scopes[memberId]?.join('\n')??'';
+ const granted=scopes[memberId]??[];
+ const text=draft?.memberId===memberId&&draft.encoded===value?draft.text:granted.join('\n');
+ const clients=new Map<string,{label:string;value:string}|null>();
+ for(const {customerCode,customer,active} of accounts){
+  const code=customerCode?.trim();
+  if(!active||!code)continue;
+  const key=code.toUpperCase();
+  clients.set(key,clients.has(key)?null:{value:code,label:code+' · '+customer});
+ }
+ for(const code of granted)clients.delete(code.toUpperCase());
+ const options=[...clients.values()].filter(item=>item!==null);
  return <div className="hf-form-grid">
-  <Field label="授权成员">
-   <select className="hf-select" aria-label="授权成员" value={memberId} onChange={e=>{setSelected(e.target.value);setDraft(null);}}>
-    {people.map(person=><option key={person.id} value={person.id}>
-     {person.name}{person.username?'（'+person.username+'）':''} · {scopes[person.id]?.length||0} 个客户
-    </option>)}
-   </select>
-  </Field>
+  <div className="integration-member">
+   <Field label="授权成员">
+    <select className="hf-select" aria-label="授权成员" value={memberId} onChange={e=>{setSelected(e.target.value);setDraft(null);}}>
+     {people.map(person=><option key={person.id} value={person.id}>
+      {person.name}{person.username?'（'+person.username+'）':''} · {scopes[person.id]?.length||0} 个客户
+     </option>)}
+    </select>
+   </Field>
+   {options.length>0&&<Field label="添加客户">
+    <CPSearchSelect key={memberId+':'+granted.length} label="添加客户" value="" options={options}
+     onChange={code=>{if(code)edit([...granted,code].join('\n'));}}/>
+   </Field>}
+  </div>
   <Field label="客户代码">
    <Textarea aria-label="客户代码" rows={3} value={text} onChange={e=>edit(e.target.value)} onBlur={()=>setDraft(null)}/>
-   <small className="subtitle">每行一个，清空后取消该成员的 MES 查看权限。</small>
+   <small className="subtitle">可批量粘贴，每行一个。清空后保存会取消该成员的 MES 查看权限。</small>
   </Field>
  </div>;
 }
 
 function SettingControl(props:ControlProps){
- const {field,value,onChange,disabled}=props;
+ const {field,value,onChange}=props;
  const {label,type,hint}=field;
  const withSeconds=type==='time'&&field.key.startsWith('DOON_MES_');
- if(type==='toggle')return <div className="field">
+ if(type==='toggle')return <div className="integration-toggle">
   <label className="flex items-center gap-2">
    <input type="checkbox" aria-label={label} checked={value==='1'} onChange={e=>onChange(e.target.checked?'1':'0')}/>
    {label}
@@ -109,19 +126,18 @@ function SettingControl(props:ControlProps){
   {hint&&<small className="subtitle">{hint}</small>}
  </div>;
  if(field.key==='DOON_MES_MEMBER_SCOPES')return <div className="field wide">
-  <strong>{label}</strong>
-  {hint&&<small className="subtitle">{hint}</small>}
   <MemberScopes {...props}/>
+  {hint&&<small className="subtitle">{hint}</small>}
  </div>;
- return <Field label={label}>
+ return <Field label={label} wide={field.key==='DOON_IE_WORKSPACE_URL'||field.key==='DOON_DEEPSEEK_API_KEY'}>
   {type==='select'?<select className="hf-select" aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
    {field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
   </select>:type==='secret'?<Input
    type="password" aria-label={label} autoComplete="new-password" spellCheck={false}
-   placeholder={field.present?'已设置，留空保留':'未设置'} value={value} onChange={e=>onChange(e.target.value)}
+   placeholder={field.present?'已设置，留空不更改':'尚未设置'} value={value} onChange={e=>onChange(e.target.value)}
   />:<Input
    aria-label={label} autoComplete="off" spellCheck={false}
-   disabled={disabled} type={type==='json'?'text':type} step={withSeconds?1:undefined} value={value}
+   type={type==='json'?'text':type} step={withSeconds?1:undefined} value={value}
    onChange={e=>{
     const input=e.target.value;
     if(type!=='time')onChange(input);
@@ -129,7 +145,9 @@ function SettingControl(props:ControlProps){
     else onChange(input.slice(0,5));
    }}
   />}
-  {hint&&<small className="subtitle">{hint}</small>}
+  {field.key==='DOON_MES_BASE_URL'&&!field.options?.some(option=>option.value)
+   ?<small className="subtitle">暂无可选地址，请先在服务器上允许 MES 地址。</small>
+   :hint&&<small className="subtitle">{hint}</small>}
  </Field>;
 }
 
@@ -169,7 +187,27 @@ function inactive(field:SettingField,mode?:string){
  return !!mode&&!!supplierModes[field.key]&&supplierModes[field.key]!==mode;
 }
 
-export default function IntegrationSettingsPanel({members,onDirtyChange}:{members:Member[];onDirtyChange:(dirty:boolean)=>void}){
+function groupSummary(group:string,values:Record<string,string>){
+ switch(group){
+  case '自动同步':return values.DOON_MES_SYNC_ENABLED==='1'?'每 '+values.DOON_MES_SYNC_INTERVAL_SECONDS+' 秒同步一次':'已关闭';
+  case '报工范围':{
+   const {DOON_MES_DEPARTMENT_ID:line,DOON_MES_SHIFT_START:start,DOON_MES_SHIFT_END:end}=values;
+   if(!line&&!start&&!end)return '全部产线和班次';
+   return line&&start&&end?'产线 '+line+' · '+start+' 至 '+end:'请同时填写产线和班次';
+  }
+  case '历史回补':return '报工从 '+values.DOON_MES_HISTORY_START+' 开始';
+  case '成员授权':{
+   const scopes=parseScopes(values.DOON_MES_MEMBER_SCOPES);
+   return scopes?Object.values(scopes).filter(codes=>codes.length).length+' 名成员已授权':'授权格式异常';
+  }
+  case '采购未上货':return values.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1'?'每天 '+values.DOON_KINGDEE_PENDING_DAILY_COUNT+' 次':'已关闭';
+  case '供应商':
+   if(values.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED!=='1')return '已关闭';
+   return values[supplierMode]==='daily'?'按日同步':'每 '+values.DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS+' 秒同步一次';
+ }
+}
+
+export default function IntegrationSettingsPanel({members,accounts=[],onDirtyChange}:{members:Member[];accounts?:CustomerAccount[];onDirtyChange:(dirty:boolean)=>void}){
  const cache=useQueryClient();
  const [settings,setSettings]=useState<Settings|null>(null);
  const [selected,setSelected]=useState<Section['id']>('mes');
@@ -308,7 +346,15 @@ export default function IntegrationSettingsPanel({members,onDirtyChange}:{member
  </section>;
 
  const changeLabels=section.fields.filter(field=>field.key in changes).map(field=>field.label);
- const mode=changes[supplierMode]??section.fields.find(field=>field.key===supplierMode)?.value;
+ const values=Object.fromEntries(section.fields.map(f=>[f.key,changes[f.key]??savedValue(f)]));
+ const [connection,...groups]=groupFields(section.fields.filter(f=>!inactive(f,values[supplierMode])));
+ const history=settings.history.filter(entry=>entry.section===section.label);
+ function controls([label,fields]:[string,SettingField[]]){
+  return <fieldset aria-label={label} disabled={busy} className="hf-form-grid">
+   {fields.map(field=><SettingControl key={field.key} field={field} members={members} accounts={accounts}
+    value={values[field.key]} onChange={value=>change(field,value)}/>)}
+  </fieldset>;
+ }
  const confirmDescription={
   save:'将更新 '+section.label+' 的'+changeLabels.join('、')+'。',
   reset:'将移除 '+section.label+' 的网页配置，改用服务器配置。',
@@ -324,50 +370,59 @@ export default function IntegrationSettingsPanel({members,onDirtyChange}:{member
    </div>
    <Button variant="outline" disabled={busy||dirty} onClick={()=>void run('load')}><RefreshCw size={16}/>刷新配置</Button>
   </div>
-  <article className="panel section-pad">
-   <header className="hf-row">
-    <div>
-     <h2>{section.label}</h2>
+  <article className="panel integration-editor" key={selected}>
+   <header className="integration-toolbar">
+    <div className="hf-row">
      <div className="hf-actions">
-      <span className={'pill '+(section.enabled?'green':'')}>{section.enabled?'已启用':'未启用'}</span>
-      <span className="pill">{section.configured?'已配置':'配置不完整'}</span>
+      <h2>{section.label}</h2>
+      <span className={'pill '+(section.enabled&&section.configured?'green':'')}>
+       {section.enabled?'已启用':'已停用'}
+      </span>
+      {(!section.configured||!section.enabled)&&<span className="subtitle">{section.configured?'已配置':'配置不完整'}</span>}
       <span className="subtitle">{section.source==='web'?'网页配置':'服务器配置'}</span>
+      {dirty&&<span className="integration-unsaved">有未保存的修改</span>}
+     </div>
+     <div className="hf-actions">
+      {dirty&&<Button variant="ghost" disabled={busy} onClick={()=>setConfirmation('discard')}>{actionLabels.discard}</Button>}
+      <Button variant="outline" disabled={busy||conflict} onClick={()=>void run('test')}>{pending==='test'?'测试中…':actionLabels.test}</Button>
+      <Button disabled={busy||!dirty||conflict} onClick={()=>setConfirmation('save')}>{pending==='save'?'保存中…':actionLabels.save}</Button>
      </div>
     </div>
-    <p className="subtitle">{section.status}</p>
-   </header>
-   {groupFields(section.fields).map(([label,fields])=><fieldset key={label} disabled={busy} className="hf-block">
-    <legend>{label}</legend>
-    <div className={fields.length===3||fields.length>5?'hf-form-grid integration-columns':'hf-form-grid'}>
-     {fields.map(field=><SettingControl key={field.key} field={field} members={members} disabled={inactive(field,mode)}
-      value={changes[field.key]??savedValue(field)} onChange={value=>change(field,value)}/>)}
-    </div>
-   </fieldset>)}
-   <div className="integration-actions">
     {error&&<p role="alert" className="hf-error">{error}{conflict&&(dirty?' 请放弃修改后重新读取配置。':' 请刷新配置。')}</p>}
     {notice&&<p role="status" className="integration-notice">{notice}</p>}
-    <div className="hf-actions">
-     <Button variant="outline" disabled={busy||conflict} onClick={()=>void run('test')}>{pending==='test'?'测试中…':actionLabels.test}</Button>
-     <Button disabled={busy||!dirty||conflict} onClick={()=>setConfirmation('save')}>{pending==='save'?'保存中…':actionLabels.save}</Button>
-     {dirty&&<Button variant="ghost" disabled={busy} onClick={()=>setConfirmation('discard')}>{actionLabels.discard}</Button>}
-    </div>
-   </div>
+   </header>
+   {!['已停用','已启用'].includes(section.status)&&<p className="integration-status">
+    {section.status.split(' · ').map(item=><span key={item}>{item}</span>)}
+   </p>}
+   {controls(connection)}
+   {groups.map(group=>{
+    const [label,fields]=group;
+    return <details className="integration-group" key={label}>
+     <summary>
+      <ChevronRight size={16} aria-hidden/>
+      <strong>{label}</strong>
+      {fields.some(f=>f.key in changes)&&<span className="integration-unsaved">未保存</span>}
+      <span className="subtitle">{groupSummary(label,values)}</span>
+     </summary>
+     {controls(group)}
+    </details>;
+   })}
   </article>
-  <section className="panel section-pad">
-   <div className="hf-row">
-    <strong>配置版本</strong>
-    <div className="hf-actions">
-     <Button variant="outline" disabled={busy||dirty||conflict||!section.canRollback} onClick={()=>setConfirmation('rollback')}>{actionLabels.rollback}</Button>
-     <Button variant="outline" disabled={busy||dirty||conflict||section.source!=='web'} onClick={()=>setConfirmation('reset')}>{actionLabels.reset}</Button>
-    </div>
+  <details key={selected+'-history'} className="panel integration-group integration-history">
+   <summary>
+    <History size={16} aria-hidden/>
+    <strong>操作记录与恢复</strong>
+    <span className="subtitle">{history.length?section.label+' · '+history.length+' 条记录':'暂无操作记录'}</span>
+    <ChevronRight size={16} aria-hidden/>
+   </summary>
+   <div className="hf-actions">
+    <Button variant="outline" disabled={busy||dirty||conflict||!section.canRollback} onClick={()=>setConfirmation('rollback')}>{actionLabels.rollback}</Button>
+    <Button variant="outline" disabled={busy||dirty||conflict||section.source!=='web'} onClick={()=>setConfirmation('reset')}>{actionLabels.reset}</Button>
    </div>
-   <details className="hf-block">
-    <summary>操作记录</summary>
-    {settings.history.length?settings.history.map((entry,i)=><p key={i} className="subtitle">
-     {dateTime(entry.at)} · {entry.actor} · {entry.section} · {entry.action}
-    </p>):<p className="subtitle">暂无操作记录</p>}
-   </details>
-  </section>
+   {history.map((entry,i)=><p key={i} className="subtitle">
+    {dateTime(entry.at)} · {entry.actor} · {entry.action}
+   </p>)}
+  </details>
   <Dialog open={!!confirmation} onOpenChange={open=>{if(!open)closeDialog();}}>
    {confirmation&&<DialogContent>
     <DialogHeader>

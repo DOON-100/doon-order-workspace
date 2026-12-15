@@ -145,6 +145,7 @@ async function browserChecks(state,viewer){
  await management.locator('[data-nav-id="settings"]').click();
  const panel=page.locator('[data-integration-settings]');
  const button=name=>panel.getByRole('button',{name,exact:true});
+ const group=name=>panel.locator('summary').filter({hasText:name});
  const input=key=>panel.getByLabel(field(state,key).label,{exact:true});
  const gate=Promise.withResolvers();
  await page.route(origin+endpoint,async route=>{await gate.promise;await route.continue();},{times:1});
@@ -162,9 +163,10 @@ async function browserChecks(state,viewer){
   }
   if(section.id==='kingdee'){
    const mode=panel.getByLabel('同步方式',{exact:true}),every=panel.getByLabel('按间隔执行（秒）',{exact:true});
-   assert(await every.isDisabled());
+   await group('供应商').click();
+   assert.equal(await every.count(),0);
    await mode.selectOption('interval');
-   assert(await panel.getByLabel('每日开始时间',{exact:true}).isDisabled());
+   assert.equal(await panel.getByLabel('每日开始时间',{exact:true}).count(),0);
    await every.fill('600');
    await button('保存配置').click();
    await page.getByRole('dialog').getByRole('button',{name:'确认保存'}).click();
@@ -177,17 +179,62 @@ async function browserChecks(state,viewer){
  }
  clean(await panel.innerText());
  const seconds=input(interval);
- assert.equal(await seconds.inputValue(),'60');
+ assert.equal(await panel.locator('details[open]').count(),0);
+ assert.match(await group('自动同步').innerText(),/60 秒/);
  const urls=input('DOON_MES_BASE_URL');
  assert.deepEqual(await urls.locator('option').allTextContents(),[env.DOON_MES_BASE_URL,'https://allowed.example.com/lightmesapi']);
  const statuses=input('DOON_MES_WORKORDER_STATUSES');
  assert.equal(await statuses.inputValue(),'3');
- const people=panel.getByLabel('授权成员',{exact:true});
- await people.locator('option').filter({hasText:'合成成员'}).waitFor({state:'attached'});
+ const credential=input('DOON_MES_ACCESS_KEY_SECRET');
+ async function checkToolbar(width,height){
+  await page.setViewportSize({width,height});
+  if(width<540)await page.waitForFunction(()=>document.querySelector('[data-integration-settings]').getBoundingClientRect().x<24);
+  await credential.evaluate(node=>new Promise(done=>requestAnimationFrame(()=>{
+   node.scrollIntoView({block:'center'});
+   requestAnimationFrame(done);
+  })));
+  const secret=await credential.boundingBox(),save=await button('保存配置').boundingBox();
+  assert(secret.y>save.y+save.height&&secret.y+secret.height<=height);
+  const banner=await page.getByLabel('模拟测试提示').boundingBox();
+  assert(save.y>=banner.y+banner.height&&save.y+save.height<=height);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  console.log('Credential and save button visible at '+width+'px, distance '+Math.round(secret.y-save.y)+'px');
+ }
+ await checkToolbar(1366,768);
+ await page.evaluate(()=>window.scrollTo(0,0));
  await page.screenshot({path:path.join(root,'desktop.png'),fullPage:true});
  await panel.screenshot({path:path.join(root,'mes.png')});
+ await checkToolbar(390,844);
+ await panel.locator('article').evaluate(el=>{
+  const header=document.querySelector('[aria-label="模拟测试提示"]');
+  window.scrollBy(0,el.getBoundingClientRect().top-header.getBoundingClientRect().bottom);
+ });
+ await page.screenshot({path:path.join(root,'mobile.png')});
+ await page.setViewportSize({width:1366,height:880});
  console.log('Synthetic screenshots: '+path.relative(process.cwd(),root));
+ await group('自动同步').press('Enter');
+ assert(await seconds.isVisible());
+ assert.equal(await seconds.inputValue(),'60');
+ await group('历史回补').click();
+ assert(await input('DOON_MES_HISTORY_START').isVisible());
+ await group('报工范围').click();
+ assert(await input('DOON_MES_DEPARTMENT_ID').isVisible());
+ await group('成员授权').click();
+ const people=panel.getByLabel('授权成员',{exact:true});
+ await people.locator('option').filter({hasText:'合成成员'}).waitFor({state:'attached'});
  const codes=panel.getByLabel('客户代码',{exact:true});
+ const customer=panel.getByRole('combobox',{name:'添加客户'});
+ await customer.fill('合成客户');
+ await page.getByRole('option',{name:'A · 合成客户甲'}).waitFor();
+ assert.equal(await page.getByRole('option',{name:/合成客户/}).count(),1);
+ await page.getByRole('option',{name:'A · 合成客户甲'}).click();
+ assert.equal(await codes.inputValue(),'A');
+ await people.evaluate(node=>node.scrollIntoView({block:'center'}));
+ await page.screenshot({path:path.join(root,'members.png')});
+ await customer.fill('SYN-B');
+ await customer.press('ArrowDown');
+ await customer.press('Enter');
+ assert.equal(await codes.inputValue(),'A\nSYN-B');
  await codes.fill('A\nB');
  await button(state.sections.find(s=>s.id==='mail').label).click();
  const discard=page.getByRole('dialog',{name:'放弃修改',exact:true});
@@ -196,7 +243,6 @@ async function browserChecks(state,viewer){
  await button('放弃修改').click();
  await discard.getByRole('button',{name:'确认放弃'}).click();
  assert.equal(await codes.inputValue(),'');
- const credential=input('DOON_MES_ACCESS_KEY_SECRET');
  await credential.fill(webKeys.DOON_MES_ACCESS_KEY_SECRET);
  for(const status of [423,409]){
   const error='模拟冲突 '+status;
@@ -213,6 +259,10 @@ async function browserChecks(state,viewer){
  await panel.locator('fieldset[disabled]').first().waitFor({state:'hidden'});
  assert.equal(await credential.inputValue(),'');
  await seconds.fill('120');
+ await group('自动同步').click();
+ assert.match(await group('自动同步').innerText(),/120 秒/);
+ assert.match(await group('自动同步').innerText(),/未保存/);
+ await group('自动同步').click();
  await statuses.fill('3，4');
  await codes.fill('A');
  rejectReports=true;
@@ -238,6 +288,15 @@ async function browserChecks(state,viewer){
  checkView(next,'web',120);
  assert.equal(mes(next).canRollback,true);
  await request(dashboard,undefined,viewer);
+ await group('操作记录与恢复').click();
+ assert(await button('恢复上一版').isEnabled());
+ await button('恢复上一版').click();
+ await page.getByRole('dialog',{name:'恢复上一版'}).getByRole('button',{name:'取消'}).click();
+ assert.equal((await settings()).version,next.version);
+ await page.getByRole('button',{name:'工具与连接',exact:true}).click();
+ await page.getByRole('button',{name:'前往集成设置',exact:true}).click();
+ await panel.locator('article').waitFor();
+ assert.equal(await credential.inputValue(),'');
  await page.setViewportSize({width:390,height:844});
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
  await page.context().close();
@@ -318,6 +377,13 @@ try{
  // Simulate 65 elapsed seconds while the isolated server is stopped.
  const db=new DatabaseSync(database);
  try{
+  for(const [id,customerCode,customer,active] of [
+   ['customer_a','A','合成客户甲',true],['customer_b','SYN-B','测试乙',true],
+   ['inactive','OFF','合成客户停用',false],['repeat_1','D','合成客户重名',true],['repeat_2','d','合成客户重名',true],
+  ]){
+   const account={id,kind:'customer_account',customerCode,customer,active,version:1,salesName:'',serviceName:'',pmcName:''};
+   db.prepare('INSERT INTO records VALUES(?,?,?)').run(id,account.kind,JSON.stringify(account));
+  }
   const updated=db.prepare('UPDATE mes_dashboard_schedule_status_registration SET registered_at=? WHERE mode=? AND last_attempt_at IS NULL').run(Date.now()-65000,'interval');
   assert.equal(updated.changes,1);
  }finally{db.close();}

@@ -36,9 +36,11 @@ const timers = new Set(), controllers = new Set(), probes = [], log = [];
 const smtp = {verified: [], closed: 0, sent: 0, fail: false};
 const secrets = {
   serverKey: randomUUID(), newKey: randomUUID(), application: randomUUID(), newApplication: randomUUID(),
-  serverMail: randomUUID(), newMail: randomUUID(), upstream: randomUUID(),
+  serverMail: randomUUID(), newMail: randomUUID(), mesId: randomUUID(), mesSecret: randomUUID(), upstream: randomUUID(),
 };
 const environment = Object.freeze({
+  DOON_MES_READONLY_ENABLED: '1', DOON_MES_BASE_URL: 'https://mes.example.com/lightmesapi',
+  DOON_MES_ACCESS_KEY_ID: secrets.mesId, DOON_MES_ACCESS_KEY_SECRET: secrets.mesSecret, DOON_MES_WORKORDER_STATUSES: '[3]',
   DOON_KINGDEE_CLIENT_ID: 'synthetic-client', DOON_KINGDEE_CLIENT_SECRET: secrets.application,
   DOON_KINGDEE_ACCOUNT_ID: 'synthetic-account', DOON_KINGDEE_INSTANCE_ID: 'synthetic-instance',
   DOON_KINGDEE_READONLY_ENABLED: '1', DOON_IE_MAIL_ENABLED: '1', DOON_IE_MAIL_FROM: 'original@example.com',
@@ -104,10 +106,36 @@ try {
     async sendMail() {smtp.sent++; throw Error('Unexpected mail delivery');},
     close() {smtp.closed++;},
   });
+  for (const [id, missing] of [
+    ['mes', {DOON_MES_ACCESS_KEY_ID: ''}],
+    ['mes', {DOON_MES_ACCESS_KEY_SECRET: '   '}],
+    ['mes', {DOON_MES_BASE_URL: ''}],
+    ['mes', {DOON_MES_WORKORDER_STATUSES: '[]'}],
+    ['mes', {DOON_MES_DEPARTMENT_ID: '5'}],
+    ['mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '59'}],
+    ['mail', {DOON_IE_MAIL_FROM: 'invalid'}],
+    ['mail', {DOON_IE_MAIL_AUTH_CODE: '   '}],
+    ['mail', {DOON_IE_WORKSPACE_URL: ''}],
+    ['kingdee', {DOON_KINGDEE_ACCOUNT_ID: '   '}],
+  ]) {
+    const incomplete = start({environment: {...environment, ...missing}});
+    const item = section(await incomplete.request(), id);
+    assert.equal(item.enabled, true);
+    assert.equal(item.configured, false, Object.keys(missing)[0]);
+    for (const field of item.fields.filter(f => f.type === 'secret' && f.key in missing)) assert.equal(field.present, false);
+    incomplete.stop();
+  }
   const first = start();
   const base = await first.request();
   assert.equal(base.history.length, 0);
   assert(base.sections.every(item => item.source === 'server' && !item.canRollback));
+  assert(base.sections.every(item => item.enabled && item.configured));
+  const mesLabels = group => section(base, 'mes').fields.filter(field => field.group === group).map(field => field.label);
+  assert.deepEqual(mesLabels('连接'), [
+    '启用只读连接', 'MES 服务地址', '工单状态码', 'MES 密钥编号（AccessKey ID）', '访问密钥（AccessKey Secret）',
+  ]);
+  assert.deepEqual(mesLabels('自动同步'), ['启用自动同步', '同步间隔（秒）']);
+  assert.deepEqual(mesLabels('历史回补'), ['报工历史开始日期', '工序历史开始日期', '近期重查天数', '异常重查天数', '每批回补天数']);
   for (const invalid of [
     {...change(base, 'deepseek', {}), extra: 'ignored'},
     change(base, '__proto__', {}),
@@ -186,6 +214,7 @@ try {
   const disabled = await first.request(change(modelSaved, 'deepseek', {DOON_DEEPSEEK_ENABLED: '0', DOON_DEEPSEEK_API_KEY: ''}));
   assert.equal(first.env.DOON_DEEPSEEK_API_KEY, undefined);
   assert.equal(section(disabled, 'deepseek').enabled, false);
+  assert.equal(section(disabled, 'deepseek').configured, true);
   assert.equal(probes.length, checksBeforeDisable);
   first.stop();
   const second = start();
@@ -244,13 +273,37 @@ try {
     DOON_KINGDEE_READONLY_ENABLED: '0', DOON_KINGDEE_PENDING_SYNC_ENABLED: '0', DOON_KINGDEE_SUPPLIER_SYNC_ENABLED: '0',
   }));
   assert.equal(section(offline, 'kingdee').enabled, false);
+  assert.equal(section(offline, 'kingdee').configured, true);
   assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, '');
   assert.equal(timers.size, 0);
-  await reopened.request(change(offline, 'kingdee', {DOON_KINGDEE_READONLY_ENABLED: '1', DOON_KINGDEE_ACCOUNT_ID: 'other'}));
+  const connected = await reopened.request(change(offline, 'kingdee', {DOON_KINGDEE_READONLY_ENABLED: '1', DOON_KINGDEE_ACCOUNT_ID: 'other'}));
   assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
-  reopened.stop();
   assert.equal(timers.size, 0);
   console.log('PASS Kingdee schedule validation, registration, stop, rollback and restart use the selected settings.');
+
+  const probeCount = probes.length, smtpCount = smtp.verified.length;
+  probeHook = () => {throw Error(secrets.upstream);};
+  smtp.fail = true;
+  const mesDisabled = await reopened.request(change(connected, 'mes', {DOON_MES_READONLY_ENABLED: '0'}));
+  const bothDisabled = await reopened.request(change(mesDisabled, 'mail', {DOON_IE_MAIL_ENABLED: '0'}));
+  reopened.stop();
+  const restarted = start();
+  for (const snapshot of [bothDisabled, await restarted.request()]) {
+    for (const id of ['mes', 'mail']) {
+      const item = section(snapshot, id);
+      assert.equal(item.enabled, false);
+      assert.equal(item.configured, true);
+      assert.equal(item.status, '已停用');
+      assert(item.fields.filter(field => field.type === 'secret').every(field => field.present));
+    }
+  }
+  assert.equal(restarted.env.DOON_MES_READONLY_ENABLED, '0');
+  assert.equal(restarted.env.IE_MAIL.configured, false);
+  assert.equal(probes.length, probeCount);
+  assert.equal(smtp.verified.length, smtpCount);
+  assert.equal(timers.size, 0);
+  restarted.stop();
+  console.log('PASS Complete MES and mail settings stay configured after offline disable and restart without activating either connection.');
 
   const vault = await fs.readFile(encrypted);
   const beforeProtection = probes.length;

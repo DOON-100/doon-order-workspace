@@ -1,43 +1,179 @@
+.handoff-shell .content:has([data-integration-settings]) {
+  overflow: clip;
+}
+
 [data-integration-settings] {
   display: grid;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
   overflow-wrap: anywhere;
+  --integration-space: clamp(14px, 2vw, 22px);
 }
 
-[data-integration-settings] fieldset {
-  min-width: 0;
-  margin-inline: 0;
-  padding-inline: 0;
+[data-integration-settings] .integration-editor {
+  overflow: visible;
 }
 
-[data-integration-settings] legend {
-  padding-right: 12px;
-  font-weight: 600;
+[data-integration-settings] .integration-toolbar {
+  position: sticky;
+  top: var(--workspace-banner-height, 0px);
+  z-index: 2;
+  background: var(--surface);
+  border-radius: var(--r-lg) var(--r-lg) 0 0;
+  border-bottom: 1px solid var(--border);
+  padding: 14px var(--integration-space);
 }
 
-[data-integration-settings] .wide {
-  grid-column: 1 / -1;
+[data-integration-settings] .integration-toolbar .hf-row {
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
-[data-integration-settings] .hf-form-grid {
-  align-items: start;
+[data-integration-settings] h2 {
+  margin: 0;
+  font-size: 18px;
 }
 
-@media (min-width: 1100px) {
-  [data-integration-settings] .integration-columns {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-[data-integration-settings] .integration-actions {
-  display: grid;
-  gap: 12px;
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
+[data-integration-settings] .integration-toolbar p {
+  margin: 8px 0 0;
 }
 
 [data-integration-settings] .integration-notice {
   color: var(--success-fg);
+}
+
+[data-integration-settings] .integration-unsaved {
+  color: var(--warning-fg);
+  font-size: 12px;
+}
+
+[data-integration-settings] .integration-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 24px;
+  background: var(--subtle);
+  color: var(--text-2);
+  padding: 8px var(--integration-space);
+  font-size: 13px;
+  margin: 0;
+}
+
+[data-integration-settings] fieldset {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 16px var(--integration-space) 20px;
+  align-items: start;
+}
+
+[data-integration-settings] .field {
+  min-width: 0;
+  width: 100%;
+}
+
+[data-integration-settings] .integration-member {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+[data-integration-settings] .cp-search-input input {
+  width: 100%;
+  padding-right: 40px;
+}
+
+[data-integration-settings] .integration-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  grid-column: 1 / -1;
+}
+
+[data-integration-settings] :is(.integration-toggle label, summary) {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+[data-integration-settings] .integration-group {
+  padding-inline: var(--integration-space);
+  border-top: 1px solid var(--border);
+}
+
+[data-integration-settings] .integration-group fieldset {
+  padding: 2px 0 20px;
+}
+
+[data-integration-settings] summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-block: 14px;
+  list-style: none;
+}
+
+[data-integration-settings] summary::-webkit-details-marker {
+  display: none;
+}
+
+[data-integration-settings] summary .subtitle {
+  margin-left: auto;
+  text-align: right;
+  font-weight: 400;
+}
+
+[data-integration-settings] summary:hover,
+[data-integration-settings] details[open] > summary {
+  color: var(--brand);
+}
+
+[data-integration-settings] details[open] > summary .lucide-chevron-right {
+  transform: rotate(90deg);
+}
+
+[data-integration-settings] .integration-history[open] {
+  padding-bottom: 16px;
+}
+
+[data-integration-settings] .integration-history p {
+  margin-top: 10px;
+}
+
+[data-integration-settings] :is(input, select, textarea, summary) {
+  scroll-margin-top: calc(120px + var(--workspace-banner-height, 0px));
+}
+
+@media (min-width: 1100px) {
+  [data-integration-settings] .integration-group fieldset:has(> :nth-child(3)) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  [data-integration-settings] .hf-form-grid {
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  [data-integration-settings] summary strong {
+    flex-shrink: 0;
+  }
+
+  [data-integration-settings] .integration-toolbar .hf-actions {
+    gap: 6px;
+  }
+
+  [data-integration-settings] .integration-toolbar button {
+    padding-inline: 10px;
+  }
+
+  [data-integration-settings] :is(input, select, textarea, summary) {
+    scroll-margin-top: calc(170px + var(--workspace-banner-height, 0px));
+  }
+}
+
+@media (max-height: 520px) {
+  [data-integration-settings] .integration-toolbar {
+    position: static;
+  }
 }

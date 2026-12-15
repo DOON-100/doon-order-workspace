@@ -16,21 +16,23 @@ const catalog={
  mes:{label:'MES',fields:[
   ...fields('MES','连接',[
    ['READONLY_ENABLED','启用只读连接','toggle','0'],
-   ['BASE_URL','服务地址','select','','切换地址须重新填写两项凭证。'],
-   ['ACCESS_KEY_ID','AccessKey ID','secret'],
-   ['ACCESS_KEY_SECRET','AccessKey Secret','secret'],
-   ['WORKORDER_STATUSES','工单状态码','json','','多个状态码用逗号分隔。'],
+   ['BASE_URL','MES 服务地址','select','','切换地址时，请重新填写密钥编号和访问密钥。'],
+   ['WORKORDER_STATUSES','工单状态码','json','','按 MES 授权范围填写，多个数字用逗号分隔。'],
+   ['ACCESS_KEY_ID','MES 密钥编号（AccessKey ID）','secret'],
+   ['ACCESS_KEY_SECRET','访问密钥（AccessKey Secret）','secret'],
   ]),
   ...fields('MES','报工范围',[
-   ['DEPARTMENT_ID','产线 ID','number','','不限产线时，产线和班次都留空。'],
-   ['SHIFT_START','班次开始','time'],
-   ['SHIFT_END','班次结束','time'],
+   ['DEPARTMENT_ID','报工产线 ID','number','','不限产线和班次时，三项都留空。限定范围时，三项都要填。'],
+   ['SHIFT_START','班次开始时间','time'],
+   ['SHIFT_END','班次结束时间','time'],
   ]),
   ...fields('MES','自动同步',[
    ['SYNC_ENABLED','启用自动同步','toggle','0'],
    ['SYNC_INTERVAL_SECONDS','同步间隔（秒）','number','60','60 至 86400 秒'],
-   ['HISTORY_START','报工历史起点','date','2026-06-01'],
-   ['PROCEDURE_HISTORY_START','工序历史起点','date','2026-01-01'],
+  ]),
+  ...fields('MES','历史回补',[
+   ['HISTORY_START','报工历史开始日期','date','2026-06-01'],
+   ['PROCEDURE_HISTORY_START','工序历史开始日期','date','2026-01-01'],
    ['RECENT_RECHECK_DAYS','近期重查天数','number','7','1 至 31 天'],
    ['ERROR_RECHECK_DAYS','异常重查天数','number','14','1 至 90 天'],
    ['HISTORY_BATCH_DAYS','每批回补天数','number','14','1 至 31 天'],
@@ -43,16 +45,16 @@ const catalog={
   ...fields('KINGDEE','应用与账套',[
    ['READONLY_ENABLED','启用只读查询','toggle','0'],
    ['SALES_WRITE_ENABLED','允许销售单写入','toggle','0','仍需完成原有销售单审核和上传确认。'],
-   ['CLIENT_ID','应用 ID'],['CLIENT_SECRET','应用密钥','secret'],
+   ['CLIENT_ID','金蝶应用 ID'],['CLIENT_SECRET','金蝶应用密钥','secret'],
    ['INSTANCE_ID','企业实例 ID'],['ACCOUNT_ID','账套 ID'],
   ]),
   ...fields('KINGDEE','采购未上货',[
    ['PENDING_SYNC_ENABLED','启用未上货同步','toggle','0'],
-   ['PENDING_START_TIME','首次同步时间','time','08:00'],
+   ['PENDING_START_TIME','每日首次同步时间','time','08:00'],
    ['PENDING_DAILY_COUNT','每日同步次数','number','2'],
    ['PENDING_SPACING_MINUTES','同步间隔（分钟）','number','240'],
    ['PENDING_WEEKDAY','每周全量同步日','select','6','',Array.from('日一二三四五六',(day,i)=>({label:'星期'+day,value:String(i)}))],
-   ['PENDING_WEEKLY_TIME','全量同步时间','time','22:00'],
+   ['PENDING_WEEKLY_TIME','每周全量同步时间','time','22:00'],
    ['PENDING_RETRY_MINUTES','全量重试间隔（分钟）','number','30'],
   ]),
   ...fields('KINGDEE','供应商',[
@@ -61,7 +63,7 @@ const catalog={
    ['SUPPLIER_SYNC_START_TIME','每日开始时间','time','07:00'],
    ['SUPPLIER_SYNC_DAILY_COUNT','每日执行次数','number','1'],
    ['SUPPLIER_SYNC_SPACING_MINUTES','执行间隔（分钟）','number','60'],
-   ['SUPPLIER_SYNC_EVERY_DAYS','每隔天数','number','1'],
+   ['SUPPLIER_SYNC_EVERY_DAYS','同步周期（天）','number','1'],
    ['SUPPLIER_SCHEDULE_INTERVAL_SECONDS','按间隔执行（秒）','number','86400'],
    ['SUPPLIER_SCHEDULE_MAX_RUNS','执行次数上限','number','0','仅按间隔时可设，0 为不限。'],
   ]),
@@ -72,7 +74,7 @@ const catalog={
   ['WORKSPACE_URL','中台访问地址','text','','邮件中使用的员工入口。'],
  ])},
  deepseek:{label:'DeepSeek',fields:fields('DEEPSEEK','共享模型',[
-  ['ENABLED','启用共享模型','toggle','0'],['API_KEY','API Key','secret'],
+  ['ENABLED','启用共享模型','toggle','0'],['API_KEY','DeepSeek API 密钥','secret'],
  ])},
 };
 const actions={save:'保存配置',rollback:'恢复上一版',reset:'恢复服务器配置'};
@@ -100,7 +102,7 @@ function edited(id,current,changes){
  }
  if(id==='mes'){
   if(config.DOON_MES_BASE_URL!==current.DOON_MES_BASE_URL||config.DOON_MES_ACCESS_KEY_ID!==current.DOON_MES_ACCESS_KEY_ID){
-   if(!changes.DOON_MES_ACCESS_KEY_ID||!changes.DOON_MES_ACCESS_KEY_SECRET)fail('更换地址或账号时请重新填写两项 MES 凭证。');
+   if(!changes.DOON_MES_ACCESS_KEY_ID||!changes.DOON_MES_ACCESS_KEY_SECRET)fail('更换地址或密钥编号时，请重新填写 MES 密钥编号和访问密钥。');
   }
   for(const key of ['DOON_MES_SHIFT_START','DOON_MES_SHIFT_END']){
    if(/^\d\d:\d\d$/.test(config[key]))config[key]+=':00';
@@ -116,6 +118,18 @@ function enabled(id,c){
   case 'kingdee':return c.DOON_KINGDEE_READONLY_ENABLED==='1'||c.DOON_KINGDEE_SALES_WRITE_ENABLED==='1';
   case 'mail':return c.DOON_IE_MAIL_ENABLED==='1';
   case 'deepseek':return c.DOON_DEEPSEEK_ENABLED==='1';
+ }
+}
+function present(value){return typeof value==='string'&&!!value.trim();}
+function configured(id,c){
+ switch(id){
+  case 'mes':{
+   const readiness=mesConfigurationReadiness(c);
+   return readiness.keyIdPresent&&readiness.keySecretPresent&&readiness.reportsReady&&readiness.intervalValid;
+  }
+  case 'mail':return present(c.DOON_IE_MAIL_AUTH_CODE)&&createIeMailAdapter({...c,DOON_IE_MAIL_ENABLED:'1'}).configured;
+  case 'kingdee':return ['CLIENT_ID','CLIENT_SECRET','INSTANCE_ID','ACCOUNT_ID'].every(name=>present(c['DOON_KINGDEE_'+name]));
+  case 'deepseek':return present(c.DOON_DEEPSEEK_API_KEY);
  }
 }
 function serviceUrl(value){
@@ -164,7 +178,7 @@ function checkKingdeeBinding(db,c){
 }
 function mask(field,value,addresses){
  const {initial,...presentation}=field;
- if(field.type==='secret')return {...presentation,value:'',present:!!value};
+ if(field.type==='secret')return {...presentation,value:'',present:present(value)};
  if((field.key==='DOON_MES_BASE_URL'||field.key==='DOON_IE_WORKSPACE_URL')&&!serviceUrl(value))value='';
  if(field.key==='DOON_MES_BASE_URL'){
   const options=[...new Set([value,...addresses])].map(url=>({value:url,label:url||'请选择服务器允许的地址'}));
@@ -289,11 +303,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
  function view(message){
   const sections=Object.entries(catalog).map(([id,{label,fields}])=>{
    const c=current(id);
-   const configured=id==='mes'?mesConfigurationReadiness(c).configured:
-    id==='mail'?createIeMailAdapter(c).configured:
-    id==='deepseek'?!!c.DOON_DEEPSEEK_API_KEY:
-    ['CLIENT_ID','CLIENT_SECRET','INSTANCE_ID','ACCOUNT_ID'].every(name=>!!c['DOON_KINGDEE_'+name]);
-   return {id,label,configured,enabled:enabled(id,c),source:state.active[id]?'web':'server',canRollback:Object.hasOwn(state.previous,id),
+   return {id,label,configured:configured(id,c),enabled:enabled(id,c),source:state.active[id]?'web':'server',canRollback:Object.hasOwn(state.previous,id),
     status:warnings[id]||statusOf(id,c,db,schedules[id]),fields:fields.map(f=>mask(f,c[f.key],addresses))};
   });
   return {version:version(),sections,history:state.history,message};
