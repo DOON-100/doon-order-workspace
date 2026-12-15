@@ -1,6 +1,7 @@
 'use client';
 
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useQuery} from '@tanstack/react-query';
 import {ArrowLeft,ArrowUpRight,RefreshCw,Search,X} from 'lucide-react';
 import {DashboardGrid, HealthChart, Kpi, useDashboardLayout, dashboardWidgets} from './dashboard-grid';
 import {Button} from '@/components/ui/button';
@@ -536,11 +537,9 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
   scopeRef.current = scope;
   const storageKey = `${LAYOUT_STORAGE_PREFIX}${actorId}`;
 
-  const [data, setData] = useState<MesDashboardData | null>(null);
-  const [loadedScope, setLoadedScope] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [denied, setDenied] = useState(false);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState('');
+  const [syncError, setError] = useState('');
 
   const [viewMode, setViewMode] = useState<MesViewMode>(initialLedgerTab ? 'ledger' : 'orders');
   const [dept, setDept] = useState('');
@@ -566,60 +565,39 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
 
   const dashboard = useDashboardLayout(storageKey, widgets.defaults, widgets.labels, 'mes');
 
-  const generation = useRef(0);
   const detailTrigger = useRef<HTMLElement | null>(null);
   const detailRead = useRef<AbortController | null>(null);
   const syncLock = useRef(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const sequence = ++generation.current;
-    const frozen = scopeRef.current;
-    try {
-      const result = (await request('mes-dashboard-data', undefined, {signal})) as MesDashboardData;
-      if (sequence === generation.current && scopeRef.current === frozen) {
-        setData(result);
-        setLoadedScope(frozen);
-        setError('');
-        return {ok: true} as const;
-      }
-    } catch (e) {
-      if (signal?.aborted) return;
-      if (sequence === generation.current && scopeRef.current === frozen) {
-        const message = (e as Error).message;
-        setData(null);
-        setError(message);
-        return {ok: false, message} as const;
-      }
-    } finally {
-      if (sequence === generation.current && scopeRef.current === frozen) setLoading(false);
+  const snapshot = useQuery<MesDashboardData>({
+    queryKey: ['mes-dashboard-data', scope, topic],
+    queryFn: ({signal}) => request('mes-dashboard-data', undefined, {signal}),
+    gcTime: 0,
+    enabled: !denied,
+    refetchInterval: query => {
+      const seconds = query.state.data?.syncIntervalSeconds;
+      return seconds && !syncing ? seconds * 1000 : false;
+    },
+  });
+  const loading = snapshot.isFetching;
+  const visible = denied || snapshot.isError ? null : snapshot.data ?? null;
+  const error = denied ? '查询权限已变化，请重新加载。' : snapshot.error?.message || syncError;
+
+  async function load() {
+    const result = await snapshot.refetch();
+    if (scopeRef.current === scope) {
+      setDenied(false);
+      setError('');
     }
-  }, []);
+    return result.error;
+  }
 
   useEffect(() => {
-    const controller = new AbortController();
-    setData(null);
-    setLoadedScope('');
     setDetail(null);
-    setLoading(true);
+    setDenied(false);
     setError('');
-    void load(controller.signal);
-    return () => {
-      controller.abort();
-      detailRead.current?.abort();
-      generation.current++;
-    };
-  }, [scope, load]);
-
-  const visible = data && loadedScope === scope ? data : null;
-  const seconds = visible?.syncIntervalSeconds;
-  useEffect(() => {
-    if (!seconds) return;
-    const controller = new AbortController();
-    const timer = setInterval(() => {
-      if (!document.hidden && !syncLock.current) void load(controller.signal);
-    }, seconds * 1000);
-    return () => {clearInterval(timer); controller.abort();};
-  }, [load, scope, seconds]);
+    return () => detailRead.current?.abort();
+  }, [scope]);
   const canQuery = visible?.canRefresh && !getBusinessTeamScope();
   const analytics = useMemo(
     () => (visible && !topic ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
@@ -756,12 +734,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
     const pending: DetailRequest = {target: targetToOpen, scope: scopeRef.current, phase: 'loading'};
     detailTrigger.current = trigger;
     setDetail(pending);
-    const result = await load(controller.signal);
+    const failure = await load();
     if (controller.signal.aborted || pending.scope !== scopeRef.current) return;
     setDetail(current => current === pending ? {
       ...pending,
-      phase: result?.ok ? 'ready' : 'error',
-      error: result?.ok === false ? result.message : undefined,
+      phase: failure ? 'error' : 'ready',
+      error: failure?.message,
     } : current);
   }
 
@@ -1763,17 +1741,14 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
   }
 
   if (topic) {
-    if (loading) return <p role="status" className="workspace-loading-state">正在读取 MES 看板…</p>;
+    if (loading && !visible) return <p role="status" className="workspace-loading-state">正在读取 MES 看板…</p>;
     if (!visible || !canQuery || !visible.configured) return <div className="error notice" role="alert">
       {error || visible?.configurationMessage || '仅全部业务小组范围的内部管理员可查看。'}
-      <Button variant="outline" size="sm" onClick={() => {setLoading(true); void load();}}>重新加载</Button>
+      <Button variant="outline" size="sm" onClick={() => void load()}>重新加载</Button>
     </div>;
     return <Suspense fallback={<p role="status">正在加载看板…</p>}>
       <MesAdminPanel key={scope + topic} topic={topic} actorId={actorId} data={visible} Results={AdminResults}
-        onAccessDenied={() => {
-          setData(null);
-          setError('查询权限已变化，请重新加载。');
-        }} />
+        onAccessDenied={() => setDenied(true)} />
     </Suspense>;
   }
 
@@ -1820,7 +1795,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
 
         <div className="pmc-dash-bar-right">
           {analytics && <span className="pmc-dash-asof">基准日 {analytics.asOf}</span>}
-          <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => {setLoading(true); void load();}}>
+          <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => void load()}>
             <RefreshCw size={14} />刷新
           </Button>
           {canQuery && <>

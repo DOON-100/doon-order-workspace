@@ -236,7 +236,7 @@ export default function MesAdminPanel({topic, actorId, data, Results, onAccessDe
   const [typed, setTyped] = useState('');
   const ref = refs.get(selected) ?? (typed === selected ? selected.trim() : '');
   const [entity, setEntity] = useState('WORKORDER');
-  const [today, setToday] = useState(() => mesDate(Date.now()));
+  const today = mesDate(Date.now());
   const [from, setFrom] = useState<string>();
   const [to, setTo] = useState<string>();
   const start = from ?? (period ? '2026-06-01' : today);
@@ -244,13 +244,8 @@ export default function MesAdminPanel({topic, actorId, data, Results, onAccessDe
   const invalidDate = period && (!start || !end || start > end);
   const [selection, setSelection] = useState<{key: string; bucket?: Bucket; origin?: MesRow[]}>();
   const records = useRef<HTMLDivElement>(null);
-  const interval = data.syncIntervalSeconds === null ? false : (data.syncIntervalSeconds ?? 300) * 1000;
+  const interval = data.syncIntervalSeconds ? data.syncIntervalSeconds * 1000 : false;
 
-  useEffect(() => {
-    if (!interval) return;
-    const timer = setInterval(() => setToday(mesDate(Date.now())), interval);
-    return () => clearInterval(timer);
-  }, [interval]);
   useEffect(() => {
     if (refs.has(selected)) return;
     const timer = setTimeout(() => setTyped(selected), 500);
