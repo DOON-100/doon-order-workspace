@@ -2,7 +2,6 @@ import {createHash,randomUUID} from 'node:crypto';
 import {mesConfigurationReadiness,mesConfigurationFor,mesWorkOrderStatuses} from './mes-configuration.mjs';
 import {createIeMailAdapter} from './ie-mail.mjs';
 import {integrationVault} from './integration-vault.mjs';
-import {personnelTypeOf} from './personnel.mjs';
 import {supplierCatalogScheduleConfig,createSupplierCatalogScheduler} from './supplier-catalog-job.mjs';
 import {kingdeePendingScheduleConfig,createKingdeePendingScheduler} from './kingdee-pending-job.mjs';
 import {mesDashboardScheduleConfig,createMesDashboardScheduler,runMesThread} from './mes-dashboard-job.mjs';
@@ -15,7 +14,7 @@ function fields(prefix,group,items){
 const catalog={
  mes:{label:'MES',fields:[
   ...fields('MES','连接',[
-   ['READONLY_ENABLED','启用只读连接','toggle','0'],
+   ['READONLY_ENABLED','启用只读连接','toggle','0','所有已登录的内部员工均可查看全厂 MES 看板，只有内部管理员可手动同步。'],
    ['BASE_URL','MES 服务地址','select','','切换地址时，请重新填写密钥编号和访问密钥。'],
    ['WORKORDER_STATUSES','工单状态','json','','按 MES 授权范围勾选，可多选。'],
    ['ACCESS_KEY_ID','MES 密钥编号（AccessKey ID）','secret'],
@@ -36,9 +35,6 @@ const catalog={
    ['RECENT_RECHECK_DAYS','近期重查天数','number','7','1 至 31 天'],
    ['ERROR_RECHECK_DAYS','异常重查天数','number','14','1 至 90 天'],
    ['HISTORY_BATCH_DAYS','每批回补天数','number','14','1 至 31 天'],
-  ]),
-  ...fields('MES','成员授权',[
-   ['MEMBER_SCOPES','成员与客户代码','json','{}','成员还须有对应客户或订单的读取权限。'],
   ]),
  ]},
  kingdee:{label:'金蝶',fields:[
@@ -95,9 +91,6 @@ function changedFieldLabels(id,prev,next){
 }
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
 function object(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
-function parseJson(text){
- try{return JSON.parse(text);}catch{fail('JSON 格式无效。');}
-}
 function edited(id,current,changes){
  const config={...current};
  for(const [key,value] of Object.entries(changes)){
@@ -115,7 +108,7 @@ function edited(id,current,changes){
    const statuses=mesWorkOrderStatuses(encoded);
    if(!statuses)fail('请勾选 1 至 20 项有效的工单状态。');
    config[key]=JSON.stringify(statuses);
-  }else config[key]=f.type==='json'?JSON.stringify(parseJson(input)):input;
+  }else config[key]=input;
  }
  if(id==='mes'){
   if(config.DOON_MES_BASE_URL!==current.DOON_MES_BASE_URL||config.DOON_MES_ACCESS_KEY_ID!==current.DOON_MES_ACCESS_KEY_ID){
@@ -162,20 +155,6 @@ function checkTarget(c,original,approved){
  const same=target.origin===serviceUrl(original.DOON_MES_BASE_URL)?.origin;
  if(!same&&!(target.protocol==='https:'&&approved.has(target.origin)))fail('该 MES 地址未列入服务器允许的来源。');
  if(target.protocol==='http:'&&original.DOON_MES_ALLOW_HTTP!=='1')fail('请选择 HTTPS 连接。');
-}
-function checkMembers(db,scopes,previous){
- if(scopes===previous)return;
- const grants=parseJson(scopes||'{}');
- if(!object(grants))fail('成员授权须按成员填写客户代码。');
- let before;
- try{before=JSON.parse(previous);}catch{before={};}
- for(const [memberId,codes] of Object.entries(grants)){
-  if(!Array.isArray(codes)||codes.some(code=>typeof code!=='string'||!code.trim()||code.length>160))fail('请核对授权客户代码。');
-  if(JSON.stringify(before?.[memberId])===JSON.stringify(codes))continue;
-  const row=db.prepare("SELECT data FROM records WHERE kind='member' AND id=?").get(memberId);
-  const person=row&&JSON.parse(row.data);
-  if(!person?.active||personnelTypeOf(person)!=='internal'||person.role==='admin')fail('只能为启用的内部普通成员配置客户。');
- }
 }
 function checkSchedules(c){
  try{
@@ -276,6 +255,8 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   id,Object.fromEntries(fields.map(f=>[f.key,environment[f.key]??f.initial]))
  ]));
  server.mes.DOON_MES_ALLOW_HTTP=environment.DOON_MES_ALLOW_HTTP||'0';
+ // 兼容旧版回退，其他设置变更保留原客户授权，不在现版展示或编辑。
+ server.mes.DOON_MES_MEMBER_SCOPES=environment.DOON_MES_MEMBER_SCOPES??'{}';
  const original=serviceUrl(server.mes.DOON_MES_BASE_URL);
  const addresses=Array.from(allowed,origin=>origin+'/lightmesapi');
  if(original)addresses.unshift(server.mes.DOON_MES_BASE_URL);
@@ -389,7 +370,6 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   if(busy)fail('其他配置正在验证，请稍后重试。',423);
   const override=action==='reset'?null:action==='rollback'?state.previous[id]:edited(id,current(id),changes);
   const c=override??server[id];
-  if(id==='mes'&&!restoring)checkMembers(db,c.DOON_MES_MEMBER_SCOPES,current(id).DOON_MES_MEMBER_SCOPES);
   if(!testing&&JSON.stringify(override)===JSON.stringify(state.active[id]??null))return view('配置没有变化。');
   busy=true;
   try{
@@ -398,7 +378,6 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
    if(fresh.id!==actor.id||stopped)fail('当前会话已变化，操作未生效。',403);
    if(testing)return view(result);
    if(inUse())fail('业务请求尚未完成，请稍后重试。',423);
-   if(id==='mes'&&!restoring)checkMembers(db,c.DOON_MES_MEMBER_SCOPES,current(id).DOON_MES_MEMBER_SCOPES);
    if(id==='kingdee')checkKingdeeBinding(db,c);
    commit(id,action,override,c,fresh);
    return view(catalog[id].label+'设置已生效。');

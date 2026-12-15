@@ -647,11 +647,20 @@ async function checkAdminBoards(page,assertNoPageOverflow){
   await page.locator('[data-mes-dashboard] .pmc-dash-kpis').waitFor();
  }
  await switchTeam('__ungrouped');
- assert.equal(await link('equipment').count(),0);
+ assert.equal(await link('equipment').count(),1);
  assert.equal(await boards.count(),0);
- await page.goto(origin+'/mes-organization');
- await page.getByText('暂无 MES 专题访问权限',{exact:true}).waitFor();
- assert.equal(await boards.count(),0);
+ assert.equal(await page.getByRole('button',{name:'同步 MES',exact:true}).count(),0);
+ const topicSnapshot=page.waitForResponse(res=>res.url().endsWith('/mes-dashboard-data?topic=mes-equipment'));
+ await open('equipment');
+ const topicData=await (await topicSnapshot).json();
+ assert.equal(topicData.workorders.length,fixtures.length);
+ assert.equal(topicData.canRefresh,false);
+ assert.equal(topicData.pmc,undefined);
+ assert.equal(await team.count(),0);
+ await machine.filter({hasText:'SYN-MES-060'}).waitFor();
+ await page.goto(origin+'/mes-dashboard');
+ assert.equal(await team.inputValue(),'__ungrouped');
+ pass('工作组选择只筛选主看板。设备专题显示全厂工单，不附带 PMC 数据，返回主看板仍保留原组。');
  await switchTeam('');
  await page.route(endpoint,route=>route.fulfill({status:403,json:{error:'合成撤权'}}));
  await link('equipment').click();
@@ -661,7 +670,7 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  page.off('request',checkSource);
  assert.deepEqual(removedReads,[]);
  pass('打开看板、切换设备、自动刷新和调整日期均未请求已移除的 MES 来源。');
- pass('切换页面丢弃迟到结果，切组或拒绝访问后撤回看板。');
+ pass('切换页面丢弃迟到结果，拒绝访问后撤回看板。');
 }
 try{
  execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
@@ -897,31 +906,61 @@ try{
  assert.equal(syntheticHttpRequests,beforeLinks);
  pass('The old MES bookmark and report deep link both open the read-only automatic ledger.');
  const after=await api('workspace/data');for(const name of ['orders','reports','attachments','corrections'])assert.deepEqual(after[name],before[name]);assert.deepEqual(errors,[]);
- await api('auth/accounts',{username:'mes_viewer',name:'合成受限成员',role:'viewer',orderScope:'assigned',customers:['A'],password:'Synthetic-Mes-Viewer-2026!'});
- cookie='';
- await api('auth/login',{username:'mes_viewer',password:'Synthetic-Mes-Viewer-2026!'});
- await api('auth/password',{currentPassword:'Synthetic-Mes-Viewer-2026!',password:'Synthetic-Mes-Viewer-Next-2026!'});
- const limited=await browser.newContext();
- const separator=cookie.indexOf('=');
- await limited.addCookies([{name:cookie.slice(0,separator),value:cookie.slice(separator+1),url:origin}]);
- const denied=await limited.newPage();
- denied.setDefaultTimeout(15000);
+ const viewerPassword='Synthetic-Mes-Viewer-2026!';
+ for(const personnelType of ['internal','external']){
+  await api('auth/accounts',{username:'mes_'+personnelType,name:'合成成员'+personnelType,role:'viewer',personnelType,orderScope:'assigned',customers:['A'],password:viewerPassword});
+ }
+ async function viewerPage(personnelType){
+  cookie='';
+  await api('auth/login',{username:'mes_'+personnelType,password:viewerPassword});
+  await api('auth/password',{currentPassword:viewerPassword,password:'Synthetic-Mes-Viewer-Next-2026!'});
+  const ctx=await browser.newContext({viewport:{width:1440,height:1000}});
+  const separator=cookie.indexOf('=');
+  await ctx.addCookies([{name:cookie.slice(0,separator),value:cookie.slice(separator+1),url:origin}]);
+  const memberPage=await ctx.newPage();
+  memberPage.setDefaultTimeout(15000);
+  memberPage.on('pageerror',e=>errors.push(e.message));
+  return memberPage;
+ }
+ const viewer=await viewerPage('internal');
  const gate=Promise.withResolvers();
- await denied.route('**/api/workspace/mes-dashboard-data*',async route=>{
+ await viewer.route('**/api/workspace/mes-dashboard-data*',async route=>{
   await gate.promise;
   await route.continue();
- });
+ },{times:1});
  try{
-  await denied.goto(origin+'/mes',{waitUntil:'domcontentloaded'});
-  await denied.getByText('正在读取 MES 看板…',{exact:true}).waitFor();
+  await viewer.goto(origin+'/mes',{waitUntil:'domcontentloaded'});
+  await viewer.getByText('正在读取 MES 看板…',{exact:true}).waitFor();
  }finally{gate.resolve();}
- await denied.getByRole('alert').filter({hasText:'尚未获授权查看 MES 看板'}).waitFor();
- assert.equal(await denied.getByRole('table',{name:'MES 报工明细'}).count(),0);
- assert.equal(await denied.getByRole('button',{name:'同步 MES'}).count(),0);
- assert.equal(await denied.getByRole('button',{name:/专题看板/}).count(),0);
+ await viewer.getByRole('table',{name:'MES 报工明细',exact:true}).getByText('审批中',{exact:true}).waitFor();
+ assert.equal(await viewer.getByRole('button',{name:'同步 MES'}).count(),0);
+ assert.equal(await viewer.getByLabel('同步查询日期').count(),0);
+ const snapshot=await api('workspace/mes-dashboard-data');
+ assert.equal(snapshot.workorders.length,fixtures.length);
+ assert.equal(snapshot.canRefresh,false);
+ assert.equal(snapshot.pmc.orders.length,0);
  assert.equal(syntheticHttpRequests,beforeLinks);
- await limited.close();
- pass('An unauthorized member opening the legacy URL sees loading then access denial, without report data or refresh access.');
+ for(const [topic,tableName,sample] of [['piecework','个人计件','SYN-WO-100'],['quality','生产检验批','QA-0'],['organization','员工列表','周宁'],['equipment','设备台账','自动装配机']]){
+  await viewer.locator('[data-nav-id="mes-'+topic+'"]').press('Enter');
+  const board=viewer.locator('[data-mes-topic="mes-'+topic+'"]');
+  if(topic==='organization')await board.locator('.pmc-dash-kpi').filter({hasText:'员工列表'}).click();
+  await board.getByRole('table',{name:'MES '+tableName,exact:true}).getByText(sample,{exact:true}).first().waitFor();
+  assert.equal(await viewer.getByRole('button',{name:'同步 MES'}).count(),0);
+ }
+ await viewer.context().close();
+ pass('未配置 MES 客户范围的内部只读成员可查全厂报工和四个专题，不能同步，原 PMC 权限不变。');
+ const denied=await viewerPage('external');
+ const beforeDenied=syntheticHttpRequests;
+ for(const route of ['/mes','/mes-piecework']){
+  await denied.goto(origin+route);
+  await denied.getByText('暂无 MES 看板访问权限',{exact:true}).waitFor();
+  assert.equal(await denied.locator('[data-nav-id^="mes-"], [data-mes-topic], [data-mes-dashboard]').count(),0);
+  assert.equal(await denied.getByRole('button',{name:'同步 MES'}).count(),0);
+ }
+ assert.equal(syntheticHttpRequests,beforeDenied);
+ assert.deepEqual(errors,[]);
+ await denied.context().close();
+ pass('外部只读成员看不到 MES 入口，通过旧链接或专题直达也无法读取看板。');
  await fs.writeFile(path.join(root,'result.json'),JSON.stringify({passed:checks.length,checks,realMesRequests:0,syntheticHttpRequests,productionTouched:false},null,2));console.log(JSON.stringify({passed:checks.length,report:path.join(root,'result.json')}));
 }catch(error){await fs.writeFile(path.join(root,'failure.log'),String(error)+'\n'+logs);throw error;}
 finally{db?.close();await browser?.close();if(server&&server.exitCode===null)server.kill();await serverDone;await new Promise(resolve=>fake.close(resolve));}

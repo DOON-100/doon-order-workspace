@@ -23,7 +23,8 @@ const clean=value=>assert(!secrets.some(secret=>value.includes(secret)),'Synthet
 let child,done,browser,admin,logs='',rejectReports=false;
 const requests=[];
 const probes=['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics'];
-const allowed=new Set([...probes,'selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList',
+const topics=['getMachineCount','selectPieceWorkDetails','selectInspectionBatches','getUserList','getDepartmentList'];
+const allowed=new Set([...probes,...topics,'selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList',
  'selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours']);
 const fake=http.createServer(async(req,res)=>{
  const name=req.url.split('/').at(-1);
@@ -35,15 +36,19 @@ const fake=http.createServer(async(req,res)=>{
  let raw='';for await(const part of req)raw+=part;
  try{call.body=JSON.parse(raw);}catch{call.valid=false;return res.writeHead(400).end();}
  if(name===probes[3]&&rejectReports)return res.writeHead(503).end(webKeys.DOON_MES_ACCESS_KEY_SECRET);
- const data=name===probes[0]?[{woid:'1',workorderNo:'SYN-WO',status:3}]:
+ const data=name==='getMachineCount'?0:name===probes[0]?[{woid:'1',workorderNo:'SYN-WO',status:3}]:
   name===probes[3]?[{workorderNo:'SYN-WO',wtaid:'SYN-A',procedureNo:'P1',goodQty:5,approveStatus:'审批中',endTime:day+' 10:00:00'}]:[];
  res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({success:true,code:1000,totalItems:data.length,data}));
 });
 function checkCalls(from,keys){
  const calls=requests.slice(from);
  assert(calls.every(call=>call.valid&&call.auth===keys),'Unexpected endpoint or credential pair');
- for(const name of probes)assert(calls.some(call=>call.name===name),'Missing read-only query '+name);
+ for(const name of probes)assert(calls.some(call=>call.name===name&&call.body.status!==1),'Missing read-only query '+name);
  for(const {body} of calls.filter(call=>call.name===probes[3])){
+  if(body.status===1){
+   assert.deepEqual(body,{status:1,pageNum:1,pageSize:500});
+   continue;
+  }
   assert.deepEqual(body.statusList,[0,1]);
   assert.match(body.startTime,/^\d{4}-\d{2}-\d{2}$/);
   assert.match(body.endTime,/^\d{4}-\d{2}-\d{2}$/);
@@ -116,6 +121,7 @@ const interval='DOON_MES_SYNC_INTERVAL_SECONDS';
 const dashboard='/api/workspace/mes-dashboard-data';
 function checkView(data,source,seconds){
  assert.equal(mes(data).source,source);
+ assert.equal(field(data,'DOON_MES_MEMBER_SCOPES'),undefined);
  assert.equal(mes(data).configured,true);
  assert.equal(field(data,interval).value,String(seconds));
  for(const key of Object.keys(webKeys)){
@@ -242,33 +248,19 @@ async function browserChecks(state,viewer){
  assert(await input('DOON_MES_HISTORY_START').isVisible());
  await group('报工范围').click();
  assert(await input('DOON_MES_DEPARTMENT_ID').isVisible());
- await group('成员授权').click();
- const people=panel.getByLabel('授权成员',{exact:true});
- await people.locator('option').filter({hasText:'合成成员'}).waitFor({state:'attached'});
- const codes=panel.getByLabel('客户代码',{exact:true});
- const customer=panel.getByRole('combobox',{name:'添加客户'});
- await customer.fill('合成客户');
- await page.getByRole('option',{name:'A · 合成客户甲'}).waitFor();
- assert.equal(await page.getByRole('option',{name:/合成客户/}).count(),1);
- await page.getByRole('option',{name:'A · 合成客户甲'}).click();
- assert.equal(await codes.inputValue(),'A');
- await people.evaluate(node=>node.scrollIntoView({block:'center'}));
- await page.screenshot({path:path.join(root,'members.png')});
- await customer.fill('SYN-B');
- await customer.press('ArrowDown');
- await customer.press('Enter');
- assert.equal(await codes.inputValue(),'A\nSYN-B');
- await panel.getByRole('button',{name:'移除客户 SYN-B',exact:true}).click();
- assert.equal(await codes.inputValue(),'A');
- await codes.fill('A\nB');
+ assert.equal(await group('成员授权').count(),0);
+ assert.equal(await panel.getByLabel('授权成员',{exact:true}).count(),0);
+ assert.equal(await panel.getByRole('combobox',{name:'添加客户'}).count(),0);
+ await panel.getByText('所有已登录的内部员工均可查看全厂 MES 看板',{exact:false}).waitFor();
+ await seconds.fill('180');
  await legacy.uncheck();
  await button(state.sections.find(s=>s.id==='mail').label).click();
  const discard=page.getByRole('dialog',{name:'放弃修改',exact:true});
  await discard.getByRole('button',{name:'取消'}).click();
- assert.equal(await codes.inputValue(),'A\nB');
+ assert.equal(await seconds.inputValue(),'180');
  await button('放弃修改').click();
  await discard.getByRole('button',{name:'确认放弃'}).click();
- assert.equal(await codes.inputValue(),'');
+ assert.equal(await seconds.inputValue(),'60');
  assert(await legacy.isChecked());
  await credential.fill(webKeys.DOON_MES_ACCESS_KEY_SECRET);
  for(const status of [423,409]){
@@ -297,7 +289,6 @@ async function browserChecks(state,viewer){
  assert.deepEqual(requests.slice(beforeProbe).find(({name})=>name===probes[0]).body.workOrderStatus,[1,2,3,4,5,6,9,99]);
  await legacy.uncheck();
  for(const name of ['待确认','异常','未打印'])await status(name).uncheck();
- await codes.fill('A');
  rejectReports=true;
  await button('测试连接').click();
  await panel.getByRole('alert').waitFor();
@@ -319,6 +310,7 @@ async function browserChecks(state,viewer){
  const response=await saved;
  assert.equal(response.status(),200);
  assert.equal(response.request().postDataJSON().changes.DOON_MES_WORKORDER_STATUSES,'[3,4,5,9]');
+ assert(!Object.hasOwn(response.request().postDataJSON().changes,'DOON_MES_MEMBER_SCOPES'));
  await legacy.waitFor({state:'detached'});
  assert(await status('部分排产').isChecked());
  assert.deepEqual(requests.filter(({name})=>name===probes[0]).at(-1).body.workOrderStatus,[3,4,5,9]);
@@ -369,7 +361,9 @@ try{
   await request(endpoint,undefined,cookie,403);
   await request(endpoint,change(base.version,'save',webKeys),cookie,403);
  }
- await request(dashboard,undefined,viewer,403);
+ const initialView=(await request(dashboard,undefined,viewer)).data;
+ assert.equal(initialView.canRefresh,false);
+ await request(dashboard,undefined,outside,403);
  assert.equal(requests.length,0);
  pass('HTTP: only internal administrators with web sessions can view or change integration settings');
 
@@ -415,13 +409,6 @@ try{
  // Simulate 65 elapsed seconds while the isolated server is stopped.
  const db=new DatabaseSync(database);
  try{
-  for(const [id,customerCode,customer,active] of [
-   ['customer_a','A','合成客户甲',true],['customer_b','SYN-B','测试乙',true],
-   ['inactive','OFF','合成客户停用',false],['repeat_1','D','合成客户重名',true],['repeat_2','d','合成客户重名',true],
-  ]){
-   const account={id,kind:'customer_account',customerCode,customer,active,version:1,salesName:'',serviceName:'',pmcName:''};
-   db.prepare('INSERT INTO records VALUES(?,?,?)').run(id,account.kind,JSON.stringify(account));
-  }
   const updated=db.prepare('UPDATE mes_dashboard_schedule_status_registration SET registered_at=? WHERE mode=? AND last_attempt_at IS NULL').run(Date.now()-65000,'interval');
   assert.equal(updated.changes,1);
  }finally{db.close();}
@@ -434,6 +421,7 @@ try{
  try{
   await until(()=>read.prepare("SELECT last_result FROM mes_dashboard_schedule_status WHERE id='scheduler'").get()?.last_result==='complete','automatic MES synchronization');
  }finally{read.close();}
+ await until(()=>topics.every(name=>requests.slice(before).some(call=>call.name===name&&call.body)),'MES topic prefetch');
  checkCalls(before,webKeys);
  pass('Restart: saved interval and encrypted credentials drive the automatic MES worker');
 
@@ -442,7 +430,9 @@ try{
  const previous=await settings(change(edited.version,'rollback'));
  assert.equal(field(previous,'DOON_MES_WORKORDER_STATUSES').value,env.DOON_MES_WORKORDER_STATUSES);
  checkView(previous,'web',60);
- await request(dashboard,undefined,viewer,403);
+ const afterRollback=(await request(dashboard,undefined,viewer)).data;
+ assert.equal(afterRollback.canRefresh,false);
+ assert.equal(afterRollback.workorders.length,1);
  const restored=await settings(change(previous.version,'reset'));
  checkView(restored,'server',300);
  const marker=requests.length;
@@ -454,7 +444,7 @@ try{
  assert.equal((await request(dashboard,undefined,admin)).data.configured,false);
  assert.equal(requests.length,final);
  await stop();
- pass('Rollback revokes the new member grant, reset restores server defaults, and disabling makes no requests');
+ pass('Rollback keeps internal staff read-only access, reset restores server defaults, and disabling makes no requests');
 
  await start({DOON_REVIEW_MODE:'1'});
  await request(endpoint,undefined,'',403);

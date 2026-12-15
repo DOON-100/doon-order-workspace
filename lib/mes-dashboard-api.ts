@@ -1,6 +1,6 @@
-import {recordOfKind,all,canRead,clean,now,newId,personnelTypeOf,type State,type Entity,type Member,type CustomerAccount,type Order} from './domain';
+import {recordOfKind,all,canRead,clean,now,newId,type State,type Entity,type Member,type CustomerAccount,type Order} from './domain';
 import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} from './store';
-import {assignedServiceCustomer} from './service-workspace';
+import {canViewMesDashboard,isMesAdminPage} from './mes-admin-pages';
 import {filterBusinessTeamRows,businessTeamData,ungroupedBusinessTeam} from './business-team-scope';
 import {mesHistoryPolicy,mesHistoryBatch,mesTaskRows,mesShiftDay,type MesHistory} from './mes-dashboard-history';
 import {MesRangeError} from './mes-dashboard-client';
@@ -31,15 +31,12 @@ async function saveCache(revision:number,records:Entity[],lease?:Lease){
   db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'"),db.prepare('DELETE FROM transaction_guards WHERE id=?').bind(guard)];
  try{await db.batch(statements);invalidateSnapshotCache();}catch(error){if(String(error).includes('revision_must_match'))throw new AppError('MES 同步租约或数据版本已变化，本次缓存未发布。',409);throw error;}
 }
-function scopes():Record<string,string[]>{try{const value=JSON.parse(mesText(mesSettings().DOON_MES_MEMBER_SCOPES)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{};}catch{return {};}}
 function checkAccess(m:Member){
- const configured=m.role==='admin'?[]:scopes()[m.id];
- if(!m.active||personnelTypeOf(m)!=='internal'||m.role!=='admin'&&(!Array.isArray(configured)||!configured.length))throw new AppError('尚未获授权查看 MES 看板，请联系管理员配置可查看的客户范围。',403);
- return configured;
+ if(!canViewMesDashboard(m))throw new AppError('仅在用的内部员工账号可查看 MES 看板。',403);
 }
-function viewRows(s:State,m:Member,rows:MesRow[],team:string,configured:string[],accounts:CustomerAccount[],readable:Order[]):MesRow[]{
- if(m.role==='admin'&&!team)return rows;
- if(team&&(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team)))throw new AppError('业务小组不在可见范围内。',403);
+function viewRows(s:State,m:Member,rows:MesRow[],team:string,accounts:CustomerAccount[]):MesRow[]{
+ if(!team)return rows;
+ if(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team))throw new AppError('业务小组不在可见范围内。',403);
  if(!rows.length)return [];
  const key=(v:unknown)=>mesText(v).toUpperCase();
  const byCode=new Map<string,CustomerAccount[]>();
@@ -47,34 +44,27 @@ function viewRows(s:State,m:Member,rows:MesRow[],team:string,configured:string[]
   const code=key(account.customerCode),group=byCode.get(code);
   if(group)group.push(account);else byCode.set(code,[account]);
  }
- if(m.role!=='admin'){
-  const orderCustomers=new Set(readable.map(o=>key(o.customer)));
-  const allowed=new Set(configured.filter(code=>typeof code==='string').map(key));
-  for(const code of allowed){
-   const matches=byCode.get(code)?.filter(a=>a.active);
-   if(matches?.length!==1||!orderCustomers.has(code)&&!orderCustomers.has(key(matches[0].customer))&&!assignedServiceCustomer(s,m,matches[0]))allowed.delete(code);
-  }
-  rows=rows.filter(row=>allowed.has(key(row.customerNo)));
- }
- if(!team)return rows;
  return filterBusinessTeamRows(s,rows.map(row=>{
   const matches=byCode.get(key(row.customerNo));
   return {...row,customerId:matches?.length===1?matches[0].id:''};
  }),team).map(({customerId,...row})=>row);
 }
 async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
- const configured=checkAccess(m),{config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
- const team=clean(req.headers.get('X-Workspace-Team')),fullScope=m.role==='admin'&&!team;
- const accounts=all(s,'customer_account') as CustomerAccount[],orders=saved?.workorders?.length?all(s,'order') as Order[]:[];
+ checkAccess(m);
+ const {config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
+ const topic=isMesAdminPage(new URL(req.url).searchParams.get('topic')||'');
+ const team=topic?'':clean(req.headers.get('X-Workspace-Team')),fullScope=!team;
+ const canRefresh=!topic&&fullScope&&m.role==='admin'&&!!config;
+ const accounts=all(s,'customer_account') as CustomerAccount[],orders=!topic&&saved?.workorders?.length?all(s,'order') as Order[]:[];
  const readable=orders.filter(order=>canRead(m,order));
- const workorders=viewRows(s,m,saved?.workorders||[],team,configured,accounts,readable),numbers=new Set(workorders.map(r=>r.workorderNo));
+ const workorders=viewRows(s,m,saved?.workorders||[],team,accounts),numbers=new Set(workorders.map(r=>r.workorderNo));
  const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo)).map(row=>{
   if(!('_seen' in row||'_from' in row))return row;
   const {_seen,_from,...fields}=row;
   return fields;
  });
  const readablePmcOrders=workorders.length?filterBusinessTeamRows(s,readable,team):[];
- const pmc=buildMesPmcMetrics(workorders,orders,accounts,new Set(readablePmcOrders.map(order=>order.id)),today());
+ const pmc=topic?undefined:buildMesPmcMetrics(workorders,orders,accounts,new Set(readablePmcOrders.map(order=>order.id)),today());
  const combinedReports=new Map<string,MesRow>();
  for(const rows of [saved?.orderResults||[],saved?.procedureResults||[],saved?.reports||[]])for(const row of rows as MesRow[]){
   const key=JSON.stringify(reportIdentity.map(field=>mesText(row[field])));
@@ -102,10 +92,10 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
   craft:fullScope?getSourceStatus(status,'craft',!!saved?.craftHours?.length):restrictedSource,
  };
  if(!fullScope)sourceStatus.errors={...sourceStatus.errors,message:[sourceStatus.errors.message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
- return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,syncIntervalSeconds:config?mesAutomaticInterval():null,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],pmc};
+ return {configured:!!config,configurationMessage:message,canRefresh,syncIntervalSeconds:config?mesAutomaticInterval():null,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],pmc};
 }
 const sourceWindow={windowStart:'',windowEnd:''};
-const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
+const restrictedSource:MesSourceStatus={state:'restricted',message:'切换至全部授权组可查看全厂数据。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
 function getSourceStatus(status:Entity|undefined,source:MesOptionalSource,hasLegacyRows:boolean):MesSourceStatus{
  const saved=status?.sourceStatus?.[source] as MesSourceStatus|undefined;
  if(saved)return saved;
@@ -120,7 +110,7 @@ export async function mesAdminPost(req:Request){
  const authorize=async()=>{
   const m=await actor(await snapshot(['member']));
   checkAccess(m);
-  if(m.role!=='admin'||clean(req.headers.get('X-Workspace-Team')))throw new AppError('仅全部业务小组范围的内部管理员可查询。',403);
+  if(clean(req.headers.get('X-Workspace-Team')))throw new AppError('MES 专题仅支持全厂查询。',403);
   return m.id;
  };
  const user=await authorize();

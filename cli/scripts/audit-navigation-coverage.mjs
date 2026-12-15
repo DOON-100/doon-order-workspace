@@ -12,7 +12,7 @@ const map={
  'supplier-pending-dashboard':boundary([],'供应商待交看板未接入 CLI，不提供看板写入或金蝶源表同步'),
  'mes-dashboard':boundary([],'MES 看板未接入 CLI，报工和原件命令不提供看板写入或 MES 同步'),
  ...Object.fromEntries(['mes-equipment','mes-piecework','mes-quality','mes-organization'].map(id=>
-  [id,boundary([],'MES 专题仅供内部管理员在网页只读查询，CLI 不提供看板写入或专题查询')])),
+  [id,boundary([],'所有已登录的内部员工均可在网页只读查询全厂 MES 专题，CLI 不提供看板写入或专题查询')])),
  reports:linked(['system workspace']),customers:linked(['sales customers','sales attachments','finance payment-terms']),
  'customer-followup-queue':linked(['sales customers','sales customer-tasks'],'客户档案的跟进记录、下次安排和客户任务。项目开发中的“我的客户跟进”沿用 sales followups'),
  'customer-projects':linked(['sales projects','sales followups','sales attachments','engineering projects','finance project','system collaboration']),

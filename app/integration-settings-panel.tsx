@@ -1,14 +1,11 @@
 'use client';
 
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
-import {ChevronRight,History,RefreshCw,X} from 'lucide-react';
+import {ChevronRight,History,RefreshCw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
-import {Textarea} from '@/components/ui/textarea';
-import {personnelTypeOf,type CustomerAccount,type Member} from '@/lib/domain';
 import {mesWorkOrderStatuses} from '@/lib/mes-dashboard';
-import {CPSearchSelect} from './customer-project-search-select';
 import {Field,Input,dateTime} from './ui';
 import {useDirtyChange} from './use-dirty-change';
 import './styles/integration-settings.css';
@@ -79,16 +76,6 @@ function accessProblem(){
  return '请通过 HTTPS 或本机回环地址打开集成设置。';
 }
 
-function parseScopes(value:string):Record<string,string[]>|null{
- if(!value)return {};
- try{
-  const scopes=JSON.parse(value);
-  if(!scopes||typeof scopes!=='object'||Array.isArray(scopes))return null;
-  if(Object.values(scopes).some(codes=>!Array.isArray(codes)||codes.some(code=>typeof code!=='string')))return null;
-  return scopes;
- }catch{return null;}
-}
-
 function isEnabledValues(id:Section['id'],values:Record<string,string>){
  switch(id){
   case 'mes':return values.DOON_MES_READONLY_ENABLED==='1';
@@ -155,126 +142,8 @@ type ControlProps={
  field:SettingField;
  value:string;
  issue?:string;
- members:Member[];
- accounts:CustomerAccount[];
  onChange:(value:string)=>void;
 };
-
-function MemberScopes({field,value,members,accounts,onChange}:ControlProps){
- const people=useMemo(()=>members.filter(m=>m.active&&m.role!=='admin'&&personnelTypeOf(m)==='internal'),[members]);
- const peopleIds=useMemo(()=>new Set(people.map(m=>m.id)),[people]);
- const scopes=parseScopes(value);
- const [selected,setSelected]=useState('');
- const [draft,setDraft]=useState<{memberId:string;encoded:string;text:string}|null>(null);
- const customerNames=useMemo(()=>{
-  const map=new Map<string,string|null>();
-  for(const {customerCode,customer,active} of accounts){
-   const code=customerCode?.trim();
-   if(!active||!code)continue;
-   const key=code.toUpperCase();
-   map.set(key,map.has(key)?null:customer);
-  }
-  return map;
- },[accounts]);
-
- if(!scopes)return <div className="hf-actions">
-  <p className="hf-error" role="alert">客户授权格式异常。</p>
-  <Button variant="outline" onClick={()=>onChange('{}')}>清空草稿中的授权</Button>
- </div>;
- const staleIds=Object.entries(scopes).filter(([id,codes])=>codes.length>0&&!peopleIds.has(id)).map(([id])=>id);
- function removeStale(){
-  const next={...scopes};
-  for(const id of staleIds)delete next[id];
-  setDraft(null);
-  onChange(Object.keys(next).length||field.value?JSON.stringify(next):'');
- }
- if(!people.length)return <div className="integration-member-stack">
-  <p className="subtitle">暂无可授权的内部员工，已保留原设置。</p>
-  {staleIds.length>0&&<div className="integration-stale">
-   <span>含 {staleIds.length} 名已停用或非普通内部成员的遗留授权。</span>
-   <Button type="button" size="sm" variant="outline" onClick={removeStale}>清理无效授权</Button>
-  </div>}
- </div>;
-
- const memberId=people.find(m=>m.id===selected)?.id||people[0].id;
- const grantedMembers=people.filter(p=>(scopes[p.id]?.length||0)>0);
- function commitCodes(codes:string[],rawText?:string){
-  const unique=[...new Set(codes.map(c=>c.trim()).filter(Boolean))];
-  const next={...scopes};
-  if(unique.length)next[memberId]=unique;
-  else delete next[memberId];
-  const encoded=Object.keys(next).length||field.value?JSON.stringify(next):'';
-  setDraft(rawText===undefined?null:{memberId,encoded,text:rawText});
-  onChange(encoded);
- }
- function edit(text:string){
-  commitCodes(text.split(/[\n,，]/),text);
- }
- const granted=scopes[memberId]??[];
- const text=draft?.memberId===memberId&&draft.encoded===value?draft.text:granted.join('\n');
- const clients=new Map<string,{label:string;value:string}|null>();
- for(const {customerCode,customer,active} of accounts){
-  const code=customerCode?.trim();
-  if(!active||!code)continue;
-  const key=code.toUpperCase();
-  clients.set(key,clients.has(key)?null:{value:code,label:code+' · '+customer});
- }
- for(const code of granted)clients.delete(code.toUpperCase());
- const options=[...clients.values()].filter(item=>item!==null);
-
- return <div className="integration-member-stack">
-  {(grantedMembers.length>0||staleIds.length>0)&&<div className="integration-member-overview">
-   {grantedMembers.length>0&&<div className="integration-chip-list" aria-label="已授权成员">
-    <span className="subtitle">已授权成员：</span>
-    {grantedMembers.map(person=><button key={person.id} type="button"
-     className={'integration-chip'+(person.id===memberId?' is-current':'')}
-     onClick={()=>{setSelected(person.id);setDraft(null);}}>
-     {person.name} · {scopes[person.id].length}
-    </button>)}
-   </div>}
-   {staleIds.length>0&&<div className="integration-stale">
-    <span>含 {staleIds.length} 名已停用或非普通内部成员的遗留授权。</span>
-    <Button type="button" size="sm" variant="outline" onClick={removeStale}>清理无效授权</Button>
-   </div>}
-  </div>}
-  <div className="hf-form-grid">
-   <div className="integration-member">
-    <Field label="授权成员">
-     <select className="hf-select" aria-label="授权成员" value={memberId} onChange={e=>{setSelected(e.target.value);setDraft(null);}}>
-      {people.map(person=><option key={person.id} value={person.id}>
-       {person.name}{person.username?'（'+person.username+'）':''} · {scopes[person.id]?.length||0} 个客户
-      </option>)}
-     </select>
-    </Field>
-    {options.length>0&&<Field label="添加客户">
-     <CPSearchSelect key={memberId+':'+granted.length} label="添加客户" value="" options={options}
-      onChange={code=>{if(code)commitCodes([...granted,code]);}}/>
-    </Field>}
-    {granted.length>0&&<div className="integration-granted-box">
-     <div className="integration-granted-head">
-      <span className="subtitle">已选客户（{granted.length}）</span>
-      <button type="button" className="integration-clear-link" onClick={()=>commitCodes([])}>清空该成员</button>
-     </div>
-     <div className="integration-chip-list">
-      {granted.map(code=>{
-       const name=customerNames.get(code.toUpperCase());
-       return <span key={code} className="integration-chip is-tag">
-        <span>{name?code+' · '+name:code}</span>
-        <button type="button" aria-label={'移除客户 '+code} onClick={()=>commitCodes(granted.filter(item=>item!==code))}>
-         <X size={12} aria-hidden/>
-        </button>
-       </span>;
-      })}
-     </div>
-    </div>}
-   </div>
-   <Field label="客户代码">
-    <Textarea aria-label="客户代码" rows={4} value={text} onChange={e=>edit(e.target.value)} onBlur={()=>setDraft(null)}/>
-    <small className="subtitle">可批量粘贴，每行一个。清空后保存会取消该成员的 MES 查看权限。</small>
-   </Field>
-  </div>
- </div>;
-}
 
 function WorkOrderStatuses({field,value,issue,onChange}:ControlProps){
  const saved=mesWorkOrderStatuses(field.value)??[];
@@ -321,10 +190,6 @@ function SettingControl(props:ControlProps){
   {issue?<small className="integration-field-error" role="alert">{issue}</small>:hint&&<small className="subtitle">{hint}</small>}
  </div>;
  if(field.key==='DOON_MES_WORKORDER_STATUSES')return <WorkOrderStatuses {...props}/>;
- if(field.key==='DOON_MES_MEMBER_SCOPES')return <div className="field wide">
-  <MemberScopes {...props}/>
-  {hint&&<small className="subtitle">{hint}</small>}
- </div>;
  return <Field label={label} wide={field.key==='DOON_IE_WORKSPACE_URL'||field.key==='DOON_DEEPSEEK_API_KEY'}>
   {type==='select'?<select className="hf-select" aria-label={label} value={value} onChange={e=>onChange(e.target.value)}>
    {field.options?.map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
@@ -361,10 +226,6 @@ function groupFields(fields:SettingField[]){
 
 function savedValue(field:SettingField){
  if(field.type==='secret')return '';
- if(field.key==='DOON_MES_MEMBER_SCOPES'&&field.value){
-  const scopes=parseScopes(field.value);
-  if(scopes)return JSON.stringify(scopes);
- }
  return field.value;
 }
 
@@ -383,7 +244,7 @@ function inactive(field:SettingField,mode?:string){
  return !!mode&&!!supplierModes[field.key]&&supplierModes[field.key]!==mode;
 }
 
-function groupSummary(group:string,values:Record<string,string>,members:Member[]){
+function groupSummary(group:string,values:Record<string,string>){
  switch(group){
   case '自动同步':return values.DOON_MES_SYNC_ENABLED==='1'?'每 '+values.DOON_MES_SYNC_INTERVAL_SECONDS+' 秒同步一次':'已关闭';
   case '报工范围':{
@@ -392,15 +253,6 @@ function groupSummary(group:string,values:Record<string,string>,members:Member[]
    return line&&start&&end?'产线 '+line+' · '+start+' 至 '+end:'请同时填写产线和班次';
   }
   case '历史回补':return '报工从 '+values.DOON_MES_HISTORY_START+' 开始';
-  case '成员授权':{
-   const scopes=parseScopes(values.DOON_MES_MEMBER_SCOPES);
-   if(!scopes)return '授权格式异常';
-   const activeIds=new Set(members.filter(m=>m.active&&m.role!=='admin'&&personnelTypeOf(m)==='internal').map(m=>m.id));
-   const entries=Object.entries(scopes).filter(([,codes])=>codes.length>0);
-   const activeCount=entries.filter(([id])=>activeIds.has(id)).length;
-   const staleCount=entries.length-activeCount;
-   return staleCount>0?activeCount+' 名成员已授权（含 '+staleCount+' 名失效）':activeCount+' 名成员已授权';
-  }
   case '采购未上货':return values.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1'?'每天 '+values.DOON_KINGDEE_PENDING_DAILY_COUNT+' 次':'已关闭';
   case '供应商':
    if(values.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED!=='1')return '已关闭';
@@ -408,7 +260,7 @@ function groupSummary(group:string,values:Record<string,string>,members:Member[]
  }
 }
 
-export default function IntegrationSettingsPanel({members,accounts=[],onDirtyChange}:{members:Member[];accounts?:CustomerAccount[];onDirtyChange:(dirty:boolean)=>void}){
+export default function IntegrationSettingsPanel({onDirtyChange}:{onDirtyChange:(dirty:boolean)=>void}){
  const cache=useQueryClient();
  const [settings,setSettings]=useState<Settings|null>(null);
  const [selected,setSelected]=useState<Section['id']>('mes');
@@ -571,7 +423,7 @@ export default function IntegrationSettingsPanel({members,accounts=[],onDirtyCha
  const fieldIssues=validateDraft(section,values,changes);
  const missingStatuses=section.id==='mes'&&!mesWorkOrderStatuses(values.DOON_MES_WORKORDER_STATUSES);
  const issueKeys=Object.keys(fieldIssues);
- const [connection,...groups]=groupFields(section.fields.filter(f=>!inactive(f,values[supplierMode])));
+ const [connection,...groups]=groupFields(section.fields.filter(f=>f.key!=='DOON_MES_MEMBER_SCOPES'&&!inactive(f,values[supplierMode])));
  const history=settings.history.filter(entry=>entry.section===section.label);
  const draftEnabled=isEnabledValues(section.id,values);
  const willProbeOnSave=draftEnabled&&(!section.enabled||Object.keys(changes).some(key=>probeTriggerKeys[section.id].has(key)));
@@ -589,7 +441,7 @@ export default function IntegrationSettingsPanel({members,accounts=[],onDirtyCha
 
  function controls([label,fields]:[string,SettingField[]]){
   return <fieldset aria-label={label} disabled={busy} className="hf-form-grid">
-   {fields.map(field=><SettingControl key={field.key} field={field} members={members} accounts={accounts}
+   {fields.map(field=><SettingControl key={field.key} field={field}
     value={values[field.key]} issue={fieldIssues[field.key]} onChange={value=>change(field,value)}/>)}
   </fieldset>;
  }
@@ -654,7 +506,7 @@ export default function IntegrationSettingsPanel({members,accounts=[],onDirtyCha
       <strong>{label}</strong>
       {hasIssue?<span className="integration-field-error">有待修正项</span>
        :fields.some(f=>f.key in changes)&&<span className="integration-unsaved">未保存</span>}
-      <span className="subtitle">{groupSummary(label,values,members)}</span>
+      <span className="subtitle">{groupSummary(label,values)}</span>
      </summary>
      {controls(group)}
     </details>;

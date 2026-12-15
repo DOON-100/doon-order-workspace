@@ -10,6 +10,6 @@ export type MesAdminPage=keyof typeof mesAdminPages;
 export function isMesAdminPage(view:string):view is MesAdminPage{
  return Object.hasOwn(mesAdminPages,view);
 }
-export function canViewMesAdminPages(member?:Member,teamId=''){
- return !teamId&&member?.active===true&&member.role==='admin'&&personnelTypeOf(member)==='internal';
+export function canViewMesDashboard(member?:Member){
+ return member?.active===true&&personnelTypeOf(member)==='internal';
 }

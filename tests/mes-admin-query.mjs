@@ -111,7 +111,7 @@ const lightTime={sim,startTime:period.startTime,endTime:start+' 23:59:59'};
 const count={source:'machineCount'},users={source:'users'},activeTasks={source:'activeTasks'};
 try{
  const original={...member};
- for(const change of [{role:'sales'},{role:'supplier'},{active:false},{personnelType:'external'}]){
+ for(const change of [{role:'supplier'},{active:false},{personnelType:'external'}]){
   Object.assign(member,original,change);
   await assert.rejects(api(users),{status:403});
  }
@@ -129,6 +129,7 @@ try{
  }
  assert.equal(calls.length,0);
 
+ member.role='sales';
  await check(count,'machine/getMachineCount',{},0,[{count:0}]);
  const task={machineNo:'M1',workorderNo:'WO1',taskNo:'T1',procedureNo:'P1',procedureName:'装配',startTime:'2025-12-31 23:50:00'};
  const excluded=[{status:2},{status:null},{endTime:period.startTime},{startTime:null},{startTime:'2026-02-30 12:00:00'},
@@ -236,7 +237,7 @@ try{
  Object.assign(member,original);
  reply=()=>{env.DOON_MES_ACCESS_KEY_ID='synthetic-rotated';return {success:true,data:1};};
  await assert.rejects(api(count),{status:409});
- console.log('PASS 15 synthetic MES administrator queries, active task filtering, complete pagination, nested details and authorization rechecks.');
+ console.log('PASS 15 synthetic MES staff queries, active task filtering, complete pagination, nested details and authorization rechecks.');
  const range={startTime:'2026-10-24 00:00:00',endTime:'2026-10-25 00:00:00'};
  for(const name of ['procedures','schedules']){
   const attempts=[];
@@ -292,6 +293,11 @@ try{
  assert.equal((await query({...piece,end:'2030-12-16'})).total,0);
  await assert.rejects(api({...count,ref:'1'}),{status:400});
  await assert.rejects(api(count,{'X-Workspace-Team':'team-1'}),{status:403});
+ member.role='viewer';
+ assert.equal((await (await api(count)).json()).rows[0].count,3);
+ member.personnelType='external';
+ await assert.rejects(api(count),{status:403});
+ Object.assign(member,original);
  member.active=false;
  await assert.rejects(api(count),{status:403});
  Object.assign(member,original);

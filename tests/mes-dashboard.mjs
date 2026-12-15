@@ -120,11 +120,17 @@ const fakeFetch=async(url,init)=>{
 };
 const realFetch=globalThis.fetch;globalThis.fetch=fakeFetch;Date.now=simulatedNow;
 const results=[];function pass(message){results.push(message);console.log('PASS '+message);}
-async function call(action,body,user=admin,headers={}){return identity.run(user,()=>api[body===undefined?'GET':'POST'](new Request('https://workspace.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{Origin:'https://workspace.test','Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action})}));}
+async function call(action,body,user=admin,headers={}){return identity.run(user,()=>api[body===undefined?'GET':'POST'](new Request('https://workspace.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{Origin:'https://workspace.test','Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));}
 async function ok(action,body,user=admin,headers){const response=await call(action,body,user,headers),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;}
 try{
  assert.equal((await call('mes-dashboard-data',undefined,null)).status,401);
- for(const user of [viewer,supplier,production,sales])assert.equal((await call('mes-dashboard-data',undefined,user)).status,403);
+ const external={userId:'mes-external'};
+ insert({id:external.userId,kind:'member',userId:external.userId,username:'mes-external',name:'Synthetic external',role:'admin',customers:[],active:true,personnelType:'external'});
+ for(const user of [supplier,external]){
+  assert.equal((await call('mes-dashboard-data',undefined,user)).status,403);
+  assert.equal((await call('mes-dashboard-data?topic=mes-equipment',undefined,user)).status,403);
+ }
+ for(const user of [viewer,production,sales])assert.equal((await ok('mes-dashboard-data',undefined,user)).canRefresh,false);
  const disconnected=await ok('mes-dashboard-data');assert.equal(disconnected.configured,false);assert.deepEqual(disconnected.workorders,[]);assert.equal(calls.length,0);
  assert.equal(disconnected.syncIntervalSeconds,null);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);assert.equal(calls.length,0);pass('Missing credentials expose an honest disconnected state and make no network or business writes.');
@@ -136,7 +142,8 @@ try{
  delete settings.DOON_MES_SYNC_ENABLED;
  delete settings.DOON_MES_SYNC_INTERVAL_SECONDS;
  assert.equal((await call(query,people,null)).status,401);
- for(const user of [viewer,supplier,production,sales])assert.equal((await call(query,people,user)).status,403);
+ for(const user of [supplier,external])assert.equal((await call(query,people,user)).status,403);
+ for(const user of [supplier,external,viewer,production,sales])assert.equal((await call('mes-dashboard-refresh',{},user)).status,403);
  assert.equal((await call(query,people,admin,{'X-Workspace-Team':'mes-team-a'})).status,403);
  assert.equal((await call(query,people,admin,{Origin:'https://other.test'})).status,403);
  for(const input of [{source:'constructor'},{source:'deleteUser'},{...people,url:'https://other.test'},{source:'machineDetail',ref:'abc'},{source:'pieceWork',start:'2026-02-30',end:'2026-03-01'}]){
@@ -155,17 +162,18 @@ try{
   return Response.json({success:true,totalItems:501,data});
  };
  try{
-  const response=await call(query,people);
+  const response=await call(query,people,viewer);
   assert.equal(response.headers.get('cache-control'),'no-store');
   const peopleData=await response.json();
   assert.equal(peopleData.total,501);
   assert.equal(peopleData.rows.at(-1).employeeName,'Synthetic');
   assert(!JSON.stringify(peopleData).includes('private'));
   assert.deepEqual(adminCalls.map(row=>row.pageNum),[1,2]);
+  for(const user of [production,sales])assert.equal((await ok(query,people,user)).total,501);
   assert.equal((await ok(query,{source:'machineCount'})).rows[0].count,0);
   assert.equal(persisted.length,0);
  }finally{globalThis.fetch=fakeFetch;}
- pass('Additional MES queries require unscoped internal administrators and only return declared fields without persistence.');
+ pass('Internal members can read plant-wide MES topics without customer grants. Only declared fields are returned and nothing is written.');
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-02-30'})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:123})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06',url:'https://evil.test'})).status,400);
@@ -239,7 +247,24 @@ try{
  data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
  assert.equal(data.windowStart,'2026-12-06 00:00:00');assert.equal(reportBodies().length,1);assertBoundedStorage();
  pass('Switching query windows keeps one cache and skips report details before the configured history start.');
- const scoped=await ok('mes-dashboard-data',undefined,sales);assert.equal(scoped.workorders.length,130);assert(scoped.workorders.every(r=>r.customerNo==='A'));assert.equal(scoped.machines.length,3);assert.equal(scoped.canRefresh,false);assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},sales)).status,403);pass('Devices are team-shared and visible in full to every authorized member, independent of customer scope.');
+ for(const user of [sales,production,viewer]){
+  const full=await ok('mes-dashboard-data',undefined,user);
+  assert.equal(full.canRefresh,false);
+  for(const field of ['workorders','reports','procedures','schedules','machines','errorReports','complishReports','oeeReports','andonReports','craftHours','history']){
+   assert.deepEqual(full[field],data[field],field);
+  }
+ }
+ const teamHeader={'X-Workspace-Team':'mes-team-a'};
+ for(const topic of ['mes-equipment','mes-piecework','mes-quality','mes-organization']){
+  const topicData=await ok('mes-dashboard-data?topic='+topic,undefined,sales,teamHeader);
+  assert.deepEqual(topicData.workorders,data.workorders);
+  assert.equal(topicData.canRefresh,false);
+  assert.equal(topicData.pmc,undefined);
+ }
+ const scoped=await ok('mes-dashboard-data',undefined,sales,teamHeader);
+ assert.equal(scoped.workorders.length,130);assert(scoped.workorders.every(r=>r.customerNo==='A'));assert.equal(scoped.machines.length,3);assert.equal(scoped.canRefresh,false);
+ assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},sales)).status,403);
+ pass('MES data is plant-wide for internal staff; team filtering remains optional on the main board and never authorizes sync.');
  const team=await ok('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'mes-team-a'});assert.equal(team.workorders.length,130);assert.equal(team.canRefresh,false);
  for(const limited of [scoped,team]){
   assert.deepEqual(limited.reports.map(r=>r.workorderNo),['SYN-MES-000']);
@@ -249,7 +274,9 @@ try{
    assert.deepEqual(limited[field],[]);assert.equal(limited.sourceStatus[source].state,'restricted');
   }
  }
- assert.equal((await call('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'unknown'})).status,403);pass('Server-side customer grants, existing customer responsibility, business-group filters and separate sync authority are enforced.');
+ assert.equal((await call('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'unknown'})).status,403);
+ assert.equal((await call('mes-dashboard-data?topic=unknown',undefined,sales,{'X-Workspace-Team':'unknown'})).status,403);
+ pass('The main board enforces valid business-team selections for internal staff.');
  deniedSources.add('getTrilightCurrentColorList');deniedSources.add('selectComplishReport');removedErrors.add('E1');
  const degraded=await ok('mes-dashboard-refresh',{date:'2026-12-07'});
  assert.deepEqual(reportBodies().at(-1),{...reportRequest,endTime:'2026-12-08',did:1,shiftStartTime:'08:00:00',shiftEndTime:'20:00:00'});
@@ -341,7 +368,7 @@ try{
  assert(!cacheBytes().includes('合成附加信息'));
  assert.equal(JSON.parse(cacheBytes()).binding,bindingBefore);assert.equal(data.history.sources.procedures.through,'2026-12-05');
  assert.equal(data.orderResults.length,2);assert.equal(data.procedureResults.length,2);assert.equal(data.orderResults[0].goodQty,6);assert.equal(data.workorders[0].completedQty,12);
- const limitedResults=await ok('mes-dashboard-data',undefined,sales);assert.equal(limitedResults.history,undefined);assert.equal(limitedResults.orderResults.length,1);
+ const limitedResults=await ok('mes-dashboard-data',undefined,sales,teamHeader);assert.equal(limitedResults.history,undefined);assert.equal(limitedResults.orderResults.length,1);
  assert.equal(data.reports.length,6);
  const overlapping=data.reports.filter(row=>row.wtaid==='SYN-RESULT');
  assert.deepEqual(approvalStates(overlapping),[['1','审批完成']]);
@@ -376,7 +403,7 @@ try{
  for(const rows of [data.orderResults,data.procedureResults,data.reports]){
   assert.deepEqual(rows.filter(r=>r.wtaid==='shared').map(r=>r.workorderNo).sort(),['SYN-MES-000','SYN-MES-010']);
  }
- const scopedShared=await ok('mes-dashboard-data',undefined,sales);
+ const scopedShared=await ok('mes-dashboard-data',undefined,sales,teamHeader);
  assert.deepEqual(scopedShared.reports.filter(r=>r.wtaid==='shared').map(r=>r.workorderNo),['SYN-MES-000']);
  pass('A reused task and operation across workorders stays separate in both result feeds, the ledger and member scope.');
  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
@@ -455,7 +482,8 @@ try{
   assert.deepEqual(refreshed.procedures.map(row=>row.wopid).sort(),['keep','new']);
   assert.equal(refreshed.procedures.find(row=>row.wopid==='keep').completedQty,9);
   assert.deepEqual(refreshed.schedules.map(row=>row.workorderNo),[retained.workorderNo]);
-  assert.deepEqual((await ok('mes-dashboard-data',undefined,sales)).schedules,[]);
+  assert.deepEqual((await ok('mes-dashboard-data',undefined,sales,teamHeader)).schedules,[]);
+  assert.deepEqual((await ok('mes-dashboard-data',undefined,sales)).schedules,refreshed.schedules);
   taskCalls.length=0;stage='empty';
   const stable=await ok('mes-dashboard-refresh',{});
   assert.equal(taskCalls.length,3);

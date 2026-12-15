@@ -24,7 +24,6 @@ const workorders=range(3000,i=>({customerNo:'c'+i%120,workorderNo:'WO'+i,orderNu
 const reader={id:'reader',active:true,role:'sales',username:'reader',customers:[],personnelType:'internal'};
 const state={revision:1,records:[reader,...accounts,...orders,{kind:'mes_dashboard_snapshot',id:'mes_dashboard_snapshot_current',binding:'',workorders}]};
 const settings={DOON_MES_MEMBER_SCOPES:JSON.stringify({reader:range(110,i=>' C'+i+' ')})};
-const expected=workorders.filter((_,i)=>i%120===3||i%120<110&&i%2===0&&![2,6].includes(i%120));
 const original=digest(state);
 const browser=await chromium.launch({headless:true,executablePath:process.env.DOON_CHROMIUM_PATH||undefined});
 try{
@@ -46,7 +45,10 @@ try{
   const request=new Request('https://synthetic.invalid/api/workspace/mes-dashboard-data');
   const read=async()=>{const start=performance.now();const response=await mesDashboardGet('mes-dashboard-data',request,state,reader);const ms=performance.now()-start;return {ms,payload:await response.json()};};
   const {payload}=await read();
-  assert.deepEqual(payload.workorders,expected);
+  assert.deepEqual(payload.workorders,workorders);
+  assert.equal(payload.canRefresh,false);
+  assert.ok(payload.pmc.orders.length>0);
+  assert.ok(payload.pmc.orders.every(row=>orders.some(o=>o.orderNo===row.orderNo&&o.ownerUsername===reader.username)));
   const responseHash=digest(payload);
   const bundle=await build({...options,jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},minify:true,write:false,outdir:dir,stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`
    import {createRoot} from 'react-dom/client';

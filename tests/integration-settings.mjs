@@ -41,6 +41,7 @@ const secrets = {
 };
 const environment = Object.freeze({
   DOON_MES_READONLY_ENABLED: '1', DOON_MES_BASE_URL: 'https://mes.example.com/lightmesapi',
+  DOON_MES_MEMBER_SCOPES: '{"legacy-reader":["CUSTOMER-A"]}',
   DOON_MES_ACCESS_KEY_ID: secrets.mesId, DOON_MES_ACCESS_KEY_SECRET: secrets.mesSecret, DOON_MES_WORKORDER_STATUSES: '[3]',
   DOON_KINGDEE_CLIENT_ID: 'synthetic-client', DOON_KINGDEE_CLIENT_SECRET: secrets.application,
   DOON_KINGDEE_ACCOUNT_ID: 'synthetic-account', DOON_KINGDEE_INSTANCE_ID: 'synthetic-instance',
@@ -71,6 +72,8 @@ function start(options = {}) {
   async function request(body, auth = authorize, inUse = idle) {
     const result = await controller.handle(body, auth, inUse);
     redacted(result);
+    assert(!JSON.stringify(result).includes('legacy-reader'));
+    assert(!section(result, 'mes').fields.some(field => field.key === 'DOON_MES_MEMBER_SCOPES'));
     for (const section of result.sections) {
       for (const field of section.fields.filter(field => field.type === 'secret')) {
         assert.equal(field.value, '');
@@ -138,7 +141,9 @@ try {
   ]);
   assert.deepEqual(mesLabels('自动同步'), ['启用自动同步', '同步间隔（秒）']);
   assert.deepEqual(mesLabels('历史回补'), ['报工历史开始日期', '工序历史开始日期', '近期重查天数', '异常重查天数', '每批回补天数']);
+  assert.deepEqual(mesLabels('成员授权'), []);
   for (const invalid of [
+    change(base, 'mes', {DOON_MES_MEMBER_SCOPES: '{}'}),
     ...['', '[]', '[1,-2]', '["3"]', '[1,2.5]', JSON.stringify(Array(21).fill(3))].map(value =>
       change(base, 'mes', {DOON_MES_READONLY_ENABLED: '0', DOON_MES_WORKORDER_STATUSES: value})),
     {...change(base, 'deepseek', {}), extra: 'ignored'},
@@ -299,6 +304,7 @@ try {
   const mesLocal = await reopened.request(change(connected, 'mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '180'}));
   assert.equal(probes.length, probesBeforeLocal);
   assert.deepEqual(mesLocal.history[0].fields, ['同步间隔（秒）']);
+  assert.equal(reopened.env.DOON_MES_MEMBER_SCOPES, environment.DOON_MES_MEMBER_SCOPES);
   const lockFile = encrypted + '.lock';
   await fs.writeFile(lockFile, '');
   await rejected(reopened.request(change(mesLocal, 'mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '240'})), 423);
@@ -317,7 +323,8 @@ try {
     ? await reopened.request(change(mesDisabled, 'mail', {DOON_IE_MAIL_ENABLED: '0'}))
     : mesDisabled;
   reopened.stop();
-  const restarted = start();
+  const restarted = start({environment: {...environment, DOON_MES_MEMBER_SCOPES: '{}'}});
+  assert.equal(restarted.env.DOON_MES_MEMBER_SCOPES, environment.DOON_MES_MEMBER_SCOPES);
   for (const snapshot of [disabledSettings, await restarted.request()]) {
     for (const id of testMail ? ['mes', 'mail'] : ['mes']) {
       const item = section(snapshot, id);

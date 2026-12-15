@@ -32,7 +32,7 @@ for(const role of roles){
  assert.equal(JSON.stringify(items),before,'Caller navigation remains unchanged');
  for(const id of ['shipment-followups','service-receivables','project-finance','payment-terms'])assert(result.some(item=>item.view===id),`Existing page ${id} is now direct`);
  for(const space of nav.productionPlanningSpaces)assert(result.some(item=>item.view===nav.resolveWorkspaceRoute(space.id).view));
- assert.deepEqual(mesEntries(groups),role==='admin'?[...dashboard,...topics]:dashboard);
+ assert.deepEqual(mesEntries(groups),[...dashboard,...topics]);
  assert(!result.some(item=>item.view==='mes'),'The MES reports shortcut shares the dashboard destination');
  for(const space of nav.supplierWorkspaceSpaces)assert(result.some(item=>item.view===space.id));
  assert.equal(result.filter(item=>item.view==='process-workspace').length,14);
@@ -64,11 +64,11 @@ for(const [view,label] of topics){
  assert.equal(crumb.departmentId,'production');
  assert.equal(crumb.label,label);
 }
-for(const [identity,scope] of [[administrator,'synthetic-team'],[owner,'__ungrouped'],[member('admin',{personnelType:'external'})],[member('admin',{active:false})],[member('supplier')],[undefined]]){
- const items=nav.memberWorkspaceNavigation(identity,scope);
- assert.deepEqual(mesEntries(nav.departmentWorkspaceNavigation(items,identity)),dashboard);
+for(const identity of [member('admin',{personnelType:'external'}),member('admin',{active:false}),member('clerk',{personnelType:'external',departments:['finished']}),member('supplier'),undefined]){
+ const items=nav.memberWorkspaceNavigation(identity);
+ assert.deepEqual(mesEntries(nav.departmentWorkspaceNavigation(items,identity)),[]);
 }
-pass('Only active internal admins in all-team scope see four MES pages, with the former lights link opening equipment.');
+pass('All active internal roles see the MES dashboard and four topics. External, supplier and inactive accounts have no MES dashboard links.');
 assert.equal(leaves(nav.departmentWorkspaceNavigation(nav.memberWorkspaceNavigation(administrator),administrator)).filter(item=>item.view==='business-tools').length,1);
 for(const identity of [member('sales',{owner:true}),member('admin',{owner:true,active:false})])assert(!nav.memberWorkspaceNavigation(identity).some(item=>item.id==='business-tools'));
 for(const identity of [undefined,member('supplier'),member('pmc',{active:false})])assert(leaves(nav.departmentWorkspaceNavigation(all,identity)).every(item=>item.source==='existing'),'Unauthenticated, inactive and supplier identities gain no new process pages');

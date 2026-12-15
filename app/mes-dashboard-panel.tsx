@@ -615,7 +615,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
 
   const snapshot = useQuery<MesDashboardData>({
     queryKey: ['mes-dashboard-data', scope, topic],
-    queryFn: ({signal}) => request('mes-dashboard-data', undefined, {signal}),
+    queryFn: ({signal}) => request(topic ? 'mes-dashboard-data?topic=' + topic : 'mes-dashboard-data', undefined, {signal}),
     gcTime: 0,
     enabled: !denied,
     refetchInterval: query => {
@@ -642,7 +642,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
     setError('');
     return () => detailRead.current?.abort();
   }, [scope]);
-  const canQuery = visible?.canRefresh && !getBusinessTeamScope();
+  const canSync = visible?.canRefresh && !getBusinessTeamScope();
   const analytics = useMemo(
     () => (visible && !topic ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
     [visible, topic, dept, timeRange, trendGranularity, planGranularity],
@@ -826,7 +826,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
   }
 
   async function sync() {
-    if (syncLock.current || !visible?.canRefresh) return;
+    if (syncLock.current || !canSync) return;
     syncLock.current = true;
     setSyncing(true);
     setError('');
@@ -1708,8 +1708,8 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
 
   if (topic) {
     if (loading && !visible) return <p role="status" className="workspace-loading-state">正在读取 MES 看板…</p>;
-    if (!visible || !canQuery || !visible.configured) return <div className="error notice" role="alert">
-      {error || visible?.configurationMessage || '仅全部业务小组范围的内部管理员可查看。'}
+    if (!visible?.configured) return <div className="error notice" role="alert">
+      {error || visible?.configurationMessage || 'MES 连接暂不可用。'}
       <Button variant="outline" size="sm" onClick={() => void load()}>重新加载</Button>
     </div>;
     return <Suspense fallback={<p role="status">正在加载看板…</p>}>
@@ -1760,7 +1760,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
           <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => void load()}>
             <RefreshCw size={14} />刷新
           </Button>
-          {canQuery && <>
+          {canSync && <>
             <Input aria-label="同步查询日期" type="date" value={syncDate} onChange={e => setSyncDate(e.target.value)} className="h-8 w-36 text-xs" />
             <Button size="sm" disabled={syncing} aria-busy={syncing} onClick={() => void sync()}>
               {syncing ? '同步中…' : '同步 MES'}

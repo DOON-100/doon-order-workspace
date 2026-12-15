@@ -1,6 +1,6 @@
 import type {Member} from './domain';
 import {canUseFixedDataTools} from './fixed-data-tools-access';
-import {canViewMesAdminPages,mesAdminPages} from './mes-admin-pages';
+import {canViewMesDashboard,mesAdminPages} from './mes-admin-pages';
 
 export const handoffNavigation = [
  {id:'workbench',label:'工作台',group:'工作区',icon:'home'},
@@ -59,12 +59,12 @@ export const workspaceNavigation=[
  ...handoffNavigation.filter(item=>item.id!=='workbench'&&!directWorkspaceIds.has(item.id)),
 ];
 const mesTopics=Object.entries(mesAdminPages).map(([id,label])=>({id,label,group:'生产车间',icon:'chart'}));
-export function memberWorkspaceNavigation(member?:Member,teamId=''){
- const items=canViewMesAdminPages(member,teamId)?[...workspaceNavigation,...mesTopics]:workspaceNavigation;
+export function memberWorkspaceNavigation(member?:Member){
+ const items=canViewMesDashboard(member)?[...workspaceNavigation,...mesTopics]:workspaceNavigation.filter(item=>item.id!=='mes-dashboard');
  if(canUseFixedDataTools(member))return [...items,{id:'business-tools',label:'业务工具',group:'规则与管理',icon:'sliders'} as const];
  if(!member?.active||member.role!=='clerk'||!member.departments?.includes('finished'))return items;
  const priority=['finished-outsourcing','department'];
- return [workspaceNavigation[0],...priority.flatMap(id=>workspaceNavigation.filter(item=>item.id===id)),...workspaceNavigation.slice(1).filter(item=>!priority.includes(item.id))];
+ return [items[0],...priority.flatMap(id=>items.filter(item=>item.id===id)),...items.slice(1).filter(item=>!priority.includes(item.id))];
 }
 export const handoffDocumentViews = ['order-confirmations','engineering-materials','production-orders','production-shipments','logistics-waybills','finance-documents'] as const;
 export type HandoffDocumentView = typeof handoffDocumentViews[number];

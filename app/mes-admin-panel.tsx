@@ -14,7 +14,6 @@ import {mesDepartmentStaff, type MesDepartmentGroup, type MesDepartmentStaff} fr
 import {MesDailyOutput} from './mes-daily-output';
 import {MesRangeButtons, recordRanges} from './mes-dashboard-ranges';
 import {CraftFlowChart, formatDurationHM, InspectionMatrixChart, OrgDepartmentTree, TrendAreaChart, TrilightTimelineChart} from './mes-visual-charts';
-import {getBusinessTeamScope} from './business-team-client';
 import type {MesDeviceBoardProps} from './mes-dashboard-panel';
 import {DashboardGrid, HealthChart, Kpi, dashboardWidgets, useDashboardLayout} from './dashboard-grid';
 import {dateTime, Field, request} from './ui';
@@ -315,7 +314,7 @@ export default function MesAdminPanel({topic, actorId, data, Results, DeviceBoar
   const queries = useQueries({queries: requests.map(({input, waiting}) => ({
     queryKey: ['mes-admin-query', actorId, input],
     gcTime: 0,
-    enabled: !waiting && data.canRefresh && !getBusinessTeamScope(),
+    enabled: !waiting,
     refetchInterval: interval,
     queryFn: async ({signal}: {signal: AbortSignal}) => {
       const result: MesAdminResult = await request('mes-admin-query', input, {signal});
@@ -460,7 +459,7 @@ export default function MesAdminPanel({topic, actorId, data, Results, DeviceBoar
       }} /> : null;
   }
 
-  if (denied || getBusinessTeamScope()) return null;
+  if (denied) return null;
   return <section aria-label={mesAdminPages[topic]} className="pmc-dash mes-query-board" data-mes-topic={topic}>
     <div className="pmc-dash-bar">
       <div className="pmc-dash-bar-left mes-query-controls">
