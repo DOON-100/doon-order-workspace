@@ -9,6 +9,8 @@ import {mesAdminPages, type MesAdminPage} from '@/lib/mes-admin-pages';
 import {mesAdminSources, type MesAdminInput, type MesAdminResult, type MesAdminSource} from '@/lib/mes-admin-sources';
 import {mesDate, mesMachineColumns, mesMachineView, mesText, mesValue, type MesColumn, type MesDashboardData, type MesRow} from '@/lib/mes-dashboard';
 import {mesActiveTasksByMachine, mesEmployeeLabels, mesRangeStart} from '@/lib/mes-dashboard-analytics';
+import {mesCraftRoutes} from '@/lib/mes-admin-analytics';
+import {mesDepartmentStaff, type MesDepartmentGroup, type MesDepartmentStaff} from '@/lib/mes-organization';
 import {MesDailyOutput} from './mes-daily-output';
 import {MesRangeButtons, recordRanges} from './mes-dashboard-ranges';
 import {CraftFlowChart, formatDurationHM, InspectionMatrixChart, OrgDepartmentTree, TrendAreaChart, TrilightTimelineChart} from './mes-visual-charts';
@@ -28,7 +30,7 @@ type PanelProps = {
 const refLabels = {machine: '设备', material: '物料', department: '部门名称'};
 type Source = Pick<MesAdminSource, 'label' | 'columns'> & {key: MesAdminSource['key'] | 'fleet'; filter?: MesAdminSource['filter']};
 
-type Chart = {title: string; mode: 'days' | 'rank' | 'share' | 'lights' | 'timeline' | 'craftFlow' | 'qaMatrix' | 'orgTree'; field: string; unit: string; measure?: string};
+type Chart = {title: string; mode: 'days' | 'rank' | 'share' | 'lights' | 'timeline' | 'craftFlow' | 'qaMatrix' | 'orgTree' | 'staff'; field: string; unit: string; measure?: string};
 type DetailGroup = {key: string; label: string; rows: MesRow[]};
 type Bucket = DetailGroup & {value: number; color: string};
 const days = (title: string, field: string, unit: string, measure?: string): Chart => ({title, mode: 'days', field, unit, measure});
@@ -51,7 +53,7 @@ const chartsBySource: Partial<Record<Source['key'], Chart[]>> = {
   ],
   materialDetail: [{title: '物料工艺路线流程图', mode: 'craftFlow', field: 'routingsName', unit: '道'}],
   andonConfig: [rank('安灯配置分布', 'andonTitle', '项')],
-  users: [rank('部门人数分布', 'departmentName', '人'), rank('职务人数分布', 'position', '人')],
+  users: [{title: '部门人数分布', mode: 'staff', field: 'did', unit: '人'}, rank('职务人数分布', 'position', '人')],
   departments: [{title: '部门组织架构视图', mode: 'orgTree', field: 'parentDid', unit: '个'}],
 };
 const colors = ['var(--pmc-chart-main)', 'var(--pmc-chart-safe)', 'var(--pmc-chart-warn)', 'var(--pmc-chart-late)', 'var(--text-3)'];
@@ -61,18 +63,24 @@ const lightSeries = [
 ];
 const format = (n: number) => n.toLocaleString('zh-CN', {maximumFractionDigits: 6});
 
-function chartData(chart: Chart, rows: MesRow[]) {
+function chartData(chart: Chart, rows: MesRow[], organization?: MesDepartmentStaff) {
   const {mode, field, measure} = chart;
   const grouped = new Map<string, Bucket>();
   const notes: string[] = [];
+  if (mode === 'staff' && organization) {
+    const {groups, unmatched} = organization;
+    const buckets = groups.filter(g => g.staff.length).map(({key, label, staff}, i) =>
+      ({key, label, value: staff.length, rows: staff, color: colors[i % colors.length]}));
+    if (unmatched.length) buckets.push({key: 'unmatched', label: '部门待核实', value: unmatched.length, rows: unmatched, color: colors[4]});
+    return {buckets: buckets.sort((a, b) => b.value - a.value), note: ''};
+  }
   if (mode === 'lights') {
     for (const [key, label, color] of lightSeries) {
       const value = rows[0][key];
       if (typeof value === 'number' && value >= 0) grouped.set(key, {label, key, value, color, rows});
       else notes.push(label + '时长待核实');
     }
-  } else {
-    const departments = field === 'parentDid' ? new Map(rows.map(row => [mesText(row.did), mesText(row.departmentName)])) : null;
+  } else if (mode === 'days' || mode === 'rank' || mode === 'share') {
     let unknownKey = 0, unknownValue = 0;
     for (const row of rows) {
       const key = mode === 'days' ? mesDate(row[field])
@@ -80,7 +88,7 @@ function chartData(chart: Chart, rows: MesRow[]) {
       if (!key && mode !== 'share') {unknownKey++; continue;}
       const value = measure ? row[measure] : 1;
       if (typeof value !== 'number' || !Number.isFinite(value)) {unknownValue++; continue;}
-      const label = departments ? departments.get(key) || '上级部门 ' + key : key || '未提供';
+      const label = key || '未提供';
       const item = grouped.get(key) ?? {key, label, value: 0, rows: [] as MesRow[], color: key ? colors[grouped.size % colors.length] : colors[4]};
       item.value += value;
       item.rows.push(row);
@@ -95,16 +103,16 @@ function chartData(chart: Chart, rows: MesRow[]) {
   return {buckets, note: notes.join('。')};
 }
 
-function QueryChart({chart, rows, allUsers, deviceLabel, dateLabel, onSelect, onSelectDept}: {
+function QueryChart({chart, rows, organization, deviceLabel, dateLabel, onSelect, onSelectDept}: {
   chart: Chart;
   rows: MesRow[];
-  allUsers?: MesRow[];
+  organization?: MesDepartmentStaff;
   deviceLabel?: string;
-  dateLabel?: string;
+  dateLabel: string;
   onSelect: (bucket: Bucket) => void;
-  onSelectDept?: (name: string, staffRows: MesRow[], deptRows: MesRow[]) => void;
+  onSelectDept: (group: MesDepartmentGroup) => void;
 }) {
-  const {buckets, note} = useMemo(() => chartData(chart, rows), [chart, rows]);
+  const {buckets, note} = useMemo(() => chartData(chart, rows, organization), [chart, rows, organization]);
   const {title, mode, unit} = chart;
   if (mode === 'timeline') {
     return <figure role="figure" aria-label={title} className="mes-query-chart">
@@ -121,10 +129,12 @@ function QueryChart({chart, rows, allUsers, deviceLabel, dateLabel, onSelect, on
       <InspectionMatrixChart rows={rows} onSelect={onSelect} />
     </figure>;
   }
-  if (mode === 'orgTree') {
+  if ((mode === 'orgTree' || mode === 'staff') && !organization) {
+    return <p className="pmc-dash-empty">部门或员工数据暂不可用。</p>;
+  }
+  if (mode === 'orgTree' && organization) {
     return <figure role="figure" aria-label={title} className="mes-query-chart">
-      <OrgDepartmentTree departments={rows} users={allUsers ?? []}
-        onSelectDept={(name, staff, depts) => onSelectDept?.(name, staff, depts)} />
+      <OrgDepartmentTree organization={organization} onSelectDept={onSelectDept} />
     </figure>;
   }
   const total = buckets.reduce((sum, bucket) => sum + bucket.value, 0);
@@ -167,7 +177,9 @@ function knownRefs(filter: MesAdminSource['filter'], data: MesDashboardData) {
   return refs;
 }
 
-function QuerySummary({source, rows, onOpen}: {source: Source; rows: MesRow[]; onOpen?: () => void}) {
+function QuerySummary({source, rows, organization, onOpen}: {
+  source: Source; rows: MesRow[]; organization?: MesDepartmentStaff; onOpen?: () => void
+}) {
   const stats = useMemo(() => {
     const metrics = new Map<string, string>();
     const first = rows[0];
@@ -189,6 +201,19 @@ function QuerySummary({source, rows, onOpen}: {source: Source; rows: MesRow[]; o
       ['workorderNo', '涉及工单'], ['materialNo', '涉及物料'], ['procedureName', '涉及工序'],
     ]) {
       if (!source.columns.some(column => column.key === key)) continue;
+      if (key === 'departmentName' && source.key === 'users') {
+        const departments = new Set(rows.map(row => organization?.departmentById(row.did)));
+        metrics.set(label, departments.has(undefined) ? '待核实' : format(departments.size));
+        continue;
+      }
+      if (key === 'departmentName' && source.key === 'departments') {
+        metrics.set(label, format(rows.length));
+        continue;
+      }
+      if (key === 'procedureName' && source.key === 'materialDetail') {
+        metrics.set(label, format(mesCraftRoutes(rows).reduce((n, route) => n + route.steps.length, 0)));
+        continue;
+      }
       const distinct = new Set(rows.map(row => mesText(row[key])).filter(Boolean));
       if (distinct.size) metrics.set(label, distinct.size.toLocaleString('zh-CN'));
     }
@@ -197,7 +222,7 @@ function QuerySummary({source, rows, onOpen}: {source: Source; rows: MesRow[]; o
       metrics.set('已知分配工时', values.length ? format(values.reduce((a, b) => a + b, 0)) : '未提供');
     }
     return [...metrics];
-  }, [source, rows]);
+  }, [source, rows, organization]);
   if (onOpen) return stats.map(([label, value]) => label !== source.label && <Kpi key={label} label={label}
     value={value} hint={'查看' + source.label + '明细'} onClick={onOpen} />);
   return <div className="mes-order-banner">
@@ -305,6 +330,10 @@ export default function MesAdminPanel({topic, actorId, data, Results, DeviceBoar
     source, waiting, rows: queries[i].isError ? undefined : queries[i].data?.rows,
     syncedAt: queries[i].data?.syncedAt, error: queries[i].error?.message,
   }));
+  const usersItem = items.find(item => item.source.key === 'users');
+  const departments = items.find(item => item.source.key === 'departments')?.rows;
+  const users = usersItem?.rows;
+  const organization = useMemo(() => departments && users && mesDepartmentStaff(departments, users), [departments, users]);
   const activeItem = items.find(item => item.source.key === 'activeTasks');
   const pieceWork = items.find(item => item.source.key === 'pieceWork');
   const activeRows = activeItem?.rows;
@@ -415,20 +444,19 @@ export default function MesAdminPanel({topic, actorId, data, Results, DeviceBoar
           </div>
         </div>
         {!rows?.length ? <p className="subtitle">{current.error || current.waiting || (rows ? '当前范围暂无记录。' : '正在读取…')}</p> : <>
-          {(bucket || !pieceWork) && <QuerySummary source={source} rows={bucket?.rows ?? rows} />}
+          {(bucket || !pieceWork) && <QuerySummary source={source} rows={bucket?.rows ?? rows} organization={organization} />}
           <Results key={[source.key, current.syncedAt, bucket?.key].join(':')} rows={bucket?.rows ?? rows} columns={source.columns} label={source.label} />
         </>}
       </div>;
     }
     const entry = widgets.charts.get(id);
     const item = items.find(i => i.source.key === entry?.key);
-    const usersItem = items.find(i => i.source.key === 'users');
-    return entry && item?.rows?.length ? <QueryChart chart={entry.chart} rows={item.rows} allUsers={usersItem?.rows}
+    return entry && item?.rows?.length ? <QueryChart chart={entry.chart} rows={item.rows} organization={organization}
       deviceLabel={selectedDeviceLabel || undefined} dateLabel={activeLightDay}
       onSelect={bucket => openRows(item, bucket)}
-      onSelectDept={(name, staff, depts) => {
-        if (usersItem && staff.length) openRows(usersItem, {key: 'dept:' + name, label: name, rows: staff});
-        else openRows(item, {key: 'dept:' + name, label: name, rows: depts});
+      onSelectDept={({key, label, staff, department}) => {
+        if (usersItem && staff.length) openRows(usersItem, {key, label, rows: staff});
+        else openRows(item, {key, label, rows: [department]});
       }} /> : null;
   }
 

@@ -30,8 +30,10 @@ const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...dat
     {...piece, employeeNo: ''}, {...piece, productionDate: null}]);
   assert.equal(ignored, 2);
   assert.deepEqual(groups.map(g => g.rows.length).sort(), [1, 1, 1, 1, 1, 1, 6]);
-  const week = (metric, page = 0) => mesPieceWeek(rows, metric, '2026-11-17', '2026-12-07', page);
-  const {days, people, pages} = week('allocatedQty');
+  const data = mesPieceGroups(rows);
+  const week = (metric, page = 0) => mesPieceWeek(data, metric, '2026-11-17', '2026-12-07', page);
+  const {days, groups: [assembly], pages} = week('allocatedQty');
+  const {people} = assembly;
   assert.equal(pages, 2);
   assert.deepEqual([days.length, days[0], days.at(-1)], [7, '2026-12-01', '2026-12-07']);
   assert.equal(week('allocatedQty', 1).days.at(-1), '2026-11-23');
@@ -41,11 +43,54 @@ const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...dat
   assert.deepEqual(first.cells.map(cell => cell.value), [5, null, null, null, null, null, 0]);
   assert.deepEqual([first.cells[0].rows.length, first.cells[1].rows.length, first.total], [2, 0, 5]);
   assert.deepEqual([second.cells[0].rows.length, second.cells[0].value, second.total], [2, null, null]);
-  assert.equal(week('allocatedHours').people.find(p => p.code === 'W1').total, 1.5);
-  const tasks = week('workorderNo').people;
+  assert.deepEqual([assembly.total, assembly.knownTotal], [null, 7]);
+  const hours = week('allocatedHours').groups[0];
+  assert.equal(hours.people.find(p => p.code === 'W1').total, 1.5);
+  assert.equal(hours.total, 2.5);
+  const {people: tasks, total} = week('workorderNo').groups[0];
   assert.deepEqual(tasks.map(p => p.total).sort(), [1, 2]);
   assert.equal(tasks.find(p => p.code === 'W1').cells[0].value, 1);
+  assert.equal(total, 2, '同一页同组共用工单，跨人员、跨生产日只计一次');
+  const summarize = (metric, ...values) => mesPieceWeek(
+    mesPieceGroups(values.map(value => ({...piece, [metric]: value}))), metric, '2026-12-01', '2026-12-07', 0,
+  ).groups[0];
+  for (const [metric, values, expected, known] of [
+    ['allocatedHours', [0, 0], 0, null], ['allocatedQty', [null, null], null, null],
+    ['allocatedHours', [null, 0], null, 0], ['workorderNo', ['WO1', 'WO1', ''], null, 1],
+  ]) {
+    const group = summarize(metric, ...values);
+    assert.deepEqual([group.total, group.knownTotal], [expected, known]);
+  }
   console.log('PASS MES piecework: job and process groups, daily quantities, hours, distinct orders and nonempty weeks.');
+}
+
+{
+  const piece = (procedure, productionDate, allocatedQty) => ({
+    employeeNo: 'SYN-1', employeePosition: '合成工种', procedure, productionDate, allocatedQty,
+  });
+  const data = mesPieceGroups([
+    piece('装配', '2026-12-07', 4), piece('包装', '2026-12-02', 1),
+    piece('包装', '2026-11-30', 2), piece('检验', '2026-11-16', 3),
+    {...piece('装配', '2026-11-23', 5), employeeNo: ''},
+  ]);
+  const week = page => mesPieceWeek(data, 'allocatedQty', '2026-11-15', '2026-12-07', page);
+  const empty = mesPieceWeek(mesPieceGroups([]), 'allocatedQty', '2026-12-01', '2026-12-07', 0);
+  assert.deepEqual(empty, {days: [], groups: [], pages: 0, index: 0});
+  const latest = week(0), prior = week(1), earliest = week(2);
+  assert.equal(latest.pages, 3);
+  assert.deepEqual(latest.groups.map(g => g.total).sort(), [1, 4]);
+  assert.deepEqual(prior.groups.map(g => g.total), [2]);
+  assert.deepEqual(earliest.groups.map(g => g.total), [3]);
+  assert.deepEqual(earliest.days, ['2026-11-15', '2026-11-16'], '全体无记录的周才跳过，首期按查询起点截短');
+  assert.deepEqual(week(3), earliest);
+  for (const {groups, days} of [latest, prior, earliest]) {
+    for (const group of groups) for (const person of group.people) {
+      assert.equal(person.cells.length, days.length);
+      person.cells.forEach((cell, i) => cell.rows.forEach(row => assert.equal(row.productionDate, days[i])));
+    }
+  }
+  assert.equal(mesPieceWeek(data, 'allocatedQty', '2026-12-01', '2026-12-05', 2).days[0], '2026-11-16');
+  console.log('PASS MES piecework: all groups share one calendar, excluding only empty weeks and inactive groups.');
 }
 
 {

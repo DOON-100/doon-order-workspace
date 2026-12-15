@@ -138,7 +138,7 @@ export type PlanPeriodRow = QuantityTotals & {
   loadPct: number | null;
 };
 
-function groupByKey<T>(rows: T[], keyOf: (row: T) => string) {
+export function groupByKey<T>(rows: T[], keyOf: (row: T) => string) {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     const key = keyOf(row);
@@ -206,9 +206,11 @@ export function mesEmployeeLabels(employees: {key: string; rows: MesRow[]}[]) {
 
 export function mesPieceGroups(rows: MesRow[]) {
   let ignored = 0;
+  const dates = new Set<string>();
   const grouped = groupByKey(rows, row => {
-    const code = mesText(row.employeeNo);
-    if (!code || !mesDate(row.productionDate)) {ignored++; return '';}
+    const code = mesText(row.employeeNo), day = mesDate(row.productionDate);
+    if (!code || !day) {ignored++; return '';}
+    dates.add(day);
     const position = mesText(row.employeePosition), procedure = mesText(row.procedure);
     return JSON.stringify([position, procedure, position && procedure ? '' : code]);
   });
@@ -218,38 +220,55 @@ export function mesPieceGroups(rows: MesRow[]) {
     if (!employeePosition || !procedure) label.push(employeeName ? employeeName + '（' + employeeNo + '）' : '工号 ' + employeeNo);
     return {key, label: label.join(' · '), rows};
   }).sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label, 'zh-CN'));
-  return {groups, ignored};
+  return {groups, ignored, dates: [...dates].sort()};
 }
 
 export type MesPieceMetric = 'allocatedQty' | 'allocatedHours' | 'workorderNo';
 
-function pieceValue(rows: MesRow[], metric: MesPieceMetric) {
-  if (metric !== 'workorderNo') return sumKnown(rows.map(row => mesNumber(row[metric])));
-  const orders = new Set(rows.map(row => mesText(row.workorderNo)));
-  return !orders.size || orders.has('') ? null : orders.size;
+function pieceTotals(rows: MesRow[], metric: MesPieceMetric) {
+  let value: number | null, incomplete: boolean;
+  if (metric === 'workorderNo') {
+    const orders = new Set(rows.map(row => mesText(row.workorderNo)));
+    incomplete = orders.delete('');
+    value = orders.size || null;
+  } else {
+    const known = rows.map(row => mesNumber(row[metric])).filter(value => value !== null);
+    incomplete = known.length !== rows.length;
+    value = sumKnown(known);
+  }
+  return {total: incomplete ? null : value, knownTotal: incomplete ? value : null};
 }
 
-export function mesPieceWeek(rows: MesRow[], metric: MesPieceMetric, start: string, end: string, page: number) {
-  const byDay = groupByKey(rows, row => mesDate(row.productionDate));
-  const dates = [...byDay.keys()].sort();
-  const last = dates.at(-1) ?? end;
-  const anchor = last > end ? last : end;
-  const first = dates[0] < start ? dates[0] : start;
-  const offsets = [...new Set(dates.map(day => Math.floor(diffDays(day, anchor) / 7)))].reverse();
-  const index = Math.min(page, Math.max(0, offsets.length - 1));
-  const until = addDays(anchor, -7 * (offsets[index] ?? 0));
-  const days = Array.from({length: 7}, (_, i) => addDays(until, i - 6)).filter(day => day >= first);
-  const employees = groupByKey(days.flatMap(day => byDay.get(day) ?? []), row => mesText(row.employeeNo));
+function piecePeople(rows: MesRow[], metric: MesPieceMetric, days: string[]) {
+  const employees = groupByKey(rows, row => mesText(row.employeeNo));
   const names = mesEmployeeLabels(Array.from(employees, ([key, rows]) => ({key, rows})));
-  const people = Array.from(employees, ([code, records]) => {
+  return Array.from(employees, ([code, records]) => {
     const daily = groupByKey(records, row => mesDate(row.productionDate));
     const cells = days.map(day => {
       const rows = daily.get(day) ?? [];
-      return {rows, value: pieceValue(rows, metric)};
+      return {rows, value: pieceTotals(rows, metric).total};
     });
-    return {code, label: names.get(code)!, cells, total: pieceValue(records, metric)};
+    return {code, label: names.get(code)!, cells, total: pieceTotals(records, metric).total};
   }).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
-  return {days, people, pages: offsets.length, index};
+}
+
+export function mesPieceWeek(data: ReturnType<typeof mesPieceGroups>, metric: MesPieceMetric, start: string, end: string, page: number) {
+  const {groups, dates} = data;
+  // 查询范围按更新时间，生产日可能落在范围外。所有分组共用有记录的周次。
+  if (!dates.length) return {days: [], groups: [], pages: 0, index: 0};
+  const last = dates[dates.length - 1];
+  const anchor = last > end ? last : end;
+  const first = dates[0] < start ? dates[0] : start;
+  const offsets = [...new Set(dates.map(day => Math.floor(diffDays(day, anchor) / 7)))].reverse();
+  const index = Math.min(page, offsets.length - 1);
+  const until = addDays(anchor, -7 * offsets[index]);
+  const days = Array.from({length: 7}, (_, i) => addDays(until, i - 6)).filter(day => day >= first);
+  const active = groups.flatMap(({key, label, rows}) => {
+    const records = rows.filter(row => days.includes(mesDate(row.productionDate)));
+    if (!records.length) return [];
+    return [{key, label, people: piecePeople(records, metric, days), ...pieceTotals(records, metric)}];
+  });
+  return {days, groups: active, pages: offsets.length, index};
 }
 
 function sumQuantities(rows: QuantityTotals[]): QuantityTotals {

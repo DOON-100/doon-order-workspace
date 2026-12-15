@@ -50,7 +50,7 @@ type Props = {
 };
 
 export function MesDailyOutput({rows, start, end, selected, onSelect}: Props) {
-  const {groups, ignored} = useMemo(() => mesPieceGroups(rows), [rows]);
+  const data = useMemo(() => mesPieceGroups(rows), [rows]);
   const [metric, setMetric] = useState<MesPieceMetric>('allocatedQty');
   const [page, setPage] = useState(0);
   const host = useRef<HTMLElement>(null);
@@ -62,22 +62,11 @@ export function MesDailyOutput({rows, start, end, selected, onSelect}: Props) {
     return () => observer.disconnect();
   }, []);
 
-  const groupViews = useMemo(() => groups.map(group => {
-    const week = mesPieceWeek(group.rows, metric, start, end, page);
-    if (!week) return null;
-    const values = week.people.flatMap(p => p.cells.flatMap(c => c.value === null ? [] : [c.value]));
-    const scale = heatScale(values);
-    const groupTotal = week.people.reduce((sum, p) => sum + (p.total ?? 0), 0);
-    return {group, week, values, scale, groupTotal};
-  }).filter((item): item is NonNullable<typeof item> => item !== null), [groups, metric, start, end, page]);
+  const {days, groups, pages, index} = useMemo(() => mesPieceWeek(data, metric, start, end, page), [data, metric, start, end, page]);
 
-  if (!groupViews.length) {
+  if (!groups.length) {
     return <figure ref={host} className="pmc-dash-empty">没有同时提供工号和生产日期的记录。</figure>;
   }
-
-  const maxPages = Math.max(...groupViews.map(v => v.week.pages));
-  const currentIndex = Math.min(page, maxPages - 1);
-  const firstDays = groupViews[0].week.days;
 
   return <figure ref={host} role="figure" aria-label="每日个人产出" className="mes-query-chart mes-heatmap tabular-nums">
     <div className="mes-heat-toolbar">
@@ -86,22 +75,23 @@ export function MesDailyOutput({rows, start, end, selected, onSelect}: Props) {
           {(Object.keys(metrics) as MesPieceMetric[]).map(m => <button key={m} type="button"
             className={metric === m ? 'is-active' : ''} aria-pressed={metric === m} onClick={() => setMetric(m)}>{metrics[m]}</button>)}
         </div>
-        <span className="mes-heat-group-count">共 {groupViews.length} 个工种/工序分组</span>
+        <span className="mes-heat-group-count">本期 {groups.length} 个工种/工序分组</span>
       </div>
       <div className="mes-heat-pager">
-        {maxPages > 1 && <Button size="icon-xs" variant="outline" aria-label="上一期" disabled={currentIndex + 1 >= maxPages}
-          onClick={() => setPage(currentIndex + 1)}><ChevronLeft /></Button>}
-        <span>生产日 {firstDays[0]}{firstDays.length > 1 && ' 至 ' + firstDays.at(-1)}</span>
-        {maxPages > 1 && <span className="mes-heat-page-num">{maxPages - currentIndex}/{maxPages}</span>}
-        {maxPages > 1 && <Button size="icon-xs" variant="outline" aria-label="下一期" disabled={!currentIndex}
-          onClick={() => setPage(currentIndex - 1)}><ChevronRight /></Button>}
+        {pages > 1 && <Button size="icon-xs" variant="outline" aria-label="上一期" disabled={index + 1 >= pages}
+          onClick={() => setPage(index + 1)}><ChevronLeft /></Button>}
+        <span>生产日 {days[0]}{days.length > 1 && ' 至 ' + days.at(-1)}</span>
+        {pages > 1 && <span className="mes-heat-page-num">{pages - index}/{pages}</span>}
+        {pages > 1 && <Button size="icon-xs" variant="outline" aria-label="下一期" disabled={!index}
+          onClick={() => setPage(index - 1)}><ChevronRight /></Button>}
       </div>
     </div>
 
     <div className="mes-heat-groups">
-      {groupViews.map(({group, week, values, scale, groupTotal}) => {
-        const {days, people} = week;
-        const {styleFor, low, high, mean, hasSpread} = scale;
+      {groups.map(group => {
+        const {people, total, knownTotal} = group;
+        const values = people.flatMap(p => p.cells.flatMap(c => c.value === null ? [] : [c.value]));
+        const {styleFor, low, high, mean, hasSpread} = heatScale(values);
         const names = people.map(p => p.label);
         const dates = days.map(day => day.slice(5).replace('-', '/'));
         const columns = narrow ? names : dates;
@@ -142,7 +132,7 @@ export function MesDailyOutput({rows, start, end, selected, onSelect}: Props) {
             </div>
             <div className="mes-heat-card-meta">
               {!!values.length && <span>均值 <b>{format(Number(mean.toFixed(2)))}</b></span>}
-              <span>合计 <b>{format(Number(groupTotal.toFixed(2)))}</b></span>
+              <span>合计 <b>{total === null ? '不完整' : format(total)}</b>{knownTotal !== null && '（已知 ' + format(knownTotal) + '）'}</span>
               {hasSpread && <span className="mes-heat-mini-scale">
                 {format(low)}
                 <i style={{background: `linear-gradient(to right, ${coolLow}, ${coolMid} 35%, ${coolHigh} 68%, ${coolAccent} 85%, ${coolPeak})`}} />
@@ -176,7 +166,7 @@ export function MesDailyOutput({rows, start, end, selected, onSelect}: Props) {
       <span className="mes-heat-key"><i className="is-zero" />0 已报零值</span>
       <span className="mes-heat-key"><i className="is-missing" />缺 未填数值</span>
       <span>点任意格子可查看该员工当日明细</span>
-      {ignored > 0 && <span>{ignored} 条缺工号或生产日</span>}
+      {data.ignored > 0 && <span>{data.ignored} 条缺工号或生产日</span>}
     </div>
   </figure>;
 }

@@ -101,7 +101,7 @@ Path.resolve=lambda self,*args,**kw: resolve(Path(cfg['active']) if str(self).re
  };
  const switchVersion=async(config,success=true)=>{
   const {code,out,err}=await python(stub+switchFrontendProgram,config);
-  if(!success){assert.notEqual(code,0);return;}
+  if(!success){assert.notEqual(code,0);return err;}
   assert.equal(code,0,err);
   return out.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
  };
@@ -117,10 +117,22 @@ Path.resolve=lambda self,*args,**kw: resolve(Path(cfg['active']) if str(self).re
  await switchVersion({...front,restore:prior});
  assert.equal(await read('A'),'release-a');
  const next=await install('release-C','frontend',full.releaseDir);
+ const back=await install('release-D','backend',full.releaseDir);
+ // MES 数据源清单从 API 4 起不兼容旧版。两个方向的分包切换均应在修改指针前中止。
+ const old=path.join(root,'release-old'),oldFront=path.join(root,'frontend-release-old');
+ await fs.mkdir(old);
+ await fs.mkdir(oldFront);
+ await fs.writeFile(path.join(old,'release.json'),JSON.stringify({commit,mode:'combined',apiVersion:3}));
+ await fs.writeFile(path.join(oldFront,'current.json'),JSON.stringify({version:'release-old',apiVersion:3}));
+ for(const split of [next,back]){
+  assert.match(await switchVersion({...split,active:old},false),/Incompatible API version/);
+  assert.match(await switchVersion({...split,apiVersion:3},false),/Incompatible API version/);
+ }
+ assert.equal(JSON.parse(await fs.readFile(path.join(oldFront,'current.json'),'utf8')).version,'release-old');
+ assert.equal(await read('A'),'release-a');
  await switchVersion({...next,apiVersion:API_VERSION+1},false);
  await switchVersion(next);
  await switchVersion({...front,restore:prior},false);
- const back=await install('release-D','backend',full.releaseDir);
  await switchVersion({...back,apiVersion:API_VERSION+1},false);
  await switchVersion(back);
  assert.equal(await read('D'),'release-c');

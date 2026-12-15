@@ -74,6 +74,12 @@ export function mesDate(v:unknown){
  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(raw))return '';
  const date=new Date(raw);return Number.isNaN(date.getTime())?'':date.toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
 }
+export function mesLocalTimestamp(value:unknown){
+ const raw=mesText(value);
+ if(raw.length<=10||!mesDate(raw))return null;
+ const time=Date.parse(raw.replace(' ','T')+'+08:00');
+ return Number.isFinite(time)?time:null;
+}
 export function mesFinished(row:MesRow){return row.status===9||!!mesDate(row.actualCompleteTime);}
 export function mesOverdue(row:MesRow,day=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})){const date=mesDate(row.endTime);return !!date&&date<day&&!mesFinished(row);}
 export function mesOrderView(row:MesRow,day?:string):MesRow{

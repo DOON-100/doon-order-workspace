@@ -44,6 +44,8 @@ node scripts/native-ci.mjs run
 | `backend` | `node standalone/build-server.mjs` | Node 服务、API、后台任务和锁定依赖，解压后挂载临时合成前端运行 HTTP 测试，不打包合成前端 |
 | `combined`（默认） | `node standalone/build.mjs` | 联合构建，另测账号、网关、代码校验工具和解压后的完整 HTTP 流程 |
 
+MES 数据源变更将前后端兼容版本从 API 3 提升到 API 4。新版移除 9 个旧查询来源并新增加工中工单（`activeTasks`）。从 API 3 升级时必须构建、验收并发布 `combined` 联合包，回退时也应切回上一套前后端。单独更新前端或后端前，须确认当前前后端和待安装包的 `apiVersion` 一致。
+
 本地先设置 `DOON_BUILD_DIR=test-output/<新目录>`，每次使用新目录。只允许在干净的 Linux x64 工作区生成供发布的压缩包。将 `DOON_RELEASE_MODE` 设为构建时选择的模式后运行 `node scripts/package-native-release.mjs`。若未设置则按联合包核对。脚本需要 npm 和 tar，已有 `test-output/native-release` 时拒绝覆盖。Windows 可运行 `node tests/native-release.mjs` 与 `node --test deploy-tool/safety.test.mjs`，检查合成归档和切换流程。
 
 只有手动选择 `main` 且成功完成的运行上传 `doon-native-<模式>-linux-x64-<完整提交号>-<运行次数>` Artifact。每个下载包只含一个 tar.gz、`SHA256SUMS` 和 `release.json`。v2 清单包含模式、API 版本、提交号、平台、Node 版本、CI 运行标识、源码构建证据摘要、逐文件 SHA-256、长度及内部符号链接目标。

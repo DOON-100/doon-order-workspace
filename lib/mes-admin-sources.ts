@@ -47,7 +47,8 @@ export const mesMaterialHoursColumns=[
  text('manMachineRatio','人机比'),number('machineUnitPrice','设备件工费'),number('man','人数'),number('machine','设备数'),
  number('timeMachining','机加工时长（秒）'),number('timeLabor','人工时长（秒）'),text('sgUnit','时长单位'),
 ];
-const materialColumns=[...mesMaterialRouteColumns,...mesMaterialProcedureColumns,...mesMaterialHoursColumns];
+const materialColumns=[...mesMaterialRouteColumns,...mesMaterialProcedureColumns,...mesMaterialHoursColumns,
+ number('routeIndex','来源路线序号'),number('procedureIndex','来源工序序号')];
 const materialOverview=['materialNo','materialDesc','materialSpec','unit','routingsName','procedureNo','procedureName',
  'departmentName','tdepartmentName','singleTripQty','singleTripTime','timeMachining','timeLabor'];
 function materialOrder({key}:MesColumn){

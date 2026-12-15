@@ -1,5 +1,5 @@
 import {AppError} from './store';
-import {mesDate,mesText,type MesColumn,type MesRow} from './mes-dashboard';
+import {mesDate,mesLocalTimestamp,mesText,type MesColumn,type MesRow} from './mes-dashboard';
 import {mesBinding,mesConfiguration,mesFormatTimestamp,mesRead,mesSettings,type MesConfig} from './mes-dashboard-client';
 import {mesSyncIntervalFor} from './mes-dashboard-config';
 import {
@@ -88,20 +88,21 @@ function project(raw:Fields,columns:MesColumn[]):MesRow{
 }
 
 // 子表无记录时仍保留工艺路线与工序；父子同名字段分列显示。
-function* materialRows(raw:Fields){
- const route=project(raw,mesMaterialRouteColumns);
+function* materialRows(raw:Fields,routeIndex:number){
+ const route={...project(raw,mesMaterialRouteColumns),routeIndex};
  const procedures=list(raw.routingsProcedureMsgList??[]);
  if(!procedures.length)yield route;
- for(const entry of procedures){
+ for(const [index,entry] of procedures.entries()){
   const p=object(entry);
-  const procedure=project({...p,procedureRemark:p.remark,procedureAuxiliaryUnit:p.auxiliaryUnit},mesMaterialProcedureColumns);
+  const fields=project({...p,procedureRemark:p.remark,procedureAuxiliaryUnit:p.auxiliaryUnit},mesMaterialProcedureColumns);
+  const procedure={...fields,procedureIndex:index+1};
   const hours=list(p.routingsProcedureParameterMsgList??[]);
   if(!hours.length)yield {...route,...procedure};
   for(const hour of hours)yield {...route,...procedure,...project(object(hour),mesMaterialHoursColumns)};
  }
 }
-function* sourceRows(source:MesAdminSource,raw:Fields){
- if(source.key==='materialDetail')yield* materialRows(raw);
+function* sourceRows(source:MesAdminSource,raw:Fields,index:number):Generator<MesRow>{
+ if(source.key==='materialDetail')yield* materialRows(raw,index+1);
  else if(source.key==='pulseDetails'){
   for(const message of list(raw.countMessages)){
    const item=object(message),counts=list(item.count);
@@ -116,8 +117,8 @@ function* sourceRows(source:MesAdminSource,raw:Fields){
 function isActiveTask(raw:Fields,row:MesRow){
  if(Object.hasOwn(raw,'status')&&raw.status!==1&&raw.status!=='1')return false;
  if(!row.workorderNo||!row.mid&&!row.machineNo||row.endTime)return false;
- const start=mesText(row.startTime);
- return start.length>10&&!!mesDate(start)&&Date.parse(start.replace(' ','T')+'+08:00')<=Date.now();
+ const start=mesLocalTimestamp(row.startTime);
+ return start!==null&&start<=Date.now();
 }
 
 const maxRows=20000,maxBytes=32*1024*1024;
@@ -126,6 +127,7 @@ function tooLarge():never{throw new AppError('MES 结果超过 20,000 条或 32 
 async function readRows(config:MesConfig,source:MesAdminSource,body:Fields,deadline:number,check?:()=>Promise<void>){
  const {path,shape,idField='recordNo'}=routes[source.key],paged=shape==='paged';
  const rows:MesRow[]=[],seen=new Set<string>(),encoder=new TextEncoder();
+ const fields=source.columns.map(c=>c.key).filter(key=>key!=='routeIndex'&&key!=='procedureIndex');
  let received=0,output=0,total:number|undefined;
  for(let pageNum=1;pageNum<=200;pageNum++){
   await check?.();
@@ -144,10 +146,10 @@ async function readRows(config:MesConfig,source:MesAdminSource,body:Fields,deadl
    if(count>maxRows)tooLarge();
    total=count;
   }
-  for(const item of data){
+  for(const [index,item] of data.entries()){
    const raw=object(item);
-   for(const row of sourceRows(source,raw)){
-    if(!Object.values(row).some(value=>value!==null&&value!==''))invalid();
+   for(const row of sourceRows(source,raw,index)){
+    if(!fields.some(key=>row[key]!=null&&row[key]!==''))invalid();
     if(paged){
      const id=mesText(row[idField]);
      if(!id||seen.has(id))throw new AppError('MES 分页记录缺少唯一标识或出现重复，请重新查询。',502);

@@ -124,7 +124,7 @@
 | GET | `job` | 查询/历史/能力 | [workspaceGet:309](../../app/api/workspace/%5Baction%5D/route.ts#L309) | [app/import-panel.tsx:29](../../app/import-panel.tsx#L29) |
 | POST | `match` | 修改/关联/指派 | [POST:503](../../app/api/workspace/%5Baction%5D/route.ts#L503) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
 | POST | `member` | 保存（具体新增/修改见实现） | [POST:484](../../app/api/workspace/%5Baction%5D/route.ts#L484) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
-| POST | `mes-admin-query` | 专用业务动作 | [POST:390](../../app/api/workspace/%5Baction%5D/route.ts#L390) | [app/mes-admin-panel.tsx:291](../../app/mes-admin-panel.tsx#L291) |
+| POST | `mes-admin-query` | 专用业务动作 | [POST:390](../../app/api/workspace/%5Baction%5D/route.ts#L390) | [app/mes-admin-panel.tsx:316](../../app/mes-admin-panel.tsx#L316) |
 | POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:835](../../app/mes-dashboard-panel.tsx#L835) |
 | GET | `order-detail` | 查询/历史/能力 | [GET:330](../../app/api/workspace/%5Baction%5D/route.ts#L330) | [app/drawing-correction-panel.tsx:25](../../app/drawing-correction-panel.tsx#L25) |
 | GET | `order-history` | 查询/历史/能力 | [GET:334](../../app/api/workspace/%5Baction%5D/route.ts#L334) | [app/detail-panel.tsx:44](../../app/detail-panel.tsx#L44) |

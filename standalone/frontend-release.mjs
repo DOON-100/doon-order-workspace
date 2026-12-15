@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 
-export const API_VERSION = 3;
+export const API_VERSION = 4;
 const here = fileURLToPath(import.meta.url);
 const runtime = path.dirname(here);
 const bundled = path.join(runtime, 'client');

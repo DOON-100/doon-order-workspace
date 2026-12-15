@@ -7,6 +7,8 @@ const bundled=await build({
   export {mesAdminQuery,warmMesAdminQueries} from './lib/mes-admin-query';
   export {mesConfiguration,mesPages} from './lib/mes-dashboard-client';
   export {mesAdminSources} from './lib/mes-admin-sources';
+  export {mesCraftRoutes,mesInspectionVerdict,mesLightSegments} from './lib/mes-admin-analytics';
+  export {mesDepartmentStaff} from './lib/mes-organization';
   export {env} from 'cloudflare:workers';
  `},
  bundle:true,platform:'node',format:'esm',write:false,alias:{'@':process.cwd()},
@@ -15,7 +17,39 @@ const bundled=await build({
   b.onLoad({filter:/.*/,namespace:'mes-admin-test'},()=>({contents:'export const env={}; export const getChatGPTUser=()=>env.user;'}));
  }}],
 });
-const {mesAdminPost,mesAdminQuery,warmMesAdminQueries,mesAdminSources,env,mesConfiguration,mesPages}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+const {mesAdminPost,mesAdminQuery,warmMesAdminQueries,mesAdminSources,env,mesConfiguration,mesPages,mesCraftRoutes,mesInspectionVerdict,mesLightSegments,mesDepartmentStaff}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+{
+ const verdicts={
+  pass:['合格','通过',' OK ','pass'],
+  fail:['未通过','不通过','未合格','不合格','NG','NOT OK','不良','报废','异常','fail'],
+  other:['特采','待定','待确认是否合格','PENDING','',null],
+ };
+ for(const [expected,names] of Object.entries(verdicts)){
+  for(const name of names)assert.equal(mesInspectionVerdict(name),expected,String(name));
+ }
+ const day='2026-12-12';
+ const light=(startTime,endTime)=>({startTime,endTime,color:'001'});
+ const {segments,incomplete}=mesLightSegments([
+  light(day+' 23:00:00','2026-12-13 00:00:00'),
+  light('2026-12-11 23:45:00',day+' 00:15:00'),
+  light(day+' 01:00:00',day+' 01:00:15'),light('2026-12-11 02:00:00','2026-12-11 04:00:00'),
+  light(day+' 09:00:00',null),light(day+' 12:00:00',day+' 12:00:00'),light(day+' 11:00',day+' 10:00'),light(day,day),
+  light('2026-02-30 00:00:00',day+' 18:00:00'),light(day+' 01:01:00',day+' 24:30:00'),light('01:00:00','01:00:15')
+ ],day);
+ assert.deepEqual(segments.map(s=>[s.start,s.end]),[[0,900],[3600,3615],[82800,86400]]);
+ assert.equal(incomplete,7);
+ const step={routingsName:'同名路线',procedureName:'同名工序',routeIndex:1,procedureIndex:1};
+ const routes=mesCraftRoutes([step,{...step,rppid:'P2'},{...step,procedureIndex:2},{...step,routeIndex:2},{routeIndex:3}]);
+ assert.deepEqual(routes.map(route=>route.steps.map(([,params])=>params.length)),[[2,1],[1],[]]);
+ const department=(did,departmentName)=>({did,departmentName});
+ const named=department('1','同名组'),other=department('2','同名组'),unique=department('3','唯一组');
+ const users=[named,other,department('','同名组'),department('','唯一组'),department('4','唯一组'),department('2','旧名'),unique];
+ const {groups,unmatched}=mesDepartmentStaff([named,other,unique],users);
+ assert.deepEqual(groups.map(g=>g.staff),[[users[0]],[users[1],users[5]],[users[6]]]);
+ assert.deepEqual(unmatched,[users[2],users[3],users[4]]);
+ assert.equal(mesDepartmentStaff([named,named],[named]).unmatched.length,1);
+ console.log('PASS 质检按明确判定归类，灯色跨日按查询日截取，人员按部门 ID 唯一关联。');
+}
 const member={id:'synthetic-admin',kind:'member',userId:'synthetic-admin',active:true,role:'admin',personnelType:'internal'};
 const baseUrl='https://mes.example.invalid/lightmesapi';
 Object.assign(env,{
@@ -141,9 +175,12 @@ try{
    ]},{procedureNo:'A2',routingsProcedureParameterMsgList:[]},
   ]},{materialNo:'B',routingsProcedureMsgList:[]},
  ],[
-  {materialNo:'A',remark:'route',procedureRemark:'step',procedureNo:'A1',rppid:longId,manMachineRatio:'1:2',singleTripTime:0},
-  {materialNo:'A',procedureNo:'A1',rppid:'2',singleTripTime:3},{materialNo:'A',procedureNo:'A2'},{materialNo:'B'},
+  {materialNo:'A',routeIndex:1,procedureIndex:1,remark:'route',procedureRemark:'step',procedureNo:'A1',rppid:longId,manMachineRatio:'1:2',singleTripTime:0},
+  {materialNo:'A',routeIndex:1,procedureIndex:1,procedureNo:'A1',rppid:'2',singleTripTime:3},
+  {materialNo:'A',routeIndex:1,procedureIndex:2,procedureNo:'A2'},{materialNo:'B',routeIndex:2,procedureIndex:undefined},
  ]);
+ reply=()=>({success:true,data:[{routingsProcedureMsgList:[{}]}]});
+ await assert.rejects(api({source:'materialDetail',ref:'2'}),{status:502});
  await check(users,'userController/getUserList',page,[{uid:'LONG_ID',employeeNo:'001',unlisted:hidden}],[{uid:longId,employeeNo:'001'}]);
  await check({source:'departments'},'userController/getDepartmentList',{},[{did:3,didType:'00'}],[{did:'3',didType:'00'}]);
  await check({source:'andonConfig',ref:'Dept'},'userController/selectAndonConfigByDName',{departmentName:'Dept'},
