@@ -8,7 +8,7 @@ import {mesReportScope} from './mes-dashboard-config';
 import {mesConfiguration,mesSettings,mesBinding,mesPages,mesQuery,mesPick,mesUnique,mesHash,mesFormatTimestamp} from './mes-dashboard-client';
 import {mesDate,mesText,mesNumber,mesMachineView,mesSourceLabels,type MesRow,type MesDashboardData,type MesOptionalSource,type MesSourceStatus} from './mes-dashboard';
 import {buildMesPmcMetrics} from './mes-pmc-metrics';
-import {mesAdminQuery} from './mes-admin-query';
+import {mesAdminQuery,mesAutomaticInterval,warmMesAdminQueries} from './mes-admin-query';
 import {today} from './ledger';
 
 const snapshotId='mes_dashboard_snapshot_current',statusId='mes_dashboard_status_current';
@@ -110,7 +110,7 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  if(!fullScope)for(const source of ['errors','materialUses'] as const){
   sourceStatus[source]={...sourceStatus[source],message:[sourceStatus[source].message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
  }
- return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses,pmc};
+ return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,syncIntervalSeconds:config?mesAutomaticInterval():null,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses,pmc};
 }
 const sourceWindow={windowStart:'',windowEnd:''};
 const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
@@ -134,9 +134,10 @@ export async function mesAdminPost(req:Request){
  const user=await authorize();
  const {config,message}=mesConfiguration();
  if(!config)throw new AppError(message,409);
- const result=await mesAdminQuery(config,await req.json());
+ const result=await mesAdminQuery(config,await req.json(),mesAutomaticInterval());
+ const sameUser=user===await authorize();
  const current=mesConfiguration().config;
- if(user!==await authorize()||!current||await mesBinding(config)!==await mesBinding(current))throw new AppError('身份或 MES 连接已变化，请重新查询。',409);
+ if(!sameUser||!current||await mesBinding(config)!==await mesBinding(current))throw new AppError('身份或 MES 连接已变化，请重新查询。',409);
  return json(result);
 }
 function dedupeRows(rows:MesRow[],keyFn:(r:MesRow)=>string){
@@ -210,7 +211,11 @@ export async function runMesDashboardWorker(input:MesTask,dispatch?:(task:MesTas
  if(!lease||typeof lease.workerId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(lease.workerId)||!Number.isSafeInteger(lease.fence)||lease.fence<1)throw new AppError('MES 同步租约无效。',409);
  return exclusiveRefresh(async()=>{
   if(!dispatch)return refreshMesDashboard(undefined,undefined,lease);
-  try{return await dispatch({lease});}finally{invalidateSnapshotCache();}
+  try{
+   const result=await dispatch({lease});
+   void warmMesAdminQueries().catch(()=>{});
+   return result;
+  }finally{invalidateSnapshotCache();}
  });
 }
 async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){

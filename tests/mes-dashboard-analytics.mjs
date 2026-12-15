@@ -74,6 +74,7 @@ assert.equal(originalShape.kpis.totalWorkorders, 2);
 assert.equal(originalShape.kpis.totalOrders, 2);
 assert.equal(originalShape.kpis.unidentifiedOrderCount, 2);
 assert.equal(originalShape.kpis.wipOrderCount, 1);
+assert.equal(originalShape.kpis.wipWorkorderCount, 1);
 assert.equal(originalShape.kpis.wipShortageQty, null);
 assert.equal(originalShape.kpis.wipUnitBreakdown[0].shortageQty, null);
 assert.equal(originalShape.kpis.avgCycleDays, 6);
@@ -173,7 +174,7 @@ const dueCohort = analyze({workorders: [
   explicitOrder('SYN-DUE-LATER', {orderNumber: 'SYN-DUE-GROUP', endTime: '2026-12-28'}),
 ]});
 assert.equal(dueCohort.allOrderGroups[0].deliveryDueDate, '2026-11-01');
-assert.equal(dueCohort.otdBuckets.length, 0);
+assert.deepEqual(dueCohort.otdBuckets.map(b => [b.key, b.count]), [['overdueWip', 1]]);
 const fullyDoneAge = analyze({workorders: [
   explicitOrder('SYN-DONE-AGE-1', {orderNumber: 'SYN-DONE-AGE', status: 9, createTime: '2026-11-01', actualCompleteTime: '2026-11-02'}),
   explicitOrder('SYN-DONE-AGE-2', {orderNumber: 'SYN-DONE-AGE', status: 9, createTime: '2026-12-01', actualCompleteTime: '2026-12-06'}),
@@ -375,13 +376,16 @@ const crossShop = {
   workorders: [
     workorder('WO-A', {orderNumber: 'SHARED', status: 9, endTime: '2026-12-03', actualCompleteTime: '2026-12-02'}),
     workorder('WO-B', {orderNumber: 'SHARED', endTime: '2026-12-28'}),
+    workorder('WO-B2', {orderNumber: 'B-ONLY', endTime: '2026-12-28'}),
   ],
   schedules: [
     {workorderNo: 'WO-A', departmentName: 'SYN-Shop A / Line A'},
     {workorderNo: 'WO-B', departmentName: 'SYN-Shop B / Line B'},
+    {workorderNo: 'WO-B2', departmentName: 'SYN-Shop B / Line B'},
   ],
 };
 const crossShopAll = analyze(crossShop);
+assert.equal(crossShopAll.wipOrders.length, 2);
 const shopA = crossShopAll.deptMatrix.find(row => row.workshop === 'SYN-Shop A');
 const selectedA = analyze(crossShop, {dept: shopA.departmentKey});
 assert.equal(selectedA.ordersForCharts.length, 1);
@@ -389,24 +393,50 @@ const sharedOrder = selectedA.ordersForCharts[0];
 assert.equal(sharedOrder.orderNo, 'SHARED');
 assert.deepEqual(sharedOrder.workorders.map(w => w.workorderNo).sort(), ['WO-A', 'WO-B']);
 assert.notEqual(sharedOrder.runState, 'done');
+assert.equal(sharedOrder.earliestDueDate, '2026-12-28');
+assert.equal(sharedOrder.daysToDue, 21);
+assert.equal(sharedOrder.otdBucket, 'normalWip');
 assert.equal(selectedA.kpis.otdSampleCount, 0);
 assert.equal(selectedA.kpis.otdRatePct, null);
 console.log('PASS MES analytics: workshop selection keeps whole-order completion and OTD; no false done / 100% OTD.');
 
-const rangeScoped = analyze({workorders: [
-  workorder('WO-NEAR', {orderNumber: 'NEAR', endTime: '2026-12-03'}),
-  workorder('WO-FAR', {orderNumber: 'FAR', endTime: '2026-01-01'}),
-]}, {timeRange: '30d'});
-assert.deepEqual(rangeScoped.ordersForCharts.map(o => o.orderNo), ['NEAR']);
-const overdueBucket = rangeScoped.otdBuckets.find(b => b.key === 'overdueWip');
-assert.equal(overdueBucket.count, 1);
-assert.equal(rangeScoped.ordersForCharts.filter(o => o.otdBucket === 'overdueWip').length, overdueBucket.count);
-assert.equal(rangeScoped.kpis.overdueOrderCount, overdueBucket.count);
-console.log('PASS MES analytics: current-range overdue count matches the underlying order bucket.');
+const liveAndHistorical = {workorders: [
+  explicitOrder('FAR', {createTime: '2025-12-07', endTime: '2026-01-01', completedQty: 10}),
+  explicitOrder('NEAR', {createTime: '2026-12-01', endTime: '2026-12-03'}),
+  explicitOrder('TODAY', {createTime: '2026-12-01', endTime: '2026-12-07', completedQty: 10}),
+  explicitOrder('DAY-7', {createTime: '2026-12-01', endTime: '2026-12-14'}),
+  explicitOrder('DAY-8', {createTime: '2026-12-01', endTime: '2026-12-15', completedQty: 10}),
+  explicitOrder('UNDATED', {createTime: '2026-12-01'}),
+  explicitOrder('DONE', {status: 9, endTime: '2026-12-01', actualCompleteTime: '2026-12-01'}),
+  explicitOrder('OLD-DONE', {status: 9, endTime: '2026-10-01', actualCompleteTime: '2026-10-02'}),
+  explicitOrder('EARLY-DONE', {status: 9, endTime: '2026-12-15', actualCompleteTime: '2026-12-06'}),
+]};
+for (const timeRange of ['30d', '90d', '180d', 'all']) {
+  const {ordersForCharts, wipOrders, producingOrders, waitingOrders, kpis, otdBuckets} = analyze(liveAndHistorical, {timeRange});
+  assert.deepEqual(producingOrders.map(o => o.orderNo).sort(), ['DAY-8', 'FAR', 'TODAY']);
+  assert.deepEqual(waitingOrders.map(o => o.orderNo).sort(), ['DAY-7', 'NEAR', 'UNDATED']);
+  assert.deepEqual(Object.fromEntries(wipOrders.map(o => [o.orderNo, o.otdBucket])), {
+    FAR: 'overdueWip', NEAR: 'overdueWip', TODAY: 'soonWip', 'DAY-7': 'soonWip', 'DAY-8': 'normalWip', UNDATED: 'noDueDate',
+  });
+  assert.equal(kpis.wipOrderCount, 6);
+  assert.equal(kpis.wipShortageQty, 570);
+  assert.equal(kpis.avgCycleDays, 65.8);
+  assert.equal(kpis.soonOrderCount, 2);
+  assert.equal(kpis.normalOrderCount, 1);
+  assert.equal(kpis.missingDueOrderCount, 1);
+  assert.equal(kpis.overdueOrderCount, 2);
+  assert.equal(otdBuckets.find(b => b.key === 'overdueWip').count, kpis.overdueOrderCount);
+  assert.equal(ordersForCharts.filter(o => o.overdueDays > 0).length, kpis.overdueOrderCount);
+  assert.equal(kpis.otdSampleCount, timeRange === '30d' ? 1 : 2);
+  assert.equal(kpis.otdRatePct, timeRange === '30d' ? 100 : 50);
+  assert.equal(ordersForCharts.length, kpis.wipOrderCount + kpis.otdSampleCount);
+}
+console.log('PASS MES analytics: all unfinished orders stay visible across ranges, with only completed OTD samples filtered by date.');
 
 const riskRows = [
   workorder('SHORT', {orderNumber: 'OPEN', endTime: '2026-12-04'}),
   workorder('LONG', {orderNumber: 'OPEN', endTime: '2026-11-06'}),
+  workorder('MISSING', {orderNumber: 'OPEN'}),
   workorder('LATE-DONE', {orderNumber: 'OPEN', status: 9, endTime: '2026-10-20', actualCompleteTime: '2026-12-01'}),
   workorder('DUE-TODAY', {endTime: '2026-12-07'}),
   workorder('NO-DUE'),
@@ -414,6 +444,7 @@ const riskRows = [
 ];
 const risk = analyze({workorders: riskRows}, {timeRange: '90d'});
 assert.equal(risk.kpis.overdueOrderCount, 1);
+assert.equal(risk.kpis.missingDueOrderCount, 1);
 assert.deepEqual(risk.ordersForCharts.filter(o => o.overdueDays > 0).map(o => [o.orderNo, o.overdueDays]), [['OPEN', 31]]);
-assert.equal(analyze({workorders: riskRows}).kpis.overdueOrderCount, 0);
+assert.equal(analyze({workorders: riskRows}).kpis.overdueOrderCount, 1);
 console.log('PASS MES overdue orders: one count per order, longest unfinished delay, excluding closed, undated and not-yet-overdue workorders.');

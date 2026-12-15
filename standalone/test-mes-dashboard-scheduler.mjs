@@ -58,6 +58,12 @@ async function testMesThread(){
  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
  const settings={DOON_MES_BASE_URL:'http://127.0.0.1:'+server.address().port+'/lightmesapi',DOON_MES_ALLOW_HTTP:'1',DOON_MES_SYNC_ENABLED:'1'};
  const prior=Object.fromEntries(Object.keys(settings).map(key=>[key,runtime.env[key]]));
+ const schedulerFetch=globalThis.fetch,background=[],warmed=Promise.withResolvers();
+ globalThis.fetch=async(url,init)=>{
+  background.push({url,method:init.method});
+  if(background.length===16)warmed.resolve();
+  return new Response(null,{status:403});
+ };
  try{
   Object.assign(process.env,settings);Object.assign(runtime.env,settings);
   scheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(process.env),timers,logger,runWorker:value=>{input=value;return api.runMesDashboardWorker(value,runMesThread);}});
@@ -78,19 +84,25 @@ async function testMesThread(){
     }
    }finally{release();result=await running;}
    assert.equal(result.status,loseLease?'failed':'complete');
-   if(loseLease){assert.deepEqual(state(),before);assert.equal(requests,1);}
+   if(loseLease){assert.deepEqual(state(),before);assert.equal(requests,1);assert.equal(background.length,16);}
    else{
     const snapshot=JSON.parse(cache());
     assert.equal(snapshot.workorders[0].planQty,qty);
     assert.deepEqual(snapshot.reports.map(row=>[row.wtaid,row.goodQty,row.approveStatus]),[['SYN-R1',qty,'1']]);
     assert.deepEqual(runtime.records().find(row=>row.id===order.id),order);
+    const published=state();
+    await Promise.race([warmed.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('MES prefetch timeout')),15000).unref())]);
+    assert(background.every(({url,method})=>url.startsWith(settings.DOON_MES_BASE_URL+'/open/')&&method==='POST'));
+    assert(background.some(({url})=>url.endsWith('/selectPieceWorkDetails')));
+    assert.deepEqual(state(),published);
    }
   }
  }finally{
+  globalThis.fetch=schedulerFetch;
   scheduler?.stop();Object.assign(runtime.env,prior);
   await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
  }
- console.log('PASS MES worker thread publishes to the shared temporary database, rejects a concurrent refresh, preserves unrelated writes and stops after lease loss.');
+ console.log('PASS MES worker thread publishes independently of optional prefetch errors, rejects a concurrent refresh, preserves unrelated writes and stops after lease loss.');
 }
 try{
  assert.equal(mesDashboardScheduleConfig({}),null);

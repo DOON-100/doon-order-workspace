@@ -26,7 +26,7 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
     return JSON.parse(await fs.readFile(output, 'utf8'));
   }
   const report = await audit('supported-stage-only', 0);
-  for (const id of ['pmc-dashboard', 'supplier-pending-dashboard', 'mes-dashboard']) {
+  for (const id of ['pmc-dashboard', 'supplier-pending-dashboard', 'mes-dashboard', 'mes-equipment', 'mes-lights', 'mes-piecework', 'mes-quality', 'mes-organization']) {
     const entry = report.navigation.find(item => item.entryId === id);
     assert(entry, id);
     assert.equal(entry.status, id === 'pmc-dashboard' ? 'presentation-with-related-queries' : 'explicit-boundary');

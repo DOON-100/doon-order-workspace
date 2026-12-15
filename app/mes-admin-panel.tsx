@@ -1,24 +1,26 @@
 'use client';
 
 import {useEffect, useId, useMemo, useRef, useState, type ComponentType} from 'react';
-import {Search} from 'lucide-react';
+import {RefreshCw} from 'lucide-react';
+import {useQueries} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '@/components/ui/tabs';
+import {mesAdminPages, type MesAdminPage} from '@/lib/mes-admin-pages';
 import {mesAdminSources, type MesAdminInput, type MesAdminResult, type MesAdminSource} from '@/lib/mes-admin-sources';
-import {mesDate, mesMachineView, mesText, mesValue, type MesColumn, type MesDashboardData, type MesRow} from '@/lib/mes-dashboard';
+import {mesDate, mesMachineColumns, mesMachineView, mesText, mesValue, type MesColumn, type MesDashboardData, type MesRow} from '@/lib/mes-dashboard';
 import {getBusinessTeamScope} from './business-team-client';
-import {DashboardGrid, HealthChart, dashboardWidgets, useDashboardLayout} from './dashboard-grid';
-import {Field, request} from './ui';
+import {DashboardGrid, HealthChart, Kpi, dashboardWidgets, useDashboardLayout} from './dashboard-grid';
+import {dateTime, Field, request} from './ui';
 
 type PanelProps = {
   actorId: string;
+  topic: MesAdminPage;
   data: MesDashboardData;
   Results: ComponentType<{rows: MesRow[]; columns: MesColumn[]; label: string}>;
   onAccessDenied: () => void;
 };
-const groups = [...new Set(mesAdminSources.map(source => source.group))];
-const refLabels = {light: '三色灯 SIM', machine: '设备 ID', material: '物料 ID', department: '部门名称'};
+const refLabels = {light: '三色灯设备', machine: '设备', material: '物料', department: '部门名称'};
+type Source = Pick<MesAdminSource, 'label' | 'columns'> & {key: MesAdminSource['key'] | 'fleet'};
 
 type Chart = {title: string; mode: 'days' | 'rank' | 'share' | 'lights'; field: string; unit: string; measure?: string};
 type Bucket = {label: string; value: number; rows: MesRow[]; color: string; key: string};
@@ -26,18 +28,25 @@ const days = (title: string, field: string, unit: string, measure?: string): Cha
 const rank = (title: string, field: string, unit: string, measure?: string): Chart => ({title, mode: 'rank', field, unit, measure});
 const share = (title: string, field: string, unit: string): Chart => ({title, mode: 'share', field, unit});
 const lights: Chart = {title: '灯色时长分布', mode: 'lights', field: 'sim', unit: '秒'};
-const chartsBySource: Partial<Record<MesAdminSource['key'], Chart[]>> = {
+const chartsBySource: Partial<Record<Source['key'], Chart[]>> = {
+  fleet: [share('设备在线分布', 'onlineLabel', '台'), rank('各部门设备数量', 'departmentName', '台')],
   spotInspections: [share('点检状态分布', 'statusName', '条'), days('按日点检次数', 'inspectionDate', '次')],
   repairs: [share('维修状态分布', 'statusName', '单'), days('按日报修单量', 'reportTime', '单')],
   maintenance: [share('保养状态分布', 'statusName', '条'), days('按计划日保养任务', 'planDate', '条')],
   mouldChanges: [rank('各设备换模记录', 'machineNo', '条'), rank('各模具换模记录', 'mouldNo', '条')],
   mouldMaintenance: [share('模具保养审核状态', 'stateName', '单'), days('按日模具保养', 'maintainTime', '单')],
-  lightDay: [lights], lightDuration: [lights],
+  lightDay: [lights],
   lightChanges: [share('灯色记录分布', 'color', '段')],
-  pieceWork: [days('按生产日分配工时', 'productionDate', '工时', 'allocatedHours'), rank('员工分配工时排名', 'employeeNo', '工时', 'allocatedHours')],
+  pieceWork: [
+    days('按生产日分配工时', 'productionDate', '工时', 'allocatedHours'),
+    rank('员工分配工时排名', 'employeeNo', '工时', 'allocatedHours'),
+    days('每日计件记录', 'productionDate', '条'), rank('各工序计件记录', 'procedure', '条'),
+  ],
   points: [rank('作业员积分排名', 'operatorEmployeeNo', '分', 'points'), rank('各积分项分值', 'pointItem', '分', 'points')],
   workcenterOwners: [rank('各责任人关联记录', 'ownerEmployeeNo', '条')],
   inspectionBatches: [share('检验结果分布', 'resultName', '批'), days('按日检验批次', 'inspectionTime', '批')],
+  materialDetail: [rank('工艺路线明细分布', 'routingsName', '条')],
+  andonConfig: [rank('安灯配置分布', 'andonTitle', '项')],
   users: [rank('部门人数分布', 'departmentName', '人'), rank('职务人数分布', 'position', '人')],
   departments: [rank('各上级部门直属部门数', 'parentDid', '个')],
   fieldDefs: [rank('字段类型分布', 'fieldType', '项')],
@@ -146,7 +155,7 @@ function knownRefs(filter: MesAdminSource['filter'], data: MesDashboardData) {
   return refs;
 }
 
-function QuerySummary({source, rows}: {source: MesAdminSource; rows: MesRow[]}) {
+function QuerySummary({source, rows}: {source: Source; rows: MesRow[]}) {
   const stats = useMemo(() => {
     const metrics = new Map<string, string>();
     const first = rows[0];
@@ -182,147 +191,185 @@ function QuerySummary({source, rows}: {source: MesAdminSource; rows: MesRow[]}) 
   </div>;
 }
 
-function QueryPage({source, actorId, data, Results, onAccessDenied}: PanelProps & {source: MesAdminSource}) {
-  const {filter} = source;
-  const today = new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'});
-  const [start, setStart] = useState(filter === 'period' ? '2026-06-01' : today);
-  const [end, setEnd] = useState(today);
-  const [ref, setRef] = useState(filter === 'entity' ? 'WORKORDER' : '');
-  const [result, setResult] = useState<MesAdminResult | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const pending = useRef<AbortController | null>(null);
-  const listId = useId();
-  const refs = useMemo(() => knownRefs(filter, data), [filter, data]);
-  const refLabel = filter && filter !== 'entity' && filter !== 'period' ? refLabels[filter] : '';
-  const singleDate = filter === 'light' && source.key !== 'lightCurrent';
-  const [selection, setSelection] = useState<Bucket | null>(null);
-  const records = useRef<HTMLDivElement>(null);
-  const charts = chartsBySource[source.key];
-  const widgets = useMemo(() => {
-    const definitions: Record<string, [string, number]> = {summary: ['本次查询概览', 12]};
-    charts?.forEach((chart, index) => {definitions['chart' + index] = [chart.title, charts.length === 1 ? 12 : 6];});
-    definitions.records = ['查询明细', 12];
-    return dashboardWidgets(definitions);
-  }, [charts]);
-  const dashboard = useDashboardLayout('doon:mes-admin:' + actorId + ':' + source.key, widgets.defaults, widgets.labels, 'mes');
+const fleet: Source = {key: 'fleet', label: '设备台账', columns: mesMachineColumns};
+const fleetLights = share('设备灯色分布', 'lightLabel', '台');
+type SourceResult = {
+  source: Source;
+  rows?: MesRow[];
+  syncedAt?: string;
+  error?: string;
+  waiting?: string;
+};
 
-  function selectBucket(bucket: Bucket) {
-    setSelection(bucket);
+function headline({source, rows, error, waiting}: SourceResult) {
+  if (error || waiting || !rows) return {value: '—', summary: error ? '读取失败' : waiting || '正在读取…'};
+  const first = rows[0];
+  if (!first) return {value: '0', summary: '暂无记录'};
+  switch (source.key) {
+    case 'machineCount': return {value: mesValue(first.count), unit: '台'};
+    case 'machineDetail': return {value: mesValue(first.machineNo), summary: mesValue(first.machineName)};
+    case 'lightCurrent': return {value: mesValue(mesMachineView(first).lightLabel), summary: mesValue(first.updateDate)};
+    case 'lightDay':
+    case 'lightDuration': return {value: mesValue(first.greenTime), summary: '绿灯时长（秒）'};
+    case 'pulseCount': return {value: mesValue(first.countSize), unit: '次'};
+    default: return {value: format(rows.length), unit: source.key === 'fleet' ? '台' : '条'};
+  }
+}
+
+function sourceInput(source: MesAdminSource, ref: string, entity: string, start: string, end: string): MesAdminInput {
+  const input: MesAdminInput = {source: source.key};
+  if (source.filter === 'period') return {...input, start, end};
+  if (source.filter === 'entity') return {...input, ref: entity};
+  if (source.filter === 'light' && source.key !== 'lightCurrent') return {...input, ref, start};
+  return source.filter ? {...input, ref} : input;
+}
+
+export default function MesAdminPanel({topic, actorId, data, Results, onAccessDenied}: PanelProps) {
+  const sources = useMemo(() => mesAdminSources.filter(s => s.group === topic), [topic]);
+  const period = sources.some(s => s.filter === 'period');
+  const target = sources.find(s => s.filter && s.filter !== 'entity' && s.filter !== 'period')?.filter;
+  const refLabel = target && target !== 'entity' && target !== 'period' ? refLabels[target] : '';
+  const refs = useMemo(() => knownRefs(target, data), [target, data]);
+  const listId = useId();
+  const [choice, setChoice] = useState<string>();
+  const selected = choice ?? refs.keys().next().value ?? '';
+  const [typed, setTyped] = useState('');
+  const ref = refs.get(selected) ?? (typed === selected ? selected.trim() : '');
+  const [entity, setEntity] = useState('WORKORDER');
+  const [today, setToday] = useState(() => mesDate(Date.now()));
+  const [from, setFrom] = useState<string>();
+  const [to, setTo] = useState<string>();
+  const start = from ?? (period ? '2026-06-01' : today);
+  const end = to ?? today;
+  const invalidDate = period && (!start || !end || start > end);
+  const [selection, setSelection] = useState<{key: string; bucket?: Bucket; origin?: MesRow[]}>();
+  const records = useRef<HTMLDivElement>(null);
+  const interval = data.syncIntervalSeconds === null ? false : (data.syncIntervalSeconds ?? 300) * 1000;
+
+  useEffect(() => {
+    if (!interval) return;
+    const timer = setInterval(() => setToday(mesDate(Date.now())), interval);
+    return () => clearInterval(timer);
+  }, [interval]);
+  useEffect(() => {
+    if (refs.has(selected)) return;
+    const timer = setTimeout(() => setTyped(selected), 500);
+    return () => clearTimeout(timer);
+  }, [refs, selected]);
+
+  const requests = sources.map(source => {
+    const input = sourceInput(source, ref, entity, start, end);
+    const waiting = source.filter === 'period' && invalidDate ? '请检查日期'
+      : 'start' in input && !input.start ? '请选择日期'
+      : 'ref' in input && !input.ref ? '请选择' + refLabel : '';
+    return {source, input, waiting};
+  });
+  const queries = useQueries({queries: requests.map(({input, waiting}) => ({
+    queryKey: ['mes-admin-query', actorId, input],
+    gcTime: 0,
+    enabled: !waiting && data.canRefresh && !getBusinessTeamScope(),
+    refetchInterval: interval,
+    queryFn: async ({signal}: {signal: AbortSignal}) => {
+      const result: MesAdminResult = await request('mes-admin-query', input, {signal});
+      if (!Array.isArray(result?.rows) || result.total !== result.rows.length) throw Error('MES 未返回完整结果。');
+      return result;
+    },
+  }))});
+  const denied = queries.some(q => [401, 403, 409].includes((q.error as {status?: number} | null)?.status ?? 0));
+  useEffect(() => {if (denied) onAccessDenied();}, [denied, onAccessDenied]);
+
+  const items: SourceResult[] = requests.map(({source, waiting}, i) => ({
+    source, waiting, rows: queries[i].isError ? undefined : queries[i].data?.rows,
+    syncedAt: queries[i].data?.syncedAt, error: queries[i].error?.message,
+  }));
+  if (target === 'machine' || target === 'light') items.unshift({source: fleet, rows: data.machines, syncedAt: data.lastSuccessAt});
+  const widgets = useMemo(() => {
+    const definitions: Record<string, [string, number]> = {summary: ['数据概览', 12]};
+    const charts = new Map<string, {chart: Chart; key: Source['key']}>();
+    for (const {key} of [fleet, ...sources]) {
+      if (key === 'fleet' && target !== 'machine' && target !== 'light') continue;
+      const list = key === 'fleet' && target === 'light' ? [fleetLights] : chartsBySource[key];
+      list?.forEach((chart, i) => {
+        const id = key + '-' + i;
+        definitions[id] = [chart.title, 6];
+        charts.set(id, {chart, key});
+      });
+    }
+    definitions.records = ['数据明细', 12];
+    return {...dashboardWidgets(definitions), charts};
+  }, [sources, target]);
+  const dashboard = useDashboardLayout('doon:mes-page:' + actorId + ':' + topic, widgets.defaults, widgets.labels, 'mes');
+  const current = items.find(item => item.source.key === selection?.key)
+    ?? items.find(item => item.source.key !== 'machineCount' && item.source.key !== 'fleet' && item.rows?.length)
+    ?? items.find(item => item.rows?.length);
+  const bucket = selection?.origin === current?.rows ? selection?.bucket : undefined;
+  const populated = [...widgets.charts].filter(([, {key}]) => items.some(item => item.source.key === key && item.rows?.length));
+  const loading = queries.some(q => q.isFetching);
+  function openRows(item: SourceResult, bucket?: Bucket) {
+    setSelection({key: item.source.key, bucket, origin: bucket && item.rows});
     if (!records.current) dashboard.updateLayout(layout => layout.map(w => w.id === 'records' ? {...w, hidden: false} : w));
     requestAnimationFrame(() => records.current?.focus());
   }
   function renderWidget(id: string) {
-    if (!result) return null;
-    if (id === 'summary') return <QuerySummary source={source} rows={result.rows} />;
-    if (id === 'records') return <div className="min-w-0" tabIndex={-1} ref={records}>
-      {selection && <div className="hf-actions">
-        <strong>{selection.label} · {selection.rows.length} 条</strong>
-        <Button type="button" variant="outline" size="sm" onClick={() => setSelection(null)}>查看全部明细</Button>
-      </div>}
-      <Results key={selection?.key ?? 'all'} rows={selection?.rows ?? result.rows} columns={source.columns} label={source.label} />
+    if (id === 'summary') return <div className="pmc-dash-kpis">
+      {items.map(item => <Kpi key={item.source.key} label={item.source.label} {...headline(item)}
+        tone={item.error ? 'danger' : item.rows?.length ? 'brand' : undefined}
+        hint={'查看' + item.source.label + '明细'} onClick={() => openRows(item)} />)}
     </div>;
-    const chart = charts?.[Number(id.slice(5))];
-    return chart && <QueryChart chart={chart} rows={result.rows} onSelect={selectBucket} />;
-  }
-
-  useEffect(() => () => pending.current?.abort(), []);
-  function clear() {
-    pending.current?.abort();
-    pending.current = null;
-    setBusy(false);
-    setSelection(null);
-    setError('');
-    setResult(null);
-  }
-  async function query() {
-    if (pending.current || !data.canRefresh || getBusinessTeamScope()) return;
-    setSelection(null);
-    setResult(null);
-    setError('');
-    const input: MesAdminInput = {source: source.key};
-    if (refLabel || filter === 'entity') {
-      input.ref = refs.get(ref) ?? ref.trim();
-      if (!input.ref) return setError('请选择或填写' + refLabel + '。');
-      if ((filter === 'machine' || filter === 'material') && !/^\d+$/.test(input.ref)) {
-        return setError('请从列表选择，或填写数字形式的' + refLabel + '。');
-      }
-    }
-    if (filter === 'period') {
-      if (end < start) return setError('结束日期不能早于开始日期。');
-      input.start = start;
-      input.end = end;
-    } else if (singleDate) input.start = start;
-    const controller = new AbortController();
-    pending.current = controller;
-    setBusy(true);
-    try {
-      const response: MesAdminResult = await request('mes-admin-query', input, {signal: controller.signal});
-      if (controller.signal.aborted || getBusinessTeamScope()) return;
-      if (!Array.isArray(response?.rows) || response.total !== response.rows.length) {
-        setError('MES 未返回完整的查询结果，请重试。');
-      } else setResult(response);
-    } catch (cause) {
-      if (controller.signal.aborted || getBusinessTeamScope()) return;
-      const status = (cause as {status?: number}).status;
-      if (status === 401 || status === 403) onAccessDenied();
-      else setError((cause as Error).message);
-    } finally {
-      if (pending.current === controller) {
-        pending.current = null;
-        setBusy(false);
-      }
-    }
-  }
-  return <div className="space-y-3 min-w-0">
-    <form className="mes-query-controls" autoComplete="off" onSubmit={e => {e.preventDefault(); void query();}}>
-      {refLabel && <Field label={refLabel}>
-        <Input aria-label={refLabel} list={listId} required value={ref} onChange={e => {clear(); setRef(e.target.value);}}
-          placeholder={refs.size ? '按名称选择或输入' + refLabel : '请输入' + refLabel} />
-        <datalist id={listId}>{Array.from(refs.keys(), label => <option key={label} value={label} />)}</datalist>
-      </Field>}
-      {filter === 'entity' && <Field label="业务对象">
-        <select aria-label="业务对象" value={ref} onChange={e => {clear(); setRef(e.target.value);}}>
-          <option value="WORKORDER">工单</option><option value="WORKORDER_PROCEDURE">工单工序</option>
-        </select>
-      </Field>}
-      {(filter === 'period' || singleDate) && <Field label={singleDate ? '查询日期' : '开始日期'}>
-        <Input type="date" required aria-label={singleDate ? '查询日期' : '开始日期'} value={start}
-          onChange={e => {clear(); setStart(e.target.value);}} />
-      </Field>}
-      {filter === 'period' && <Field label="结束日期">
-        <Input type="date" required aria-label="结束日期" value={end} onChange={e => {clear(); setEnd(e.target.value);}} />
-      </Field>}
-      <Button type="submit" disabled={busy}><Search size={15} />查询</Button>
-      {busy && <Button type="button" variant="outline" onClick={clear}>取消查询</Button>}
-      {result && dashboard.controls}
-    </form>
-    {busy && <p role="status" className="workspace-loading-state"><span className="workspace-spinner" />正在查询{source.label}…</p>}
-    {error && <p role="alert" className="error">{error}</p>}
-    {!result && !error && !busy && <p className="subtitle">点击「查询」从 MES 实时读取{source.label}，结果仅在本页显示。</p>}
-    {result && (result.total === 0
-      ? <p role="status" className="empty subtitle">当前范围暂无记录。</p>
-      : <DashboardGrid dashboard={dashboard} renderWidgetBody={renderWidget} />)}
-  </div>;
-}
-
-export default function MesAdminPanel(props: PanelProps) {
-  const [source, setSource] = useState(mesAdminSources[0]);
-  return <section aria-label="MES 专题看板" className="mes-query-board">
-    <Tabs value={source.group} onValueChange={group => setSource(mesAdminSources.find(item => item.group === group)!)}>
-      <div className="panel-tools overflow-x-auto">
-        <TabsList variant="line" aria-label="MES 查询看板">
-          {groups.map(group => <TabsTrigger key={group} value={group}>{group}</TabsTrigger>)}
-        </TabsList>
-      </div>
-      <TabsContent key={source.group} value={source.group} className="min-w-0 space-y-3">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="查询项目">
-          {mesAdminSources.filter(item => item.group === source.group).map(item =>
-            <Button key={item.key} type="button" variant={item === source ? 'default' : 'outline'} size="sm"
-              aria-pressed={item === source} onClick={() => setSource(item)}>{item.label}</Button>)}
+    if (id === 'records' && current) {
+      const {source, rows} = current;
+      return <div className="min-w-0 space-y-3" tabIndex={-1} ref={records}>
+        <div className="flex flex-wrap items-center gap-3">
+          <strong>{source.label}{bucket && ' · ' + bucket.label + ' · ' + format(bucket.rows.length) + ' 条'}</strong>
+          {current.syncedAt && <span className="muted">更新于 {dateTime(current.syncedAt)}</span>}
+          {bucket && <Button type="button" variant="outline" size="sm" onClick={() => openRows(current)}>查看全部明细</Button>}
         </div>
-        <QueryPage key={source.key} source={source} {...props} />
-      </TabsContent>
-    </Tabs>
+        {!rows?.length ? <p className="subtitle">{current.error || current.waiting || (rows ? '当前范围暂无记录。' : '正在读取…')}</p> : <>
+          <QuerySummary source={source} rows={bucket?.rows ?? rows} />
+          <Results key={[source.key, current.syncedAt, bucket?.key].join(':')} rows={bucket?.rows ?? rows} columns={source.columns} label={source.label} />
+        </>}
+      </div>;
+    }
+    const entry = widgets.charts.get(id);
+    const item = items.find(i => i.source.key === entry?.key);
+    return entry && item?.rows?.length ? <QueryChart chart={entry.chart} rows={item.rows} onSelect={bucket => openRows(item, bucket)} /> : null;
+  }
+
+  if (denied || getBusinessTeamScope()) return null;
+  return <section aria-label={mesAdminPages[topic]} className="pmc-dash mes-query-board" data-mes-topic={topic}>
+    <div className="pmc-dash-bar">
+      <div className="pmc-dash-bar-left mes-query-controls">
+        {refLabel && <Field label={refLabel}>
+          <Input aria-label={refLabel} list={listId} autoComplete="off" value={selected} onFocus={e => e.target.select()}
+            onChange={e => setChoice(e.target.value)} placeholder={'选择或输入' + refLabel} />
+          <datalist id={listId}>{Array.from(refs.keys(), label => <option key={label} value={label} />)}</datalist>
+        </Field>}
+        {sources.some(s => s.filter === 'entity') && <Field label="业务对象">
+          <select aria-label="业务对象" value={entity} onChange={e => setEntity(e.target.value)}>
+            <option value="WORKORDER">工单</option><option value="WORKORDER_PROCEDURE">工单工序</option>
+          </select>
+        </Field>}
+        {(period || target === 'light') && <Field label={period ? '开始日期' : '查询日期'}>
+          <Input type="date" aria-label={period ? '开始日期' : '查询日期'} value={start} onChange={e => setFrom(e.target.value)} />
+        </Field>}
+        {period && <Field label="结束日期">
+          <Input type="date" aria-label="结束日期" value={end} onChange={e => setTo(e.target.value)} />
+        </Field>}
+        {dashboard.controls}
+      </div>
+      <div className="pmc-dash-bar-right">
+        <span className="pmc-dash-asof" role="status">{loading ? '正在读取…' : interval ? '每 ' + format(interval / 60000) + ' 分钟更新' : '已关闭自动同步'}</span>
+        <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => {
+          for (const q of queries) if (q.isEnabled) void q.refetch();
+        }}><RefreshCw size={14} />刷新</Button>
+      </div>
+    </div>
+    {invalidDate && <p role="alert" className="error notice">请选择有效日期，结束日期不能早于开始日期。</p>}
+    {queries.map((query, i) => query.isError && <div role="alert" className="error notice" key={sources[i].key}>
+      {sources[i].label} · {query.error.message}
+      <Button size="sm" variant="outline" onClick={() => void query.refetch()}>重试</Button>
+    </div>)}
+    <DashboardGrid dashboard={dashboard} renderWidgetBody={renderWidget}
+      visible={id => id === 'summary' || (id === 'records' ? !!current : populated.some(([key]) => key === id))} />
   </section>;
 }

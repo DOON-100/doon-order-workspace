@@ -1,14 +1,15 @@
 import type {MesColumn,MesRow} from './mes-dashboard';
+import type {MesAdminPage} from './mes-admin-pages';
 
 export type MesAdminInput={source:string;ref?:string;start?:string;end?:string};
-export type MesAdminResult={rows:MesRow[];total:number};
+export type MesAdminResult={rows:MesRow[];total:number;syncedAt?:string};
 type Filter='light'|'machine'|'material'|'department'|'entity'|'period';
 
 const text=(key:string,label:string):MesColumn=>({key,label});
 const number=(key:string,label:string):MesColumn=>({key,label,type:'number'});
 const date=(key:string,label:string):MesColumn=>({key,label,type:'date'});
-const group=(group:string)=><K extends string>(key:K,label:string,columns:MesColumn[],filter?:Filter)=>({key,label,group,columns,filter});
-const equipment=group('设备运维'),light=group('三色灯'),production=group('生产计件'),quality=group('物料与质量'),organization=group('组织与配置');
+const group=(group:MesAdminPage)=><K extends string>(key:K,label:string,columns:MesColumn[],filter?:Filter)=>({key,label,group,columns,filter});
+const equipment=group('mes-equipment'),light=group('mes-lights'),production=group('mes-piecework'),quality=group('mes-quality'),organization=group('mes-organization');
 const machineNo=text('machineNo','设备编号'),sim=text('sim','三色灯 SIM'),departmentName=text('departmentName','部门名称');
 const mouldNo=text('mouldNo','模具编号'),workorderNo=text('workorderNo','工单号'),taskNo=text('taskNo','任务单号');
 const recordNo=text('recordNo','记录编号'),createTime=date('createTime','创建时间'),updateTime=date('updateTime','更新时间');

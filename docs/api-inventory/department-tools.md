@@ -26,10 +26,10 @@
 | [半成品外发](#semifinished-outsourcing) | 62 | 包装核对 |
 | [电镀外发](#plating-outsourcing) | 16 | 使用已有专用业务动作 |
 | [仓储物流](#warehouse) | 45 | 仓库流转 |
-| [生产车间](#production) | 42 | 使用已有专用业务动作 |
+| [生产车间](#production) | 43 | 使用已有专用业务动作 |
 | [品质部](#quality) | 17 | 来料检验、首件确认、过程检验、外协检验、成品检验、出货放行记录 |
 | [财务部](#finance) | 163 | 供应商对账 |
-| [系统管理](#management) | 83 | 使用已有专用业务动作 |
+| [系统管理](#management) | 82 | 使用已有专用业务动作 |
 
 <a id="sales"></a>
 
@@ -378,7 +378,7 @@
 
 工序流转 → 报工与损耗。
 
-导航范围：`department`、`supplier-outsourcing`、`finished-outsourcing`、`mes-dashboard`、`losses`。
+导航范围：`department`、`supplier-outsourcing`、`finished-outsourcing`、`mes-dashboard`、`mes-equipment`、`mes-lights`、`mes-piecework`、`mes-quality`、`mes-organization`、`losses`。
 
 | 业务对象 | 查询/读取接口 | 保存、变更及专用动作 | 字段与规则来源 |
 | --- | --- | --- | --- |
@@ -391,6 +391,7 @@
 | 生产审核规则与采纳 | 由关联视图/专用入口读取，未另造查询 | `handoff-business-adoption-sign` | [handoff-production-review.ts](../../lib/handoff-production-review.ts) |
 | 订单工序、外发收货与原表 | 由关联视图/专用入口读取，未另造查询 | `ledger-edit` | [operations.ts](../../lib/operations.ts) |
 | 损耗 | `loss-export` | `loss-record` | [loss-api.ts](../../lib/loss-api.ts) |
+| MES 专题看板实时查询 | 由关联视图/专用入口读取，未另造查询 | `mes-admin-query` | [route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
 | MES 报工看板 | `mes-dashboard-data` | 此对象未登记 POST 动作 | [mes-dashboard-api.ts](../../lib/mes-dashboard-api.ts) |
 | 工序外发登记与维护 | 由关联视图/专用入口读取，未另造查询 | `outsource-approve`、`outsource-cancel`、`outsource-create`、`outsource-update` | [supplier-api.ts](../../lib/supplier-api.ts)、[operations.ts](../../lib/operations.ts) |
 | 包装入仓 | 由关联视图/专用入口读取，未另造查询 | `pack` | [route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
@@ -401,6 +402,7 @@
 
 - 业务动作，按具体内容确认后执行：25 项。
 - 读取候选，待核验返回字段及副作用：17 项。
+- 管理/敏感入口，保留原授权及人工操作：1 项。
 
 <a id="quality"></a>
 
@@ -522,7 +524,6 @@
 | 成员通知邮箱 | `member-notification-mailboxes` | `ie-quote-notification-mailbox`、`member-notification-mailbox` | [member-notification-mailboxes.ts](../../lib/member-notification-mailboxes.ts) |
 | 金蝶订单导出与模板 | `kingdee-export` | `kingdee-template` | [collaboration-api.ts](../../lib/collaboration-api.ts) |
 | 原版工作簿导入 | 由关联视图/专用入口读取，未另造查询 | `ledger-commit`、`ledger-preview` | [operations.ts](../../lib/operations.ts) |
-| MES 专题看板实时查询 | 由关联视图/专用入口读取，未另造查询 | `mes-admin-query` | [route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
 | 销售字段目录及客户对应配置 | 由关联视图/专用入口读取，未另造查询 | `sales-color-fields-save` | [sales-color-fields-api.ts](../../lib/sales-color-fields-api.ts) |
 | 会话摘要 | `/api/auth/session` | 此对象未登记 POST 动作 | [server.mjs](../../standalone/server.mjs) |
 | 登录 | 由关联视图/专用入口读取，未另造查询 | `/api/auth/login` | [server.mjs](../../standalone/server.mjs) |
@@ -557,7 +558,7 @@
 
 本组接入边界：
 
-- 管理/敏感入口，保留原授权及人工操作：36 项。
+- 管理/敏感入口，保留原授权及人工操作：35 项。
 - 读取候选，待核验返回字段及副作用：13 项。
 - 业务动作，按具体内容确认后执行：14 项。
 - 应用内流程，不交模型凭据：13 项。

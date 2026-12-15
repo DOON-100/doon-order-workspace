@@ -4,6 +4,7 @@ import {build} from 'esbuild';
 const bundled=await build({
  stdin:{resolveDir:process.cwd(),contents:`
   export {mesAdminPost} from './lib/mes-dashboard-api';
+  export {mesAdminQuery,warmMesAdminQueries} from './lib/mes-admin-query';
   export {mesConfiguration,mesPages} from './lib/mes-dashboard-client';
   export {mesAdminSources} from './lib/mes-admin-sources';
   export {env} from 'cloudflare:workers';
@@ -14,7 +15,7 @@ const bundled=await build({
   b.onLoad({filter:/.*/,namespace:'mes-admin-test'},()=>({contents:'export const env={}; export const getChatGPTUser=()=>env.user;'}));
  }}],
 });
-const {mesAdminPost,mesAdminSources,env,mesConfiguration,mesPages}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+const {mesAdminPost,mesAdminQuery,warmMesAdminQueries,mesAdminSources,env,mesConfiguration,mesPages}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
 const member={id:'synthetic-admin',kind:'member',userId:'synthetic-admin',active:true,role:'admin',personnelType:'internal'};
 const baseUrl='https://mes.example.invalid/lightmesapi';
 Object.assign(env,{
@@ -33,7 +34,7 @@ Object.assign(env,{
 const api=(input,headers)=>mesAdminPost(new Request('https://workspace.example.invalid/api/workspace/mes-admin-query',{
  method:'POST',headers,body:JSON.stringify(input),
 }));
-const originalFetch=globalThis.fetch,calls=[],checked=new Set();
+const originalFetch=globalThis.fetch,originalNow=Date.now,calls=[],checked=new Set();
 const longId='9223372036854775806',hidden='synthetic-unlisted-data';
 let reply;
 globalThis.fetch=async(url,init)=>{
@@ -54,6 +55,7 @@ async function check(input,path,body,data,expected){
  assert.deepEqual(calls.slice(start),[{url:baseUrl+'/open/'+path,body,method:'POST',redirect:'error'}]);
  assert.equal(response.headers.get('cache-control'),'no-store');
  const result=await response.json();
+ assert(Number.isFinite(Date.parse(result.syncedAt)));
  assert.equal(result.total,expected.length);
  assert.equal(result.rows.length,expected.length);
  assert(!JSON.stringify(result).includes(hidden),source.key);
@@ -146,7 +148,7 @@ try{
   }else await assert.rejects(api(users),{status:502});
  }
  reply=()=>({success:true,data:[],totalItems:0});
- assert.deepEqual(await (await api({source:'points'})).json(),{rows:[],total:0});
+ assert.deepEqual(await mesAdminQuery(mesConfiguration().config,{source:'points'}),{rows:[],total:0});
  assert.equal(calls.at(-1).body.startTime,period.startTime);
  reply=()=>({success:true,data:{sim,countMessages:[{count:[1]}]}});
  await assert.rejects(api(pulse),{status:502});
@@ -184,6 +186,66 @@ try{
   await assert.rejects(mesPages(mesConfiguration().config,'procedures',range),{status:502});
  }
  console.log('PASS Overlapping MES day pages require consistent task content and a complete set of unique IDs.');
+ let now=Date.parse('2030-12-15T17:30:00Z'),active=0,peak=0,quantity=3;
+ Date.now=()=>now;
+ const reads=[];
+ globalThis.fetch=async(url,options)=>{
+  const path=url.split('/').at(-1),body=JSON.parse(options.body);
+  reads.push({path,body});
+  now+=200;
+  peak=Math.max(peak,++active);
+  await new Promise(resolve=>setImmediate(resolve));
+  active--;
+  if(path==='getMachineCount')return Response.json({success:true,data:quantity});
+  if(path==='getMachineDetailById')return Response.json({success:true,data:{mid:body.mid}});
+  return Response.json({success:true,totalItems:0,data:[]});
+ };
+ const query=async input=>(await api(input)).json();
+ await warmMesAdminQueries();
+ assert.equal(reads.length,0);
+ Object.assign(env,{DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'300'});
+ await Promise.all([warmMesAdminQueries(),warmMesAdminQueries()]);
+ assert.equal(reads.length,16);
+ assert(peak<=2);
+ assert.deepEqual(reads.filter(r=>r.path==='listDefs').map(r=>r.body.entityType).sort(),['WORKORDER','WORKORDER_PROCEDURE']);
+ assert.equal(reads.filter(r=>r.body.startTime===period.startTime&&r.body.endTime==='2030-12-16 23:59:59').length,8);
+ const first=await query(count);
+ assert.equal(first.rows[0].count,3);
+ assert.deepEqual(await query(count),first);
+ assert.equal((await query({source:'points',start,end:'2030-12-16'})).total,0);
+ await assert.rejects(api({...count,ref:'1'}),{status:400});
+ await assert.rejects(api(count,{'X-Workspace-Team':'team-1'}),{status:403});
+ member.active=false;
+ await assert.rejects(api(count),{status:403});
+ Object.assign(member,original);
+ assert.equal(reads.length,16);
+ const detail=ref=>query({source:'machineDetail',ref});
+ const results=await Promise.all([detail('1'),detail('2'),detail('1')]);
+ assert.deepEqual(results.map(item=>item.rows[0].mid),['1','2','1']);
+ assert.equal(reads.length,18);
+ assert.deepEqual(await detail('1'),results[0]);
+ await query({source:'points',start,end});
+ assert.equal(reads.length,19);
+ now=Date.parse(first.syncedAt)+299999;
+ assert.deepEqual(await query(count),first);
+ now++;
+ quantity=-1;
+ await assert.rejects(query(count),{status:502});
+ quantity=4;
+ const next=await query(count);
+ assert.equal(next.rows[0].count,4);
+ assert.notEqual(next.syncedAt,first.syncedAt);
+ now+=295000;
+ quantity=8;
+ await warmMesAdminQueries();
+ assert.equal((await query(count)).rows[0].count,8,'每轮主同步更新专题，即使上一轮的缓存还剩几秒才过期');
+ env.DOON_MES_ACCESS_KEY_ID='synthetic-next';
+ quantity=5;
+ assert.equal((await query(count)).rows[0].count,5);
+ env.DOON_MES_SYNC_ENABLED='0';
+ for(quantity of [6,7])assert.equal((await query(count)).rows[0].count,quantity);
+ console.log('PASS MES background reads, normalized keys, bounded concurrency, authentication on hits, expiry, failure recovery and credential rotation.');
 }finally{
+ Date.now=originalNow;
  globalThis.fetch=originalFetch;
 }

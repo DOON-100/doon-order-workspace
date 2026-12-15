@@ -68,6 +68,7 @@ export type MesOrderGroup = QuantityTotals & {
   activeProcedures: string[];
   depts: string[];
   earliestDueDate: string;
+  daysToDue: number | null;
   latestDueDate: string;
   deliveryDueDate: string;
   createDate: string;
@@ -507,8 +508,10 @@ export function buildMesAnalytics(
       const customerNo = mesText(list.find(w => mesText(w.customerNo))?.customerNo) || '未提供客户';
       const quantities = sumQuantities(list.map(workorderQuantity));
       const confirmedWos = list.filter(w => w.isConfirmed === 1).length;
-      const finishedWos = list.filter(w => mesFinished(w)).length;
-      const overdueWos = list.filter(w => w.otdBucket === 'overdueWip').length;
+      const unfinished = list.filter(w => !mesFinished(w));
+      const allDone = !unfinished.length;
+      const finishedWos = list.length - unfinished.length;
+      const overdueWos = unfinished.filter(w => w.otdBucket === 'overdueWip').length;
       const totalSteps = list.reduce((s, w) => s + w.totalSteps, 0);
       const arrangedSteps = list.reduce((s, w) => s + w.arrangedSteps, 0);
       const completedSteps = list.reduce((s, w) => s + w.completedSteps, 0);
@@ -518,32 +521,27 @@ export function buildMesAnalytics(
 
       const dueDates = list.map(w => w.dueDate).filter(Boolean).sort();
       const createDates = list.map(w => w.createDate).filter(Boolean).sort();
-      const earliestDueDate = dueDates[0] || '';
+      const openDue = unfinished.filter(w => w.dueDate).sort((a, b) => a.dueDate.localeCompare(b.dueDate))[0];
+      const earliestDueDate = allDone ? dueDates[0] || '' : openDue?.dueDate || '';
+      const daysToDue = earliestDueDate ? diffDays(asOf, earliestDueDate) : null;
       const latestDueDate = dueDates[dueDates.length - 1] || '';
-      const deliveryDueDate = dueDates.length === list.length ? earliestDueDate : '';
+      const deliveryDueDate = dueDates.length === list.length ? dueDates[0] : '';
       const createDate = createDates[0] || '';
       const cycleDays = createDates.length !== list.length || list.some(w => w.createDate > asOf)
-        ? null : list.every(w => mesFinished(w))
+        ? null : allDone
           ? list.some(w => w.cycleDays === null) ? null
             : diffDays(createDate, list.map(w => w.completeDate).sort().at(-1)!)
           : diffDays(createDate, asOf);
-      const overdueDays = Math.max(0, ...list.map(w => w.overdueDays));
+      const overdueDays = openDue?.overdueDays ?? 0;
 
-      const allDone = finishedWos === list.length && list.length > 0;
-      const anyProducing = !allDone && list.some(w => !mesFinished(w) && ((w.doneNum ?? 0) > 0 || Boolean(mesText(w.currentProcedure))
-        || (procsByWo.get(mesText(w.workorderNo)) || []).some(p => (mesNumber(p.completedQty) ?? 0) > 0)));
+      const anyProducing = unfinished.some(w => (w.doneNum ?? 0) > 0 || Boolean(mesText(w.currentProcedure))
+        || (procsByWo.get(mesText(w.workorderNo)) || []).some(p => (mesNumber(p.completedQty) ?? 0) > 0));
       const runState: MesOrderRunState = allDone ? 'done' : anyProducing ? 'producing' : 'waiting';
 
-      let otdBucket: MesOrderGroup['otdBucket'] = 'noDueDate';
+      let otdBucket: MesOrderGroup['otdBucket'] = openDue?.otdBucket ?? 'noDueDate';
       if (allDone) {
         if (list.some(w => w.otdBucket === 'lateDone')) otdBucket = 'lateDone';
         else otdBucket = list.every(w => w.otdBucket === 'onTimeDone') ? 'onTimeDone' : 'unknownDone';
-      } else if (overdueWos > 0) {
-        otdBucket = 'overdueWip';
-      } else if (list.some(w => w.otdBucket === 'soonWip')) {
-        otdBucket = 'soonWip';
-      } else if (list.some(w => w.otdBucket === 'normalWip')) {
-        otdBucket = 'normalWip';
       }
 
       const procedures = new Set(list.map(w => mesText(w.currentProcedure)).filter(Boolean));
@@ -607,6 +605,7 @@ export function buildMesAnalytics(
         activeProcedures,
         depts,
         earliestDueDate,
+        daysToDue,
         latestDueDate,
         deliveryDueDate,
         createDate,
@@ -639,7 +638,7 @@ export function buildMesAnalytics(
     ? allOrderGroups.filter(order => order.workorders.some(wo => scheduledWorkorders.has(mesText(wo.workorderNo))))
     : allOrderGroups;
   const ordersForCharts = deptOrderGroups.filter(
-    order => !order.deliveryDueDate || inOrderRange(order.deliveryDueDate),
+    order => order.runState !== 'done' || !order.deliveryDueDate || inOrderRange(order.deliveryDueDate),
   );
 
   const output = () => ({planTasks: 0, doneTasks: 0, shortageTasks: 0, quantities: [] as QuantityTotals[]});
@@ -1098,6 +1097,7 @@ export function buildMesAnalytics(
       producingCount: producingOrders.length,
       waitingCount: waitingOrders.length,
       wipOrderCount: wipOrders.length,
+      wipWorkorderCount: wipWorkorderQuantities.length,
       wipPlanQty: wipQuantities.planQty,
       wipShortageQty: wipQuantities.shortageQty,
       wipUnit: wipQuantities.unit,
@@ -1107,6 +1107,8 @@ export function buildMesAnalytics(
       unknownOtdCount,
       overdueOrderCount,
       soonOrderCount: otdCounts.soonWip || 0,
+      normalOrderCount: otdCounts.normalWip || 0,
+      missingDueOrderCount: otdCounts.noDueDate || 0,
       avgCycleDays,
       cycleSampleCount: knownCycleOrders.length,
       unknownCycleCount: wipOrders.length - knownCycleOrders.length,

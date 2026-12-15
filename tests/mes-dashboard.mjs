@@ -129,9 +129,15 @@ try{
  assert.equal((await call('mes-dashboard-data',undefined,null)).status,401);
  for(const user of [viewer,supplier,production,sales])assert.equal((await call('mes-dashboard-data',undefined,user)).status,403);
  const disconnected=await ok('mes-dashboard-data');assert.equal(disconnected.configured,false);assert.deepEqual(disconnected.workorders,[]);assert.equal(calls.length,0);
+ assert.equal(disconnected.syncIntervalSeconds,null);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'})).status,409);assert.equal(calls.length,0);pass('Missing credentials expose an honest disconnected state and make no network or business writes.');
  Object.assign(settings,{DOON_MES_HISTORY_START:'2026-12-06',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-key-id',DOON_MES_ACCESS_KEY_SECRET:'synthetic-key-secret',DOON_MES_WORKORDER_STATUSES:'[1,2,3,5,9]',DOON_MES_DEPARTMENT_ID:'1',DOON_MES_SHIFT_START:'08:00:00',DOON_MES_SHIFT_END:'20:00:00',DOON_MES_MEMBER_SCOPES:JSON.stringify({'mes-sales':['A']})});
  const query='mes-admin-query',people={source:'users'};
+ assert.equal((await ok('mes-dashboard-data')).syncIntervalSeconds,null);
+ Object.assign(settings,{DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'300'});
+ assert.equal((await ok('mes-dashboard-data')).syncIntervalSeconds,300);
+ delete settings.DOON_MES_SYNC_ENABLED;
+ delete settings.DOON_MES_SYNC_INTERVAL_SECONDS;
  assert.equal((await call(query,people,null)).status,401);
  for(const user of [viewer,supplier,production,sales])assert.equal((await call(query,people,user)).status,403);
  assert.equal((await call(query,people,admin,{'X-Workspace-Team':'mes-team-a'})).status,403);

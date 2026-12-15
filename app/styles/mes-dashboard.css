@@ -227,6 +227,10 @@
   margin-bottom: 12px;
 }
 
+.mes-order-toolbar > div {
+  max-width: 100%;
+}
+
 .mes-order-search {
   display: inline-flex;
   align-items: center;
@@ -266,7 +270,7 @@
 
 .mes-order-wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 12px;
 }
 
@@ -298,8 +302,8 @@
 .mes-order-card.state-producing { border-left-color: #2563eb; }
 .mes-order-card.state-waiting { border-left-color: #94a3b8; }
 .mes-order-card.state-done { border-left-color: #10b981; }
-.mes-order-card.tier-severe { border-left-color: #dc2626; }
-.mes-order-card.tier-warn { border-left-color: #f59e0b; }
+.mes-order-card:is(.tier-severe, .tier-warn) { border-left-color: var(--danger); }
+.mes-order-card.tier-soon { border-left-color: var(--warning); }
 
 .mes-order-no,
 .mes-line-name {
@@ -309,6 +313,7 @@
 .mes-order-no {
   font-size: 15px;
   font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .mes-order-meta {
@@ -712,13 +717,12 @@
   outline-offset: -2px;
 }
 
-.mes-query-controls {
-  display: flex;
-  flex-wrap: wrap;
+.mes-query-board .pmc-dash-kpis {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr));
+}
+
+.mes-query-board .mes-query-controls {
   align-items: flex-end;
-  gap: 10px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--border);
 }
 
 .mes-query-controls .field {
@@ -727,15 +731,5 @@
 }
 
 .mes-query-controls input[list] {
-  width: min(23rem, 100%);
-}
-
-@media (max-width: 560px) {
-  .mes-query-board [data-slot="tabs-list"] {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    height: auto;
-    row-gap: 12px;
-  }
+  width: min(21rem, 100%);
 }

@@ -1,4 +1,5 @@
 import {createElement,use,type ComponentType} from 'react';
+import {mesAdminPages} from '@/lib/mes-admin-pages';
 
 const byView=new Map<string,Array<()=>void>>();
 
@@ -28,7 +29,7 @@ export const panels={
  SalesOrderEntryPanel:workspacePanel(()=>import('./sales-order-entry-panel').then(m=>m.SalesOrderEntryPanel),'sales-order-entry'),
  CustomerPriceArchivePanel:workspacePanel(()=>import('./customer-price-archive-panel').then(m=>m.CustomerPriceArchivePanel),'customer-price-archive'),
  MesPanel:workspacePanel(()=>import('./support-panels').then(m=>m.MesPanel),'mes'),
- MesDashboardPanel:workspacePanel(()=>import('./mes-dashboard-panel').then(m=>m.MesDashboardPanel),'mes-dashboard'),
+ MesDashboardPanel:workspacePanel(()=>import('./mes-dashboard-panel').then(m=>m.MesDashboardPanel),'mes-dashboard',...Object.keys(mesAdminPages)),
  MembersPanel:workspacePanel(()=>import('./support-panels').then(m=>m.MembersPanel)),
  ReportsPanel:workspacePanel(()=>import('./support-panels').then(m=>m.ReportsPanel),'reports'),
  MetricCards:workspacePanel(()=>import('./metric-details').then(m=>m.MetricCards),'reports','orders','mine'),

@@ -94,7 +94,7 @@
     "lib/workspace-tools-api.ts": ["planning", "production", "service"]
   },
   "overrides": [
-    {"actions": ["mes-admin-query"], "groups": ["management"], "object": "MES 专题看板实时查询", "boundary": "human-admin-flow", "note": "仅全部业务小组的内部管理员可按固定来源查询，明细不写入中台或日志。"},
+    {"actions": ["mes-admin-query"], "groups": ["production"], "object": "MES 专题看板实时查询", "boundary": "human-admin-flow", "note": "仅全部业务小组的内部管理员可按固定来源查询，明细不写入中台或日志。"},
     {"actions": ["sales-color-fields-save"], "groups": ["management"], "object": "销售字段目录及客户对应配置", "boundary": "human-admin-flow", "note": "仅现有管理员维护完整私有配置；版本、幂等和字段引用校验；不写订单或实际颜色值。"},
     {"actions": ["purchase-change-contract", "purchase-change", "purchase-change-preview", "purchase-change-confirm", "purchase-change-cancel"], "groups": ["purchasing"], "object": "采购跟进、收货、退货、补货与齐货存档人工确认", "boundary": "application-only", "note": "只接入已登记动作、每份预览一条明细；数量由固定程序计算，确认绑定载荷和效果；不向模型开放确认或任意 URL。"},
     {"actions": ["process-change-contract", "process-change", "process-change-preview", "process-change-confirm", "process-change-cancel"], "groups": ["sales", "service", "engineering", "planning", "semifinished-outsourcing", "warehouse", "quality", "finance"], "object": "流程变更人工预览、确认与执行回读", "boundary": "application-only", "note": "固定页面与受控客户端使用；不向模型注册任意确认工具。本人确认绑定完整预览、来源、规则和有效期；业务与回执同事务。"},

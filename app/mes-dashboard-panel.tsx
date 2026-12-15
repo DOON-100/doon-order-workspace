@@ -12,7 +12,6 @@ import {
   mesAndonColumns,
   mesComplishColumns,
   mesErrorColumns,
-  mesFinished,
   mesMachineColumns,
   mesMaterialUseColumns,
   mesOeeColumns,
@@ -44,10 +43,12 @@ import {request,dateTime,Field} from './ui';
 import './styles/metric-details.css';
 import './styles/mes-dashboard.css';
 
+import type {MesAdminPage} from '@/lib/mes-admin-pages';
+
 const MesAdminPanel = lazy(() => import('./mes-admin-panel'));
-type MesViewMode = 'orders' | 'workshop' | 'plan' | 'machines' | 'ledger' | 'admin';
-type OrderWallFilter = 'producing' | 'wip' | 'overdue' | 'soon' | 'waiting' | 'done' | 'all' | typeof overdueBands[number]['key'];
-type OrderWallSort = 'overdue' | 'shortage' | 'due' | 'cycle';
+type MesViewMode = 'orders' | 'workshop' | 'plan' | 'machines' | 'ledger';
+type OrderWallFilter = MesOrderGroup['runState'] | 'wip' | 'overdue' | 'soonWip' | 'normalWip' | 'noDueDate' | 'all' | typeof overdueBands[number]['key'];
+type OrderWallSort = 'near' | 'overdue' | 'shortage' | 'due' | 'cycle';
 type WidgetId = keyof typeof widgets.labels;
 const overdueBands = [
   {key: 'lateWeek', label: '逾期 1–7 天', through: 7, color: 'var(--pmc-chart-main)'},
@@ -78,7 +79,7 @@ const widgets = dashboardWidgets({
   efficiency: ['设备实效管理（三色灯稼动构成 / 停机原因 / 安灯）', 12],
 });
 
-const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger' | 'admin'>, Set<WidgetId>> = {
+const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger'>, Set<WidgetId>> = {
   orders: new Set(['kpis', 'pmcInbound', 'otdDonut', 'cycleDist', 'orderProgress']),
   workshop: new Set(['deptCards', 'dailyOutput', 'shortageRank', 'reportQuality']),
   plan: new Set(['pmcInbound', 'planKpis', 'planChart', 'orderFunnel', 'kitHealth', 'materialFeeding']),
@@ -517,13 +518,19 @@ function MesDeviceBoard({rows, onOpen}: {rows: MesRow[]; onOpen: OpenRow}) {
   );
 }
 
-const RUN_STATE_LABEL: Record<MesOrderGroup['runState'], {text: string; cls: string}> = {
-  producing: {text: '正在生产', cls: 'is-ok'},
-  waiting: {text: '待投产', cls: 'is-muted'},
-  done: {text: '已完工', cls: 'is-ok'},
-};
+const RUN_STATE_LABEL = {producing: '正在生产', waiting: '待投产', done: '已完工'};
 
-export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string; initialLedgerTab?: 'reports'}) {
+function orderTiming(order: MesOrderGroup) {
+  switch (order.otdBucket) {
+    case 'overdueWip': return {text: `逾期 ${order.overdueDays}天`, cls: 'is-late'};
+    case 'soonWip': return {text: order.daysToDue === 0 ? '今天到期' : `${order.daysToDue} 天后到期`, cls: 'is-warn'};
+    case 'normalWip': return {text: '正常在制', cls: 'is-ok'};
+    case 'noDueDate': return {text: '缺交期', cls: 'is-muted'};
+    default: return {text: RUN_STATE_LABEL.done, cls: 'is-ok'};
+  }
+}
+
+export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: string; initialLedgerTab?: 'reports'; topic?: MesAdminPage}) {
   const scope = actorId + '\0' + getBusinessTeamScope();
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -543,9 +550,9 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
   const [selectedPlanKey, setSelectedPlanKey] = useState('');
   const [rankTab, setRankTab] = useState<'dept' | 'procedure' | 'customer'>('dept');
 
-  const [orderWallFilter, setOrderWallFilter] = useState<OrderWallFilter>('producing');
+  const [orderWallFilter, setOrderWallFilter] = useState<OrderWallFilter>('wip');
   const orderToolbar = useRef<HTMLDivElement>(null);
-  const [orderWallSort, setOrderWallSort] = useState<OrderWallSort>('overdue');
+  const [orderWallSort, setOrderWallSort] = useState<OrderWallSort>('near');
   const [orderQuery, setOrderQuery] = useState('');
   const [showAllOrders, setShowAllOrders] = useState(false);
 
@@ -604,23 +611,30 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
   }, [scope, load]);
 
   const visible = data && loadedScope === scope ? data : null;
+  const seconds = visible?.syncIntervalSeconds;
+  useEffect(() => {
+    if (!seconds) return;
+    const controller = new AbortController();
+    const timer = setInterval(() => {
+      if (!document.hidden && !syncLock.current) void load(controller.signal);
+    }, seconds * 1000);
+    return () => {clearInterval(timer); controller.abort();};
+  }, [load, scope, seconds]);
   const canQuery = visible?.canRefresh && !getBusinessTeamScope();
   const analytics = useMemo(
-    () => (visible ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
-    [visible, dept, timeRange, trendGranularity, planGranularity],
+    () => (visible && !topic ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
+    [visible, topic, dept, timeRange, trendGranularity, planGranularity],
   );
   const departmentLine = analytics?.deptMatrix.find(line => line.departmentKey === dept);
   const departmentLabel = departmentLine ? `${departmentLine.workshop} / ${departmentLine.dept}` : dept;
 
-  const overdue = useMemo(() => {
+  const overdueBuckets = useMemo(() => {
     const buckets = overdueBands.map(band => ({...band, value: 0}));
-    let missing = 0;
     for (const order of analytics?.wipOrders ?? []) {
       const index = overdueBandIndex(order.overdueDays);
       if (index >= 0) buckets[index].value++;
-      else if (order.workorders.some(row => !row.dueDate && !mesFinished(row))) missing++;
     }
-    return {buckets, missing};
+    return buckets;
   }, [analytics]);
 
   const ledger = viewMode === 'ledger' ? analytics : null;
@@ -674,18 +688,19 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
       }
       if (orderWallFilter === 'wip') return o.runState !== 'done';
       if (orderWallFilter === 'overdue') return o.overdueDays > 0;
-      if (orderWallFilter === 'soon') return o.otdBucket === 'soonWip';
-      return orderWallFilter === 'all' || o.runState === orderWallFilter ||
+      return orderWallFilter === 'all' || o.runState === orderWallFilter || o.otdBucket === orderWallFilter ||
         overdueBands[overdueBandIndex(o.overdueDays)]?.key === orderWallFilter;
-    }).sort((a, b) =>
-      orderWallSort === 'overdue'
-          ? b.overdueDays - a.overdueDays || (b.shortageQty ?? -1) - (a.shortageQty ?? -1)
-        : orderWallSort === 'shortage'
-          ? (b.shortageQty ?? -1) - (a.shortageQty ?? -1) || b.overdueDays - a.overdueDays
-          : orderWallSort === 'due'
-            ? (a.earliestDueDate || '9999').localeCompare(b.earliestDueDate || '9999')
-            : (b.cycleDays ?? -1) - (a.cycleDays ?? -1),
-    );
+    }).sort((a, b) => {
+      const byDelay = b.overdueDays - a.overdueDays;
+      const byShortage = (b.shortageQty ?? -1) - (a.shortageQty ?? -1);
+      switch (orderWallSort) {
+        case 'near': return Math.abs(a.daysToDue ?? Infinity) - Math.abs(b.daysToDue ?? Infinity) || byDelay;
+        case 'overdue': return byDelay || byShortage;
+        case 'shortage': return byShortage || byDelay;
+        case 'due': return (a.earliestDueDate || '9999').localeCompare(b.earliestDueDate || '9999');
+        case 'cycle': return (b.cycleDays ?? -1) - (a.cycleDays ?? -1);
+      }
+    });
     return {total: sorted.length, items: showAllOrders || q ? sorted : sorted.slice(0, ORDER_WALL_LIMIT)};
   }, [analytics, orderQuery, orderWallFilter, orderWallSort, showAllOrders, viewMode]);
 
@@ -812,9 +827,9 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
   function renderWidgetBody(id: WidgetId): ReactNode {
     if (!visible || !analytics) return null;
     const {kpis} = analytics;
-    const orderPeriod = visible.lastSuccessAt ? `${TIME_RANGE_LABELS[timeRange]} · 基准日 ${analytics.asOf}` : '尚无成功同步快照';
-    const overdueRule = '按最早工单交期筛选，交期不全的订单保留。每单按未完工子工单的最长逾期天数计一次。';
-    const overdueCount = visible.lastSuccessAt && (!kpis.wipOrderCount || overdue.missing < kpis.wipOrderCount)
+    const orderPeriod = visible.lastSuccessAt ? `全部在制 · 基准日 ${analytics.asOf}` : '尚无成功同步快照';
+    const overdueRule = '按未完工子工单的最早有效交期计算，每张订单只计一次。';
+    const overdueCount = visible.lastSuccessAt && (!kpis.wipOrderCount || kpis.missingDueOrderCount < kpis.wipOrderCount)
       ? kpis.overdueOrderCount : null;
     const sources = visible.sourceStatus;
     const hasComplish = sourceHasRows(sources?.complish);
@@ -868,7 +883,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
         <div className="pmc-dash-kpis">
           <Kpi label="正在生产订单" tone="brand" value={hasSnapshot ? fmt(kpis.producingCount) : '—'} unit="单"
             onClick={() => jumpToOrdersWall('producing')}
-            summary={`在制共 ${fmt(kpis.wipOrderCount)} 订单（含 ${fmt(kpis.totalWorkorders)} 工单）`}>
+            summary={`在制 ${fmt(kpis.wipOrderCount)} 单 · 未完工 ${fmt(kpis.wipWorkorderCount)} 张工单`}>
             {visible.lastSuccessAt && (
               <span className="pmc-dash-kpi-sub" title={
                 kpis.customerOrderUnlinkedWorkorderCount > 0
@@ -879,10 +894,10 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
               </span>
             )}
           </Kpi>
-          <Kpi label="逾期未完工订单" tone={overdueCount ? 'danger' : overdue.missing ? 'warn' : undefined}
+          <Kpi label="逾期未完工订单" tone={overdueCount ? 'danger' : kpis.missingDueOrderCount ? 'warn' : undefined}
             value={fmt(overdueCount)} unit={overdueCount === null ? undefined : '单'} onClick={() => jumpToOrdersWall('overdue')}
             hint={overdueRule} summary={orderPeriod}>
-            {overdue.missing > 0 && <span className="pmc-dash-kpi-sub">另有 {fmt(overdue.missing)} 单缺少工单交期</span>}
+            {kpis.missingDueOrderCount > 0 && <span className="pmc-dash-kpi-sub">另有 {fmt(kpis.missingDueOrderCount)} 单缺少工单交期</span>}
           </Kpi>
           <Kpi label="订单总欠数" tone="warn" onClick={() => jumpToOrdersWall('wip')}
             value={!hasSnapshot ? '—' : primary ? quantity(primary.shortageQty, primary.unit) : quantity(kpis.wipShortageQty, kpis.wipUnit)}
@@ -900,18 +915,20 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
     }
 
     if (id === 'orderProgress') {
-      const band = overdue.buckets.find(bucket => bucket.key === orderWallFilter);
+      const band = overdueBuckets.find(bucket => bucket.key === orderWallFilter);
       return (
         <div>
           <div className="mes-order-toolbar" ref={orderToolbar} tabIndex={-1}>
             <div className="pmc-dash-seg" role="group" aria-label="订单状态筛选">
               {([
-                ['producing', `正在生产 (${kpis.producingCount})`],
                 ['wip', `全部在制 (${kpis.wipOrderCount})`],
-                ['overdue', `逾期未完工 (${overdueCount ?? '—'})`],
-                ['soon', `7天内 (${kpis.soonOrderCount})`],
+                ['producing', `正在生产 (${kpis.producingCount})`],
                 ['waiting', `待投产 (${kpis.waitingCount})`],
-                ['done', `已完工 (${kpis.totalOrders - kpis.wipOrderCount})`],
+                ['overdue', `逾期未完工 (${overdueCount ?? '—'})`],
+                ['soonWip', `7天内到期 (${kpis.soonOrderCount})`],
+                ['normalWip', `正常在制 (${kpis.normalOrderCount})`],
+                ['noDueDate', `缺交期 (${kpis.missingDueOrderCount})`],
+                ['done', `已完工 · ${TIME_RANGE_LABELS[timeRange]} (${analytics.doneOrders.length})`],
                 ['all', `全部 (${kpis.totalOrders})`],
               ] as Array<[OrderWallFilter, string]>).map(([k, lbl]) => (
                 <button key={k} type="button" aria-pressed={orderWallFilter === k} className={orderWallFilter === k ? 'is-active' : ''} onClick={() => {setOrderWallFilter(k); setShowAllOrders(false);}}>
@@ -934,10 +951,10 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                 />
               </div>
               <div className="pmc-dash-seg" role="group" aria-label="订单排序">
-                <button type="button" className={orderWallSort === 'overdue' ? 'is-active' : ''} onClick={() => setOrderWallSort('overdue')}>按逾期</button>
-                <button type="button" className={orderWallSort === 'shortage' ? 'is-active' : ''} onClick={() => setOrderWallSort('shortage')}>按欠数</button>
-                <button type="button" className={orderWallSort === 'due' ? 'is-active' : ''} onClick={() => setOrderWallSort('due')}>按交期</button>
-                <button type="button" className={orderWallSort === 'cycle' ? 'is-active' : ''} onClick={() => setOrderWallSort('cycle')}>按周期</button>
+                {([['near', '临近优先'], ['overdue', '按逾期'], ['shortage', '按欠数'], ['due', '按交期'], ['cycle', '按周期']] as const).map(([key, label]) => (
+                  <button key={key} type="button" aria-pressed={orderWallSort === key} className={orderWallSort === key ? 'is-active' : ''}
+                    onClick={() => setOrderWallSort(key)}>{label}</button>
+                ))}
               </div>
             </div>
           </div>
@@ -949,13 +966,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             <>
               <div className="mes-order-wall">
                 {visibleOrderGroups.items.map(o => {
-                  const st = RUN_STATE_LABEL[o.runState];
-                  const overdueDate = o.overdueDays > 0 && o.workorders.find(wo => wo.overdueDays === o.overdueDays)?.dueDate;
+                  const timing = orderTiming(o);
                   const showPct = o.qtyPct ?? (o.totalSteps > 0 ? o.stepPct : null);
                   const cardCls = [
                     'mes-order-card',
                     `state-${o.runState}`,
-                    o.tier === 'severe' ? 'tier-severe' : o.tier === 'warn' ? 'tier-warn' : '',
+                    `tier-${o.tier}`,
                   ].filter(Boolean).join(' ');
                   return (
                     <button
@@ -967,14 +983,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
                     >
                       <div className="mes-order-card-top">
                         <span className="mes-order-no">{o.orderNo}</span>
-                        <span className={`mes-dept-pill ${o.overdueDays > 0 ? 'is-late' : st.cls}`}>
-                          {o.overdueDays > 0 ? `逾期 ${o.overdueDays}天` : st.text}
-                        </span>
+                        <span className={`mes-dept-pill ${timing.cls}`}>{timing.text}</span>
                       </div>
 
                       <div className="mes-order-meta">
                         <span>客户 <strong>{o.customerNo}</strong> · 含 <strong>{o.workorderCount}</strong> 张工单</span>
-                        <span>{overdueDate ? `逾期工单交期 ${overdueDate}` : `交期 ${o.earliestDueDate || '未填'}`}</span>
+                        <span>交期 {o.earliestDueDate || '未填'}</span>
                       </div>
 
                       <div>
@@ -989,10 +1003,11 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
 
                       <div className="mes-order-meta">
                         <span>欠数 <strong className={o.shortageQty == null ? 'muted' : (o.shortageQty > 0 ? 'is-danger' : 'is-safe')}>{quantity(o.shortageQty, o.unit)}</strong></span>
-                        <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · 在制 {fmt(o.cycleDays)}天</span>
+                        <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · {o.runState === 'done' ? '周期' : '在制'} {fmt(o.cycleDays)}天</span>
                       </div>
 
                       <div className="mes-order-tags">
+                        {o.runState !== 'done' && <span className="mes-order-tag">{RUN_STATE_LABEL[o.runState]}</span>}
                         {o.confirmedWos > 0 && <span className="mes-order-tag is-brand">已投产 {o.confirmedWos}/{o.workorderCount}</span>}
                         {o.activeProcedures.slice(0, 2).map(p => <span key={p} className="mes-order-tag">{p}</span>)}
                         {o.hasShortageAlert && <span className="mes-order-tag is-late">断料预警</span>}
@@ -1206,7 +1221,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
 
     if (id === 'otdDonut') {
       if (!visible.lastSuccessAt) return <p className="pmc-dash-empty">尚无成功同步快照</p>;
-      const buckets = overdue.buckets.filter(bucket => bucket.value > 0);
+      const buckets = overdueBuckets.filter(bucket => bucket.value > 0);
       return (
         <div className="mes-overdue-donut">
           <p className="subtitle mb-2">{orderPeriod} · 按订单统计</p>
@@ -1747,6 +1762,21 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
     );
   }
 
+  if (topic) {
+    if (loading) return <p role="status" className="workspace-loading-state">正在读取 MES 看板…</p>;
+    if (!visible || !canQuery || !visible.configured) return <div className="error notice" role="alert">
+      {error || visible?.configurationMessage || '仅全部业务小组范围的内部管理员可查看。'}
+      <Button variant="outline" size="sm" onClick={() => {setLoading(true); void load();}}>重新加载</Button>
+    </div>;
+    return <Suspense fallback={<p role="status">正在加载看板…</p>}>
+      <MesAdminPanel key={scope + topic} topic={topic} actorId={actorId} data={visible} Results={AdminResults}
+        onAccessDenied={() => {
+          setData(null);
+          setError('查询权限已变化，请重新加载。');
+        }} />
+    </Suspense>;
+  }
+
   return (
     <div className="pmc-dash" data-mes-dashboard>
 
@@ -1762,17 +1792,15 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             ] as Array<[MesViewMode, string]>).map(([k, lbl]) => (
               <button key={k} type="button" className={viewMode === k ? 'is-active' : ''} onClick={() => setViewMode(k)}>{lbl}</button>
             ))}
-            {canQuery && <button type="button" aria-pressed={viewMode === 'admin'} disabled={loading || syncing}
-              className={viewMode === 'admin' ? 'is-active' : ''} onClick={() => setViewMode('admin')}>⑥ 专题看板</button>}
           </div>
 
-          {viewMode !== 'admin' && <div className="pmc-dash-seg" role="group" aria-label="统计时间范围">
+          <div className="pmc-dash-seg" role="group" aria-label="统计时间范围">
             {(Object.keys(TIME_RANGE_LABELS) as MesTimeRange[]).map(range => (
               <button key={range} type="button" aria-pressed={timeRange === range} className={timeRange === range ? 'is-active' : ''} onClick={() => setTimeRange(range)}>{TIME_RANGE_LABELS[range]}</button>
             ))}
-          </div>}
+          </div>
 
-          {viewMode !== 'admin' && analytics && analytics.departments.length > 0 && (
+          {analytics && analytics.departments.length > 0 && (
             <select
               aria-label="按生产部门筛选"
               value={dept}
@@ -1787,10 +1815,10 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             </select>
           )}
 
-          {viewMode !== 'ledger' && viewMode !== 'admin' && dashboard.controls}
+          {viewMode !== 'ledger' && dashboard.controls}
         </div>
 
-        {viewMode !== 'admin' && <div className="pmc-dash-bar-right">
+        <div className="pmc-dash-bar-right">
           {analytics && <span className="pmc-dash-asof">基准日 {analytics.asOf}</span>}
           <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => {setLoading(true); void load();}}>
             <RefreshCw size={14} />刷新
@@ -1801,24 +1829,14 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
               {syncing ? '同步中…' : '同步 MES'}
             </Button>
           </>}
-        </div>}
-        {viewMode !== 'admin' && <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />}
+        </div>
+        <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />
       </section>
 
       {error && <p role="alert" className="error notice">{error}</p>}
       {loading && !visible && <div role="status" className="workspace-loading-state"><span className="workspace-spinner" />正在读取 MES 看板…</div>}
 
-      {visible && canQuery && viewMode === 'admin' && (
-        <Suspense fallback={<p role="status">正在加载 MES 查询…</p>}>
-          <MesAdminPanel key={scope} actorId={actorId} data={visible} Results={AdminResults}
-            onAccessDenied={() => {
-              setViewMode('orders');
-              setData(null);
-              setError('查询权限已变化，请刷新 MES 看板。');
-            }} />
-        </Suspense>
-      )}
-      {visible && analytics && viewMode !== 'admin' && (
+      {visible && analytics && (
         <>
           <div className="pmc-dash-asof flex flex-wrap items-center gap-3 px-1" role="status">
             <span>按客户和订单号归组 <strong>{fmt(analytics.allOrderGroups.length)}</strong> 组 · {fmt(analytics.allWorkorders.length)} 张 MES 工单</span>
@@ -2000,12 +2018,13 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             <div className="min-h-0 overflow-auto space-y-5">
 
               <div className="mes-order-banner">
-                <PlanStat label="订单状态" value={RUN_STATE_LABEL[selectedOrderGroup.runState].text} />
+                <PlanStat label="订单状态" value={selectedOrderGroup.runState === 'done' ? RUN_STATE_LABEL.done
+                  : `${RUN_STATE_LABEL[selectedOrderGroup.runState]} · ${orderTiming(selectedOrderGroup).text}`} />
                 <PlanStat label="子工单投产" value={`${selectedOrderGroup.confirmedWos} / ${selectedOrderGroup.workorderCount} 张`} />
                 <PlanStat label="总计划 / 已完工" value={`${quantity(selectedOrderGroup.planQty, selectedOrderGroup.unit)} / ${quantity(selectedOrderGroup.doneQty, selectedOrderGroup.unit)}`} />
                 <PlanStat label="总欠数" value={quantity(selectedOrderGroup.shortageQty, selectedOrderGroup.unit)} />
                 <PlanStat label="窗口内工序进度" value={`${selectedOrderGroup.completedSteps} / ${selectedOrderGroup.totalSteps || '—'}`} />
-                <PlanStat label="交期 / 在制周期" value={`${selectedOrderGroup.earliestDueDate || '未填'} · ${fmt(selectedOrderGroup.cycleDays)}天`} />
+                <PlanStat label={selectedOrderGroup.runState === 'done' ? '交期 / 完工周期' : '在制交期 / 周期'} value={`${selectedOrderGroup.earliestDueDate || '未填'} · ${fmt(selectedOrderGroup.cycleDays)}天`} />
               </div>
 
               <PmcOrderMetrics pmc={visible?.pmc} workorders={selectedOrderGroup.workorders} />

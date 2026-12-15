@@ -1,6 +1,7 @@
 import {AppError} from './store';
 import {mesDate,mesText,type MesColumn,type MesRow} from './mes-dashboard';
-import {mesFormatTimestamp,mesRead,type MesConfig} from './mes-dashboard-client';
+import {mesBinding,mesConfiguration,mesFormatTimestamp,mesRead,mesSettings,type MesConfig} from './mes-dashboard-client';
+import {mesSyncIntervalFor} from './mes-dashboard-config';
 import {
  mesAdminSources,mesPulseCounters,mesMaterialRouteColumns,mesMaterialProcedureColumns,mesMaterialHoursColumns,
  type MesAdminInput,type MesAdminResult,type MesAdminSource,
@@ -126,20 +127,18 @@ function* sourceRows(source:MesAdminSource,raw:Fields){
 const maxRows=20000,maxBytes=32*1024*1024;
 function tooLarge():never{throw new AppError('MES 结果超过 20,000 条或 32 MiB，请缩小查询范围。',502);}
 
-export async function mesAdminQuery(config:MesConfig,input:MesAdminInput):Promise<MesAdminResult>{
- const source=mesAdminSources.find(s=>s.key===input?.source);
- if(!source)throw new AppError('请选择有效的 MES 只读来源。');
- const {path,shape,params}=routes[source.key],paged=shape==='paged';
- const body={...params,...parameters(source,input)},deadline=Date.now()+60000;
+async function readRows(config:MesConfig,source:MesAdminSource,body:Fields,deadline:number,check?:()=>Promise<void>){
+ const {path,shape}=routes[source.key],paged=shape==='paged';
  const rows:MesRow[]=[],seen=new Set<string>(),encoder=new TextEncoder();
  let received=0,output=0,total:number|undefined;
  for(let pageNum=1;pageNum<=200;pageNum++){
+  await check?.();
   const {result,bytes}=await mesRead(config,path,paged?{...body,pageNum,pageSize:500}:body,deadline);
   received+=bytes;
   if(received>maxBytes)tooLarge();
   if(shape==='count'){
    if(!Number.isSafeInteger(result.data)||result.data<0)invalid();
-   return {rows:[{count:result.data}],total:1};
+   return {rows:[{count:result.data}],bytes};
   }
   const data=shape==='object'?[result.data]:list(result.data);
   if(data.length>maxRows)tooLarge();
@@ -163,8 +162,92 @@ export async function mesAdminQuery(config:MesConfig,input:MesAdminInput):Promis
    }
   }
   if(Date.now()>=deadline)throw new AppError('MES 查询超时，请缩小查询范围。',504);
-  if(!paged||rows.length===total)return {rows,total:rows.length};
+  if(!paged||rows.length===total)return {rows,bytes:output};
   if(!data.length)invalid();
  }
  throw new AppError('MES 查询超过分页上限，请缩小查询范围。',502);
+}
+
+export function mesAutomaticInterval(){
+ const settings=mesSettings();
+ return settings.DOON_MES_SYNC_ENABLED==='1'?mesSyncIntervalFor(settings):null;
+}
+
+// 只在常驻进程保留成功投影的字段，员工名册和计件明细不进入工作区记录。
+type Cached={result:MesAdminResult;bytes:number;expires:number};
+const cache=new Map<string,Cached>(),pending=new Map<string,Promise<MesAdminResult>>();
+const waiters:Array<()=>void>=[];
+let active=0;
+
+function remember(key:string,entry:Cached){
+ cache.set(key,entry);
+ let bytes=0,rows=0,count=0;
+ for(const [id,item] of [...cache].reverse()){
+  bytes+=item.bytes;
+  rows+=item.result.total;
+  if(++count>48||bytes>maxBytes||rows>maxRows)cache.delete(id);
+ }
+}
+
+async function limited(run:()=>Promise<MesAdminResult>){
+ if(active<4)active++;
+ else{
+  if(waiters.length>=24)throw new AppError('MES 专题正在查询，请稍后重试。',429);
+  await new Promise<void>(resolve=>waiters.push(resolve));
+ }
+ try{return await run();}
+ finally{
+  const next=waiters.shift();
+  if(next)next();else active--;
+ }
+}
+
+export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interval?:number|null,refresh=false):Promise<MesAdminResult>{
+ const source=mesAdminSources.find(s=>s.key===input?.source);
+ if(!source)throw new AppError('请选择有效的 MES 只读来源。');
+ const body={...routes[source.key].params,...parameters(source,input)},deadline=Date.now()+60000;
+ if(interval===undefined){
+  const {rows}=await readRows(config,source,body,deadline);
+  return {rows,total:rows.length};
+ }
+ const binding=await mesBinding(config),key=JSON.stringify([binding,interval,source.key,body]);
+ for(const [id,item] of cache)if(item.expires<=Date.now())cache.delete(id);
+ const hit=cache.get(key);
+ if(hit&&!refresh)return hit.result;
+ const current=pending.get(key);
+ if(current)return current;
+ const check=async()=>{
+  const latest=mesConfiguration().config;
+  if(!latest||mesAutomaticInterval()!==interval||await mesBinding(latest)!==binding)
+   throw new AppError('MES 连接已变化，请重新查询。',409);
+ };
+ const request=limited(async()=>{
+  const {rows,bytes}=await readRows(config,source,body,deadline,check);
+  await check();
+  const now=Date.now(),result={rows,total:rows.length,syncedAt:new Date(now).toISOString()};
+  if(interval)remember(key,{result,bytes,expires:now+interval*1000});
+  return result;
+ }).finally(()=>pending.delete(key));
+ pending.set(key,request);
+ return request;
+}
+
+const automaticInputs=mesAdminSources.flatMap<MesAdminInput>(({key:source,filter})=>{
+ if(!filter||filter==='period')return [{source}];
+ return filter==='entity'?['WORKORDER','WORKORDER_PROCEDURE'].map(ref=>({source,ref})):[];
+});
+
+let warming=false;
+export async function warmMesAdminQueries(){
+ const {config}=mesConfiguration(),interval=mesAutomaticInterval();
+ if(warming||!config||!interval)return;
+ warming=true;
+ const queue=[...automaticInputs],until=Date.now()+60000;
+ const consume=async()=>{
+  while(queue.length&&Date.now()<until){
+   try{await mesAdminQuery(config,queue.shift()!,interval,true);}
+   catch(error){if(error instanceof AppError&&error.status===409)break;}
+  }
+ };
+ try{await Promise.all([consume(),consume()]);}finally{warming=false;}
 }
