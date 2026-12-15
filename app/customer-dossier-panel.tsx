@@ -2,7 +2,7 @@
 import {businessTeamFetch} from './business-team-client';
 
 import {useEffect,useState,type ReactNode} from 'react';
-import {ArrowLeft,ArrowRight,RefreshCw} from 'lucide-react';
+import {ArrowRight,RefreshCw} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import type {CustomerAccount} from '@/lib/domain';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
@@ -13,7 +13,7 @@ import {CustomerWorkflowPanel} from './customer-workflow-panel';
 import {CustomerWorkflowFiles} from './customer-workflow-files';
 import './styles/customer-dossier.css';
 
-type Props={data:Data;customerId:string;maintenance?:ReactNode;onClose:()=>void;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void};
+type Props={data:Data;customer:CustomerAccount;paymentTerm:string;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void};
 type Row=Record<string,unknown>;
 type LinkedRow={id:string;customerId:string;title:string;description:string;status:string;updatedAt:string};
 type Project=LinkedRow&{code:string;dueDate:string};
@@ -87,17 +87,16 @@ function Section<T>({title,state,reload,onOpen,children}:{title:string;state:Sec
  </section>;
 }
 
-function DossierContent({data,customer,onClose,onNavigate,onDirtyChange,maintenance}:Omit<Props,'customerId'>&{customer:CustomerAccount}){
+export function CustomerDossierPanel({data,customer,paymentTerm,onNavigate,onDirtyChange}:Props){
  const [workflowDirty,setWorkflowDirty]=useState(false),[fileDirty,setFileDirty]=useState(false);
  useDirtyChange(workflowDirty||fileDirty,onDirtyChange);
  const [showRelated,setShowRelated]=useState(false);
  const needsCheck=/待核查|待核对/.test(customer.notes||'');
  const directory=customer.directory;
  return <div className="customer-dossier">
-  <div className="dossier-heading"><div><Button type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><h2>{customer.customer}</h2></div><span className={'dossier-badge '+(customer.active?'':'dossier-badge-muted')}>{customer.active?'有效客户':'已停用 · 记录保留'}</span></div>
   <section className="panel dossier-section" aria-label="客户基础信息">
-   <div className="dossier-section-heading"><h3>客户基础信息</h3>{maintenance}</div>
-   <dl className="dossier-basics"><div><dt>客户编号</dt><dd>{customer.customerCode||'未填写'}</dd></div><div><dt>国家 / 地区</dt><dd>{directory?.country||'待核查'}</dd></div><div><dt>客户等级</dt><dd>{directory?.grade||'待核查'}</dd></div><div><dt>品质要求</dt><dd>{directory?.qualityGrade||'待核查'}</dd></div><div><dt>产品难度</dt><dd>{directory?.productDifficulty||'待核查'}</dd></div><div><dt>客户分组</dt><dd>{directory?.bucket||'待核查'}</dd></div><div><dt>重点关注</dt><dd>{directory?.focus===true?'是':directory?.focus===false?'否':'待核查'}</dd></div><div><dt>登记日期（原始资料）</dt><dd>{directory?.registeredOn||'待核查'}</dd></div><div><dt>交接日期（原始资料）</dt><dd>{directory?.handoffOn||'待核查'}</dd></div><div><dt>业务负责人</dt><dd>{customer.salesName||'未填写'}</dd></div><div><dt>客服负责人</dt><dd>{customer.serviceName||'未填写'}</dd></div><div><dt>PMC 负责人</dt><dd>{customer.pmcName||'未填写'}</dd></div><div><dt>系统建档时间</dt><dd>{dateTime(customer.createdAt)}</dd></div><div><dt>最近更新</dt><dd>{dateTime(customer.updatedAt)}</dd></div></dl><div className={'dossier-notes '+(needsCheck?'dossier-notes-pending':'')}><h4>{needsCheck?'待核查备注 / 客户备注':'客户备注'}</h4><p className="dossier-text">{customer.notes||'暂无备注'}</p></div></section>
+   <div className="dossier-section-heading"><h3>客户基础信息</h3><span className={'dossier-badge '+(customer.active?'':'dossier-badge-muted')}>{customer.active?'有效客户':'已停用'}</span></div>
+   <dl className="dossier-basics"><div><dt>客户编号</dt><dd>{customer.customerCode||'未填写'}</dd></div><div><dt>国家 / 地区</dt><dd>{directory?.country||'待核查'}</dd></div><div><dt>客户等级</dt><dd>{directory?.grade||'待核查'}</dd></div><div><dt>品质要求</dt><dd>{directory?.qualityGrade||'待核查'}</dd></div><div><dt>产品难度</dt><dd>{directory?.productDifficulty||'待核查'}</dd></div><div><dt>客户分组</dt><dd>{directory?.bucket||'待核查'}</dd></div><div><dt>重点关注</dt><dd>{directory?.focus===true?'是':directory?.focus===false?'否':'待核查'}</dd></div><div><dt>登记日期（原始资料）</dt><dd>{directory?.registeredOn||'待核查'}</dd></div><div><dt>交接日期（原始资料）</dt><dd>{directory?.handoffOn||'待核查'}</dd></div><div><dt>业务负责人</dt><dd>{customer.salesName||'未填写'}</dd></div><div><dt>客服负责人</dt><dd>{customer.serviceName||'未填写'}</dd></div><div><dt>PMC 负责人</dt><dd>{customer.pmcName||'未填写'}</dd></div><div><dt>默认付款条件</dt><dd>{paymentTerm}</dd></div><div><dt>系统建档时间</dt><dd>{dateTime(customer.createdAt)}</dd></div><div><dt>最近更新</dt><dd>{dateTime(customer.updatedAt)}</dd></div></dl><div className={'dossier-notes '+(needsCheck?'dossier-notes-pending':'')}><h4>{needsCheck?'待核查备注 / 客户备注':'客户备注'}</h4><p className="dossier-text">{customer.notes||'暂无备注'}</p></div></section>
   <CustomerWorkflowPanel data={data} customer={customer} onDirtyChange={setWorkflowDirty}/>
   <CustomerWorkflowFiles data={data} customerId={customer.id} onDirtyChange={setFileDirty}/>
   <div className="dossier-actions">
@@ -108,7 +107,7 @@ function DossierContent({data,customer,onClose,onNavigate,onDirtyChange,maintena
  </div>;
 }
 
-function RelatedRecords({data,customer,onNavigate}:Pick<Props,'data'|'onNavigate'>&{customer:CustomerAccount}){
+function RelatedRecords({data,customer,onNavigate}:Pick<Props,'data'|'customer'|'onNavigate'>){
  const projects=useSection('customer-project-data','projects',customer.id,toProject,data.revision);
  const service=useSection('service-data','records',customer.id,toService,data.revision);
  const communication=useSection('unified-communication-data','items',customer.id,toCommunication,data.revision);
@@ -120,10 +119,4 @@ function RelatedRecords({data,customer,onNavigate}:Pick<Props,'data'|'onNavigate
   <Section title="统一沟通" state={communication.state} reload={communication.reload} onOpen={()=>onNavigate('communications',{customerId:customer.id})}>{items=><><p className="dossier-muted">人工录入内容与内部草稿；草稿不代表已发送。{showIntegrationDetail&&' 邮件、WhatsApp 和 AI 尚未接通。'}</p><ul className="dossier-list">{items.slice(0,8).map(row=><li key={row.id}><div className="dossier-record-heading"><h4>{row.title||'未填写沟通标题'}</h4><span className="dossier-badge">{communicationStatuses[row.status]||'状态待核对'}</span></div><p className="dossier-meta">{channels[row.channel]||'其他'} · {row.occurredAt?dateTime(row.occurredAt):'未填写沟通时间'} · 更新 {dateTime(row.updatedAt)}</p>{row.requiresRecheck&&<p className="dossier-review-note">原文已变更，需重新核对草稿。</p>}<h5>录入的原文</h5><SummaryText value={row.description} label="原文"/>{row.draftText&&<div className="dossier-draft"><h5>内部草稿 · 未发送</h5><SummaryText value={row.draftText} label="草稿"/></div>}<Button variant="outline" size="sm" onClick={()=>onNavigate('communications',{customerId:customer.id,recordId:row.id})}>查看此沟通</Button></li>)}</ul>{items.length>8&&<p className="dossier-muted">此处显示最近更新的 8 条，其余请进入统一沟通查看。</p>}</>}</Section>
   <section className="panel dossier-section" aria-label="报价与附件入口"><h3>报价与附件</h3><div className="dossier-actions dossier-module-links">{quoteAllowed&&<Button type="button" variant="outline" onClick={()=>onNavigate('customer-quotes',{customerId:customer.id})}>查看客户报价<ArrowRight size={14}/></Button>}<Button type="button" variant="outline" onClick={()=>onNavigate('customer-projects',{customerId:customer.id})}>查看项目附件<ArrowRight size={14}/></Button><Button type="button" variant="outline" onClick={()=>onNavigate('service',{customerId:customer.id})}>查看客服附件<ArrowRight size={14}/></Button></div>{!quoteAllowed&&<p className="dossier-muted">当前账号未开放客户报价入口。</p>}</section>
  </>;
-}
-
-export function CustomerDossierPanel({data,customerId,onClose,...rest}:Props){
- const customer=data.customerAccounts?.find(row=>row.id===customerId);
- if(!customer||!data.me.active)return <section className="panel dossier-section"><Button type="button" variant="outline" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><p className="dossier-state">当前客户不在可见清单内，或登录账号已停用。请刷新客户清单后核对。</p></section>;
- return <DossierContent key={`${data.me.id}:${customer.id}`} data={data} customer={customer} onClose={onClose} {...rest}/>;
 }

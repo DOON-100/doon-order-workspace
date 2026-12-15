@@ -22,12 +22,12 @@ export function CustomerProfileFields({fields,values,onChange,disabled=false,ban
  return <div className="cw-fields">{fields.filter(field=>!field.sensitive||bank).map(field=><label key={field.key} className={field.type==='textarea'?'cw-wide':''}>{field.label}{field.options?<select disabled={disabled} value={values[field.key]||''} onChange={e=>onChange({...values,[field.key]:e.target.value||undefined})}><option value="">待核查 / 未登记</option>{field.options.map(value=><option key={value}>{value}</option>)}</select>:field.type==='textarea'?<textarea disabled={disabled} rows={3} maxLength={12000} value={values[field.key]||''} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>:<input disabled={disabled} type={field.type||'text'} max={field.type==='date'?workflowToday():undefined} maxLength={300} value={values[field.key]||''} onInput={e=>{if(field.type==='date')onChange({...values,[field.key]:e.currentTarget.value});}} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>}</label>)}</div>;
 }
 const initialGroups=[
- {title:'联系方式',fields:customerContactFields,action:'维护联系方式'},
- {title:'开发分类与历史依据',fields:customerBusinessFields,action:'维护开发资料'},
+ {title:'联系方式',fields:customerContactFields,action:'编辑联系方式'},
+ {title:'开发分类与历史依据',fields:customerBusinessFields,action:'编辑开发资料'},
 ];
 const initialKeys=new Set(initialGroups.flatMap(group=>group.fields.map(field=>field.key)));
 const profileGroups=[...initialGroups,...customerGeneralGroups.map(({title,fields})=>({
- title,fields:fields.filter(field=>!initialKeys.has(field.key)),action:'维护',
+ title,fields:fields.filter(field=>!initialKeys.has(field.key)),action:'编辑',
 }))];
 export function CustomerWorkflowCreateFields({values,onChange,disabled}:{values:CustomerProfileData;onChange:(value:CustomerProfileData)=>void;disabled:boolean}){
  return <>{initialGroups.map(({title,fields})=><div key={title}>
@@ -119,7 +119,7 @@ export function CustomerWorkflowPanel(props:WorkflowPanelProps){
   </section>
   {feedback}
   {editor&&<section className="panel cw-panel"><form ref={focusCustomerEditor} onSubmit={submit}>
-   <h3>维护客户资料</h3>
+   <h3>编辑客户资料</h3>
    {canSave?<fieldset disabled={locked}>
     <CustomerProfileFields fields={editor.fields} values={editor.values} onChange={values=>setEditor({...editor,values})} bank={capabilities.writeBank}/>
    </fieldset>:<p role="alert" className="cw-error">资料权限已变化，请放弃本次编辑后重新核对。</p>}

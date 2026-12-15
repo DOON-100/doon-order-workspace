@@ -1,7 +1,4 @@
 .customer-dossier{display:grid;gap:18px;color:var(--foreground,var(--text))}
-.dossier-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:18px}
-.dossier-heading h2{font-size:26px;font-weight:700;line-height:1.35;margin:6px 0 9px;overflow-wrap:anywhere}
-.dossier-eyebrow{font-size:12px;letter-spacing:.08em;color:var(--text);margin:16px 0 0}
 .dossier-section{padding:22px;min-width:0}
 .dossier-section h3{font-size:17px;font-weight:650;margin:0}
 .dossier-section h4{font-size:14px;font-weight:650;margin:0}
@@ -37,4 +34,4 @@
 .dossier-draft{border-left:3px solid var(--border);padding:1px 0 8px 14px;margin-top:12px;background:#f7faf8}
 .dossier-review-note{color:#875e1f;font-size:12px;margin:7px 0}
 .dossier-module-links{margin-top:15px}
-@media(max-width:640px){.dossier-section{padding:16px}.dossier-heading{flex-wrap:wrap}.dossier-heading h2{font-size:22px}.dossier-section-heading{gap:10px}.dossier-section-heading h3{width:100%}.dossier-basics{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.dossier-count{margin-left:8px}.dossier-module-links{align-items:stretch;flex-direction:column}.dossier-contacts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.dossier-section{padding:16px}.dossier-section-heading{gap:10px}.dossier-section-heading h3{width:100%}.dossier-basics{grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.dossier-count{margin-left:8px}.dossier-module-links{align-items:stretch;flex-direction:column}.dossier-contacts{grid-template-columns:minmax(0,1fr)}}
