@@ -12,7 +12,7 @@ type Cell = string|number|null
 type Style = {font?:number;fill?:number;numberFormat?:number;align?:'left'|'center'|'right';wrap?:boolean}
 type Edge = 'thin'|'medium'|'double'|undefined
 
-function makeStyles(withNote:boolean) {
+function makeStyles(withNote:boolean,pmc=false) {
   const fonts = [
     [10,'000000','Arial',false], [10,'000000','Arial',true], [11,'000000','Arial',true],
     [10,'14283D','Microsoft YaHei',false], [10,'14283D','Arial',true], [11,'000000','Arial',false],
@@ -41,20 +41,21 @@ function makeStyles(withNote:boolean) {
   const thin = border('thin','thin','thin','thin')
   const underline = border(undefined,undefined,'medium','double')
   const total = border('thin','thin','thin','medium')
+  const summaryFill=5
   const format = {
     first:[style(border('medium',undefined,'medium'),{font:1,align:'left'}),style(border(undefined,undefined,'medium'),{font:1}),style(border(undefined,'medium','medium'),{font:2})],
     top:[style(border('medium'),{font:1,align:'left'}),style(empty,{font:1}),style(border(undefined,'medium'),{font:2})],
     customer:style(underline,{font:1}), grade:style(underline,{font:2,fill:4}),
     value:style(border(undefined,undefined,'double','double'),{font:1}),
     title:style(border('medium'),{font:6}),
-    header:edges('medium','thin',{font:3,fill:3,wrap:true}),
+    header:edges('medium','thin',{font:3,fill:pmc?summaryFill:3,wrap:true}),
     code:edges('thin','thin',{font:4}), body:edges('thin','thin',{wrap:true}),
     number:style(thin,{font:5}), money:style(thin,{numberFormat:164}), cny:style(thin,{numberFormat:165}),
-    sum:edges('thin','medium',{font:4,fill:5}),
-    sumLabel:style(border('medium','thin','thin','medium'),{font:4,fill:5,align:'right'}),
-    sumMoney:style(total,{font:4,fill:5,numberFormat:164}),
+    sum:edges('thin','medium',{font:4,fill:summaryFill}),
+    sumLabel:style(border('medium','thin','thin','medium'),{font:4,fill:summaryFill,align:'right'}),
+    sumMoney:style(total,{font:4,fill:summaryFill,numberFormat:164}),
     label:style(empty,{font:5,align:'right'}), signer:style(empty,{font:5,align:'left'}),
-    outside:style(thin,{font:3,fill:5}), outsidePrice:style(thin,{numberFormat:164,fill:0}),
+    outside:style(thin,{font:3,fill:pmc?0:summaryFill}), outsidePrice:style(thin,{numberFormat:164,fill:0}),
     noteTitle:withNote?style(empty,{font:4,fill:5,align:'left'}):0,
     noteBody:withNote?style(empty,{font:3,align:'left',wrap:true}):0
   }
@@ -70,6 +71,7 @@ function makeStyles(withNote:boolean) {
 }
 
 const regularStyles = makeStyles(false), noteStyles = makeStyles(true)
+const pmcStyles = makeStyles(false,true), pmcNoteStyles = makeStyles(true,true)
 function letter(column:number):string {
   return (column<26?'':letter(Math.floor(column/26)-1))+String.fromCharCode(65+column%26)
 }
@@ -151,9 +153,9 @@ function drawings(images:ImageCell[],files:Record<string,Uint8Array>) {
 
 export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyze>,kind:SheetKind,reviewer:string,note?:SalesDraft['note']) {
   const {columns,rows} = sheet
-  const {format,content} = note ? noteStyles : regularStyles
   const {outputOrder:order,total,totalQuantity,totalProductionQty,format:{legacyLayout:legacy}} = report
   const english = kind==='customer', kingdee = kind==='kingdee', pmc = kind==='pmc'
+  const {format,content} = pmc ? (note ? pmcNoteStyles : pmcStyles) : (note ? noteStyles : regularStyles)
   const last = columns.length-(pmc?2:1), right = last-2
   const freeze = kingdee?3:6
   const name = kingdee?'sheet1（名称勿改）':english?'Sales Order':'生产单-PMC'

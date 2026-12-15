@@ -1,11 +1,12 @@
 import {deepseekAvailable,deepseekJson} from './deepseek-client'
 import {z} from 'zod'
 import {businessTeamHeader} from './business-team-scope'
+import {conflictingCustomerIdentity} from './customer-identities'
 import {customerQuoteAccessPolicy} from './customer-quote-access'
 import type {CustomerProjectTeam as Team} from './customer-projects'
 import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,recordOfKind,type CustomerAccount,type Entity,type Member,type State} from './domain'
-import {analyze,currentSalesFormatVersion,isSampleOrder,orderNoteImageLimit,orderNoteTextLimit,orderTypes,salesPoIssue,salesPoPrefix,type SalesDraft} from './sales-order-entry'
+import {analyze,currentSalesFormatVersion,isSampleOrder,manualCustomerId,orderNoteImageLimit,orderNoteTextLimit,orderTypes,salesEntryCustomer,salesPoIssue,salesPoPrefix,validSalesCustomerCode,type SalesDraft} from './sales-order-entry'
 import {
   approveSchema,glossarySchema,statusSchema,translateSchema,type SalesEntryApprove,type SalesEntryCustomer,type SalesEntryData,
   type SalesEntryDetail,type SalesEntryGlossary,type SalesEntryRow,type SalesEntryNumber
@@ -26,6 +27,7 @@ export function salesEntryKinds(action:string,write=false) {
   if (salesEntryWrites.has(action) && action!=='sales-entry-translate') kinds.push(receiptKind)
   if (action!=='sales-entry-translate') kinds.push(orderKind)
   if (action==='sales-entry-detail' || action==='sales-entry-approve') kinds.push(versionKind)
+  if (action==='sales-entry-number' || action==='sales-entry-approve') kinds.push('customer_workflow_identity','service_record')
   return kinds
 }
 
@@ -46,7 +48,7 @@ function salesAccess(s:State,m:Member) {
       const account=accounts.get(id)
       return account && (full || (memberships.get(id)?.length===1 && matchesCustomerResponsibility(account,m,'sales',aliases))) ? [account] : []
     })
-    return full || allowed.length ? [{team,allowed}] : []
+    return full || allowed.length ? [{team,allowed,full}] : []
   })
 }
 
@@ -71,6 +73,11 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
   const selected=groups.filter(({team})=>!teamId || team.id===teamId)
   if (!selected.length && (teamId || m.role!=='admin')) throw new AppError('没有该工作组的销售开单权限。',403)
   const members=(all(s,'member') as Member[]).filter(canSell)
+  const teams=groups.map(({team,full})=>{
+    const names=full?members.filter(member=>isSalesMember(team,member.id)).map(member=>member.name):[]
+    const manualSalespeople=names.length?Array.from(new Set(names)).sort((a,b)=>Number(b===m.name)-Number(a===m.name)):[m.name]
+    return {id:team.id,name:team.name,manualSalespeople:!teamId||team.id===teamId?manualSalespeople:undefined}
+  })
   const customers:SalesEntryCustomer[]=selected.flatMap(({team,allowed})=>{
     const names=members.filter(member=>isSalesMember(team,member.id)).map(member=>member.name)
     return allowed.filter(a=>clean(a.customerCode)).map(a=>{
@@ -80,8 +87,23 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
         salespeople:[...new Set([salesName,...assigned,...names])]}
     })
   })
-  const authorized=new Map(selected.map(({team,allowed})=>[team.id,new Set(allowed.map(a=>a.id))]))
-  const orders=(all(s,orderKind) as OrderRecord[]).filter(({row})=>authorized.get(row.teamId)?.has(row.customerId))
+  const authorized=new Map(selected.map(({team,allowed,full})=>[team.id,{full,ids:new Set(allowed.map(a=>a.id))}]))
+  const orders=(all(s,orderKind) as OrderRecord[]).filter(({row,createdById})=>{
+    const group=authorized.get(row.teamId)
+    if(!group)return false
+    if(row.customerId===manualCustomerId(row.teamId,row.customer))return group.full||createdById===m.id
+    return group.ids.has(row.customerId)
+  })
+  function getCustomer(id:string) {
+    const customer=salesEntryCustomer({teams,customers},id)
+    if(!customer)throw new AppError('客户不在开单授权范围内。',403)
+    if(id===manualCustomerId(customer.teamId,customer.customerCode)){
+      if(teamId!==customer.teamId)throw new AppError('请先选择手填客户所属的工作组。',403)
+      if(conflictingCustomerIdentity(s,undefined,'',customer.customerCode))
+        throw new AppError('该编号已关联客户档案，请从授权客户清单选择或核对工作组。',409)
+    }
+    return customer
+  }
   const getOrder=(id:string,expected?:Pick<SalesEntryApprove,'version'|'revision'>)=>{
     const item=orders.find(o=>o.id===id)
     if (!item) throw new AppError('订单不存在或已不在授权工作组内。',403)
@@ -89,7 +111,7 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
       throw new AppError('订单已被修改，请刷新后按最新版本重新核对。',409)
     return item
   }
-  return {teamId,teams:groups.map(({team:{id,name}})=>({id,name})),customers,orders,getOrder}
+  return {teamId,teams,customers,orders,getOrder,getCustomer}
 }
 type Scope=ReturnType<typeof scope>
 
@@ -110,12 +132,11 @@ async function detail(s:State,item:OrderRecord,version:number):Promise<SalesEntr
 export async function salesEntryGet(action:string,req:Request,s:State,m:Member) {
   if (action==='sales-entry-glossary') return json(companyGlossary(s,m).dictionary)
   const params=new URL(req.url).searchParams
-  const {teamId,teams,customers,orders,getOrder}=scope(req,s,m,params.get('teamId')?.trim())
+  const {teamId,teams,customers,orders,getOrder,getCustomer}=scope(req,s,m,params.get('teamId')?.trim())
   if (action==='sales-entry-number') {
     const customerId=params.get('customerId')?.trim()
     if (!customerId) throw new AppError('请先选择客户。')
-    const customer=customers.find(c=>c.id===customerId)
-    if (!customer) throw new AppError('客户不在开单授权范围内。',403)
+    const customer=getCustomer(customerId)
     const orderType=params.get('orderType') || ''
     if (orderType && !orderTypes.includes(orderType)) throw new AppError('请选择有效的订单类别。')
     const prefixes=numberPrefixes(params.get('year') || '',customer.customerCode,orderType)
@@ -144,7 +165,7 @@ function checkImage(image:string,position:string) {
 }
 
 function numberPrefixes(year:string,customer:string,orderType:string) {
-  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(customer)) throw new AppError('客户编号须为字母、数字或短横线。')
+  if (!validSalesCustomerCode(customer)) throw new AppError('客户编号须为字母、数字或短横线。')
   const base=salesPoPrefix(year,customer)
   if (!base) throw new AppError('请选择有效的单据年份。')
   return {base,prefix:salesPoPrefix(year,customer,orderType)}
@@ -214,8 +235,8 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
   })
   if (issue) throw new AppError((issue.row===null?'':'第 '+(issue.row+1)+' 行，')+issue.text)
   const {customer,customerGrade,customerPo,billDate,orderType,styleCode,salesperson}=order
-  const account=access.customers.find(c=>c.id===customerId)
-  if (!account || account.customerCode!==customer || !account.salespeople.includes(salesperson))
+  const account=access.getCustomer(customerId)
+  if (account.customerCode!==customer || !account.salespeople.includes(salesperson))
     throw new AppError('客户、编号或业务员与工作组授权资料不符，请刷新后重选。',403)
   const prefixes=numberPrefixes(billDate.slice(0,4),customer,orderType)
   if (revising && (!before.row.po.startsWith(prefixes.base) ||

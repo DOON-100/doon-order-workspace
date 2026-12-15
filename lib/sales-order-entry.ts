@@ -1,5 +1,5 @@
 import {isTbc, orderTypeNames, pOptions, unitNames} from './sales-order-translate'
-import type {SalesDraft} from './sales-order-entry-contract'
+import type {SalesDraft,SalesEntryCustomer,SalesEntryData} from './sales-order-entry-contract'
 export type {SalesDraft}
 export type SalesOrder = SalesDraft['order']
 export type SalesLine = SalesDraft['lines'][number]
@@ -54,6 +54,20 @@ export function translateOrderNoteForEnglish(text:string) {
 }
 
 export const isSampleOrder = (orderType:string) => orderType.startsWith('样板')
+
+export const validSalesCustomerCode=(code:string)=>/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)
+export const manualCustomerId=(teamId:string,code:string)=>'manual:'+teamId+':'+code
+
+// 手填编号只标识该组的开单客户，不创建客户档案。老服务未返回可选业务员时只允许选档案。
+export function salesEntryCustomer(data:Pick<SalesEntryData,'teams'|'customers'>,id:string):SalesEntryCustomer|undefined {
+  const account=data.customers.find(c=>c.id===id)
+  if(account||!id.startsWith('manual:'))return account
+  const code=id.slice(id.lastIndexOf(':')+1)
+  if(code.length>80||!validSalesCustomerCode(code))return
+  const team=data.teams.find(t=>manualCustomerId(t.id,code)===id)
+  if(!team?.manualSalespeople?.length)return
+  return {id,teamId:team.id,customer:'',customerCode:code,salesName:team.manualSalespeople[0],salespeople:team.manualSalespeople}
+}
 
 export const salesPoPrefix = (year:string,customer:string,orderType='') =>
   customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-'+(isSampleOrder(orderType)?'YB-':'') : ''

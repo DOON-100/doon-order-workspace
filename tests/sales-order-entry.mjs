@@ -218,7 +218,7 @@ function workbook(kind,note) {
   const zip = unzipSync(bytes)
   const source = strFromU8(zip['xl/worksheets/sheet1.xml'])
   const styles = strFromU8(zip['xl/styles.xml'])
-  const book = XLSX.read(bytes,{type:'array',cellNF:true})
+  const book = XLSX.read(bytes,{type:'array',cellNF:true,cellStyles:true})
   const sheet = book.Sheets[book.SheetNames[0]]
   return {zip,source,styles,sheet,name:book.SheetNames[0],filename}
 }
@@ -279,7 +279,14 @@ for (const kind of ['customer','pmc']) {
   assert.ok(sheet['!merges'].some(m=>m.s.r===3 && m.e.c===right))
   assert.ok(sheet['!merges'].some(m=>m.s.r===8 && m.e.c===fields.findIndex(f=>f.key==='quantity')-1))
   for (const [r,ht] of [29,29,29,32,42,30,42,42].entries()) assert.ok(source.includes(`<row r="${r+1}" ht="${ht}"`))
-  assert.match(styles,/FF5B9BD5/)
+  assert.equal(sheet.A9.s.fgColor.rgb,'EBF3FA')
+  for (const field of fields.slice(0,right+1)) assert.equal(at(field.key,5).s.fgColor.rgb,en?'5B9BD5':sheet.A9.s.fgColor.rgb)
+  if(!en){
+    assert.equal(at('sourcePrice',5).v,'单价')
+    assert.equal(at('sourcePrice',5).s?.fgColor,undefined)
+    assert.equal(at('sourcePrice',9),undefined)
+    assert.equal(sheet[XLSX.utils.encode_cell({r:4,c:fields.length})],undefined)
+  }
   assert.match(styles,/FF14283D/)
   assert.match(styles,/FFFFFF00/)
   assert.match(styles,/<bottom style="double"/)
@@ -288,6 +295,7 @@ for (const kind of ['customer','pmc']) {
   assert.match(strFromU8(zip['xl/drawings/drawing1.xml']),/<xdr:col>1<\/xdr:col>.*<xdr:row>6<\/xdr:row>/)
   assert.match(strFromU8(zip['xl/drawings/_rels/drawing1.xml.rels']),/image1.png/)
   const noted=workbook(kind,note), page=noted.sheet, end=XLSX.utils.decode_range(page['!ref']).e.r+1
+  assert.equal(page.A5.s.fgColor.rgb,sheet.A5.s.fgColor.rgb)
   assert.equal(noted.source.match(/<sheetData>(.*?)<row r="15"/s)[1],source.match(/<sheetData>(.*?)<\/sheetData>/s)[1])
   assert.equal(page[ref(quantity,9)].v,at(quantity,9).v)
   if (en) assert.equal(page[ref('sourceAmount',9)].v,report.total)
@@ -323,6 +331,7 @@ for (const kind of ['customer','pmc']) {
   }
 }
 const {name,sheet,filename,zip} = workbook('kingdee')
+assert.equal(sheet.A3.s.fgColor.rgb,'5B9BD5')
 assert.deepEqual(workbook('kingdee',note).zip,zip)
 assert.equal(name,'sheet1（名称勿改）')
 assert.equal(filename,'销售订单-TEST-001-金蝶导入.xlsx')

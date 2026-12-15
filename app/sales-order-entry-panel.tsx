@@ -12,7 +12,7 @@ import {useDirtyChange} from './use-dirty-change'
 import {Textarea} from '@/components/ui/textarea'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
-import {analyze,isUrgentDelivery,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesPoIssue,salesPoPrefix,syncUrgentNote,transactionTypes,type Issue,type SalesDraft,type SalesOrder} from '@/lib/sales-order-entry'
+import {analyze,isUrgentDelivery,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesEntryCustomer,salesPoIssue,salesPoPrefix,syncUrgentNote,transactionTypes,type Issue,type SalesDraft,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
 import {glossaryKey,hasChinese,hasTranslatableEnglish,validEnTranslation,validZhTranslation} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
@@ -29,6 +29,12 @@ import {EntryDialog,SalesFacts,FrozenOrder,CompanyGlossaryDialog,SalesHistory,co
 import {draftVersion,hasSalesDraftContent,salesDrafts,salesDraftLimit,saveOnExit,type DraftOrder,type SavedSalesDraft} from './sales-order-entry-drafts'
 
 type LocalOrder=DraftOrder & {dirty:boolean;saved?:SavedSalesDraft;approved?:SalesEntryDetail}
+function canOpenDraft(data:SalesEntryData,item:DraftOrder,teamId:string) {
+  if(teamId&&data.teamId&&teamId!==data.teamId)return false
+  if(item.customerId&&salesEntryCustomer(data,item.customerId)?.teamId!==teamId)return false
+  const linked=item.previous||item.source
+  return !linked||data.orders.some(row=>row.id===linked.id&&row.teamId===teamId&&row.customerId===item.customerId)
+}
 const fresh=():LocalOrder=>({
   customerId:'',dirty:false,draft:{order:newOrder(),lines:Array.from({length:8},newLine),pColumns:[],layoutReady:false,zhOverrides:{}}
 })
@@ -125,7 +131,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const {draft:entered,approved,customerId,previous,source,dirty,saved,fixedPoYear}=current
   const restoring=previous?.status==='void'
   const mode=restoring?'restore':previous?'revise':source?'copy':'new'
-  const customer=data?.customers.find(c=>c.id===customerId)
+  const customer=data&&salesEntryCustomer(data,customerId)
   const teamId=data?.teamId||customer?.teamId||''
   const draftScopeKey=data&&userId?.trim()?userId.trim()+'::'+((data.teamId||scope?.teamId)?.trim()||'default'):''
   const year=entered.order.billDate.slice(0,4),orderType=entered.order.orderType
@@ -136,6 +142,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     enabled:suggest,gcTime:0,
     queryFn:({signal})=>request('sales-entry-number?'+new URLSearchParams({teamId,customerId,year,orderType}),undefined,{signal})
   })
+  const numberError=number.error as (Error&{status?:number})|null
+  const customerConflict=numberError?.status===409?numberError.message:''
   const po=suggest?number.data?.po??prefix:entered.order.po
   const draft=useMemo(()=>entered.order.po===po?entered:{...entered,order:{...entered.order,po}},[entered,po])
   const {order}=draft
@@ -184,9 +192,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     setError(message)
   }
   useEffect(()=>{
-    const error=number.error as (Error&{status?:number})|null
-    if(suggest&&(error?.status===401||error?.status===403))fail(error)
-  },[suggest,number.error])
+    if(suggest&&(numberError?.status===401||numberError?.status===403))fail(numberError)
+  },[suggest,numberError])
   async function run(work:EntryWork){
     if(pending.current)return
     read.current?.abort()
@@ -252,10 +259,10 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     if(detail&&!next.orders.some(row=>row.id===detail.row.id)){
       close();setError('订单授权已变更。')
     }
-    if(customerId&&!next.customers.some(c=>c.id===customerId&&c.teamId===teamId)){
+    if(customerId&&!canOpenDraft(next,current,teamId)){
       changeOrder(fresh());setError('客户授权已变更，请重新选择。')
     }
-    if(previewDraft&&previewDraft.customerId&&!next.customers.some(c=>c.id===previewDraft.customerId)){
+    if(previewDraft&&!canOpenDraft(next,previewDraft,previewDraft.teamId)){
       close();setError('草稿对应客户的授权已变更。')
     }
   })
@@ -279,8 +286,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     <Button variant="outline" onClick={()=>{setError('');setRetry(n=>n+1)}}>重试</Button></Empty>:
     <div className="workspace-loading-state" role="status">正在读取客户和开单权限…</div>
   const db=data
-  const visibleDrafts=savedDrafts.filter(item=>item.scopeKey===draftScopeKey &&
-    (!item.customerId||db.customers.some(c=>c.id===item.customerId))&&(!item.teamId||!db.teamId||item.teamId===db.teamId))
+  const visibleDrafts=savedDrafts.filter(item=>item.scopeKey===draftScopeKey&&canOpenDraft(db,item,item.teamId))
   function updateRow(row:SalesEntryRow){
     setData(d=>d&&{...d,orders:[row,...d.orders.filter(o=>o.id!==row.id)]})
   }
@@ -389,7 +395,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   }
   function review(){
     const problem=mode!=='revise'&&prefix&&salesPoIssue(order.po,salesPoPrefix(year,order.customer))
-    const first=problem?{text:problem,field:'po',row:null}:report.issues[0]
+    const first=customerConflict?{text:customerConflict,field:'customer',row:null}:problem?{text:problem,field:'po',row:null}:report.issues[0]
     if(first){
       setIssue({...first,row:first.field==='items'?0:first.row,field:first.field==='items'?'drawing':first.field})
       if(first.row===null&&first.field!=='items'){
@@ -528,8 +534,9 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     {listing?<SalesHistory key={view} trash={trash} orders={trash?voidOrders:activeOrders} act={act} busy={busy} onNew={newOrderForm}/>:<>
       <fieldset className="soe-stack @container grid min-w-0 grid-cols-1 gap-4.5" disabled={busy}>
         <OrderHeader order={order} customerId={customerId} data={db} mode={mode} onCustomer={selectCustomer}
-          poHint={suggest&&number.isPending?'正在查询序号…':suggest&&number.isError?'查询失败，请手填单号':undefined}
+          poHint={suggest&&number.isPending?'正在查询序号…':customerConflict?'请核对客户编号':suggest&&number.isError?'查询失败，请手填单号':undefined}
           onChange={changeHeader} issue={issue?.field}/>
+        {customerConflict&&<p role="alert" className="error">{customerConflict}</p>}
         <HeaderPicker selected={choosing??draft.pColumns} enabled={!!customerId&&!!order.orderType} ready={ready}
           onSelect={codes=>choosing?setChoosing(codes):edit({pColumns:codes})}
           onConfirm={confirmHeader} onEdit={()=>setChoosing(draft.pColumns)}/>

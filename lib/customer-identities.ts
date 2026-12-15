@@ -11,10 +11,11 @@ export function historicalCustomerIdentities(s:State,customerId:string):string[]
 
 export function conflictingCustomerIdentity(s:State,customerId:string|undefined,name:string,code:string):boolean{
  const proposed=[name,code].filter(valid).map(key);
- return all(s,'customer_account').some(account=>account.id!==customerId&&[
-  account.customer,account.customerCode,...historicalCustomerIdentities(s,account.id),
-  ...all(s,'service_record').filter(r=>r.type==='customer_profile'&&r.customerId===account.id).map(r=>r.source?.confirmedCustomerCode),
- ].filter(valid).some(value=>proposed.includes(key(value))));
+ const conflicts=(value:unknown)=>valid(value)&&proposed.includes(key(value));
+ const others=all(s,'customer_account').filter(account=>account.id!==customerId);
+ if(others.some(account=>conflicts(account.customer)||conflicts(account.customerCode)||historicalCustomerIdentities(s,account.id).some(conflicts)))return true;
+ const ids=new Set(others.map(account=>account.id));
+ return all(s,'service_record').some(r=>r.type==='customer_profile'&&ids.has(r.customerId)&&conflicts(r.source?.confirmedCustomerCode));
 }
 
 export function customerIdentityChanges(s:State,m:Member,before:CustomerAccount|undefined,next:CustomerAccount):Entity[]{

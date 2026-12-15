@@ -364,6 +364,72 @@ try {
     const removed=await ok('-status',voidOrder(archived.row))
     await approveRestore(restoreInput(removed,archived.draft),archived)
   }
+
+  // 工作组没有可选客户时，也能用未建档的客户编号开单，不能以此代替现有客户授权。
+  const manualTeam='SYN-TEAM-EMPTY', externalCode='SYN-NEW-12'
+  h.put(team(manualTeam,alice,'SYN-INACTIVE'))
+  h.put({kind:'customer_account',id:'SYN-INACTIVE',customer:'Inactive',customerCode:'SYN-OFFLINE',active:false})
+  h.put({kind:'customer_workflow_identity',id:'SYN-HISTORY',customerId:'SYN-C2',customerVersion:1,
+    origin:'customer-master-edit',code:'SYN-PAST'})
+  h.put({kind:'service_record',id:'SYN-SERVICE-IDENTITY',type:'customer_profile',customerId:'SYN-C2',
+    source:{confirmedCustomerCode:'syn-confirmed'}})
+  const accounts=()=>h.rows().filter(row=>row.kind==='customer_account')
+  const initialAccounts=accounts()
+  const emptyGroup=await ok('',undefined,alice,manualTeam)
+  assert.deepEqual(emptyGroup.customers,[])
+  assert.deepEqual(emptyGroup.teams.find(t=>t.id===manualTeam).manualSalespeople,[alice.name])
+  const externalOrder=code=>({
+    ...standard,token:token(),teamId:manualTeam,customerId:`manual:${manualTeam}:${code}`,
+    draft:{...draft,order:{...order,customer:code,orderType:'样板单',po:`2026-${code}-YB-006-01`}}
+  })
+  for (const code of ['SYN-CODE','SYN-CODE-B','SYN-OFFLINE','SYN-PAST','SYN-CONFIRMED']) {
+    const blocked=externalOrder(code)
+    await fails(409,numberPath('2026',blocked.customerId,manualTeam))
+    await fails(409,'-approve',blocked)
+  }
+  const external=externalOrder(externalCode)
+  const externalNumber=numberPath('2026',external.customerId,manualTeam)
+  const externalSample=externalNumber+'&'+new URLSearchParams({orderType:'样板单'})
+  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-'})
+  await fails(403,externalNumber,undefined,bob)
+  await fails(403,numberPath('2026',external.customerId,teamId))
+  await fails(403,'-approve',{...external,teamId})
+  await fails(403,'-approve',{...external,draft:externalOrder('SYN-ANOTHER').draft})
+  await fails(403,'-approve',{...external,draft:{...draft,order:{...external.draft.order,salesperson:bob.name}}})
+  await fails(400,'-approve',withPo(external,'2026-SYN-NEW-12-'))
+  const created=await ok('-approve',external)
+  assert.equal(created.row.customer,externalCode)
+  assert.equal(created.row.customerId,external.customerId)
+  assert.deepEqual(await ok('-approve',external),created)
+  assert.deepEqual((await ok('',undefined,alice,manualTeam)).orders,[created.row])
+  assert.deepEqual(await ok('-detail?id='+created.row.id),created)
+  await fails(403,'-detail?id='+created.row.id,undefined,bob)
+  await fails(403,'-detail?id='+created.row.id,undefined,alice,teamId)
+  await expectPoConflict(externalOrder(externalCode))
+  assert.deepEqual(await ok(externalNumber),{po:'2026-SYN-NEW-12-007'})
+  const updated=await ok('-approve',{...external,token:token(),id:created.row.id,
+    version:created.row.version,revision:created.row.revision,draft:created.draft})
+  assert.equal(updated.row.version,2)
+  const removed=await ok('-status',voidOrder(updated.row))
+  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-'})
+  await approveRestore(restoreInput(removed,updated.draft),updated)
+  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-007'})
+  assert.deepEqual(accounts(),initialAccounts)
+  const limited=seller('SYN-LIMITED')
+  h.put(limited)
+  h.put({kind:'customer_account',id:'SYN-OWNED',active:true,customerCode:'SYN-OWNED',salesMemberIds:[limited.id]})
+  h.put(team(manualTeam,alice,'SYN-OWNED'))
+  const personal=await ok('',undefined,limited,manualTeam)
+  assert.deepEqual(personal.orders,[])
+  await fails(403,'-detail?id='+created.row.id,undefined,limited)
+  const own=externalOrder('SYN-ONLY-MINE')
+  own.draft.order.salesperson=limited.name
+  const personalOrder=await ok('-approve',own,limited)
+  assert.deepEqual((await ok('',undefined,limited,manualTeam)).orders,[personalOrder.row])
+  assert.deepEqual(await ok('-detail?id='+personalOrder.row.id),personalOrder)
+  h.put(team(manualTeam,alice,'SYN-INACTIVE'))
+  await fails(403,'-detail?id='+personalOrder.row.id,undefined,limited)
+
   const snap=rows.find(row=>row.kind==='sales_entry_version' && row.orderId===id && row.version===restored.row.version)
   h.files.set(snap.fileKey,'{}')
   await fails(409,detail)
