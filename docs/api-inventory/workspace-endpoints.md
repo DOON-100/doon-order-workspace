@@ -2,7 +2,7 @@
 
 由 `node scripts/audit-api-inventory.mjs` 静态生成，请勿手改。原生认证、更新和调度接口见[部门分组清单](department-tools.md)。
 
-按 HTTP 方法 + action 去重，共 **596 项**，其中 GET 213、POST 383。所有 action 的路径前缀为 `/api/workspace/`。
+按 HTTP 方法 + action 去重，共 **597 项**，其中 GET 213、POST 384。所有 action 的路径前缀为 `/api/workspace/`。
 
 “动作索引”仅帮助检索，不是 CRUD 授权声明；保存可能仅更新或兼有新增，取消/退回/退货不是物理删除。GET 不自动证明零副作用。权限说明为模块入口摘要，完整判定仍需沿处理器及其调用的规则函数核对。页面引用仅证明存在字符串引用，不证明请求方法、页面可见性或执行成功。
 
@@ -10,7 +10,7 @@
 
 | 模块 | GET | POST | 总计 |
 | --- | ---: | ---: | ---: |
-| [订单总表、导入、附件与成员](#module-1) | 10 | 15 | 25 |
+| [订单总表、导入、附件与成员](#module-1) | 10 | 16 | 26 |
 | [订单工序、外发收货与原表](#module-2) | 3 | 8 | 11 |
 | [客户主档、工厂订单与金蝶模板](#module-3) | 8 | 9 | 17 |
 | [销售颜色字段库](#module-4) | 1 | 1 | 2 |
@@ -108,30 +108,31 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| POST | `attachment` | 新增/登记/上传 | [POST:443](../../app/api/workspace/%5Baction%5D/route.ts#L443) | [app/ar-file-preview.tsx:313](../../app/ar-file-preview.tsx#L313) |
+| POST | `attachment` | 新增/登记/上传 | [POST:444](../../app/api/workspace/%5Baction%5D/route.ts#L444) | [app/ar-file-preview.tsx:313](../../app/ar-file-preview.tsx#L313) |
 | GET | `backup` | 查询/历史/能力 | [workspaceGet:320](../../app/api/workspace/%5Baction%5D/route.ts#L320) | [app/support-panels.tsx:105](../../app/support-panels.tsx#L105) |
 | GET | `business-team-data` | 查询/历史/能力 | [workspaceRead:383](../../app/api/workspace/%5Baction%5D/route.ts#L383) | [app/workspace-read-queue.ts:19](../../app/workspace-read-queue.ts#L19) |
-| POST | `comment` | 新增/登记/上传 | [POST:476](../../app/api/workspace/%5Baction%5D/route.ts#L476) | [app/customer-project-panel.tsx:214](../../app/customer-project-panel.tsx#L214) |
-| POST | `commit-import` | 解析/预览/导入（不能假定无副作用） | [POST:464](../../app/api/workspace/%5Baction%5D/route.ts#L464) | [app/import-panel.tsx:28](../../app/import-panel.tsx#L28) |
-| POST | `correction` | 修改/关联/指派 | [POST:507](../../app/api/workspace/%5Baction%5D/route.ts#L507) | [app/purchase-panel.tsx:47](../../app/purchase-panel.tsx#L47) |
+| POST | `comment` | 新增/登记/上传 | [POST:477](../../app/api/workspace/%5Baction%5D/route.ts#L477) | [app/customer-project-panel.tsx:214](../../app/customer-project-panel.tsx#L214) |
+| POST | `commit-import` | 解析/预览/导入（不能假定无副作用） | [POST:465](../../app/api/workspace/%5Baction%5D/route.ts#L465) | [app/import-panel.tsx:28](../../app/import-panel.tsx#L28) |
+| POST | `correction` | 修改/关联/指派 | [POST:508](../../app/api/workspace/%5Baction%5D/route.ts#L508) | [app/purchase-panel.tsx:47](../../app/purchase-panel.tsx#L47) |
 | GET | `data` | 查询/历史/能力 | [workspaceGet:277](../../app/api/workspace/%5Baction%5D/route.ts#L277) | [app/customer-directory-panel.tsx:104](../../app/customer-directory-panel.tsx#L104) |
 | GET | `delivery-dashboard-export` | 读取/文件/导出 | [GET:328](../../app/api/workspace/%5Baction%5D/route.ts#L328) | [app/delivery-dashboard-panel.tsx:92](../../app/delivery-dashboard-panel.tsx#L92) |
-| POST | `edit-order` | 修改/关联/指派 | [POST:465](../../app/api/workspace/%5Baction%5D/route.ts#L465) | [app/detail-panel.tsx:23](../../app/detail-panel.tsx#L23) |
-| POST | `enroll` | 专用业务动作 | [POST:392](../../app/api/workspace/%5Baction%5D/route.ts#L392) | [app/assignment-panel.tsx:16](../../app/assignment-panel.tsx#L16) |
-| POST | `export` | 专用业务动作 | [POST:442](../../app/api/workspace/%5Baction%5D/route.ts#L442) | [app/kingdee-sales-panel.tsx:73](../../app/kingdee-sales-panel.tsx#L73) |
+| POST | `edit-order` | 修改/关联/指派 | [POST:466](../../app/api/workspace/%5Baction%5D/route.ts#L466) | [app/detail-panel.tsx:23](../../app/detail-panel.tsx#L23) |
+| POST | `enroll` | 专用业务动作 | [POST:393](../../app/api/workspace/%5Baction%5D/route.ts#L393) | [app/assignment-panel.tsx:16](../../app/assignment-panel.tsx#L16) |
+| POST | `export` | 专用业务动作 | [POST:443](../../app/api/workspace/%5Baction%5D/route.ts#L443) | [app/kingdee-sales-panel.tsx:73](../../app/kingdee-sales-panel.tsx#L73) |
 | GET | `file` | 读取/文件/导出 | [workspaceGet:310](../../app/api/workspace/%5Baction%5D/route.ts#L310) | [app/ar-field-catalog-panel.tsx:16](../../app/ar-field-catalog-panel.tsx#L16) |
-| POST | `inspect` | 解析/预览/导入（不能假定无副作用） | [POST:443](../../app/api/workspace/%5Baction%5D/route.ts#L443) | [app/fixed-data-tools-panel.tsx:22](../../app/fixed-data-tools-panel.tsx#L22) |
+| POST | `inspect` | 解析/预览/导入（不能假定无副作用） | [POST:444](../../app/api/workspace/%5Baction%5D/route.ts#L444) | [app/fixed-data-tools-panel.tsx:22](../../app/fixed-data-tools-panel.tsx#L22) |
 | GET | `job` | 查询/历史/能力 | [workspaceGet:309](../../app/api/workspace/%5Baction%5D/route.ts#L309) | [app/import-panel.tsx:29](../../app/import-panel.tsx#L29) |
-| POST | `match` | 修改/关联/指派 | [POST:502](../../app/api/workspace/%5Baction%5D/route.ts#L502) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
-| POST | `member` | 保存（具体新增/修改见实现） | [POST:483](../../app/api/workspace/%5Baction%5D/route.ts#L483) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
-| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:771](../../app/mes-dashboard-panel.tsx#L771) |
+| POST | `match` | 修改/关联/指派 | [POST:503](../../app/api/workspace/%5Baction%5D/route.ts#L503) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
+| POST | `member` | 保存（具体新增/修改见实现） | [POST:484](../../app/api/workspace/%5Baction%5D/route.ts#L484) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
+| POST | `mes-admin-query` | 专用业务动作 | [POST:390](../../app/api/workspace/%5Baction%5D/route.ts#L390) | [app/mes-admin-panel.tsx:260](../../app/mes-admin-panel.tsx#L260) |
+| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:798](../../app/mes-dashboard-panel.tsx#L798) |
 | GET | `order-detail` | 查询/历史/能力 | [GET:330](../../app/api/workspace/%5Baction%5D/route.ts#L330) | [app/drawing-correction-panel.tsx:25](../../app/drawing-correction-panel.tsx#L25) |
 | GET | `order-history` | 查询/历史/能力 | [GET:334](../../app/api/workspace/%5Baction%5D/route.ts#L334) | [app/detail-panel.tsx:44](../../app/detail-panel.tsx#L44) |
-| POST | `pack` | 专用业务动作 | [POST:441](../../app/api/workspace/%5Baction%5D/route.ts#L441) | 未找到精确静态引用；不能据此认定未使用 |
-| POST | `preview` | 解析/预览/导入（不能假定无副作用） | [POST:443](../../app/api/workspace/%5Baction%5D/route.ts#L443) | [app/import-panel.tsx:27](../../app/import-panel.tsx#L27) |
+| POST | `pack` | 专用业务动作 | [POST:442](../../app/api/workspace/%5Baction%5D/route.ts#L442) | 未找到精确静态引用；不能据此认定未使用 |
+| POST | `preview` | 解析/预览/导入（不能假定无副作用） | [POST:444](../../app/api/workspace/%5Baction%5D/route.ts#L444) | [app/import-panel.tsx:27](../../app/import-panel.tsx#L27) |
 | GET | `read-version` | 查询/历史/能力 | [GET:325](../../app/api/workspace/%5Baction%5D/route.ts#L325) | [app/workspace-read-queue.ts:102](../../app/workspace-read-queue.ts#L102) |
-| POST | `review` | 专用业务动作 | [POST:511](../../app/api/workspace/%5Baction%5D/route.ts#L511) | [app/customer-quote-panel.tsx:234](../../app/customer-quote-panel.tsx#L234) |
-| POST | `task` | 专用业务动作 | [POST:480](../../app/api/workspace/%5Baction%5D/route.ts#L480) | [app/customer-project-entry-forms.ts:30](../../app/customer-project-entry-forms.ts#L30) |
+| POST | `review` | 专用业务动作 | [POST:512](../../app/api/workspace/%5Baction%5D/route.ts#L512) | [app/customer-quote-panel.tsx:234](../../app/customer-quote-panel.tsx#L234) |
+| POST | `task` | 专用业务动作 | [POST:481](../../app/api/workspace/%5Baction%5D/route.ts#L481) | [app/customer-project-entry-forms.ts:30](../../app/customer-project-entry-forms.ts#L30) |
 | GET | `template` | 读取/文件/导出 | [workspaceGet:316](../../app/api/workspace/%5Baction%5D/route.ts#L316) | [app/handoff-framework-panel.tsx:67](../../app/handoff-framework-panel.tsx#L67) |
 
 <a id="module-2"></a>
@@ -1340,7 +1341,7 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:118](../../lib/mes-dashboard-api.ts#L118) | [app/mes-dashboard-panel.tsx:545](../../app/mes-dashboard-panel.tsx#L545) |
+| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:124](../../lib/mes-dashboard-api.ts#L124) | [app/mes-dashboard-panel.tsx:571](../../app/mes-dashboard-panel.tsx#L571) |
 
 <a id="module-81"></a>
 

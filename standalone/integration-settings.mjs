@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {mesConfigurationReadiness,mesConfigurationFor} from './mes-configuration.mjs';
+import {mesConfigurationReadiness,mesConfigurationFor,mesWorkOrderStatuses} from './mes-configuration.mjs';
 import {createIeMailAdapter} from './ie-mail.mjs';
 import {integrationVault} from './integration-vault.mjs';
 import {personnelTypeOf} from './personnel.mjs';
@@ -17,7 +17,7 @@ const catalog={
   ...fields('MES','连接',[
    ['READONLY_ENABLED','启用只读连接','toggle','0'],
    ['BASE_URL','MES 服务地址','select','','切换地址时，请重新填写密钥编号和访问密钥。'],
-   ['WORKORDER_STATUSES','工单状态码','json','','按 MES 授权范围填写，多个数字用逗号分隔。'],
+   ['WORKORDER_STATUSES','工单状态','json','','按 MES 授权范围勾选，可多选。'],
    ['ACCESS_KEY_ID','MES 密钥编号（AccessKey ID）','secret'],
    ['ACCESS_KEY_SECRET','访问密钥（AccessKey Secret）','secret'],
   ]),
@@ -110,9 +110,11 @@ function edited(id,current,changes){
   if(f.options&&!f.options.some(o=>o.value===input))fail('选项无效。');
   if(f.type==='number'&&!(key==='DOON_MES_DEPARTMENT_ID'&&!input)&&!/^\d{1,16}$/.test(input))fail(f.label+'须为整数。');
   if(f.type==='secret'&&!input)fail('凭证不能为空格。');
-  if(key==='DOON_MES_WORKORDER_STATUSES'&&!input.startsWith('[')){
-   if(!/^\d+(?:\s*[,，]\s*\d+)*$/.test(input))fail('工单状态码须为逗号分隔的整数。');
-   config[key]=JSON.stringify(input.split(/[,，]/).map(Number));
+  if(key==='DOON_MES_WORKORDER_STATUSES'){
+   const encoded=/^\d+(?:\s*[,，]\s*\d+)*$/.test(input)?JSON.stringify(input.split(/[,，]/).map(Number)):input;
+   const statuses=mesWorkOrderStatuses(encoded);
+   if(!statuses)fail('请勾选 1 至 20 项有效的工单状态。');
+   config[key]=JSON.stringify(statuses);
   }else config[key]=f.type==='json'?JSON.stringify(parseJson(input)):input;
  }
  if(id==='mes'){

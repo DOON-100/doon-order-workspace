@@ -132,11 +132,13 @@ try {
   assert(base.sections.every(item => item.enabled && item.configured));
   const mesLabels = group => section(base, 'mes').fields.filter(field => field.group === group).map(field => field.label);
   assert.deepEqual(mesLabels('连接'), [
-    '启用只读连接', 'MES 服务地址', '工单状态码', 'MES 密钥编号（AccessKey ID）', '访问密钥（AccessKey Secret）',
+    '启用只读连接', 'MES 服务地址', '工单状态', 'MES 密钥编号（AccessKey ID）', '访问密钥（AccessKey Secret）',
   ]);
   assert.deepEqual(mesLabels('自动同步'), ['启用自动同步', '同步间隔（秒）']);
   assert.deepEqual(mesLabels('历史回补'), ['报工历史开始日期', '工序历史开始日期', '近期重查天数', '异常重查天数', '每批回补天数']);
   for (const invalid of [
+    ...['', '[]', '[1,-2]', '["3"]', '[1,2.5]', JSON.stringify(Array(21).fill(3))].map(value =>
+      change(base, 'mes', {DOON_MES_READONLY_ENABLED: '0', DOON_MES_WORKORDER_STATUSES: value})),
     {...change(base, 'deepseek', {}), extra: 'ignored'},
     change(base, '__proto__', {}),
     change(base, 'mail', {DOON_IE_MAIL_HOST: 'outside.example.com'}),
@@ -148,6 +150,12 @@ try {
     change(base, 'deepseek', {DOON_DEEPSEEK_ENABLED: '1'}, 'reset'),
   ]) await rejected(first.request(invalid), 400);
   assert.equal(probes.length, 0);
+  for (const value of ['3，5,9,99', '[3,5,9,99,3]']) {
+    const result = await first.request(change(base, 'mes', {DOON_MES_WORKORDER_STATUSES: value}, 'test'));
+    assert.equal(result.version, base.version);
+    assert.equal(probes.at(-1).settings.DOON_MES_WORKORDER_STATUSES, '[3,5,9,99]');
+    assert.equal(first.env.DOON_MES_WORKORDER_STATUSES, '[3]');
+  }
   const mail = {DOON_IE_MAIL_FROM: 'new@example.com', DOON_IE_MAIL_AUTH_CODE: secrets.newMail};
   const trial = await first.request(change(base, 'mail', mail, 'test'));
   assert.equal(trial.version, base.version);

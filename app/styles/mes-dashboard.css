@@ -670,3 +670,72 @@
   max-width: 100%;
   overflow-x: auto;
 }
+
+[data-mes-dashboard] .pmc-dash-bar-left,
+[data-mes-dashboard] .pmc-dash-seg {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.mes-query-board {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mes-query-chart {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  min-width: 0;
+}
+
+.mes-query-chart > * {
+  min-width: 0;
+}
+
+.mes-query-chart .pmc-dash-donut-wrap {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.mes-query-chart .pmc-dash-donut-list {
+  flex: 1 1 190px;
+  max-width: 420px;
+}
+
+.mes-query-chart .pmc-dash-hbar-track {
+  align-self: center;
+}
+
+.mes-query-chart :is(.pmc-dash-hbar, .pmc-dash-bar-col):focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.mes-query-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mes-query-controls .field {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mes-query-controls input[list] {
+  width: min(23rem, 100%);
+}
+
+@media (max-width: 560px) {
+  .mes-query-board [data-slot="tabs-list"] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    height: auto;
+    row-gap: 12px;
+  }
+}

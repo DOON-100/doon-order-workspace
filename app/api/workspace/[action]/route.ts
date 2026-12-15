@@ -7,7 +7,7 @@ import {arCliGet,arCliPost} from '@/lib/ar-cli-api';
 import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-api';
 import {quoteRequestGet,quoteRequestPost} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
-import {mesDashboardGet,mesDashboardPost,mesReadKinds} from '@/lib/mes-dashboard-api';
+import {mesAdminPost,mesDashboardGet,mesDashboardPost,mesReadKinds} from '@/lib/mes-dashboard-api';
 import {readDeliveryDateEvidence} from '@/lib/delivery-date-evidence';
 import {deliveryDashboardExport} from '@/lib/delivery-dashboard-export';
 import {processChangeGet,processChangePost} from '@/lib/process-change-api';
@@ -387,6 +387,7 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
  if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
+ if(action==='mes-admin-query')return await mesAdminPost(req);
  if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s));}
  if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
  let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);

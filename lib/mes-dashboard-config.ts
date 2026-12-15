@@ -1,6 +1,7 @@
-import {mesText,mesNumber} from './mes-dashboard';
+import {mesText,mesNumber,mesWorkOrderStatuses} from './mes-dashboard';
 import {mesHistoryPolicy} from './mes-dashboard-history';
 
+export {mesWorkOrderStatuses};
 export type MesConfig={baseUrl:string;keyId:string;secret:string;statuses:number[];departmentId:number|null;shiftStart:string;shiftEnd:string};
 export type MesSettings=Record<string,unknown>;
 const missingAccess='尚未配置 MES 只读凭证。请联系管理员在系统设置的集成设置中配置。';
@@ -18,13 +19,13 @@ function validate(e:MesSettings,{keyId,secret}:ReturnType<typeof access>):{confi
   const url=new URL(mesText(e.DOON_MES_BASE_URL));
   if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname.replace(/\/$/,'')!=='/lightmesapi')throw Error();
   if(url.protocol==='http:'&&e.DOON_MES_ALLOW_HTTP!=='1')return invalid('MES 地址使用 HTTP，须先确认 HTTPS 或明确配置受控网络通道。');
-  const statuses=JSON.parse(mesText(e.DOON_MES_WORKORDER_STATUSES)||'null');
-  if(!Array.isArray(statuses)||!statuses.length||statuses.length>20||!statuses.every(n=>Number.isSafeInteger(n)&&n>=0))return invalid('请先配置已核实的 MES 工单查询状态范围。');
+  const statuses=mesWorkOrderStatuses(mesText(e.DOON_MES_WORKORDER_STATUSES));
+  if(!statuses)return invalid('请先配置已核实的 MES 工单查询状态范围。');
   const did=mesNumber(e.DOON_MES_DEPARTMENT_ID),departmentId=did!==null&&Number.isSafeInteger(did)&&did>0?did:null;
   if(mesText(e.DOON_MES_DEPARTMENT_ID)&&departmentId===null)return invalid('MES 报工产线 ID 须为正整数。');
   const shiftStart=mesText(e.DOON_MES_SHIFT_START),shiftEnd=mesText(e.DOON_MES_SHIFT_END),time=/^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
   if((shiftStart||shiftEnd)&&(!time.test(shiftStart)||!time.test(shiftEnd)))return invalid('MES 班次开始和结束时间须成对填写，格式为 HH:mm:ss。');
-  return {config:{baseUrl:url.toString().replace(/\/$/,''),keyId,secret,statuses:[...new Set<number>(statuses)],departmentId,shiftStart,shiftEnd},message:''};
+  return {config:{baseUrl:url.toString().replace(/\/$/,''),keyId,secret,statuses,departmentId,shiftStart,shiftEnd},message:''};
  }catch{return invalid('MES 服务端连接配置无效，请检查地址及查询状态配置。');}
 }
 

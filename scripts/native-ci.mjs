@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {domainCases} from '../tests/helpers/domain-cases.mjs';
 
 export const suites = {
-  mes: ['mes-dashboard-history', 'mes-dashboard', 'mes-dashboard-analytics'],
+  mes: ['mes-dashboard-history', 'mes-dashboard', 'mes-dashboard-analytics', 'mes-admin-query'],
   receivables: ['ar-module-access', 'ar-ledger-foundation', 'ar-workspace-cases', 'ar-record-guards', 'ar-master-ledger', 'ar-invoice-ledger', 'ar-pi-statements', 'ar-order-pi', 'ar-order-pi-payments', 'ar-order-pi-due', 'ar-customer-profiles', 'ar-field-options', 'ar-legacy-pi', 'collection-matching', 'collection-workspace', 'payment-terms'],
   purchasing: ['run-domain purchase', 'purchase-change', 'kingdee-pending-dashboard', 'kingdee-pending-details-ui', 'kingdee-sync'],
   planning: ['run-domain pmc', 'production-planning', 'planning-control', 'process-change', 'production-history-access'],

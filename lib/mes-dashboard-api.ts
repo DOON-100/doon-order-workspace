@@ -2,11 +2,13 @@ import {recordOfKind,all,canRead,clean,now,newId,personnelTypeOf,type State,type
 import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} from './store';
 import {assignedServiceCustomer} from './service-workspace';
 import {filterBusinessTeamRows,businessTeamData,ungroupedBusinessTeam} from './business-team-scope';
-import {mesHistoryPolicy,mesHistoryBatch,mesMergeRows,mesShiftDay,type MesHistory} from './mes-dashboard-history';
+import {mesHistoryPolicy,mesHistoryBatch,mesTaskRows,mesShiftDay,type MesHistory} from './mes-dashboard-history';
+import {MesRangeError} from './mes-dashboard-client';
 import {mesReportScope} from './mes-dashboard-config';
 import {mesConfiguration,mesSettings,mesBinding,mesPages,mesQuery,mesPick,mesUnique,mesHash,mesFormatTimestamp} from './mes-dashboard-client';
 import {mesDate,mesText,mesNumber,mesMachineView,mesSourceLabels,type MesRow,type MesDashboardData,type MesOptionalSource,type MesSourceStatus} from './mes-dashboard';
 import {buildMesPmcMetrics} from './mes-pmc-metrics';
+import {mesAdminQuery} from './mes-admin-query';
 import {today} from './ledger';
 
 const snapshotId='mes_dashboard_snapshot_current',statusId='mes_dashboard_status_current';
@@ -66,7 +68,11 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  const accounts=all(s,'customer_account') as CustomerAccount[],orders=saved?.workorders?.length?all(s,'order') as Order[]:[];
  const readable=orders.filter(order=>canRead(m,order));
  const workorders=viewRows(s,m,saved?.workorders||[],team,configured,accounts,readable),numbers=new Set(workorders.map(r=>r.workorderNo));
- const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo));
+ const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo)).map(row=>{
+  if(!('_seen' in row||'_from' in row))return row;
+  const {_seen,_from,...fields}=row;
+  return fields;
+ });
  const readablePmcOrders=workorders.length?filterBusinessTeamRows(s,readable,team):[];
  const pmc=buildMesPmcMetrics(workorders,orders,accounts,new Set(readablePmcOrders.map(order=>order.id)),today());
  const combinedReports=new Map<string,MesRow>();
@@ -118,23 +124,50 @@ export async function mesDashboardGet(action:string,req:Request,s:State,m:Member
  if(action!=='mes-dashboard-data')return null;
  return json(await data(s,m,req));
 }
+export async function mesAdminPost(req:Request){
+ const authorize=async()=>{
+  const m=await actor(await snapshot(['member']));
+  checkAccess(m);
+  if(m.role!=='admin'||clean(req.headers.get('X-Workspace-Team')))throw new AppError('仅全部业务小组范围的内部管理员可查询。',403);
+  return m.id;
+ };
+ const user=await authorize();
+ const {config,message}=mesConfiguration();
+ if(!config)throw new AppError(message,409);
+ const result=await mesAdminQuery(config,await req.json());
+ const current=mesConfiguration().config;
+ if(user!==await authorize()||!current||await mesBinding(config)!==await mesBinding(current))throw new AppError('身份或 MES 连接已变化，请重新查询。',409);
+ return json(result);
+}
 function dedupeRows(rows:MesRow[],keyFn:(r:MesRow)=>string){
  const map=new Map<string,MesRow>();for(const r of rows){const k=keyFn(r);if(k)map.set(k,r);}return [...map.values()];
 }
-function scheduleRows(rows:Record<string,unknown>[]){
+const scheduleIdentity=['wtid','workorderNo','procedureNo'];
+function scheduleRows(rows:Record<string,unknown>[],day:string){
  const result:MesRow[]=[];
+ const parents:MesRow[]=[];
  for(const raw of rows){
   if(!Array.isArray(raw.productionBackWorkcenters))throw new AppError('MES 排产子任务结构不完整。',502);
+  if(mesText(raw.wopid)||!raw.productionBackWorkcenters.length){
+   parents.push({wopid:mesText(raw.wopid),workorderNo:mesText(raw.workorderNo),procedureNo:mesText(raw.procedureNo)});
+  }
   for(const child of raw.productionBackWorkcenters){
    if(!child||typeof child!=='object'||Array.isArray(child))throw new AppError('MES 排产子任务无效。',502);
-   result.push(mesPick.schedule({...raw,...child,workorderNo:raw.workorderNo,procedureNo:raw.procedureNo,procedureName:raw.procedureName}));
+   const row=mesPick.schedule({...raw,...child,wtid:child.wtid,workorderNo:raw.workorderNo,procedureNo:raw.procedureNo,procedureName:raw.procedureName});
+   result.push({...row,_from:day});
   }
  }
- return mesUnique(result,['wtid','workorderNo','procedureNo']);
+ mesUnique(parents,['wopid','workorderNo','procedureNo']);
+ return mesUnique(result,scheduleIdentity);
 }
 function mergeDated(previous:MesRow[],incoming:MesRow[],dateKey:string,start:string,end:string,keys:string[]){
- const retained=previous.filter(r=>{const d=mesDate(r[dateKey]);return !d||d<start||d>end;});
- const rows=dedupeRows([...retained,...incoming],r=>JSON.stringify(keys.map(k=>r[k]??'')));
+ const older:MesRow[]=[],newer:MesRow[]=[];
+ for(const row of previous){
+  const date=mesDate(row[dateKey]);
+  if(!date||date<start)older.push(row);
+  else if(date>end)newer.push(row);
+ }
+ const rows=dedupeRows([...older,...incoming,...newer],r=>JSON.stringify(keys.map(k=>r[k]??'')));
  if(rows.length>100000)throw new AppError('MES 历史缓存超过单来源上限，请缩小回补范围。',502);
  return rows;
 }
@@ -146,6 +179,15 @@ function dateInWindow(value:unknown,start:string,end:string){
 function timeoutLabel(value:unknown){
  const status=mesText(value).toLowerCase();
  return status==='true'||status==='1'?'超时':status==='false'||status==='0'?'正常':null;
+}
+// 达成率按 (起日, 止日]，安灯会跨上海自然日，OEE 包含两端。
+function summaryWindow(source:'complish'|'andon'|'oee',start:string,end:string){
+ return source==='complish'?{startTime:mesShiftDay(start,-1),endTime:end}:
+  source==='andon'?{startDate:mesShiftDay(start,-1),endDate:mesShiftDay(end,1)}:{startDate:start,endDate:end};
+}
+function inAndonWindow(value:unknown,start:string,end:string){
+ const day=dateInWindow(value,mesShiftDay(start,-1),mesShiftDay(end,1));
+ return day>=start&&day<=end;
 }
 function dayWindow(date:unknown){
  if(date!==undefined&&typeof date!=='string')throw new AppError('查询日期必须是 YYYY-MM-DD 格式的文本。');
@@ -216,14 +258,28 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   const queryDay=window.startTime.slice(0,10),recentStart=mesShiftDay(queryDay,1-policy.recentDays);
   const source=await mesPages(config,'orders',{workOrderStatus:config.statuses},beforePage,deadline);
   const workorders=mesUnique(source.rows.map(mesPick.order),['woid']);mesUnique(workorders,['workorderNo']);
-  const procedureSource=await mesPages(config,'procedures',{startTime:recentStart+' 00:00:00',endTime:window.endTime},beforePage,deadline);
-  let procedures=mesMergeRows(prevRows('procedures'),mesUnique(procedureSource.rows.map(mesPick.procedure),['wopid']),['wopid']);
-  let schedules:MesRow[]=[];
+  const currentDay=queryDay===today();
+  const previousHistory=prevSnap?.history as MesHistory|undefined;
+  const procedureRows=async(start:string,end:string,check:()=>Promise<void>,until:number):Promise<MesRow[]>=>{
+   const result=await mesPages(config,'procedures',{startTime:start+' 00:00:00',endTime:mesShiftDay(end,1)+' 00:00:00'},check,until);
+   const rows=mesUnique(result.rows.map(mesPick.procedure),['wopid']);
+   return rows.map(row=>({...row,_from:start}));
+  };
+  const recentProcedureRows=async(start:string,end:string):Promise<MesRow[]>=>{
+   try{return await procedureRows(start,end,beforePage,deadline);}
+   catch(error){
+    if(!(error instanceof MesRangeError)||start===end)throw error;
+    const middle=mesShiftDay(start,Math.floor((Date.parse(end)-Date.parse(start))/172800000));
+    const older=await recentProcedureRows(start,middle);
+    return older.concat(await recentProcedureRows(mesShiftDay(middle,1),end));
+   }
+  };
+  const recentProcedures=await recentProcedureRows(recentStart,queryDay);
+  const recentSchedules:MesRow[]=[];
   for(let d=recentStart;d<=queryDay;d=mesShiftDay(d,1)){
-  const scheduleSource=await mesPages(config,'schedules',dayWindow(d),beforePage,deadline);
-  schedules.push(...scheduleRows(scheduleSource.rows));
+   const scheduleSource=await mesPages(config,'schedules',dayWindow(d),beforePage,deadline);
+   recentSchedules.push(...scheduleRows(scheduleSource.rows,d));
   }
-  schedules=mesMergeRows(prevRows('schedules'),schedules,['wtid','workorderNo','procedureNo']);
   await beforePage();
   const coreCompletedAt=now(),start90=mesShiftDay(queryDay,-89);
   const recent90={windowStart:start90,windowEnd:queryDay};
@@ -293,8 +349,9 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
 
   const previousComplish=prevRows('complishReports');
   let complishReports=await readOptional('complish',previousComplish,previousComplish.length>0,async()=>{
-   const taskDim=await readPages('complish',{startTime:start90,endTime:queryDay,status:1});
-   const qtyDim=await readPages('complish',{startTime:start90,endTime:queryDay,status:2});
+   const period=summaryWindow('complish',start90,queryDay);
+   const taskDim=await readPages('complish',{...period,status:1});
+   const qtyDim=await readPages('complish',{...period,status:2});
    const mapComplish=(rows:Record<string,unknown>[],dimension:string)=>rows.map(r=>({
     sid:mesText(r.sid)||null,workDate:dateInWindow(r.workDate,start90,queryDay),departmentName:mesText(r.departmentName)||'未分配部门',
     shiftName:mesText(r.shiftName)||null,dimension,unit:mesText(r.unit)||null,taskCount:mesNumber(r.taskCount),completedTaskCount:mesNumber(r.completedTaskCount),
@@ -306,7 +363,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
 
   const previousOee=prevRows('oeeReports');
   let oeeReports=await readOptional('oee',previousOee,previousOee.length>0,async()=>{
-   const source=await readPages('oee',{startDate:start90,endDate:queryDay});
+   const source=await readPages('oee',summaryWindow('oee',start90,queryDay));
    const incoming=source.rows.map(r=>({
     mid:mesText(r.mid)||null,simDate:dateInWindow(r.simDate,start90,queryDay),departmentName:mesText(r.departmentName)||'未分配部门',
     machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,shiftName:mesText(r.shiftName)||null,
@@ -342,9 +399,8 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
 
   const previousAndon=prevRows('andonReports');
   let andonReports=await readOptional('andon',previousAndon,previousAndon.length>0,async()=>{
-   const source=await readPages('andon',{startDate:start90,endDate:queryDay});
-   const incoming=source.rows.map(r=>{
-    dateInWindow(r.createDate,start90,queryDay);
+   const source=await readPages('andon',summaryWindow('andon',start90,queryDay));
+   const incoming=source.rows.filter(r=>inAndonWindow(r.createDate,start90,queryDay)).map(r=>{
     return {
      arId:mesText(r.arId)||JSON.stringify([r.machineNo,r.createDate,r.andonTitle]),
      createDate:mesFormatTimestamp(r.createDate),machineNo:mesText(r.machineNo)||null,andonTitle:mesText(r.andonTitle)||'未分类',
@@ -382,20 +438,22 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   },{windowStart:start30,windowEnd:queryDay});
 
   let orderResults=prevRows('orderResults'),procedureResults=prevRows('procedureResults');
+  let olderProcedures:MesRow[]=[],olderSchedules:MesRow[]=[];
   let historyDeadline=Math.min(Date.now()+20000,deadline-3000);
   const readHistory=async(name:import('./mes-dashboard-history').MesHistorySource,start:string,end:string)=>{
    const check=async()=>{if(Date.now()>=historyDeadline)throw new AppError('MES 历史回补达到本批时间上限。',504);await verifyLease();};
    const pages=(collection:Parameters<typeof mesPages>[1],body:Record<string,unknown>)=>mesPages(config,collection,body,check,historyDeadline);
    const incoming:MesRow[]=[];
    if(name==='procedures'){
-    const result=await pages(name,{startTime:start+' 00:00:00',endTime:mesShiftDay(end,1)+' 00:00:00'});
+    const rows=await procedureRows(start,end,check,historyDeadline);
     await check();
-    procedures=mesMergeRows(mesUnique(result.rows.map(mesPick.procedure),['wopid']),procedures,['wopid']);return;
+    olderProcedures=rows;
+    return;
    }
    for(let d=start;d<=end;d=mesShiftDay(d,1)){
     if(name==='schedules'){
      const result=await pages(name,dayWindow(d));
-     incoming.push(...scheduleRows(result.rows));
+     incoming.push(...scheduleRows(result.rows,d));
     }else if(name==='orderResults'||name==='procedureResults'){
      const result=await pages(name,dayWindow(d));
      incoming.push(...mesUnique(result.rows.map(r=>{const row=mesPick.result({...r,startTime:r.taskStartTime,endTime:r.taskEndTime,departmentName:r.workshopName,queryDay:d});row.approvalLabel='未提供';return row;}),reportIdentity));
@@ -403,13 +461,15 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
      const result=await pages(name,{date:d});
      incoming.push(...result.rows.map(r=>({lwlId:mesText(r.lwlId)||JSON.stringify([d,r.machineNo,r.waitStartTime,r.waitReason,r.workorderNo]),workDate:dateInWindow(r.workDate??d,d,d),machineNo:mesText(r.machineNo)||null,machineName:mesText(r.machineName)||null,waitReason:mesText(r.waitReason)||'未分类',reasonClassification:mesText(r.reasonClassification)||null,duration:mesNumber(r.duration),workorderNo:mesText(r.workorderNo)||null,materialNo:mesText(r.materialNo)||null,userName:mesText(r.userName)||null,description:mesText(r.description)||null})));
     }else{
-     const body=name==='complish'?{startTime:d,endTime:d}: {startDate:d,endDate:d};
+     const body=summaryWindow(name,d,d);
      const dateKey=name==='complish'?'workDate':name==='oee'?'simDate':'createDate';
      const current=name==='complish'?complishReports:name==='oee'?oeeReports:andonReports;
      for(const dimension of name==='complish'?[1,2]:[0]){
       const result=await pages(name,{...body,...(dimension?{status:dimension}:{})});
       for(const r of result.rows){
-       dateInWindow(r[dateKey],d,d);
+       if(name==='andon'){
+        if(!inAndonWindow(r[dateKey],d,d))continue;
+       }else dateInWindow(r[dateKey],d,d);
        const keys=name==='complish'?['sid','workDate','departmentName','shiftName','unit','taskCount','completedTaskCount','unCompletedTaskCount','taskQty','completedTaskQty','unCompletedTaskQty','completeRate','qtyCompleteRate']:name==='oee'?['mid','simDate','departmentName','machineNo','machineName','shiftName','oeeRate','greenRate','yellowRate','redRate','closeRate','goodQty','waitCount','faultCount']:['arId','machineNo','createDate','andonTitle','andonStatus','allTime','responseTimeout','processingTimeout','submitName','finishName'];
        const exemplar=current[0];
        const row:MesRow={};for(const key of keys){const value=r[key];if(value!==null&&value!==undefined&&!['number','string','boolean'].includes(typeof value))throw new AppError('MES 历史字段类型无效。',502);row[key]=['workDate','simDate'].includes(key)?mesDate(value):key==='createDate'?mesFormatTimestamp(value):['responseTimeout','processingTimeout'].includes(key)?timeoutLabel(value):typeof exemplar?.[key]==='number'||/Qty$|Count$|Rate$|^duration$|^allTime$/.test(key)?mesNumber(value):mesText(value)||null;}
@@ -421,7 +481,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
     }
    }
    await check();
-   if(name==='schedules')schedules=mesMergeRows(incoming,schedules,['wtid','workorderNo','procedureNo']);
+   if(name==='schedules')olderSchedules=incoming;
    else if(name==='orderResults')orderResults=mergeDated(orderResults,incoming,'queryDay',start,end,reportIdentity);
    else if(name==='procedureResults')procedureResults=mergeDated(procedureResults,incoming,'queryDay',start,end,reportIdentity);
    else if(name==='errors')errorReports=mergeDated(errorReports,incoming,'workDate',start,end,['lwlId']);
@@ -435,7 +495,9 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
    catch{recentResults[name]={state:'stale',through:prevSnap?.history?.recent?.[name]?.through||'',message:'近期报工结果未完成，保留上次缓存。'};}
   }
   historyDeadline=Math.min(Date.now()+20000,deadline-3000);
-  const history={...await mesHistoryBatch(prevSnap?.history as MesHistory|undefined,policy,queryDay,readHistory),recent:recentResults};
+  const history={...await mesHistoryBatch(previousHistory,policy,queryDay,readHistory,{currentDay,maxBatches:3,deadline:historyDeadline}),recent:recentResults};
+  const procedures=mesTaskRows(prevRows('procedures'),olderProcedures,recentProcedures,['wopid'],previousHistory?.sources.procedures,history.sources.procedures!,queryDay,currentDay);
+  const schedules=mesTaskRows(prevRows('schedules'),olderSchedules,recentSchedules,scheduleIdentity,previousHistory?.sources.schedules,history.sources.schedules!,queryDay,currentDay);
 
   for(const name of ['complish','oee','errors','andon'] as const){
    const progress=history.sources[name];

@@ -110,7 +110,7 @@ try{
  assert.equal(JSON.parse(cache()).workorders[0].planQty,10);
  assert.deepEqual(reportRequests,[{
   startTime:syncDay,endTime:new Date(Date.parse(syncDay+'T00:00:00Z')+86400000).toISOString().slice(0,10),
-  statusList:[0,1],shiftStartTime:'',shiftEndTime:'',pageNum:1,pageSize:100,
+  statusList:[0,1],shiftStartTime:'',shiftEndTime:'',pageNum:1,pageSize:1000,
  }]);
  assert.equal(JSON.parse(cache()).reports.length,0);
  const reportStatus=JSON.parse(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_status'").get().data).sourceStatus.reports;

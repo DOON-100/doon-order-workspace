@@ -63,7 +63,7 @@ const env={
  DOON_SYNTHETIC_ONLY:'1',DOON_SERVER_MODE:'internal',DOON_MES_READONLY_ENABLED:'1',DOON_MES_ALLOW_HTTP:'1',
  DOON_MES_BASE_URL:'http://'+host+':'+await listen(fake)+'/lightmesapi',...serverKeys,
  DOON_MES_ALLOWED_ORIGINS:'https://allowed.example.com/,http://insecure.example.com',
- DOON_MES_WORKORDER_STATUSES:'[3]',DOON_MES_SYNC_ENABLED:'0',DOON_MES_SYNC_INTERVAL_SECONDS:'300',
+ DOON_MES_WORKORDER_STATUSES:'[99, 9, 3, 3]',DOON_MES_SYNC_ENABLED:'0',DOON_MES_SYNC_INTERVAL_SECONDS:'300',
  DOON_MES_HISTORY_START:day,DOON_MES_PROCEDURE_HISTORY_START:day,DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_ERROR_RECHECK_DAYS:'1',
 };
 async function until(check,label){
@@ -183,8 +183,31 @@ async function browserChecks(state,viewer){
  assert.match(await group('自动同步').innerText(),/60 秒/);
  const urls=input('DOON_MES_BASE_URL');
  assert.deepEqual(await urls.locator('option').allTextContents(),[env.DOON_MES_BASE_URL,'https://allowed.example.com/lightmesapi']);
- const statuses=input('DOON_MES_WORKORDER_STATUSES');
- assert.equal(await statuses.inputValue(),'3');
+ const statuses=panel.getByRole('group',{name:'工单状态',exact:true});
+ const status=name=>statuses.getByRole('checkbox',{name,exact:true});
+ const labels=['待确认','异常','已确认','无产品','部分排产','未打印','已结产'];
+ assert.equal(await statuses.getByRole('checkbox').count(),labels.length+1);
+ for(const name of labels)assert.equal(await status(name).isChecked(),['已确认','已结产'].includes(name));
+ const legacy=status('旧状态码 99');
+ assert(await legacy.isChecked());
+ await status('已确认').focus();
+ await page.keyboard.press('Tab');
+ await page.keyboard.press('Space');
+ assert(await status('无产品').isChecked());
+ assert(await legacy.isChecked());
+ await status('无产品').uncheck();
+ await legacy.uncheck();
+ await status('已结产').uncheck();
+ await status('已确认').uncheck();
+ await statuses.getByRole('alert').filter({hasText:'至少勾选一项'}).waitFor();
+ assert(await button('测试连接').isDisabled());
+ assert(await button('保存配置').isDisabled());
+ await status('已确认').check();
+ await legacy.check();
+ await status('已结产').check();
+ assert(await button('保存配置').isDisabled());
+ assert(await button('测试连接').isEnabled());
+ assert.equal(await button('放弃修改').count(),0);
  const credential=input('DOON_MES_ACCESS_KEY_SECRET');
  async function checkToolbar(width,height){
   await page.setViewportSize({width,height});
@@ -238,6 +261,7 @@ async function browserChecks(state,viewer){
  await panel.getByRole('button',{name:'移除客户 SYN-B',exact:true}).click();
  assert.equal(await codes.inputValue(),'A');
  await codes.fill('A\nB');
+ await legacy.uncheck();
  await button(state.sections.find(s=>s.id==='mail').label).click();
  const discard=page.getByRole('dialog',{name:'放弃修改',exact:true});
  await discard.getByRole('button',{name:'取消'}).click();
@@ -245,6 +269,7 @@ async function browserChecks(state,viewer){
  await button('放弃修改').click();
  await discard.getByRole('button',{name:'确认放弃'}).click();
  assert.equal(await codes.inputValue(),'');
+ assert(await legacy.isChecked());
  await credential.fill(webKeys.DOON_MES_ACCESS_KEY_SECRET);
  for(const status of [423,409]){
   const error='模拟冲突 '+status;
@@ -265,7 +290,13 @@ async function browserChecks(state,viewer){
  assert.match(await group('自动同步').innerText(),/120 秒/);
  assert.match(await group('自动同步').innerText(),/未保存/);
  await group('自动同步').click();
- await statuses.fill('3，4');
+ for(const name of labels)await status(name).check();
+ const beforeProbe=requests.length;
+ await button('测试连接').click();
+ await panel.getByRole('status').waitFor();
+ assert.deepEqual(requests.slice(beforeProbe).find(({name})=>name===probes[0]).body.workOrderStatus,[1,2,3,4,5,6,9,99]);
+ await legacy.uncheck();
+ for(const name of ['待确认','异常','未打印'])await status(name).uncheck();
  await codes.fill('A');
  rejectReports=true;
  await button('测试连接').click();
@@ -285,7 +316,12 @@ async function browserChecks(state,viewer){
  await button('保存配置').click();
  const saved=page.waitForResponse(response=>response.url()===origin+endpoint&&response.request().method()==='POST');
  await dialog.getByRole('button',{name:'确认保存'}).click();
- assert.equal((await saved).status(),200);
+ const response=await saved;
+ assert.equal(response.status(),200);
+ assert.equal(response.request().postDataJSON().changes.DOON_MES_WORKORDER_STATUSES,'[3,4,5,9]');
+ await legacy.waitFor({state:'detached'});
+ assert(await status('部分排产').isChecked());
+ assert.deepEqual(requests.filter(({name})=>name===probes[0]).at(-1).body.workOrderStatus,[3,4,5,9]);
  const next=await settings();
  checkView(next,'web',120);
  assert.equal(mes(next).canRollback,true);
@@ -351,7 +387,7 @@ try{
  checkCalls(0,webKeys);
  assert.equal(requests.length,probes.length);
  assert(requests.every(({body})=>body.pageNum===1&&body.pageSize===1));
- assert.deepEqual(requests.find(({name})=>name===probes[0]).body.workOrderStatus,[3]);
+ assert.deepEqual(requests.find(({name})=>name===probes[0]).body.workOrderStatus,[99,9,3]);
  assert.equal((await settings()).version,base.version);
  assert.equal((await request(dashboard,undefined,admin)).data.workorders.length,0);
  rejectReports=true;
@@ -402,8 +438,9 @@ try{
  pass('Restart: saved interval and encrypted credentials drive the automatic MES worker');
 
  const edited=await browserChecks(reopened,viewer);
- assert.equal(field(edited,'DOON_MES_WORKORDER_STATUSES').value,'[3,4]');
+ assert.equal(field(edited,'DOON_MES_WORKORDER_STATUSES').value,'[3,4,5,9]');
  const previous=await settings(change(edited.version,'rollback'));
+ assert.equal(field(previous,'DOON_MES_WORKORDER_STATUSES').value,env.DOON_MES_WORKORDER_STATUSES);
  checkView(previous,'web',60);
  await request(dashboard,undefined,viewer,403);
  const restored=await settings(change(previous.version,'reset'));

@@ -1,6 +1,6 @@
 'use client';
 
-import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {ArrowLeft,ArrowUpRight,RefreshCw,Search,X} from 'lucide-react';
 import {DashboardGrid, HealthChart, Kpi, useDashboardLayout, dashboardWidgets} from './dashboard-grid';
 import {Button} from '@/components/ui/button';
@@ -44,7 +44,8 @@ import {request,dateTime,Field} from './ui';
 import './styles/metric-details.css';
 import './styles/mes-dashboard.css';
 
-type MesViewMode = 'orders' | 'workshop' | 'plan' | 'machines' | 'ledger';
+const MesAdminPanel = lazy(() => import('./mes-admin-panel'));
+type MesViewMode = 'orders' | 'workshop' | 'plan' | 'machines' | 'ledger' | 'admin';
 type OrderWallFilter = 'producing' | 'wip' | 'overdue' | 'soon' | 'waiting' | 'done' | 'all' | typeof overdueBands[number]['key'];
 type OrderWallSort = 'overdue' | 'shortage' | 'due' | 'cycle';
 type WidgetId = keyof typeof widgets.labels;
@@ -77,7 +78,7 @@ const widgets = dashboardWidgets({
   efficiency: ['设备实效管理（三色灯稼动构成 / 停机原因 / 安灯）', 12],
 });
 
-const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger'>, Set<WidgetId>> = {
+const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger' | 'admin'>, Set<WidgetId>> = {
   orders: new Set(['kpis', 'pmcInbound', 'otdDonut', 'cycleDist', 'orderProgress']),
   workshop: new Set(['deptCards', 'dailyOutput', 'shortageRank', 'reportQuality']),
   plan: new Set(['pmcInbound', 'planKpis', 'planChart', 'orderFunnel', 'kitHealth', 'materialFeeding']),
@@ -295,19 +296,18 @@ function MiniRing({pct, color}: {pct: number | null; color: string}) {
 }
 
 function MesTable({
-  rows, columns, label, onOpen, rowDetail, wrapValues,
+  rows, columns, label, onOpen, rowDetail: details, wrapValues,
 }: {
   rows: MesRow[];
   columns: MesColumn[];
   label: string;
   onOpen?: OpenRow;
-  rowDetail?: {source: RecordSource; onOpen: OpenRow};
+  rowDetail?: {key: string; label: string; onOpen: OpenRow};
   wrapValues?: boolean;
 }) {
   const values = useCallback((row: MesRow) => columns.map(col => row[col.key]), [columns]);
   const filters = useExcelColumnFilters(rows, values);
   const [page, setPage] = useState(0);
-  const details = rowDetail ? {...RECORD_SOURCES[rowDetail.source], onOpen: rowDetail.onOpen} : null;
   const pageCount = Math.max(1, Math.ceil(filters.rows.length / 25));
   useEffect(() => setPage(0), [filters.filters]);
   useEffect(() => setPage(current => Math.min(current, pageCount - 1)), [pageCount]);
@@ -367,6 +367,32 @@ function MesTable({
       </div>
     </section>
   );
+}
+
+function AdminResults({rows, columns, label}: {rows: MesRow[]; columns: MesColumn[]; label: string}) {
+  const [row, setRow] = useState<MesRow | null>(null);
+  const trigger = useRef<HTMLElement | null>(null);
+  const key = (columns.find(col => ['employeeName', 'machineName', 'materialDesc', 'workcenterName', 'fieldLabel', 'andonTitle'].includes(col.key))
+    ?? columns.find(col => /名称|姓名|单号|编号|编码|批号|工号/.test(col.label)) ?? columns[0]).key;
+  const detailLabel = label.replace(/(列表|详情)$/, '');
+  return <>
+    <MesTable rows={rows} columns={columns} label={'MES ' + label} rowDetail={{
+      key, label: detailLabel, onOpen: (record, button) => {trigger.current = button; setRow(record);},
+    }} />
+    <Dialog open={!!row} onOpenChange={open => {if (!open) setRow(null);}}>
+      <DialogContent className="mes-record-dialog" onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (trigger.current?.isConnected) trigger.current.focus();
+        trigger.current = null;
+      }}>
+        <DialogHeader>
+          <DialogTitle>{detailLabel}详情</DialogTitle>
+          <DialogDescription>LightMES · 本次只读查询</DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 overflow-auto">{row && <MesFields row={row} columns={columns} />}</div>
+      </DialogContent>
+    </Dialog>
+  </>;
 }
 
 type DeviceTone = 'red' | 'amber' | 'green' | 'off';
@@ -578,6 +604,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
   }, [scope, load]);
 
   const visible = data && loadedScope === scope ? data : null;
+  const canQuery = visible?.canRefresh && !getBusinessTeamScope();
   const analytics = useMemo(
     () => (visible ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
     [visible, dept, timeRange, trendGranularity, planGranularity],
@@ -755,7 +782,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
           columns={RECORD_SOURCES[source].columns}
           label={label}
           onOpen={onOpen}
-          rowDetail={{source, onOpen: openSourceRecord(source)}}
+          rowDetail={{...RECORD_SOURCES[source], onOpen: openSourceRecord(source)}}
         />}
       </>
     );
@@ -1735,15 +1762,17 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             ] as Array<[MesViewMode, string]>).map(([k, lbl]) => (
               <button key={k} type="button" className={viewMode === k ? 'is-active' : ''} onClick={() => setViewMode(k)}>{lbl}</button>
             ))}
+            {canQuery && <button type="button" aria-pressed={viewMode === 'admin'} disabled={loading || syncing}
+              className={viewMode === 'admin' ? 'is-active' : ''} onClick={() => setViewMode('admin')}>⑥ 专题看板</button>}
           </div>
 
-          <div className="pmc-dash-seg" role="group" aria-label="统计时间范围">
+          {viewMode !== 'admin' && <div className="pmc-dash-seg" role="group" aria-label="统计时间范围">
             {(Object.keys(TIME_RANGE_LABELS) as MesTimeRange[]).map(range => (
               <button key={range} type="button" aria-pressed={timeRange === range} className={timeRange === range ? 'is-active' : ''} onClick={() => setTimeRange(range)}>{TIME_RANGE_LABELS[range]}</button>
             ))}
-          </div>
+          </div>}
 
-          {analytics && analytics.departments.length > 0 && (
+          {viewMode !== 'admin' && analytics && analytics.departments.length > 0 && (
             <select
               aria-label="按生产部门筛选"
               value={dept}
@@ -1758,28 +1787,38 @@ export function MesDashboardPanel({actorId, initialLedgerTab}: {actorId: string;
             </select>
           )}
 
-          {viewMode !== 'ledger' && dashboard.controls}
+          {viewMode !== 'ledger' && viewMode !== 'admin' && dashboard.controls}
         </div>
 
-        <div className="pmc-dash-bar-right">
+        {viewMode !== 'admin' && <div className="pmc-dash-bar-right">
           {analytics && <span className="pmc-dash-asof">基准日 {analytics.asOf}</span>}
           <Button size="sm" variant="outline" disabled={loading || syncing} onClick={() => {setLoading(true); void load();}}>
             <RefreshCw size={14} />刷新
           </Button>
-          {visible?.canRefresh && !getBusinessTeamScope() && <>
+          {canQuery && <>
             <Input aria-label="同步查询日期" type="date" value={syncDate} onChange={e => setSyncDate(e.target.value)} className="h-8 w-36 text-xs" />
             <Button size="sm" disabled={syncing} aria-busy={syncing} onClick={() => void sync()}>
               {syncing ? '同步中…' : '同步 MES'}
             </Button>
           </>}
-        </div>
-        <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />
+        </div>}
+        {viewMode !== 'admin' && <TimeRangeCoverage range={timeRange} coverage={analytics?.coverage} />}
       </section>
 
       {error && <p role="alert" className="error notice">{error}</p>}
       {loading && !visible && <div role="status" className="workspace-loading-state"><span className="workspace-spinner" />正在读取 MES 看板…</div>}
 
-      {visible && analytics && (
+      {visible && canQuery && viewMode === 'admin' && (
+        <Suspense fallback={<p role="status">正在加载 MES 查询…</p>}>
+          <MesAdminPanel key={scope} actorId={actorId} data={visible} Results={AdminResults}
+            onAccessDenied={() => {
+              setViewMode('orders');
+              setData(null);
+              setError('查询权限已变化，请刷新 MES 看板。');
+            }} />
+        </Suspense>
+      )}
+      {visible && analytics && viewMode !== 'admin' && (
         <>
           <div className="pmc-dash-asof flex flex-wrap items-center gap-3 px-1" role="status">
             <span>按客户和订单号归组 <strong>{fmt(analytics.allOrderGroups.length)}</strong> 组 · {fmt(analytics.allWorkorders.length)} 张 MES 工单</span>

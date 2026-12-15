@@ -47,6 +47,13 @@ export const mesMachineColumns:MesColumn[]=[
  {key:'mid',label:'MES 设备 ID'},
 ];
 export const mesText=(v:unknown)=>v==null?'':String(v).trim();
+export function mesWorkOrderStatuses(value:string):number[]|null{
+ try{
+  const statuses=JSON.parse(value);
+  if(!Array.isArray(statuses)||!statuses.length||statuses.length>20||!statuses.every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+  return [...new Set<number>(statuses)];
+ }catch{return null;}
+}
 export function mesParentWorkorderNo(workorderNo:unknown,customerNo:unknown){
  const workorder=mesText(workorderNo),customer=mesText(customerNo).toUpperCase();
  const encoded=workorder.match(/^\d{4}-([^-\s]+)-(.+)-\d+$/);

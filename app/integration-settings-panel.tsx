@@ -7,6 +7,7 @@ import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Textarea} from '@/components/ui/textarea';
 import {personnelTypeOf,type CustomerAccount,type Member} from '@/lib/domain';
+import {mesWorkOrderStatuses} from '@/lib/mes-dashboard';
 import {CPSearchSelect} from './customer-project-search-select';
 import {Field,Input,dateTime} from './ui';
 import {useDirtyChange} from './use-dirty-change';
@@ -43,6 +44,11 @@ type Confirmation='save'|'rollback'|'reset'|'discard';
 const actionLabels={
  save:'保存配置',rollback:'恢复上一版',reset:'恢复服务器配置',discard:'放弃修改',test:'测试连接',
 };
+
+// filterWorkorder 的查询条件与返回工单的状态含义不同。
+const workOrderStatusLabels=new Map<number,string>([
+ [1,'待确认'],[2,'异常'],[3,'已确认'],[4,'无产品'],[5,'部分排产'],[6,'未打印'],[9,'已结产'],
+]);
 
 const numberRanges:Record<string,[number,number]>={
  DOON_MES_SYNC_INTERVAL_SECONDS:[60,86400],
@@ -113,9 +119,8 @@ function validateDraft(section:Section,values:Record<string,string>,changes:Reco
   if((line||start||end)&&!(line&&start&&end)){
    issues.DOON_MES_DEPARTMENT_ID='限定范围时，产线 ID、班次开始和结束时间须同时填写；不限时三项留空。';
   }
-  const statuses=(values.DOON_MES_WORKORDER_STATUSES||'').trim();
-  if(statuses&&!/^\d+(?:\s*[,，]\s*\d+)*$/.test(statuses)){
-   issues.DOON_MES_WORKORDER_STATUSES='工单状态码须为逗号分隔的整数。';
+  if((values.DOON_MES_READONLY_ENABLED==='1'||'DOON_MES_WORKORDER_STATUSES' in changes)&&!mesWorkOrderStatuses(values.DOON_MES_WORKORDER_STATUSES)){
+   issues.DOON_MES_WORKORDER_STATUSES='请至少勾选一项工单状态。';
   }
   const urlChanged='DOON_MES_BASE_URL' in changes;
   const keyIdFilled=!!(changes.DOON_MES_ACCESS_KEY_ID||'').trim();
@@ -271,6 +276,38 @@ function MemberScopes({field,value,members,accounts,onChange}:ControlProps){
  </div>;
 }
 
+function WorkOrderStatuses({field,value,issue,onChange}:ControlProps){
+ const saved=mesWorkOrderStatuses(field.value)??[];
+ const selected=new Set(mesWorkOrderStatuses(value));
+ const legacy=saved.filter(code=>!workOrderStatusLabels.has(code));
+ const full=selected.size>=20;
+ function toggle(code:number,checked:boolean){
+  const next=new Set(selected);
+  if(checked)next.add(code);
+  else next.delete(code);
+  const unchanged=saved.length===next.size&&saved.every(item=>next.has(item));
+  onChange(unchanged?field.value:JSON.stringify([...next].sort((a,b)=>a-b)));
+ }
+ function option(code:number,label:string){
+  return <label key={code} className="flex items-center gap-2">
+   <input type="checkbox" checked={selected.has(code)} disabled={full&&!selected.has(code)}
+    onChange={e=>toggle(code,e.target.checked)}/>
+   {label}
+  </label>;
+ }
+ return <Field label={field.label}>
+  <div role="group" aria-label={field.label} className="field integration-workorder-statuses">
+   <div className="integration-toggle">{Array.from(workOrderStatusLabels,([code,label])=>option(code,label))}</div>
+   {legacy.length>0&&<div className="integration-stale">
+    {legacy.map(code=>option(code,'旧状态码 '+code))}
+    <span>当前查询选项未列出，取消勾选并保存后移除。</span>
+   </div>}
+   {issue?<small className="integration-field-error" role="alert">{issue}</small>
+    :<small className="subtitle">{full?'最多选择 20 项，请先取消其他选项。':field.hint}</small>}
+  </div>
+ </Field>;
+}
+
 function SettingControl(props:ControlProps){
  const {field,value,issue,onChange}=props;
  const {label,type,hint}=field;
@@ -283,6 +320,7 @@ function SettingControl(props:ControlProps){
   </label>
   {issue?<small className="integration-field-error" role="alert">{issue}</small>:hint&&<small className="subtitle">{hint}</small>}
  </div>;
+ if(field.key==='DOON_MES_WORKORDER_STATUSES')return <WorkOrderStatuses {...props}/>;
  if(field.key==='DOON_MES_MEMBER_SCOPES')return <div className="field wide">
   <MemberScopes {...props}/>
   {hint&&<small className="subtitle">{hint}</small>}
@@ -323,7 +361,6 @@ function groupFields(fields:SettingField[]){
 
 function savedValue(field:SettingField){
  if(field.type==='secret')return '';
- if(field.key==='DOON_MES_WORKORDER_STATUSES')return field.value.replace(/^\[|\]$/g,'');
  if(field.key==='DOON_MES_MEMBER_SCOPES'&&field.value){
   const scopes=parseScopes(field.value);
   if(scopes)return JSON.stringify(scopes);
@@ -532,6 +569,7 @@ export default function IntegrationSettingsPanel({members,accounts=[],onDirtyCha
  const changeLabels=section.fields.filter(field=>field.key in changes).map(field=>field.label);
  const values=Object.fromEntries(section.fields.map(f=>[f.key,changes[f.key]??savedValue(f)]));
  const fieldIssues=validateDraft(section,values,changes);
+ const missingStatuses=section.id==='mes'&&!mesWorkOrderStatuses(values.DOON_MES_WORKORDER_STATUSES);
  const issueKeys=Object.keys(fieldIssues);
  const [connection,...groups]=groupFields(section.fields.filter(f=>!inactive(f,values[supplierMode])));
  const history=settings.history.filter(entry=>entry.section===section.label);
@@ -596,8 +634,8 @@ export default function IntegrationSettingsPanel({members,accounts=[],onDirtyCha
      </div>
      <div className="hf-actions">
       {dirty&&<Button variant="ghost" disabled={busy} onClick={()=>setConfirmation('discard')}>{actionLabels.discard}</Button>}
-      <Button variant="outline" disabled={busy||conflict} onClick={()=>void run('test')}>{pending==='test'?'测试中…':actionLabels.test}</Button>
-      <Button disabled={busy||!dirty||conflict} onClick={requestSave}>{pending==='save'?'保存中…':actionLabels.save}</Button>
+      <Button variant="outline" disabled={busy||conflict||missingStatuses} onClick={()=>void run('test')}>{pending==='test'?'测试中…':actionLabels.test}</Button>
+      <Button disabled={busy||!dirty||conflict||!!fieldIssues.DOON_MES_WORKORDER_STATUSES} onClick={requestSave}>{pending==='save'?'保存中…':actionLabels.save}</Button>
      </div>
     </div>
     {error&&<p role="alert" className="hf-error">{error}{conflict&&(dirty?' 请放弃修改后重新读取配置。':' 请刷新配置。')}</p>}

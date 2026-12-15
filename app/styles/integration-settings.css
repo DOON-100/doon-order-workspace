@@ -226,6 +226,19 @@
   grid-column: 1 / -1;
 }
 
+[data-integration-settings] .integration-workorder-statuses .integration-toggle {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(6em, 25% - 6px), 1fr));
+  column-gap: 8px;
+}
+
+[data-integration-settings] .integration-workorder-statuses input {
+  flex: none;
+  padding: 0;
+  border: 0;
+  transition: none;
+}
+
 [data-integration-settings] :is(.integration-toggle label, summary) {
   cursor: pointer;
   font-weight: 500;

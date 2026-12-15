@@ -10,6 +10,7 @@ import {execFileSync} from 'node:child_process';
 await import('./order-owner-migration.mjs');
 execFileSync(process.execPath,['tests/mes-dashboard-history.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/mes-dashboard.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/mes-admin-query.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/integration-probes.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/integration-settings.mjs'],{stdio:'inherit',windowsHide:true});
 await fs.mkdir('test-output',{recursive:true});
