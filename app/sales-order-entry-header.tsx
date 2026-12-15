@@ -4,7 +4,7 @@ import {Card} from '@/components/ui/card'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {DatePickerInput,normalizedPickerDate,type DatePickerInputProps} from '@/components/ui/date-picker-input'
-import {addSalesDays,isSampleOrder,isUrgentDelivery,manualCustomerId,orderTypes,salesEntryCustomer,styleCodes,validSalesCustomerCode,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
+import {addSalesDays,isSampleOrder,isSalesEntryAccount,isUrgentDelivery,orderTypes,salesEntryCustomer,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryCustomer,SalesEntryData} from '@/lib/sales-order-entry-contract'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {Field,Input} from './ui'
@@ -48,19 +48,7 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHi
   onChange:(values:Partial<SalesOrder>)=>void; mode:'new'|'copy'|'revise'|'restore'; poHint?:string; issue?:string
 }) {
   const customer=salesEntryCustomer(data,customerId)
-  const manual=customer&&customer.id===manualCustomerId(customer.teamId,customer.customerCode)
-  const teams=data.teams.filter(t=>t.manualSalespeople?.length)
-  const customers=useMemo(()=>data.customers.map(c=>({value:c.id,label:c.customerCode,keywords:c.customer})),[data.customers])
-  function customerOptions(query:string){
-    const code=query.toUpperCase()
-    const exact=customers.filter(c=>c.label===code||c.keywords?.toUpperCase()===code)
-    if(exact.length)return exact
-    if(!validSalesCustomerCode(code)||code.length>80){
-      if(customers.some(c=>c.keywords?.toUpperCase().includes(code)))return []
-      return [{value:'',label:'客户编号限 80 位字母、数字或短横线',disabled:true}]
-    }
-    return teams.map(t=>({value:manualCustomerId(t.id,code),label:code+' · 手填开单'+(teams.length>1?' · '+t.name:'')}))
-  }
+  const customers=useMemo(()=>data.customers.filter(isSalesEntryAccount).map(c=>({value:c.id,label:c.customerCode,keywords:c.customer})),[data.customers])
   const poLocked=mode==='revise',categoryLocked=poLocked||mode==='copy'
   const numberHelp=poLocked?'已归档，保留原号':poHint||(isSampleOrder(order.orderType)?'默认带 YB，可自填后缀':'年份和客户编号后可自填')
   const field=(key:keyof SalesOrder,label:string,content:ReactNode,required=false)=>
@@ -78,10 +66,8 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHi
   return <Card className="soe-section gap-0 border-border py-0">
     <header><h3>订单抬头</h3><span>以下信息会自动带入所有订单明细</span><small><b>*</b> 必填项</small></header>
     <div className="soe-fields grid grid-cols-1 gap-4 p-4.5 @[546px]:grid-cols-2 @[821px]:grid-cols-3">
-      {field('customer','客户',<SalesEntryPicker aria-label="客户" value={customerId} disabled={mode!=='new'}
-        options={manual?[{value:customer.id,label:customer.customerCode,keywords:'手填 · 不建档'},...customers]:customers}
-        inputOptions={teams.length?customerOptions:undefined}
-        placeholder={teams.length?'搜索客户或直接输入新编号':'搜索客户编号或名称'}
+      {field('customer','客户',<SalesEntryPicker aria-label="客户" value={customerId} options={customers} disabled={mode!=='new'||!customers.length}
+        placeholder="搜索客户编号或名称" emptyText="未找到客户，请先在客户管理中建档。"
         onChange={id=>{const next=salesEntryCustomer(data,id);if(next)onCustomer(next)}}/>,true)}
       {pick('orderType','订单类别',choices(orderTypes.filter(t=>!categoryLocked||isSampleOrder(t)===isSampleOrder(order.orderType))),true)}
       {pick('styleCode','类别代码',styles,true)}
@@ -99,7 +85,7 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHi
         urgent={order.urgent} onChange={(deliveryDate,urgent)=>onChange({deliveryDate,urgent})}/>)}
       {input('collection','Collection / 系列','如 2026 AW')}
     </div>
-    {!customers.length&&!teams.length && <p className="error sticky top-1 z-10">当前范围没有已编号的授权客户，请核对客户责任清单和工作组。</p>}
+    {!customers.length&&<p role="status" className="soe-hint">暂无可选客户，请核对工作组或到“客户管理”建档并填写客户编号。</p>}
   </Card>
 }
 

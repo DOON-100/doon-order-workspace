@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {createProcessChangeHarness} from './helpers/process-change-harness.mjs'
 import './deepseek-config.mjs'
 
@@ -365,56 +366,65 @@ try {
     await approveRestore(restoreInput(removed,archived.draft),archived)
   }
 
-  // 工作组没有可选客户时，也能用未建档的客户编号开单，不能以此代替现有客户授权。
-  const manualTeam='SYN-TEAM-EMPTY', externalCode='SYN-NEW-12'
-  h.put(team(manualTeam,alice,'SYN-INACTIVE'))
+  // 没有可开单客户时，不能通过手填编号、停用档案或借用其他组的客户开单。
+  const manualTeam='SYN-TEAM-EMPTY'
+  h.put({...team(manualTeam,alice,'SYN-INACTIVE'),customerIds:['SYN-INACTIVE','SYN-EMPTY']})
   h.put({kind:'customer_account',id:'SYN-INACTIVE',customer:'Inactive',customerCode:'SYN-OFFLINE',active:false})
-  h.put({kind:'customer_workflow_identity',id:'SYN-HISTORY',customerId:'SYN-C2',customerVersion:1,
-    origin:'customer-master-edit',code:'SYN-PAST'})
-  h.put({kind:'service_record',id:'SYN-SERVICE-IDENTITY',type:'customer_profile',customerId:'SYN-C2',
-    source:{confirmedCustomerCode:'syn-confirmed'}})
-  const accounts=()=>h.rows().filter(row=>row.kind==='customer_account')
-  const initialAccounts=accounts()
+  h.put({kind:'customer_account',id:'SYN-EMPTY',customer:'No code',customerCode:'  ',active:true})
   const emptyGroup=await ok('',undefined,alice,manualTeam)
   assert.deepEqual(emptyGroup.customers,[])
-  assert.deepEqual(emptyGroup.teams.find(t=>t.id===manualTeam).manualSalespeople,[alice.name])
-  const externalOrder=code=>({
-    ...standard,token:token(),teamId:manualTeam,customerId:`manual:${manualTeam}:${code}`,
-    draft:{...draft,order:{...order,customer:code,orderType:'样板单',po:`2026-${code}-YB-006-01`}}
+  assert.ok(emptyGroup.teams.every(group=>!('manualSalespeople' in group)))
+  const externalOrder=(code,creator=alice)=>({
+    teamId:manualTeam,token:token(),customerId:`manual:${manualTeam}:${code}`,glossaryVersion:latest.glossaryVersion,
+    draft:{...draft,order:{...order,customer:code,salesperson:creator.name,orderType:'样板单',po:`2026-${code}-YB-006-01`},
+      lines:[{image,...line}]},
+    reviewer:approve.reviewer
   })
-  for (const code of ['SYN-CODE','SYN-CODE-B','SYN-OFFLINE','SYN-PAST','SYN-CONFIRMED']) {
-    const blocked=externalOrder(code)
-    await fails(409,numberPath('2026',blocked.customerId,manualTeam))
-    await fails(409,'-approve',blocked)
+  const external=externalOrder('SYN-NEW-12')
+  const initialRows=h.rows(), initialFiles=new Map(h.files)
+  for (const blocked of [external,externalOrder('SYN-CODE'),externalOrder('SYN-CODE-B'),externalOrder('SYN-OFFLINE'),
+    {...external,customerId:'SYN-INACTIVE'},{...external,customerId:'SYN-EMPTY'},{...external,customerId}]) {
+    await fails(403,numberPath('2026',blocked.customerId,manualTeam))
+    await fails(403,'-approve',blocked)
   }
-  const external=externalOrder(externalCode)
-  const externalNumber=numberPath('2026',external.customerId,manualTeam)
-  const externalSample=externalNumber+'&'+new URLSearchParams({orderType:'样板单'})
-  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-'})
-  await fails(403,externalNumber,undefined,bob)
-  await fails(403,numberPath('2026',external.customerId,teamId))
-  await fails(403,'-approve',{...external,teamId})
-  await fails(403,'-approve',{...external,draft:externalOrder('SYN-ANOTHER').draft})
-  await fails(403,'-approve',{...external,draft:{...draft,order:{...external.draft.order,salesperson:bob.name}}})
-  await fails(400,'-approve',withPo(external,'2026-SYN-NEW-12-'))
-  const created=await ok('-approve',external)
-  assert.equal(created.row.customer,externalCode)
-  assert.equal(created.row.customerId,external.customerId)
+  await fails(403,'-approve',external,h.admin)
+  await fails(403,'-approve',{...external,teamId,customerId})
+  await fails(403,'-approve',{...standard,token:token(),customerId:`manual:${teamId}:${order.customer}`})
+  assert.deepEqual(h.rows(),initialRows)
+  assert.deepEqual(h.files,initialFiles)
+
+  // 模拟升级前的手填单及原始请求回执，任何新审核都不能再使用此身份。
+  function seedLegacyOrder(id,input,creator) {
+    const {teamId,customerId,draft,token}=input
+    const {customer,po,orderType,salesperson}=draft.order
+    const row={...first.row,id,teamId,customerId,customer,po,orderType,salesperson,reviewedBy:creator.name}
+    const snapshot={row,draft:{...first.draft,order:{...first.draft.order,customer,po,orderType,salesperson}},glossary:first.glossary}
+    const bytes=JSON.stringify(snapshot),fileKey=id+'.json',sha256=createHash('sha256').update(bytes).digest('hex')
+    const action='sales-entry-approve',requestHash=createHash('sha256').update(JSON.stringify({action,input})).digest('hex')
+    h.files.set(fileKey,bytes)
+    h.put({kind:'sales_entry_order',id,teamId,version:1,row,createdById:creator.id,sha256})
+    h.put({kind:'sales_entry_version',id:id+'-v1',orderId:id,teamId,version:1,fileKey,sha256})
+    h.put({kind:'sales_entry_request',id:'sales_entry_request_'+token,teamId,action,actorId:creator.id,targetId:id,version:1,requestHash})
+    return {...snapshot,versions:[1]}
+  }
+  const created=seedLegacyOrder('SYN-LEGACY-MANUAL',external,alice)
+  const legacyRows=h.rows(), legacyFiles=new Map(h.files)
   assert.deepEqual(await ok('-approve',external),created)
   assert.deepEqual((await ok('',undefined,alice,manualTeam)).orders,[created.row])
   assert.deepEqual(await ok('-detail?id='+created.row.id),created)
   await fails(403,'-detail?id='+created.row.id,undefined,bob)
   await fails(403,'-detail?id='+created.row.id,undefined,alice,teamId)
-  await expectPoConflict(externalOrder(externalCode))
-  assert.deepEqual(await ok(externalNumber),{po:'2026-SYN-NEW-12-007'})
-  const updated=await ok('-approve',{...external,token:token(),id:created.row.id,
-    version:created.row.version,revision:created.row.revision,draft:created.draft})
-  assert.equal(updated.row.version,2)
-  const removed=await ok('-status',voidOrder(updated.row))
-  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-'})
-  await approveRestore(restoreInput(removed,updated.draft),updated)
-  assert.deepEqual(await ok(externalSample),{po:'2026-SYN-NEW-12-YB-007'})
-  assert.deepEqual(accounts(),initialAccounts)
+  await fails(403,numberPath('2026',external.customerId,manualTeam))
+  await fails(403,'-approve',{...external,token:token()})
+  await fails(403,'-approve',{...external,token:token(),sourceId:created.row.id,sourceVersion:1})
+  await fails(403,'-approve',{...external,token:token(),id:created.row.id,version:1,revision:1,draft:created.draft})
+  assert.deepEqual(h.rows(),legacyRows)
+  assert.deepEqual(h.files,legacyFiles)
+  const removed=await ok('-status',voidOrder(created.row))
+  await fails(403,'-approve',restoreInput(removed,created.draft))
+  const archived=await ok('-detail?id='+created.row.id)
+  assert.deepEqual(archived,{...created,row:removed})
+
   const limited=seller('SYN-LIMITED')
   h.put(limited)
   h.put({kind:'customer_account',id:'SYN-OWNED',active:true,customerCode:'SYN-OWNED',salesMemberIds:[limited.id]})
@@ -422,13 +432,15 @@ try {
   const personal=await ok('',undefined,limited,manualTeam)
   assert.deepEqual(personal.orders,[])
   await fails(403,'-detail?id='+created.row.id,undefined,limited)
-  const own=externalOrder('SYN-ONLY-MINE')
-  own.draft.order.salesperson=limited.name
-  const personalOrder=await ok('-approve',own,limited)
+  const own=externalOrder('SYN-ONLY-MINE',limited)
+  await fails(403,'-approve',own,limited)
+  const personalOrder=seedLegacyOrder('SYN-LEGACY-PERSONAL',own,limited)
   assert.deepEqual((await ok('',undefined,limited,manualTeam)).orders,[personalOrder.row])
   assert.deepEqual(await ok('-detail?id='+personalOrder.row.id),personalOrder)
+  await fails(409,'-approve',{...own,token:token(),id:personalOrder.row.id,version:1,revision:1,customerId:'SYN-OWNED'},limited)
   h.put(team(manualTeam,alice,'SYN-INACTIVE'))
   await fails(403,'-detail?id='+personalOrder.row.id,undefined,limited)
+  await fails(403,'-approve',own,limited)
 
   const snap=rows.find(row=>row.kind==='sales_entry_version' && row.orderId===id && row.version===restored.row.version)
   h.files.set(snap.fileKey,'{}')

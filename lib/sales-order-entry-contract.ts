@@ -67,7 +67,7 @@ export type SalesEntryNumber = {po:string}
 export type SalesEntryData = SalesEntryGlossary & {
   salesFormatVersion?:number
   teamId:string
-  teams:{id:string;name:string;manualSalespeople?:string[]}[]
+  teams:{id:string;name:string}[]
   customers:SalesEntryCustomer[]
   orders:SalesEntryRow[]
   aiAvailable:boolean

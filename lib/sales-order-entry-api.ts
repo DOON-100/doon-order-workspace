@@ -1,12 +1,11 @@
 import {deepseekAvailable,deepseekJson} from './deepseek-client'
 import {z} from 'zod'
 import {businessTeamHeader} from './business-team-scope'
-import {conflictingCustomerIdentity} from './customer-identities'
 import {customerQuoteAccessPolicy} from './customer-quote-access'
 import type {CustomerProjectTeam as Team} from './customer-projects'
 import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,recordOfKind,type CustomerAccount,type Entity,type Member,type State} from './domain'
-import {analyze,currentSalesFormatVersion,isSampleOrder,manualCustomerId,orderNoteImageLimit,orderNoteTextLimit,orderTypes,salesEntryCustomer,salesPoIssue,salesPoPrefix,validSalesCustomerCode,type SalesDraft} from './sales-order-entry'
+import {analyze,currentSalesFormatVersion,isSalesEntryAccount,isSampleOrder,manualCustomerId,orderNoteImageLimit,orderNoteTextLimit,orderTypes,salesEntryCustomer,salesPoIssue,salesPoPrefix,validSalesCustomerCode,type SalesDraft} from './sales-order-entry'
 import {
   approveSchema,glossarySchema,statusSchema,translateSchema,type SalesEntryApprove,type SalesEntryCustomer,type SalesEntryData,
   type SalesEntryDetail,type SalesEntryGlossary,type SalesEntryRow,type SalesEntryNumber
@@ -27,7 +26,6 @@ export function salesEntryKinds(action:string,write=false) {
   if (salesEntryWrites.has(action) && action!=='sales-entry-translate') kinds.push(receiptKind)
   if (action!=='sales-entry-translate') kinds.push(orderKind)
   if (action==='sales-entry-detail' || action==='sales-entry-approve') kinds.push(versionKind)
-  if (action==='sales-entry-number' || action==='sales-entry-approve') kinds.push('customer_workflow_identity','service_record')
   return kinds
 }
 
@@ -73,14 +71,10 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
   const selected=groups.filter(({team})=>!teamId || team.id===teamId)
   if (!selected.length && (teamId || m.role!=='admin')) throw new AppError('没有该工作组的销售开单权限。',403)
   const members=(all(s,'member') as Member[]).filter(canSell)
-  const teams=groups.map(({team,full})=>{
-    const names=full?members.filter(member=>isSalesMember(team,member.id)).map(member=>member.name):[]
-    const manualSalespeople=names.length?Array.from(new Set(names)).sort((a,b)=>Number(b===m.name)-Number(a===m.name)):[m.name]
-    return {id:team.id,name:team.name,manualSalespeople:!teamId||team.id===teamId?manualSalespeople:undefined}
-  })
+  const teams=groups.map(({team})=>({id:team.id,name:team.name}))
   const customers:SalesEntryCustomer[]=selected.flatMap(({team,allowed})=>{
     const names=members.filter(member=>isSalesMember(team,member.id)).map(member=>member.name)
-    return allowed.filter(a=>clean(a.customerCode)).map(a=>{
+    return allowed.filter(isSalesEntryAccount).map(a=>{
       const assigned=members.filter(member=>a.salesMemberIds?.includes(member.id)).map(member=>member.name)
       const salesName=clean(a.salesName) || assigned[0] || names[0] || m.name
       return {teamId:team.id,id:a.id,customer:a.customer,customerCode:clean(a.customerCode).toUpperCase(),salesName,
@@ -91,17 +85,13 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
   const orders=(all(s,orderKind) as OrderRecord[]).filter(({row,createdById})=>{
     const group=authorized.get(row.teamId)
     if(!group)return false
+    // 旧手填订单仅保留原有可见范围，不加入可开单客户清单。
     if(row.customerId===manualCustomerId(row.teamId,row.customer))return group.full||createdById===m.id
     return group.ids.has(row.customerId)
   })
   function getCustomer(id:string) {
-    const customer=salesEntryCustomer({teams,customers},id)
-    if(!customer)throw new AppError('客户不在开单授权范围内。',403)
-    if(id===manualCustomerId(customer.teamId,customer.customerCode)){
-      if(teamId!==customer.teamId)throw new AppError('请先选择手填客户所属的工作组。',403)
-      if(conflictingCustomerIdentity(s,undefined,'',customer.customerCode))
-        throw new AppError('该编号已关联客户档案，请从授权客户清单选择或核对工作组。',409)
-    }
+    const customer=salesEntryCustomer({customers},id)
+    if(!customer)throw new AppError('请从当前工作组的授权客户清单选择已建档客户。',403)
     return customer
   }
   const getOrder=(id:string,expected?:Pick<SalesEntryApprove,'version'|'revision'>)=>{

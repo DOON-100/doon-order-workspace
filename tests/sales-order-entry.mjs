@@ -26,6 +26,16 @@ assert.equal(doonUnitPrice(null),null)
 assert.equal(newOrder().customerGrade,'AAA')
 assert.equal(newOrder().qualityGrade,'3Q')
 
+{
+  const account={id:'customer-a',teamId:'team-a',customerCode:'C93'}
+  const legacy=sales.manualCustomerId(account.teamId,'C94')
+  const data={teams:[{id:account.teamId,manualSalespeople:['A']}],customers:[account]}
+  assert.equal(sales.salesEntryCustomer(data,account.id),account)
+  for(const id of ['',account.customerCode,'unknown',legacy])assert.equal(sales.salesEntryCustomer(data,id),undefined)
+  assert.equal(sales.salesEntryCustomer({customers:[{...account,id:legacy}]},legacy),undefined)
+  assert.equal(sales.salesEntryCustomer({customers:[{...account,customerCode:' '}]},account.id),undefined)
+}
+
 const base=sales.salesPoPrefix('2026','C93')
 assert.equal(base,'2026-C93-')
 for (const type of ['样板单','样板单-翻单']) assert.equal(sales.salesPoPrefix('2026','C93',type),base+'YB-')

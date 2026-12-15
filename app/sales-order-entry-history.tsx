@@ -44,7 +44,10 @@ const values=(r:SalesEntryRow)=>[r.billDate,r.po,[r.customer,r.customerGrade].fi
 export type HistoryAction='view'|'copy'|'revise'|'void'|'restore'
 const actionLabels={view:'查看详情',copy:'复制翻单',revise:'修订',void:'作废',restore:'恢复'}
 
-export function SalesHistory({orders,trash,act,busy,onNew}:{onNew:()=>void;orders:SalesEntryRow[];trash:boolean;act:(row:SalesEntryRow,action:HistoryAction)=>void;busy:boolean}){
+export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
+  onNew:()=>void;orders:SalesEntryRow[];trash:boolean;act:(row:SalesEntryRow,action:HistoryAction)=>void;busy:boolean
+  canReopen:(row:SalesEntryRow)=>boolean
+}){
   const [query,setQuery]=useState(''),[type,setType]=useState('')
   const title=trash?'回收站':'历史订单'
   const actions:HistoryAction[]=trash?['view','restore']:['view','copy','revise','void']
@@ -65,7 +68,7 @@ export function SalesHistory({orders,trash,act,busy,onNew}:{onNew:()=>void;order
     <ExcelTable aria-label={title} className="soe-history w-full min-w-[1250px]" filterModel={model}>
       <thead><tr>{titles.map(title=><th key={title} data-excel-no-filter={title==='操作'?'':undefined}>{title}</th>)}</tr></thead>
       <tbody>{rows.slice(current*20,current*20+20).map(row=>{
-        const cells=values(row),active=row.status==='approved'
+        const cells=values(row),active=row.status==='approved',editable=canReopen(row)
         return <tr key={row.id}>
           <td className="min-w-26">{row.billDate}</td>
           <td className="min-w-44"><button className="text-link" disabled={busy} title="查看详情" onClick={()=>act(row,'view')}>{row.po}</button> <small>v{row.version}</small></td>
@@ -73,7 +76,7 @@ export function SalesHistory({orders,trash,act,busy,onNew}:{onNew:()=>void;order
           <td><strong>US${usd(row.total)}</strong></td><td className="min-w-34">{row.reviewer}<br/><small>{dateTime(row.reviewedAt)}</small></td>
           <td className="min-w-20"><span className={active?'pill green':'pill amber'}>{cells[9]}</span></td>
           <td className="min-w-56"><div className="flex justify-center gap-1">
-            {actions.map(action=>
+            {actions.filter(action=>editable||action==='view'||action==='void').map(action=>
               <Button key={action} size="xs" variant="link" disabled={busy} onClick={()=>act(row,action)}>
                 {actionLabels[action]}</Button>)}
           </div></td>
