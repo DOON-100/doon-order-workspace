@@ -1,5 +1,6 @@
 export {GET,POST} from '../app/api/workspace/[action]/route';
 export {runMesDashboardWorker} from '../lib/mes-dashboard-api';
+export {probeIntegration} from '../lib/integration-probes';
 export {archiveLocalArHistoryWorkbook} from '../lib/ar-history-maintenance-api';
 import {commands} from '../cli/src/catalog';
 import {routes} from '../cli/src/routes';

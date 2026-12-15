@@ -1,0 +1,291 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {build} from 'esbuild';
+
+const bundle = await build({
+  entryPoints: ['standalone/integration-settings.mjs'],
+  bundle: true, write: false, platform: 'node', format: 'esm',
+  define: {setTimeout: 'globalThis.__integrationTimer', clearTimeout: 'globalThis.__cancelIntegrationTimer'},
+  plugins: [{
+    name: 'isolated-controller',
+    setup(b) {
+      b.onResolve({filter: /^\.\/mes-configuration\.mjs$/}, () => ({path: path.resolve('lib/mes-dashboard-config.ts')}));
+      b.onResolve({filter: /^nodemailer$|^\.\/(?:runtime|workspace-api|supplier-catalog-worker|kingdee-pending-worker)\.mjs$/},
+        ({path}) => ({path, namespace: 'synthetic'}));
+      b.onLoad({filter: /.*/, namespace: 'synthetic'}, ({path}) => ({
+        contents: path === 'nodemailer'
+          ? 'export default {createTransport: options => globalThis.__integrationTransport(options)}'
+          : 'throw Error("Workers and live bindings are disabled in the controller test")',
+      }));
+    },
+  }],
+});
+const {createIntegrationSettings} = await import(
+  'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+);
+const root = path.resolve('test-output');
+await fs.mkdir(root, {recursive: true});
+const dataDir = await fs.mkdtemp(path.join(root, 'integration-controller-'));
+const encrypted = path.join(dataDir, 'integration-settings.enc');
+const db = new DatabaseSync(':memory:');
+db.exec('CREATE TABLE records(id TEXT PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL)');
+const timers = new Set(), controllers = new Set(), probes = [], log = [];
+const smtp = {verified: [], closed: 0, sent: 0, fail: false};
+const secrets = {
+  serverKey: randomUUID(), newKey: randomUUID(), application: randomUUID(), newApplication: randomUUID(),
+  serverMail: randomUUID(), newMail: randomUUID(), upstream: randomUUID(),
+};
+const environment = Object.freeze({
+  DOON_KINGDEE_CLIENT_ID: 'synthetic-client', DOON_KINGDEE_CLIENT_SECRET: secrets.application,
+  DOON_KINGDEE_ACCOUNT_ID: 'synthetic-account', DOON_KINGDEE_INSTANCE_ID: 'synthetic-instance',
+  DOON_KINGDEE_READONLY_ENABLED: '1', DOON_IE_MAIL_ENABLED: '1', DOON_IE_MAIL_FROM: 'original@example.com',
+  DOON_IE_MAIL_AUTH_CODE: secrets.serverMail, DOON_IE_WORKSPACE_URL: 'https://workspace.example.com',
+});
+const actor = {id: 'synthetic-admin', name: 'Synthetic admin'};
+const authorize = () => actor;
+const idle = () => false;
+const originalFetch = globalThis.fetch, originalError = console.error;
+let probeHook, unexpectedNetwork = 0;
+const api = {
+  async probeIntegration(section, settings) {
+    probes.push({section, settings: {...settings}});
+    await probeHook?.();
+    return '合成连接测试通过。';
+  },
+};
+function redacted(value) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value);
+  assert(!Object.values(secrets).some(secret => text.includes(secret)), 'A credential escaped the controller');
+}
+function start(options = {}) {
+  const env = {DOON_DEEPSEEK_API_KEY: secrets.serverKey};
+  const controller = createIntegrationSettings({dataDir, db, env, api, environment, port: 0, restricted: false, ...options});
+  controllers.add(controller);
+  controller.start();
+  async function request(body, auth = authorize, inUse = idle) {
+    const result = await controller.handle(body, auth, inUse);
+    redacted(result);
+    for (const section of result.sections) {
+      for (const field of section.fields.filter(field => field.type === 'secret')) {
+        assert.equal(field.value, '');
+        assert.equal(typeof field.present, 'boolean');
+      }
+    }
+    return result;
+  }
+  return {env, request, stop: () => controller.stop()};
+}
+const section = (snapshot, id) => snapshot.sections.find(item => item.id === id);
+const change = ({version}, section, changes, action = 'save') => ({version, section, changes, action});
+const rejected = (promise, status) => assert.rejects(promise, error => {
+  redacted(error.message);
+  assert.equal(error.status, status);
+  return true;
+});
+
+try {
+  globalThis.fetch = async () => {unexpectedNetwork++; throw Error('No outbound requests allowed');};
+  console.error = (...values) => log.push(values.join(' '));
+  globalThis.__integrationTimer = (_callback, delay) => {
+    const timer = {delay};
+    timers.add(timer);
+    return timer;
+  };
+  globalThis.__cancelIntegrationTimer = timer => timers.delete(timer);
+  globalThis.__integrationTransport = options => ({
+    async verify() {
+      smtp.verified.push(options);
+      if (smtp.fail) throw Error(secrets.upstream);
+      return true;
+    },
+    async sendMail() {smtp.sent++; throw Error('Unexpected mail delivery');},
+    close() {smtp.closed++;},
+  });
+  const first = start();
+  const base = await first.request();
+  assert.equal(base.history.length, 0);
+  assert(base.sections.every(item => item.source === 'server' && !item.canRollback));
+  for (const invalid of [
+    {...change(base, 'deepseek', {}), extra: 'ignored'},
+    change(base, '__proto__', {}),
+    change(base, 'mail', {DOON_IE_MAIL_HOST: 'outside.example.com'}),
+    change(base, 'deepseek', {DOON_KINGDEE_READONLY_ENABLED: '1'}),
+    change(base, 'deepseek', {DOON_DEEPSEEK_ENABLED: true}),
+    change(base, 'kingdee', {DOON_KINGDEE_CLIENT_ID: 'another-app'}),
+    change(base, 'mail', {DOON_IE_MAIL_FROM: 'different@example.com'}),
+    change(base, 'mail', {}, 'rollback'),
+    change(base, 'deepseek', {DOON_DEEPSEEK_ENABLED: '1'}, 'reset'),
+  ]) await rejected(first.request(invalid), 400);
+  assert.equal(probes.length, 0);
+  const mail = {DOON_IE_MAIL_FROM: 'new@example.com', DOON_IE_MAIL_AUTH_CODE: secrets.newMail};
+  const trial = await first.request(change(base, 'mail', mail, 'test'));
+  assert.equal(trial.version, base.version);
+  assert.equal(trial.history.length, 0);
+  assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
+  assert.equal(smtp.verified.length, 1);
+  assert.equal(smtp.verified[0].auth.pass, secrets.newMail);
+  assert.equal(smtp.verified[0].host, 'smtp.exmail.qq.com');
+  assert.equal(smtp.verified[0].secure, true);
+  await assert.rejects(fs.stat(encrypted), {code: 'ENOENT'});
+  smtp.fail = true;
+  await rejected(first.request(change(base, 'mail', mail)), 502);
+  assert.deepEqual(await first.request(), base);
+  smtp.fail = false;
+  const savedMail = await first.request(change(base, 'mail', mail));
+  assert.equal(section(savedMail, 'mail').source, 'web');
+  assert.equal(first.env.IE_MAIL.from, mail.DOON_IE_MAIL_FROM);
+  assert.notEqual(savedMail.version, base.version);
+  await rejected(first.request(change(base, 'mail', {})), 409);
+  const originalMail = await first.request(change(savedMail, 'mail', {}, 'rollback'));
+  assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
+  assert.equal(section(originalMail, 'mail').source, 'server');
+  assert.equal(smtp.verified.at(-1).auth.pass, secrets.serverMail);
+  assert.equal(smtp.closed, smtp.verified.length);
+  assert.equal(smtp.sent, 0);
+  console.log('PASS Settings reject unknown fields and stale versions. SMTP tests and saves verify login without sending.');
+
+  const model = change(originalMail, 'deepseek', {DOON_DEEPSEEK_API_KEY: secrets.newKey});
+  const gate = Promise.withResolvers();
+  probeHook = () => gate.promise;
+  let mayEdit = true;
+  const pending = first.request(model, () => {
+    if (!mayEdit) throw Object.assign(Error('已撤销管理权限。'), {status: 403});
+    return actor;
+  });
+  await rejected(first.request(model), 423);
+  mayEdit = false;
+  gate.resolve();
+  await rejected(pending, 403);
+  probeHook = undefined;
+  let checks = 0;
+  await rejected(first.request(model, () => ++checks === 1 ? actor : {...actor, id: 'other'}), 403);
+  await rejected(first.request(model, authorize, () => true), 423);
+  probeHook = () => {throw Error(secrets.upstream);};
+  await rejected(first.request(model), 502);
+  probeHook = undefined;
+  assert.equal(first.env.DOON_DEEPSEEK_API_KEY, secrets.serverKey);
+  assert.deepEqual(await first.request(), {...originalMail, message: undefined});
+  const parallel = start();
+  const parallelBase = await parallel.request();
+  const modelSaved = await first.request(model);
+  assert.equal(first.env.DOON_DEEPSEEK_API_KEY, secrets.newKey);
+  assert.equal(probes.at(-1).section, 'deepseek');
+  assert.equal(probes.at(-1).settings.DOON_DEEPSEEK_API_KEY, secrets.newKey);
+  assert.equal(modelSaved.history[0].actorId, actor.id);
+  const bytes = await fs.readFile(encrypted);
+  redacted(bytes.toString('latin1'));
+  assert.equal((await fs.stat(path.join(dataDir, 'backup-keys', 'integration-settings.key'))).size, 32);
+  await rejected(parallel.request(change(parallelBase, 'deepseek', {DOON_DEEPSEEK_ENABLED: '0'})), 409);
+  assert.equal(parallel.env.DOON_DEEPSEEK_API_KEY, secrets.serverKey);
+  assert.deepEqual(await fs.readFile(encrypted), bytes);
+  parallel.stop();
+  const checksBeforeDisable = probes.length;
+  const disabled = await first.request(change(modelSaved, 'deepseek', {DOON_DEEPSEEK_ENABLED: '0', DOON_DEEPSEEK_API_KEY: ''}));
+  assert.equal(first.env.DOON_DEEPSEEK_API_KEY, undefined);
+  assert.equal(section(disabled, 'deepseek').enabled, false);
+  assert.equal(probes.length, checksBeforeDisable);
+  first.stop();
+  const second = start();
+  assert.equal(second.env.DOON_DEEPSEEK_API_KEY, undefined);
+  assert.equal((await second.request()).version, disabled.version);
+  const restored = await second.request(change(disabled, 'deepseek', {}, 'rollback'));
+  assert.equal(second.env.DOON_DEEPSEEK_API_KEY, secrets.newKey);
+  const reset = await second.request(change(restored, 'deepseek', {}, 'reset'));
+  assert.equal(second.env.DOON_DEEPSEEK_API_KEY, secrets.serverKey);
+  assert.equal(section(reset, 'deepseek').source, 'server');
+  console.log('PASS Settings recheck authorization, reject concurrent writes, redact errors and persist encrypted model settings across restarts.');
+
+  const kingdee = {
+    DOON_KINGDEE_CLIENT_SECRET: secrets.newApplication, DOON_KINGDEE_PENDING_SYNC_ENABLED: '1',
+    DOON_KINGDEE_SUPPLIER_SYNC_ENABLED: '1', DOON_KINGDEE_SUPPLIER_SCHEDULE_MODE: 'interval',
+    DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS: '120', DOON_KINGDEE_SUPPLIER_SCHEDULE_MAX_RUNS: '3',
+  };
+  const priorProbes = probes.length;
+  db.prepare("INSERT INTO records VALUES ('old', 'kingdee_pending_api_row', ?)").run(JSON.stringify({
+    clientId: environment.DOON_KINGDEE_CLIENT_ID, accountId: environment.DOON_KINGDEE_ACCOUNT_ID,
+    instanceId: environment.DOON_KINGDEE_INSTANCE_ID,
+  }));
+  const beforeSwitch = db.prepare('SELECT * FROM records').all();
+  for (const bad of [
+    {DOON_KINGDEE_INSTANCE_ID: 'another-instance'}, {DOON_KINGDEE_CLIENT_ID: 'other-client'},
+    {DOON_KINGDEE_READONLY_ENABLED: '0'}, {DOON_KINGDEE_PENDING_START_TIME: '23:50'},
+    {DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS: '59'}, {DOON_KINGDEE_PENDING_WEEKDAY: '7'},
+  ]) await rejected(second.request(change(reset, 'kingdee', {...kingdee, ...bad})), 400);
+  assert.equal(probes.length, priorProbes);
+  assert.equal(timers.size, 0);
+  const configured = await second.request(change(reset, 'kingdee', kingdee));
+  assert.equal(second.env.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
+  assert.equal(probes.at(-1).section, 'kingdee');
+  assert.equal(probes.at(-1).settings.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
+  assert.equal(timers.size, 3);
+  for (const [table, mode] of [
+    ['kingdee_supplier_catalog_schedule_status', 'interval'],
+    ['kingdee_pending_schedule_status', 'daily'],
+    ['kingdee_pending_weekly_status', 'weekly'],
+  ]) {
+    assert.equal(db.prepare('SELECT mode FROM ' + table + '_registration').get().mode, mode);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ' + table).get().n, 0);
+  }
+  const resetSchedule = await second.request(change(configured, 'kingdee', {}, 'reset'));
+  assert.equal(second.env.DOON_KINGDEE_CLIENT_SECRET, secrets.application);
+  assert.equal(timers.size, 0);
+  const scheduled = await second.request(change(resetSchedule, 'kingdee', {}, 'rollback'));
+  assert.equal(timers.size, 3);
+  assert.equal(section(scheduled, 'kingdee').source, 'web');
+  second.stop();
+  assert.equal(timers.size, 0);
+  const reopened = start();
+  assert.equal(timers.size, 3);
+  assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
+  const offline = await reopened.request(change(scheduled, 'kingdee', {
+    DOON_KINGDEE_READONLY_ENABLED: '0', DOON_KINGDEE_PENDING_SYNC_ENABLED: '0', DOON_KINGDEE_SUPPLIER_SYNC_ENABLED: '0',
+  }));
+  assert.equal(section(offline, 'kingdee').enabled, false);
+  assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, '');
+  assert.equal(timers.size, 0);
+  await reopened.request(change(offline, 'kingdee', {DOON_KINGDEE_READONLY_ENABLED: '1', DOON_KINGDEE_ACCOUNT_ID: 'other'}));
+  assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
+  reopened.stop();
+  assert.equal(timers.size, 0);
+  console.log('PASS Kingdee schedule validation, registration, stop, rollback and restart use the selected settings.');
+
+  const vault = await fs.readFile(encrypted);
+  const beforeProtection = probes.length;
+  const assertIsolated = async (options, status) => {
+    const isolated = start(options);
+    await rejected(isolated.request(), status);
+    await rejected(isolated.request(change(scheduled, 'mail', mail)), status);
+    assert.equal(isolated.env.DOON_DEEPSEEK_API_KEY, undefined);
+    assert.equal(isolated.env.IE_MAIL.configured, false);
+    assert.notEqual(isolated.env.DOON_KINGDEE_READONLY_ENABLED, '1');
+    assert.notEqual(isolated.env.DOON_KINGDEE_CLIENT_SECRET, secrets.application);
+    assert.equal(timers.size, 0);
+    isolated.stop();
+  };
+  await assertIsolated({port: 8797}, 403);
+  await assertIsolated({restricted: true}, 403);
+  assert.deepEqual(await fs.readFile(encrypted), vault);
+  vault[vault.length - 1] ^= 1;
+  await fs.writeFile(encrypted, vault);
+  await assertIsolated({}, 503);
+  assert.deepEqual(await fs.readFile(encrypted), vault);
+  assert.equal(probes.length, beforeProtection);
+  assert.equal(smtp.sent, 0);
+  assert.equal(unexpectedNetwork, 0);
+  redacted(log);
+  assert.deepEqual(db.prepare('SELECT * FROM records').all(), beforeSwitch);
+  console.log('PASS Restricted and 8797 controllers stay offline. Tampered ciphertext blocks access without activating server defaults.');
+} finally {
+  for (const controller of controllers) controller.stop();
+  globalThis.fetch = originalFetch;
+  console.error = originalError;
+  delete globalThis.__integrationTimer;
+  delete globalThis.__cancelIntegrationTimer;
+  delete globalThis.__integrationTransport;
+  db.close();
+  assert.equal(path.dirname(dataDir), root);
+  await fs.rm(dataDir, {recursive: true, force: true});
+}

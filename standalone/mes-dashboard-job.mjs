@@ -13,8 +13,9 @@ if(parentPort&&workerData?.mesTask){
  }finally{db.close();}
 }
 
-export function runMesThread(input){
- const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>name.startsWith('DOON_MES_')||name==='TZ'));
+export function runMesThread(input,settings=process.env){
+ const env=Object.fromEntries(Object.entries(settings).filter(([name,value])=>name.startsWith('DOON_MES_')&&typeof value==='string'));
+ if(process.env.TZ)env.TZ=process.env.TZ;
  env.DOON_DATA_DIR=resolve(process.env.DOON_DATA_DIR||'lan-data');
  return new Promise((done,fail)=>{
   const worker=new Worker(new URL(import.meta.url),{env,execArgv:[],workerData:{mesTask:input}});

@@ -8,7 +8,12 @@ export function createIeMailAdapter(environment=process.env,dependencies={}){
  const from=String(environment.DOON_IE_MAIL_FROM||'').trim().toLowerCase(),password=String(environment.DOON_IE_MAIL_AUTH_CODE||''),workspaceBaseUrl=baseUrl(environment.DOON_IE_WORKSPACE_URL||''),enabled=environment.DOON_IE_MAIL_ENABLED==='1';
  const configured=enabled&&safeEmail(from)&&!!password&&!!workspaceBaseUrl;
  const createTransport=dependencies.createTransport|| (async options=>(await import('nodemailer')).default.createTransport(options));
- return {configured,from:safeEmail(from)?from:'',workspaceBaseUrl,async send(payload){
+ const connect=()=>createTransport({host:'smtp.exmail.qq.com',port:465,secure:true,auth:{user:from,pass:password},tls:{minVersion:'TLSv1.2',rejectUnauthorized:true},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:45000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+ return {configured,from:safeEmail(from)?from:'',workspaceBaseUrl,async verify(){
+  if(!configured)return false;
+  const transport=await connect();
+  try{return await transport.verify();}finally{transport.close?.();}
+ },async send(payload){
   if(!configured)return {status:'failed',message:'邮件通道未配置完整；未发送。'};
   const recipients=[...(payload.to||[]),...(payload.cc||[])],attachments=payload.attachments||[];
   if(!payload.to?.length||recipients.length>100||recipients.some(v=>!safeEmail(v))||new Set(recipients.map(v=>v.toLowerCase())).size!==recipients.length||typeof payload.subject!=='string'||/[\r\n\0]/.test(payload.subject)||payload.subject.length>500||typeof payload.body!=='string'||payload.body.length>100000||!/^[-a-zA-Z0-9_]{8,160}$/.test(payload.idempotencyKey||''))return {status:'failed',message:'邮件载荷未通过校验；未发送。'};
@@ -16,7 +21,7 @@ export function createIeMailAdapter(environment=process.env,dependencies={}){
   const id=sha(payload.idempotencyKey),messageId=`<ie-${id}@${from.split('@')[1]}>`;
   let transport;
   try{
-   transport=await createTransport({host:'smtp.exmail.qq.com',port:465,secure:true,auth:{user:from,pass:password},tls:{minVersion:'TLSv1.2',rejectUnauthorized:true},connectionTimeout:15000,greetingTimeout:15000,socketTimeout:45000,logger:false,debug:false,disableFileAccess:true,disableUrlAccess:true});
+   transport=await connect();
    const result=await transport.sendMail({from,to:payload.to,cc:payload.cc||[],subject:payload.subject,text:payload.body,messageId,envelope:{from,to:recipients},attachments:attachments.map(a=>({filename:a.filename,contentType:a.contentType,content:Buffer.from(a.bytes)})),disableFileAccess:true,disableUrlAccess:true});
    const accepted=new Set((result.accepted||[]).map(v=>String(v).toLowerCase())),rejected=result.rejected||[];
    if(!rejected.length&&recipients.every(v=>accepted.has(v.toLowerCase())))return {status:'sent',providerMessageId:messageId,message:'邮件服务器已接受全部收件人；不代表收件人已阅读。'};

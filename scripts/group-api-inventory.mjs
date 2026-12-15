@@ -95,7 +95,7 @@ for(const row of config.infrastructure){
  assert(['/api/auth/','/api/cli-update/','/api/agent-schedules/'].some(p=>row.path.startsWith(p))||['/health','/api/review-mode'].includes(row.path));
  endpoints.push({...row,groups:['management'],contractStatus:'source-located-not-adapted',handler:{file:row.path.startsWith('/api/agent-schedules/')?'standalone/agent-schedules.mjs':'standalone/server.mjs',symbol:'handle'}});
 }
-assert.equal(config.infrastructure.length,28);
+assert.equal(config.infrastructure.length,30);
 assert.equal(new Set(endpoints.map(e=>e.method+' '+e.path)).size,endpoints.length,'Duplicate method/path');
 assert.equal(endpoints.length,inventory.endpointCount+config.infrastructure.length);
 const commonSchema=unwrap(proc.variables.get('processSaveSchema').initializer);

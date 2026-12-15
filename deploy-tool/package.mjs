@@ -7,7 +7,7 @@ export const serverFiles = new Set([
   'server.mjs', 'manage.mjs', 'supplier-gateway.mjs', 'employee-gateway.mjs', 'frontend-release.mjs','cli-audit.mjs',
   'supplier-catalog-worker.mjs', 'supplier-catalog-job.mjs', 'fixed-scheduler.mjs', 'fixed-schedule.mjs',
   'kingdee-pending-worker.mjs', 'kingdee-pending-job.mjs', 'mes-configuration.mjs', 'mes-dashboard-job.mjs', 'mes-config-check.mjs',
-  'deepseek-config.mjs',
+  'deepseek-config.mjs','integration-settings.mjs','integration-vault.mjs',
 ]);
 export const evidence = 'customer-price-build-evidence.json';
 export const clientFile = /^client\/(?:index\.html|frontend-build\.json|assets\/[a-zA-Z0-9_.-]+\.(?:js|css)|brand\/doon-eyewear-manufacturing\.jpg)$/;
@@ -35,6 +35,7 @@ export function checkLayout(manifest) {
   for (const part of required) {
     const filename = 'lan-dist/' + part;
     if (part === 'deepseek-config.mjs' && !Object.hasOwn(files, filename)) continue;
+    if (part.startsWith('integration-') && !files['lan-dist/integration-settings.mjs'] && !files['lan-dist/integration-vault.mjs']) continue;
     if (files[filename]?.type !== 'file') throw Error('Missing artifact: ' + part);
   }
   if (server && (!files['package.json'] || !files['package-lock.json'] || !Object.keys(files).some(k => k.startsWith('node_modules/'))))

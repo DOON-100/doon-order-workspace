@@ -18,7 +18,7 @@ const bindings = {
 };
 const runtime = ['runtime','ie-mail','auth','personnel','server','manage','frontend-release','cli-audit',
   'supplier-gateway','employee-gateway','supplier-catalog-job','kingdee-pending-job','fixed-scheduler',
-  'fixed-schedule','mes-dashboard-job','mes-config-check','deepseek-config'];
+  'fixed-schedule','mes-dashboard-job','mes-config-check','deepseek-config','integration-settings','integration-vault'];
 
 export async function buildServer({root, out}) {
   await build({entryPoints:entries, outdir:out, outExtension:{'.js':'.mjs'}, bundle:true,

@@ -5,6 +5,7 @@ import {purchaseHeaders} from './purchases';
 import {dateValue,today} from './ledger';
 import {KINGDEE_PENDING_QUANTITY_MEANING,pendingCounts,type KingdeePendingRow,type KingdeePendingMetadata,type KingdeePendingSnapshot,type KingdeePendingImport} from './kingdee-pending';
 import type {KingdeeQueryRow} from './kingdee-readonly-types';
+import {env} from 'cloudflare:workers';
 
 export const KINGDEE_SYNC_LIMIT=30;
 export const KINGDEE_SYNC_RULE='kingdee-purchase-tracking-v3';
@@ -42,8 +43,11 @@ export function classifyKingdeeRow(row:KingdeeQueryRow,id:string,index:Awaited<R
 }
 
 export function appendKingdeeView(s:State,selected:KingdeePendingSnapshot|undefined,originalRows:KingdeePendingRow[]){
- const latest=all(s,'kingdee_pending_sync_state').slice().sort((a,b)=>b.committedRevision-a.committedRevision)[0];
- const records=apiRecords(s).filter(r=>!latest||r.accountId===latest.accountId&&r.instanceId===latest.instanceId&&r.clientId===latest.clientId).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
+ const {DOON_KINGDEE_ACCOUNT_ID:accountId,DOON_KINGDEE_INSTANCE_ID:instanceId,DOON_KINGDEE_CLIENT_ID:clientId}=env as unknown as Record<string,string>;
+ const current=accountId&&instanceId&&clientId?{accountId,instanceId,clientId}:null;
+ const matches=(record:Entity,source:typeof current|Entity|undefined)=>!source||record.accountId===source.accountId&&record.instanceId===source.instanceId&&record.clientId===source.clientId;
+ const latest=all(s,'kingdee_pending_sync_state').filter(row=>matches(row,current)).sort((a,b)=>b.committedRevision-a.committedRevision)[0];
+ const records=apiRecords(s).filter(r=>matches(r,current??latest)).sort((a,b)=>a.createdAt.localeCompare(b.createdAt)||a.id.localeCompare(b.id));
  const baseHeaders=purchaseHeaders.flatMap(header=>header==='数量'?[header,'辅助单位','辅助数量','已入库数量','已入库辅助数量']:[header]);
  const extras=['入库状态','执行状态','来源类型','金蝶账套 ID','金蝶单据 ID','金蝶行 ID','行入库状态','行关闭状态','商品规格'];
  const headers=[...baseHeaders,...extras.filter(header=>!baseHeaders.includes(header))];

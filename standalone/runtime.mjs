@@ -88,7 +88,7 @@ export const env={...kingdeeReadonlyEnv,...mesReadonlyEnv,IE_MAIL:createIeMailAd
 if(['DOON_DEEPSEEK_KEY_FILE','DOON_DEEPSEEK_SECRET_FILE','DOON_DEEPSEEK_API_KEY'].some(name=>name in process.env)){
  try{
   const {deepseekApiKey}=await import('./deepseek-config.mjs');
-  Object.defineProperty(env,'DOON_DEEPSEEK_API_KEY',{value:deepseekApiKey()});
+  Object.defineProperty(env,'DOON_DEEPSEEK_API_KEY',{value:deepseekApiKey(),writable:true});
  }catch{console.warn('DeepSeek 配置无效，已停用模型请求。');}
 }
 const sha256Pattern=/^[0-9a-f]{64}$/i;

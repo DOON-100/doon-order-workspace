@@ -27,7 +27,7 @@
 
 普通成员须同时具备 MES 客户授权和中台对应客户或订单的读取权限。客户代码必须唯一对应有效客户档案，业务小组只能缩小范围。只有选择全部业务小组的内部管理员可手动同步。
 
-连接配置变化后隐藏旧来源快照。只读凭证仅保存在服务端。连接参数、班次范围、定时任务和故障排查见 [MES 接入与维护手册](mes-integration-guide.md)。
+内部管理员在「系统管理 → 系统设置 → [集成设置](../operations/integration-settings.md) → MES」管理连接、自动同步和成员授权。凭证仅保存在服务端，切换来源后隐藏旧快照。排查方法见 [MES 接入与维护手册](mes-integration-guide.md)。
 
 ## 更新与缓存
 
@@ -49,7 +49,7 @@
 
 运行 `node tests/mes-dashboard.mjs` 和 `node tests/mes-dashboard-analytics.mjs` 检查接口与指标。按[原生构建约定](../development/native-ci.md)完成隔离构建后，运行 `node standalone/test.mjs` 和 `node standalone/test-mes-dashboard-browser.mjs`。
 
-自动回归只用合成数据和临时端口。[本地预览](../development/local-test-environment.md)复用 8797，未配置凭证时显示未连接。真实 MES 联调需在能访问 MES 的服务器上进行。
+自动回归只用合成数据和临时端口。[本地预览](../development/local-test-environment.md)复用 8797，禁用 MES 接入。真实 MES 联调需在能访问 MES 的服务器上进行。
 
 ## 生产部门报表与计划管理
 

@@ -10,16 +10,16 @@
 
 ## 后台定时读取
 
-后台默认关闭，尚未因代码提交而在正式环境启用。正式发布、配置及真实账套验收按项目数据备份、回退和权限规则单独完成；不要将凭据写入仓库、命令参数、日志或网页。
+后台默认关闭。内部管理员在「[集成设置](../operations/integration-settings.md) → 金蝶」开启只读查询和供应商同步。正式发布与真实账套验收按项目备份、回退和权限规则单独完成。不要将凭据写入仓库、命令参数或日志。
 
-- `DOON_KINGDEE_READONLY_ENABLED=1` 及既有私有的 `DOON_KINGDEE_CLIENT_ID`、`DOON_KINGDEE_CLIENT_SECRET`、`DOON_KINGDEE_INSTANCE_ID`、`DOON_KINGDEE_ACCOUNT_ID`：管理员确认正式应用、实例和账套后在服务器的私有环境中配置。Windows DPAPI 文件不能直接搬到 Linux。接入资料曾经暴露，正式使用前轮换 Client Secret 并更新私有配置。
-- `DOON_KINGDEE_SUPPLIER_SYNC_ENABLED=1`：仅服务器管理员明确设置后启用；未设置时不会启动。
+- 只读连接与应用、实例、账套沿用[金蝶接入配置](kingdee-readonly-query.md#接入配置)。接入资料曾经暴露，正式使用前轮换 Client Secret 并更新私有配置。
+- 服务器初始值 `DOON_KINGDEE_SUPPLIER_SYNC_ENABLED=1` 表示启用供应商同步。
 - `DOON_KINGDEE_SUPPLIER_SCHEDULE_MODE`：`daily`（默认）或 `interval`。默认按北京时间每天 07:00 执行一次，与服务器系统时区无关；首次启用在下一个时刻运行，不因启动立刻执行。
 - `DOON_KINGDEE_SUPPLIER_SYNC_START_TIME`（默认 `07:00`）、`DOON_KINGDEE_SUPPLIER_SYNC_EVERY_DAYS`（默认 `1`，范围 1–365）、`DOON_KINGDEE_SUPPLIER_SYNC_DAILY_COUNT`（默认 `1`，范围 1–24）和 `DOON_KINGDEE_SUPPLIER_SYNC_SPACING_MINUTES`（默认 `60`，范围 1–1440）：调整固定时间的日期频率和每日次数，所有执行时刻必须落在同一天。
-- `interval` 模式使用 `DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS`（默认 86400，范围 60–86400）和 `DOON_KINGDEE_SUPPLIER_SCHEDULE_MAX_RUNS`（默认 0 表示不限，1–1000000 限定启用上限后的累计尝试次数）。次数包含失败，按账套持久化到独立任务状态；达到上限后停止执行。新增任务必须通过代码注册固定执行函数及独立状态表，不接受网页输入或任意命令。
+- `interval` 模式使用 `DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS`（默认 86400，范围 60–86400）和 `DOON_KINGDEE_SUPPLIER_SCHEDULE_MAX_RUNS`（默认 0 表示不限，1–1000000 限定启用上限后的累计尝试次数）。次数包含失败，按账套持久化到独立任务状态，达到上限后停止执行。网页只能修改已登记任务的参数，新增任务须通过代码注册固定执行函数及独立状态表。
 - 已执行任务在重启后按持久化状态续跑；停机错过多个时刻只补跑一次，失败算一次尝试，不连续重试。每次仍只查询当时最近 24 小时，超过窗口的新增需另行核查。供应商专用入口及只读验收模式不会启动；配置无效时暂停调度，业务服务仍可运行。
 
-运行配置在服务启动时读取；调整模式、频率或次数后，需要按正常发布流程更新配置并重启相应服务。本次源码修改不自动部署或启用任务。
+网页保存后立即更新计划。点「恢复服务器配置」会将整个金蝶分区切回服务启动时加载的值。
 
 多进程通过同一服务数据库的 SQLite 租约和递增 fencing 控制并发，最终提交事务重新检查租约与业务修订号；手动更新和后台共用租约。后台以独立服务身份记录审计，不伪装员工；页面不显示后台执行过程。“最近留存批次”不一定是最近一次读取，因为无变化的后台读取不重复产生业务批次。状态绑定到应用、实例及账套，不能用另一账套的结果判断当前状态；失败时由管理员检查服务日志。
 

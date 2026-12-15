@@ -1,5 +1,7 @@
 import http from 'node:http';
 import {createCliAudit} from './cli-audit.mjs';
+import {createIntegrationSettings} from './integration-settings.mjs';
+import {personnelTypeOf} from './personnel.mjs';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,27 +51,8 @@ if(reviewMode){
 const {session,flushSessionActivity,publicSession,login,logout,changePassword,createAccount,resetPassword,revokeInactiveSessions,supplierSessionName,authHistory,cliSessionOptions,cliSessionPolicy}=await import('./auth.mjs');
 const api=await import('./workspace-api.mjs');
 const cliLog=reviewMode||supplierOnly?null:createCliAudit(db,api.cliRegistry);
-let supplierCatalogScheduler=null;
-if(process.env.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED==='1'){
- if(supplierOnly||reviewMode){runtime.env.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED='0';console.error('当前入口未启动金蝶供应商定时同步。');}
- else try{const {supplierCatalogScheduleConfig,createSupplierCatalogScheduler}=await import('./supplier-catalog-job.mjs');const config=supplierCatalogScheduleConfig();supplierCatalogScheduler=createSupplierCatalogScheduler({db,config,runWorker:(await import('./supplier-catalog-worker.mjs')).runKingdeeSupplierCatalogWorker});}
- catch{runtime.env.DOON_KINGDEE_SUPPLIER_SYNC_ENABLED='0';console.error('金蝶供应商定时同步未启动，请检查服务端配置。');}
-}
-let kingdeePendingScheduler=null;
-if(process.env.DOON_KINGDEE_PENDING_SYNC_ENABLED==='1'){
- if(supplierOnly||reviewMode){runtime.env.DOON_KINGDEE_PENDING_SYNC_ENABLED='0';console.error('当前入口未启动金蝶采购未上货定时同步。');}
- else try{const {kingdeePendingScheduleConfig,createKingdeePendingScheduler}=await import('./kingdee-pending-job.mjs');kingdeePendingScheduler=createKingdeePendingScheduler({db,config:kingdeePendingScheduleConfig(),runWorker:(await import('./kingdee-pending-worker.mjs')).runKingdeePendingWorker});}
- catch{runtime.env.DOON_KINGDEE_PENDING_SYNC_ENABLED='0';console.error('金蝶采购未上货定时同步未启动，请检查服务端配置。');}
-}
-let mesDashboardScheduler=null;
-if(process.env.DOON_MES_SYNC_ENABLED==='1'){
- if(supplierOnly||reviewMode){runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('当前入口未启动 MES 定时同步。');}
- else try{
-  const {mesDashboardScheduleConfig,createMesDashboardScheduler,runMesThread}=await import('./mes-dashboard-job.mjs');
-  mesDashboardScheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(),runWorker:input=>api.runMesDashboardWorker(input,runMesThread)});
- }
- catch{runtime.env.DOON_MES_SYNC_ENABLED='0';console.error('MES 定时同步未启动，请检查服务端配置。');}
-}
+const integrations=createIntegrationSettings({dataDir,db,env:runtime.env,api,port,restricted:supplierOnly||reviewMode});
+let activeWrites=0;
 const scheduleConfig=await scheduleBridgeConfig();
 if(scheduleConfig&&(supplierOnly||reviewMode))throw Error('此入口不允许启用后台只读调度');
 const scheduleBridge=scheduleConfig?createScheduleBridge({db,config:scheduleConfig,currentForOwner:async ownerId=>{
@@ -188,7 +171,16 @@ async function handle(req,res){
        response=reply({service:'度昂订单协作中台 · 内网版',serverTime:new Date().toISOString(),uptimeSeconds:Math.floor(process.uptime()),runtime:process.versions.node,database:'SQLite WAL',databaseReady:!!db.prepare('SELECT 1 ok').get().ok,revision:db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").get().revision,backup:saved?{at:saved.at,integrity:saved.integrity}:null});
       }else {
       if(current.member.role!=='admin')fail('需要管理员权限。',403);
-      if(action==='accounts'&&req.method==='GET')response=reply({accounts:db.prepare('SELECT id,username,member_id,must_change,created_at FROM local_accounts').all()});
+      if(action==='integrations'&&['GET','POST'].includes(req.method)){
+       if(url.search||size>131072||req.method==='POST'&&!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))fail('集成请求格式无效。');
+       if(!secure&&(!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)))fail('请使用 HTTPS 管理集成。',403);
+       const authorize=()=>{
+        const fresh=session(request,authOptions);
+        if(!fresh||fresh.digest!==current.digest||fresh.account.must_change||fresh.member.role!=='admin'||personnelTypeOf(fresh.member)!=='internal'||fresh.sessionCookieName===cliSessionOptions(authOptions).cookieName)fail('仅内部管理员可使用网页管理集成。',403);
+        return fresh.member;
+       };
+       response=reply(await integrations.handle(req.method==='POST'?await authInput():undefined,authorize,()=>activeWrites>0));
+      }else if(action==='accounts'&&req.method==='GET')response=reply({accounts:db.prepare('SELECT id,username,member_id,must_change,created_at FROM local_accounts').all()});
       else if(action==='history'&&req.method==='GET')response=reply(authHistory(url.searchParams));
       else if(cliLog&&action==='cli-history'&&req.method==='GET')response=reply(cliLog.history(url.searchParams));
       else if(action==='accounts'&&req.method==='POST')response=reply(await createAccount(await authInput(),current.member));
@@ -207,7 +199,12 @@ async function handle(req,res){
     if(reviewMode&&req.method==='POST'){
      if(action!=='enroll'||!current.member.active||!current.member.userId||current.member.userId!==current.identity.userId)fail(reviewMessage,403);
      response=reply({ok:true,readOnly:true});
-    }else response=await context.run(current,()=>api[req.method==='POST'?'POST':'GET'](request,{params:Promise.resolve({action})}));
+    }else{
+     const write=req.method==='POST';
+     if(write)activeWrites++;
+     try{response=await context.run(current,()=>api[write?'POST':'GET'](request,{params:Promise.resolve({action})}));}
+     finally{if(write)activeWrites--;}
+    }
     if(!reviewMode&&req.method==='POST'&&response.ok&&['admin','pmc'].includes(current.member.role))revokeInactiveSessions();
    }else fail('接口不存在。',404);
   }else{
@@ -271,10 +268,8 @@ server.on('error',e=>{console.error(e.code==='EADDRINUSE'?'网站已在运行，
 server.listen(port,host,async()=>{
  const status={pid:process.pid,port,startedAt:new Date().toISOString(),localUrl:`${protocol}://${host==='::1'?'[::1]':'127.0.0.1'}:${port}`,...(reviewMode?{mode:'review',readOnly:true,asOf:reviewAsOf}:supplierOnly?{mode:'supplier',publicOrigin:gateway.origin}:employeeGateway?{mode:'employee',publicOrigin:employeeGateway.origin}:{lanUrls:addresses.map(a=>`${protocol}://${a}:${port}`)})};
  await fs.writeFile(path.join(dataDir,reviewMode?'review-server-status.json':supplierOnly?'supplier-server-status.json':'server-status.json'),JSON.stringify(status,null,2));console.log(JSON.stringify(status));
- supplierCatalogScheduler?.start();
- kingdeePendingScheduler?.start();
- mesDashboardScheduler?.start();
+ integrations.start();
  if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1')makeBackup().catch(e=>console.error('启动备份失败',e.message));
 });
 if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1'){const timer=setInterval(()=>makeBackup().catch(e=>console.error('自动备份失败',e.message)),24*3600000);timer.unref();}
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{supplierCatalogScheduler?.stop();kingdeePendingScheduler?.stop();mesDashboardScheduler?.stop();server.close(()=>{flushSessionActivity();db.close();process.exit(0);});});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{integrations.stop();server.close(()=>{flushSessionActivity();db.close();process.exit(0);});});

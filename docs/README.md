@@ -28,6 +28,7 @@
 
 | 功能区 | 手册 |
 | --- | --- |
+| 系统管理 | [集成设置](operations/integration-settings.md) |
 | 金蝶订单 | [采购同步](integrations/kingdee-readonly-query.md) · [销售订单](integrations/kingdee-sales-orders.md) |
 | 金蝶档案 | [供应商来源](integrations/kingdee-supplier-readonly.md) · [桌面工作台](../desktop/kingdee-workbench/README.md) |
 | MES 接入 | [LightMES 接入与维护](mes/mes-integration-guide.md) · [指标字段映射](mes/mes-metric-mapping.md) |

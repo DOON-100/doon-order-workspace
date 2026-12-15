@@ -3,7 +3,7 @@ import {mesHistoryPolicy} from './mes-dashboard-history';
 
 export type MesConfig={baseUrl:string;keyId:string;secret:string;statuses:number[];departmentId:number|null;shiftStart:string;shiftEnd:string};
 export type MesSettings=Record<string,unknown>;
-const missingAccess='尚未配置 MES 只读凭证。请由管理员在服务端私有配置中设置 AccessKeyId、AccessKeySecret。';
+const missingAccess='尚未配置 MES 只读凭证。请联系管理员在系统设置的集成设置中配置。';
 const invalid=(message:string)=>({config:null,message});
 
 function access(e:MesSettings){

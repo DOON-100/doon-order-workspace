@@ -132,7 +132,7 @@
 | GET | `read-version` | 查询/历史/能力 | [GET:325](../../app/api/workspace/%5Baction%5D/route.ts#L325) | [app/workspace-read-queue.ts:102](../../app/workspace-read-queue.ts#L102) |
 | POST | `review` | 专用业务动作 | [POST:511](../../app/api/workspace/%5Baction%5D/route.ts#L511) | [app/customer-quote-panel.tsx:234](../../app/customer-quote-panel.tsx#L234) |
 | POST | `task` | 专用业务动作 | [POST:480](../../app/api/workspace/%5Baction%5D/route.ts#L480) | [app/customer-project-entry-forms.ts:30](../../app/customer-project-entry-forms.ts#L30) |
-| GET | `template` | 读取/文件/导出 | [workspaceGet:316](../../app/api/workspace/%5Baction%5D/route.ts#L316) | [app/handoff-framework-panel.tsx:59](../../app/handoff-framework-panel.tsx#L59) |
+| GET | `template` | 读取/文件/导出 | [workspaceGet:316](../../app/api/workspace/%5Baction%5D/route.ts#L316) | [app/handoff-framework-panel.tsx:67](../../app/handoff-framework-panel.tsx#L67) |
 
 <a id="module-2"></a>
 
@@ -301,10 +301,10 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| POST | `kingdee-pending-commit` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:37](../../lib/kingdee-pending-api.ts#L37) | 未找到精确静态引用；不能据此认定未使用 |
+| POST | `kingdee-pending-commit` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:39](../../lib/kingdee-pending-api.ts#L39) | 未找到精确静态引用；不能据此认定未使用 |
 | GET | `kingdee-pending-data` | 查询/历史/能力 | [kingdeePendingGet:14](../../lib/kingdee-pending-api.ts#L14) | [app/kingdee-pending-dashboard-panel.tsx:111](../../app/kingdee-pending-dashboard-panel.tsx#L111) |
 | GET | `kingdee-pending-file` | 读取/文件/导出 | [kingdeePendingGet:14](../../lib/kingdee-pending-api.ts#L14) | [app/kingdee-pending-panel.tsx:106](../../app/kingdee-pending-panel.tsx#L106) |
-| POST | `kingdee-pending-preview` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:37](../../lib/kingdee-pending-api.ts#L37) | 未找到精确静态引用；不能据此认定未使用 |
+| POST | `kingdee-pending-preview` | 解析/预览/导入（不能假定无副作用） | [kingdeePendingPost:39](../../lib/kingdee-pending-api.ts#L39) | 未找到精确静态引用；不能据此认定未使用 |
 
 <a id="module-12"></a>
 
@@ -460,14 +460,14 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:290](../../app/sales-order-entry-panel.tsx#L290) |
-| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:478](../../app/sales-order-entry-panel.tsx#L478) |
-| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:32](../../app/sales-order-entry-panel.tsx#L32) |
-| GET | `sales-entry-glossary` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-history.tsx:116](../../app/sales-order-entry-history.tsx#L116) |
-| GET | `sales-entry-number` | 查询/历史/能力 | [salesEntryGet:115](../../lib/sales-order-entry-api.ts#L115) | [app/sales-order-entry-panel.tsx:158](../../app/sales-order-entry-panel.tsx#L158) |
-| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:527](../../app/sales-order-entry-panel.tsx#L527) |
-| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:349](../../lib/sales-order-entry-api.ts#L349) | [app/sales-order-entry-panel.tsx:446](../../app/sales-order-entry-panel.tsx#L446) |
+| GET | `sales-entry` | 查询/历史/能力 | [salesEntryGet:110](../../lib/sales-order-entry-api.ts#L110) | [app/sales-order-entry-panel.tsx:262](../../app/sales-order-entry-panel.tsx#L262) |
+| POST | `sales-entry-approve` | 专用业务动作 | [salesEntryPost:286](../../lib/sales-order-entry-api.ts#L286) | [app/sales-order-entry-panel.tsx:406](../../app/sales-order-entry-panel.tsx#L406) |
+| GET | `sales-entry-detail` | 查询/历史/能力 | [salesEntryGet:110](../../lib/sales-order-entry-api.ts#L110) | [app/sales-order-entry-panel.tsx:35](../../app/sales-order-entry-panel.tsx#L35) |
+| GET | `sales-entry-glossary` | 查询/历史/能力 | [salesEntryGet:110](../../lib/sales-order-entry-api.ts#L110) | [app/sales-order-entry-history.tsx:120](../../app/sales-order-entry-history.tsx#L120) |
+| POST | `sales-entry-glossary` | 专用业务动作 | [salesEntryPost:286](../../lib/sales-order-entry-api.ts#L286) | [app/sales-order-entry-history.tsx:120](../../app/sales-order-entry-history.tsx#L120) |
+| GET | `sales-entry-number` | 查询/历史/能力 | [salesEntryGet:110](../../lib/sales-order-entry-api.ts#L110) | [app/sales-order-entry-panel.tsx:128](../../app/sales-order-entry-panel.tsx#L128) |
+| POST | `sales-entry-status` | 专用业务动作 | [salesEntryPost:286](../../lib/sales-order-entry-api.ts#L286) | [app/sales-order-entry-panel.tsx:438](../../app/sales-order-entry-panel.tsx#L438) |
+| POST | `sales-entry-translate` | 专用业务动作 | [salesEntryPost:286](../../lib/sales-order-entry-api.ts#L286) | [app/sales-order-entry-panel.tsx:372](../../app/sales-order-entry-panel.tsx#L372) |
 
 <a id="module-23"></a>
 
@@ -846,20 +846,20 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| POST | `framework-account-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:62](../../app/handoff-framework-panel.tsx#L62) |
-| GET | `framework-channel-context` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:108](../../app/handoff-framework-panel.tsx#L108) |
-| GET | `framework-channel-history` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:108](../../app/handoff-framework-panel.tsx#L108) |
-| GET | `framework-channels` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:42](../../app/handoff-framework-panel.tsx#L42) |
-| POST | `framework-config-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:61](../../app/handoff-framework-panel.tsx#L61) |
-| GET | `framework-knowledge` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:72](../../app/handoff-framework-panel.tsx#L72) |
-| GET | `framework-knowledge-document` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:74](../../app/handoff-framework-panel.tsx#L74) |
-| POST | `framework-message-bind` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:101](../../app/handoff-framework-panel.tsx#L101) |
-| POST | `framework-message-link` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:110](../../app/handoff-framework-panel.tsx#L110) |
-| POST | `framework-message-process` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:101](../../app/handoff-framework-panel.tsx#L101) |
-| POST | `framework-message-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:102](../../app/handoff-framework-panel.tsx#L102) |
+| POST | `framework-account-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:70](../../app/handoff-framework-panel.tsx#L70) |
+| GET | `framework-channel-context` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:116](../../app/handoff-framework-panel.tsx#L116) |
+| GET | `framework-channel-history` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:116](../../app/handoff-framework-panel.tsx#L116) |
+| GET | `framework-channels` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:45](../../app/handoff-framework-panel.tsx#L45) |
+| POST | `framework-config-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:69](../../app/handoff-framework-panel.tsx#L69) |
+| GET | `framework-knowledge` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:80](../../app/handoff-framework-panel.tsx#L80) |
+| GET | `framework-knowledge-document` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:82](../../app/handoff-framework-panel.tsx#L82) |
+| POST | `framework-message-bind` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:109](../../app/handoff-framework-panel.tsx#L109) |
+| POST | `framework-message-link` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:118](../../app/handoff-framework-panel.tsx#L118) |
+| POST | `framework-message-process` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:109](../../app/handoff-framework-panel.tsx#L109) |
+| POST | `framework-message-save` | 保存（具体新增/修改见实现） | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-framework-panel.tsx:110](../../app/handoff-framework-panel.tsx#L110) |
 | POST | `framework-notice-receive` | 专用业务动作 | [frameworkPost:93](../../lib/handoff-framework-api.ts#L93) | [app/handoff-workbench-panel.tsx:34](../../app/handoff-workbench-panel.tsx#L34) |
 | GET | `framework-notices` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-workbench-panel.tsx:25](../../app/handoff-workbench-panel.tsx#L25) |
-| GET | `framework-settings` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:31](../../app/handoff-framework-panel.tsx#L31) |
+| GET | `framework-settings` | 查询/历史/能力 | [frameworkGet:52](../../lib/handoff-framework-api.ts#L52) | [app/handoff-framework-panel.tsx:32](../../app/handoff-framework-panel.tsx#L32) |
 
 <a id="module-46"></a>
 

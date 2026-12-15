@@ -1,0 +1,43 @@
+[data-integration-settings] {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-integration-settings] fieldset {
+  min-width: 0;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+[data-integration-settings] legend {
+  padding-right: 12px;
+  font-weight: 600;
+}
+
+[data-integration-settings] .wide {
+  grid-column: 1 / -1;
+}
+
+[data-integration-settings] .hf-form-grid {
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  [data-integration-settings] .integration-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+[data-integration-settings] .integration-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+[data-integration-settings] .integration-notice {
+  color: var(--success-fg);
+}

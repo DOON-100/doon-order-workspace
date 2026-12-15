@@ -1,3 +1,4 @@
+import {buildServer} from './build-server.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -9,8 +10,7 @@ import {supplierGatewayConfig,supplierEndpoint} from './supplier-gateway.mjs';
 const dir=await fs.mkdtemp(path.resolve('test-output/supplier-gateway-'));
 const build=path.join(dir,'build'),dataDir=path.join(dir,'data'),publicOrigin='https://supplier.test';
 await fs.mkdir(build,{recursive:true});await fs.mkdir(path.join(build,'client','assets'),{recursive:true});
-for(const file of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','cli-audit.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs','agent-schedules.mjs'])await fs.copyFile(path.resolve('standalone',file),path.join(build,file));
-await fs.cp(path.resolve('standalone/schedule-engine'),path.join(build,'schedule-engine'),{recursive:true});
+await buildServer({root:process.cwd(),out:build});
 await fs.writeFile(path.join(build,'client','index.html'),'<html><body>synthetic supplier portal</body></html>');
 await fs.writeFile(path.join(build,'client','assets','test.js'),'/* synthetic asset */');
 await fs.writeFile(path.join(build,'workspace-api.mjs'),`import {context,db,saveRecords} from './runtime.mjs';
@@ -20,7 +20,7 @@ export async function POST(req,ctx){const {action}=await ctx.params;const body=a
 await fs.writeFile(path.join(build,'seed.mjs'),`import {db,saveRecords,memberFor} from './runtime.mjs';import {createAccount} from './auth.mjs';
 saveRecords([{id:'supplier_alpha',kind:'supplier',name:'Synthetic Alpha',active:true},{id:'supplier_inactive',kind:'supplier',name:'Synthetic Inactive',active:false}]);
 const admin=await createAccount({username:'admin',name:'Synthetic Admin',role:'admin',password:'Synthetic-Admin-2026!'},null,{owner:true});db.prepare('UPDATE local_accounts SET must_change=0 WHERE member_id=?').run(admin.memberId);console.log(JSON.stringify(admin));db.close();`);
-const baseEnv={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_KINGDEE_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1'};
+const baseEnv={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_(KINGDEE|MES|IE|DEEPSEEK)_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1'};
 delete baseEnv.DOON_TLS_CERT;delete baseEnv.DOON_TLS_KEY;delete baseEnv.DOON_SERVER_MODE;delete baseEnv.DOON_SUPPLIER_PUBLIC_ORIGIN;
 const seeded=JSON.parse(execFileSync(process.execPath,[path.join(build,'seed.mjs')],{env:baseEnv,encoding:'utf8',stdio:['ignore','pipe','pipe']}));
 async function freePort(){return new Promise((resolve,reject)=>{const server=net.createServer();server.on('error',reject);server.listen(0,'127.0.0.1',()=>{const port=server.address().port;server.close(()=>resolve(port));});});}

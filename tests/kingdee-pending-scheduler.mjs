@@ -209,6 +209,11 @@ try{
  const oldest=structuredClone(olderRow);oldest.row.values[1]=dayAtOffset(-400);
  const foreignOld=structuredClone(oldest);foreignOld.accountId='other';foreignOld.row.values[1]=dayAtOffset(-500);
  const state={revision:0,records:[oldest,foreignOld,rows().find(r=>r.kind==='kingdee_pending_sync_state')]};
+ const foreignMarker={...state.records[2],accountId:'other',committedRevision:state.records[2].committedRevision+1};
+ const boundView=appendKingdeeView({...state,records:[...state.records,foreignMarker]},undefined,[]);
+ assert.equal(boundView.rows.length,1);
+ assert.equal(boundView.rows[0].values[boundView.headers.indexOf('金蝶账套 ID')],sameAccount.accountId);
+ assert.equal(appendKingdeeView({...state,records:[foreignOld,foreignMarker]},undefined,[]).rows.length,0);
  assert.equal(kingdeePendingWindow(state,sameAccount,Date.now(),true).start,dayAtOffset(-400));
  assert.equal(kingdeePendingWindow(state,sameAccount,Date.now()).start,latestStart);
  mode='receipt-linked';assert.equal((await run({requestId:randomUUID(),lease})).changed,1);assert.deepEqual(linkedAmounts(),['9.6','19.05']);

@@ -68,5 +68,5 @@ export function createFixedScheduler({db,config,runWorker,leaseTable,statusTable
  }
  function start(){if(!stopped)return;registeredAt=registrationTime();stopped=false;schedule();}
  function stop(){stopped=true;if(timer){timers.clearTimeout(timer);timer=null;}if(heartbeat){clearInterval(heartbeat);heartbeat=null;}if(active)try{release(active);}catch{}}
- return {start,stop,runOnce};
+ return {start,stop,runOnce,get running(){return running;}};
 }

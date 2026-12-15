@@ -23,7 +23,9 @@ export async function kingdeePendingGet(action:string,req:Request,s:State,m:Memb
   return new Response(source.body,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(selected.metadata.filename)}`,'Cache-Control':'no-store','Vary':businessTeamHeader,'X-Content-Type-Options':'nosniff'}});
  }
  if(!id&&(apiRecords(s).length||all(s,'kingdee_pending_sync_state').length)){
-  const combined=appendKingdeeView(s,undefined,[]),visible=visibleKingdeePending(s,m,combined.headers,combined.rows,teamId);
+  const combined=appendKingdeeView(s,undefined,[]);
+  if(!combined.rows.length&&!combined.metadata.syncMode)return json({snapshot:null,canImport:broad(m),canDownloadOriginal:false,history:[]});
+  const visible=visibleKingdeePending(s,m,combined.headers,combined.rows,teamId);
   const response=json({snapshot:{...combined,rows:visible.rows,metadata:pendingMetadata(combined.metadata,combined.headers,visible.rows,visible.full)},canImport:broad(m),canDownloadOriginal:false,history:[]});
   response.headers.set('Vary',businessTeamHeader);return response;
  }

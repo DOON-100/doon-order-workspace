@@ -102,6 +102,13 @@ try {
     assert.throws(()=>checkLayout({...release,mode:mode==='frontend'?'combined':'frontend'}));
     assert.throws(()=>checkLayout({...release,mode:'invalid'}));
     assert.throws(()=>checkLayout({...release,apiVersion:null}));
+    if(mode!=='frontend'){
+      const files={...release.files};
+      delete files['lan-dist/integration-vault.mjs'];
+      assert.throws(()=>checkLayout({...release,files}),/Missing artifact: integration-vault/);
+      delete files['lan-dist/integration-settings.mjs'];
+      assert.equal(checkLayout({...release,files}),mode);
+    }
     const py=process.platform==='win32'?'python':'python3';
     const zip=path.join(root,mode+'.zip');
     const pack=async()=>{

@@ -195,6 +195,8 @@
     {"method": "POST", "path": "/api/auth/logout", "object": "注销", "boundary": "application-only"},
     {"method": "POST", "path": "/api/auth/password", "object": "本人改密", "boundary": "application-only"},
     {"method": "GET", "path": "/api/auth/maintenance", "object": "运行状态", "boundary": "human-admin-flow"},
+    {"method": "GET", "path": "/api/auth/integrations", "object": "集成设置与同步状态", "boundary": "human-admin-flow"},
+    {"method": "POST", "path": "/api/auth/integrations", "object": "测试、保存和恢复集成配置", "boundary": "human-admin-flow"},
     {"method": "GET", "path": "/api/auth/accounts", "object": "账号目录", "boundary": "human-admin-flow"},
     {"method": "POST", "path": "/api/auth/accounts", "object": "创建账号", "boundary": "human-admin-flow"},
     {"method": "GET", "path": "/api/auth/history", "object": "登录历史", "boundary": "human-admin-flow"},

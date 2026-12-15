@@ -4,13 +4,11 @@ import path from 'node:path';
 import {spawn,spawnSync} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
-import {build} from 'esbuild';
+import {buildServer} from './build-server.mjs';
 
 await fs.mkdir('test-output',{recursive:true});const root=await fs.mkdtemp(path.resolve('test-output/price-archive-')),buildDir=path.join(root,'build'),dataDir=path.join(root,'data'),sourceRoot=path.join(root,'sources');
 await fs.mkdir(buildDir);await fs.mkdir(path.join(dataDir,'files'),{recursive:true});await fs.mkdir(sourceRoot);
-for(const name of ['runtime.mjs','ie-mail.mjs','auth.mjs','personnel.mjs','cli-audit.mjs','server.mjs','supplier-gateway.mjs','employee-gateway.mjs'])await fs.copyFile(path.join('standalone',name),path.join(buildDir,name));
-await build({entryPoints:['standalone/agent-schedules.mjs'],outfile:path.join(buildDir,'agent-schedules.mjs'),bundle:true,platform:'node',format:'esm',packages:'external'});
-await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:path.join(buildDir,'workspace-api.mjs'),bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'standalone-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
+await buildServer({root:process.cwd(),out:buildDir});
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort((a,b)=>a.localeCompare(b)).map(k=>[k,canonical(v[k])])):v;
 const at='2026-01-01T00:00:00.000Z',owner={id:'member_owner',kind:'member',name:'Synthetic Owner',email:'owner@test.invalid',userId:'local_owner',role:'admin',active:true,owner:true,customers:[],createdAt:at},sales={...owner,id:'member_sales',name:'Synthetic Sales',email:'sales@test.invalid',userId:'local_sales',role:'sales',owner:false},manager={...sales,id:'member_quote_manager',name:'Synthetic Quote Manager',email:'manager@test.invalid',userId:'local_manager'};
 const customer={id:'customer_synthetic',kind:'customer_account',customer:'Synthetic Customer',customerCode:'SYNTH',salesName:'Synthetic Sales',serviceName:'',pmcName:'',active:true,notes:'',version:1,createdAt:at,updatedAt:at,updatedBy:owner.name};
@@ -21,7 +19,7 @@ for(const [m,name] of [[owner,'owner'],[sales,'sales'],[manager,'manager']])seed
 const records=()=>{const db=new DatabaseSync(dbPath,{readOnly:true});try{return db.prepare('SELECT id,kind,data FROM records ORDER BY id').all();}finally{db.close();}};
 const original=records(),bytes=Buffer.from('%PDF-1.7\nSynthetic immutable original');await fs.writeFile(path.join(sourceRoot,'source.pdf'),bytes);
 const refs=[{fileId:'file-a',sheet:'Synthetic Sheet',cell:'C7',page:null}],dataset={schemaVersion:1,customer:{code:'SYNTH',name:'Synthetic Customer'},files:[{id:'file-a',relativePath:'source.pdf',sha256:hash(bytes),category:'invoice',status:'included'}],products:[{id:'product-a',factoryModel:'MODEL-SYNTH',customerModel:'CUSTOMER-SYNTH',sku:'SKU-SYNTH',sourceRefs:refs}],prices:[{id:'price-a',productId:'product-a',scope:'sku',documentType:'invoice',documentNo:'INVOICE-SYNTH',version:'1',documentDate:'2026-01-01',currency:'USD',unit:'pair',configuration:'RX',invoiceKind:'proforma',quantity:100,quantityMin:null,quantityMax:null,quantityBasis:'per colour',unitPrice:1.25,toolingFee:null,otherCharges:null,terms:'FOB synthetic',reviewStatus:'needs_review',sentStatus:'unknown',sourceRefs:refs,notes:null}],issues:[]};
-const datasetPath=path.join(root,'dataset.json'),configPath=path.join(root,'config.json'),env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_KINGDEE_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:dataDir};
+const datasetPath=path.join(root,'dataset.json'),configPath=path.join(root,'config.json'),env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_(KINGDEE|MES|IE|DEEPSEEK)_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:dataDir};
 function run(script,args,success=true){const result=spawnSync(process.execPath,[script,...args],{env,encoding:'utf8',windowsHide:true});assert.equal(result.status===0,success,result.stderr||result.stdout);return result.status===0?JSON.parse(result.stdout.trim()):result;}
 let passed=0;const pass=name=>{passed++;console.log('PASS '+name);};
 await fs.writeFile(datasetPath,JSON.stringify(dataset));const importArgs=['--build-dir',buildDir,'--dataset',datasetPath,'--customer-id',customer.id];

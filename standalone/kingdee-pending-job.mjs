@@ -6,8 +6,8 @@ export function kingdeePendingScheduleConfig(env=process.env){
  if(env.DOON_KINGDEE_PENDING_SYNC_ENABLED!=='1')return null;
  const bindingHash=createHash('sha256').update(JSON.stringify(['kingdee-pending-schedule-v1',env.DOON_KINGDEE_CLIENT_ID||'',env.DOON_KINGDEE_INSTANCE_ID||'',env.DOON_KINGDEE_ACCOUNT_ID||''])).digest('hex');
  return {
-  schedule:dailySchedule({start:'08:00',count:2,spacingMinutes:240}),
-  weekly:weeklySchedule({weekday:6,start:'22:00',retryMinutes:30}),
+  schedule:dailySchedule({start:env.DOON_KINGDEE_PENDING_START_TIME??'08:00',count:Number(env.DOON_KINGDEE_PENDING_DAILY_COUNT??2),spacingMinutes:Number(env.DOON_KINGDEE_PENDING_SPACING_MINUTES??240)}),
+  weekly:weeklySchedule({weekday:Number(env.DOON_KINGDEE_PENDING_WEEKDAY??6),start:env.DOON_KINGDEE_PENDING_WEEKLY_TIME??'22:00',retryMinutes:Number(env.DOON_KINGDEE_PENDING_RETRY_MINUTES??30)}),
   leaseMs:45000,renewMs:10000,bindingHash
  };
 }
@@ -22,6 +22,7 @@ export function createKingdeePendingScheduler(options){
  return {
   start(){daily.start();weekly.start();},
   stop(){daily.stop();weekly.stop();},
+  get running(){return daily.running||weekly.running;},
   runOnce:daily.runOnce
  };
 }
