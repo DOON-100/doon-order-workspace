@@ -19,5 +19,5 @@
     "package:windows": "npm run build && npm run docs:check && node scripts/package-windows.mjs"
   },
   "dependencies": {"commander": "15.0.0"},
-  "devDependencies": {"@types/node": "22.19.19", "typescript": "5.9.3"}
+  "devDependencies": {"@types/node": "22.19.19", "esbuild": "0.28.0", "typescript": "5.9.3"}
 }

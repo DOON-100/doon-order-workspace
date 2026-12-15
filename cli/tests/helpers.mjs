@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
+import {build} from 'esbuild';
 import {StateStore} from '../dist/state.js';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -39,9 +40,12 @@ export function withFixtureDatabase(file, work) {
 export async function stageNativeRuntime(target, builtRuntime) {
   const source = builtRuntime ?? path.join(root, 'standalone');
   const modules = ['runtime', 'ie-mail', 'auth', 'personnel', 'server', 'cli-audit', 'supplier-gateway',
-    'employee-gateway', 'agent-schedules', 'supplier-catalog-job', 'fixed-scheduler', 'fixed-schedule'];
-  if (builtRuntime) modules.push('workspace-api');
+    'employee-gateway', 'agent-schedules', 'supplier-catalog-job', 'fixed-scheduler', 'fixed-schedule',
+    'kingdee-pending-job', 'integration-settings', 'integration-vault', 'mes-dashboard-job', 'deepseek-config'];
   await fs.mkdir(path.join(target, 'client'), {recursive: true});
+  if (builtRuntime) modules.push('workspace-api', 'mes-configuration');
+  else await build({absWorkingDir:root, entryPoints:['lib/mes-dashboard-config.ts'],
+    outfile:path.join(target, 'mes-configuration.mjs'), bundle:true, format:'esm', platform:'node', alias:{'@':root}});
   for (const name of modules) await fs.copyFile(path.join(source, name + '.mjs'), path.join(target, name + '.mjs'));
   await fs.cp(path.join(source, 'schedule-engine'), path.join(target, 'schedule-engine'), {recursive: true});
 }
