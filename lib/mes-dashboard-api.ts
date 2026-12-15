@@ -91,11 +91,6 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
   const number=mesText(row.workorderNo),workDate=mesDate(row.workDate);
   return !!workDate&&(!day||workDate<=day)&&(number?numbers.has(number):fullScope);
  });
- const savedMaterialUses=(saved?.materialUses||[]) as MesRow[];
- const materialUses=savedMaterialUses.filter(row=>{
-  const number=mesText(row.workorderNo);
-  return number?numbers.has(number):fullScope;
- });
  const sourceStatus={
   reports:getSourceStatus(status,'reports',!!saved?.reports?.length),
   machines:getSourceStatus(status,'machines',machines.length>0),
@@ -105,12 +100,9 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
   errors:getSourceStatus(status,'errors',errorReports.length>0),
   andon:fullScope?getSourceStatus(status,'andon',!!saved?.andonReports?.length):restrictedSource,
   craft:fullScope?getSourceStatus(status,'craft',!!saved?.craftHours?.length):restrictedSource,
-  materialUses:getSourceStatus(status,'materialUses',materialUses.length>0),
  };
- if(!fullScope)for(const source of ['errors','materialUses'] as const){
-  sourceStatus[source]={...sourceStatus[source],message:[sourceStatus[source].message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
- }
- return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,syncIntervalSeconds:config?mesAutomaticInterval():null,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],materialUses,pmc};
+ if(!fullScope)sourceStatus.errors={...sourceStatus.errors,message:[sourceStatus.errors.message,'仅显示已获授权的关联工单。'].filter(Boolean).join(' ')};
+ return {configured:!!config,configurationMessage:message,canRefresh:fullScope&&!!config,syncIntervalSeconds:config?mesAutomaticInterval():null,lastSuccessAt:status?.lastSuccessAt||saved?.completedAt||'',lastAttemptAt:status?.attemptedAt||'',lastError:status?.error||'',sourceLabel:'LightMES · 独立只读来源',windowStart:saved?.windowStart||'',windowEnd:saved?.windowEnd||'',reportMessage:sourceStatus.reports.message,machineMessage:'设备台账为授权成员共享资料。三色灯为同步时刻的快照。',sourceStatus,history:fullScope?saved?.history:undefined,orderResults:fullScope?saved?.orderResults||[]:scoped(saved?.orderResults||[]),procedureResults:fullScope?saved?.procedureResults||[]:scoped(saved?.procedureResults||[]),workorders,procedures:scoped(saved?.procedures||[]),schedules:scoped(saved?.schedules||[]),reports:visibleReports,machines:machines.map(mesMachineView),complishReports:fullScope?saved?.complishReports||[]:[],oeeReports:fullScope?saved?.oeeReports||[]:[],errorReports,andonReports:fullScope?saved?.andonReports||[]:[],craftHours:fullScope?saved?.craftHours||[]:[],pmc};
 }
 const sourceWindow={windowStart:'',windowEnd:''};
 const restrictedSource:MesSourceStatus={state:'restricted',message:'仅全部业务小组范围的管理员可查看。',lastAttemptAt:'',lastSuccessAt:'',...sourceWindow};
@@ -426,22 +418,6 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
    })),r=>mesText(r.mtid));
   });
 
-  const start30=mesShiftDay(queryDay,-29),previousMaterialUses=prevRows('materialUses');
-  const materialUses=await readOptional('materialUses',previousMaterialUses,previousMaterialUses.length>0,async()=>{
-   const source=await readPages('materialUses',{startTime:start30+' 00:00:00',endTime:queryDay+' 23:59:59'});
-   return dedupeRows(source.rows.map(r=>{
-    dateInWindow(r.useTime,start30,queryDay);
-    return {
-     id:mesText(r.id)||JSON.stringify([r.workorderNo,r.useMaterial,r.useTime,r.useQty]),
-     useTime:mesFormatTimestamp(r.useTime),workorderNo:mesText(r.workorderNo)||null,
-     departmentName:mesText(r.departmentName)||null,machineName:mesText(r.machineName)||null,
-     procedureName:mesText(r.procedureName)||null,useMaterial:mesText(r.useMaterial)||null,
-     useMaterialName:mesText(r.useMaterialName)||null,useQty:mesNumber(r.useQty),
-     unit:mesText(r.unit)||null,batchNo:mesText(r.batchNo)||null,userName:mesText(r.userName)||null,
-    };
-   }),r=>mesText(r.id));
-  },{windowStart:start30,windowEnd:queryDay});
-
   let orderResults=prevRows('orderResults'),procedureResults=prevRows('procedureResults');
   let olderProcedures:MesRow[]=[],olderSchedules:MesRow[]=[];
   let historyDeadline=Math.min(Date.now()+20000,deadline-3000);
@@ -509,7 +485,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
    if(progress?.through&&sourceStatus[name].state==='unavailable')sourceStatus[name]={...sourceStatus[name],state:'stale',message:'近期取数未完成，显示已成功回补的历史缓存。',windowStart:progress.coveredFrom||progress.start,windowEnd:progress.through,lastSuccessAt:now()};
   }
 
-  const content={binding,history,orderResults,procedureResults,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,materialUses,windowStart:window.startTime,windowEnd:window.endTime};
+  const content={binding,history,orderResults,procedureResults,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,windowStart:window.startTime,windowEnd:window.endTime};
   const contentHash=await mesHash(content);
   await saveCache(await publicationRevision(),[...(prevSnap?.contentHash===contentHash?[]:[{id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt:coreCompletedAt}]),
    {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:coreCompletedAt,error:'',sourceStatus}],lease);

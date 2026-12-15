@@ -11,7 +11,7 @@ const map={
  'pmc-dashboard':presentation(['planning pmc','planning orders'],'可查询已授权的 PMC 总表和订单，CLI 不提供看板写入或布局同步'),
  'supplier-pending-dashboard':boundary([],'供应商待交看板未接入 CLI，不提供看板写入或金蝶源表同步'),
  'mes-dashboard':boundary([],'MES 看板未接入 CLI，报工和原件命令不提供看板写入或 MES 同步'),
- ...Object.fromEntries(['mes-equipment','mes-lights','mes-piecework','mes-quality','mes-organization'].map(id=>
+ ...Object.fromEntries(['mes-equipment','mes-piecework','mes-quality','mes-organization'].map(id=>
   [id,boundary([],'MES 专题仅供内部管理员在网页只读查询，CLI 不提供看板写入或专题查询')])),
  reports:linked(['system workspace']),customers:linked(['sales customers','sales attachments','finance payment-terms']),
  'customer-followup-queue':linked(['sales customers','sales customer-tasks'],'客户档案的跟进记录、下次安排和客户任务。项目开发中的“我的客户跟进”沿用 sales followups'),

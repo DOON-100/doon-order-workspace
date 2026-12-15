@@ -85,7 +85,7 @@ const fakeFetch=async(url,init)=>{
  assert.match(String(url),/^https:\/\/mes\.test\/lightmesapi\/open\//);
  assert.equal(init.method,'POST');assert.equal(init.redirect,'error');assert.equal(init.headers.AccessKeyId,'synthetic-key-id');assert.equal(init.headers.AccessKeySecret,'synthetic-key-secret');
  const body=JSON.parse(init.body),name=String(url).split('/').at(-1);calls.push({name,body});
- assert(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics','getMachineList','getTrilightCurrentColorList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial'].includes(name));
+ assert(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics','getMachineList','getTrilightCurrentColorList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours'].includes(name));
  if(mode==='network')throw Error('synthetic-key-secret must never appear');
  if(mode==='hold'&&name==='filterWorkorder')await new Promise(resolve=>{blockedResolve=resolve;});
  if(deniedSources.has(name))return new Response('synthetic upstream text must not escape',{status:403});
@@ -101,8 +101,6 @@ const fakeFetch=async(url,init)=>{
  const andonRows=[{arId:'A1',machineNo:'M2',createDate:summaryDay+' 09:00:00',andonTitle:'首检确认',andonStatus:'已完成',allTime:12,responseTimeout:'0',processingTimeout:false,submitName:'Op',finishName:'QA'},
   {arId:'outside',createDate:body.endDate+' 01:00:00'}];
  const craftRows=[{mtid:'MT1',materialNo:'MAT-0',materialDesc:'Synthetic product 0',materialSpec:'Synthetic spec',unit:'副',procedureName:'焊接 → 包装'}];
- const materialUse={id:'MU-A',useTime:new Date(summaryInstant).toISOString(),workorderNo:'SYN-MES-000',departmentName:'CNC线',procedureName:'包装',useMaterial:'SYN-MAT-A',useMaterialName:'Synthetic material',useQty:0,unit:'kg',batchNo:'SYN-BATCH',userName:'Synthetic operator'};
- const materialUseRows=[materialUse,{...materialUse,id:'MU-B',workorderNo:'SYN-MES-010',batchNo:'SYN-OTHER-BATCH'},{...materialUse,id:'MU-U',workorderNo:null,batchNo:'SYN-UNLINKED-BATCH'}];
  let rows=name==='filterWorkorder'?workorders:name==='selectWorkorderProcedure'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}]:name==='selectProductionBackParamsByTime'?[{wopid:1,workorderNo:'SYN-MES-000',procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid:'S1',workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',planQty:90,workDate:'2026-12-06',estimatedStartTime:'2026-12-06 08:00:00',estimatedEndTime:'2026-12-06 18:00:00'}]}]:name==='getMachineList'?machines:name==='getTrilightCurrentColorList'?trilights:name==='selectComplishReport'?complishRows:name==='selectOeeReport'?oeeRows:name==='selectErrorReport'?errorRows:name==='andonApiController'?andonRows:name==='queryCraftHours'?craftRows:[];
  if(name===reportEndpoint){
   if(mode==='incomplete-reports'&&body.pageNum===2)return new Response('synthetic upstream text',{status:502});
@@ -113,7 +111,6 @@ const fakeFetch=async(url,init)=>{
   rows=['SYN-MES-000','SYN-MES-010'].map(workorderNo=>({wtaid:'shared',workorderNo,procedureNo:'P1',taskEndTime:body.startTime,goodQty:1}));
  }
  if(mode==='empty-detail'&&['selectWorkorderProcedure','selectProductionBackParamsByTime'].includes(name))rows=[];
- if(name==='selectTaskUseMaterial')rows=materialUseRows;
  let total=rows.length;if(name==='filterWorkorder'&&mode==='changing'&&body.pageNum>1)total++;
  const unpaged=['selectWorkorderReportDataByTime','selectProceduresReportDataByTime'].includes(name);
  if(unpaged)assert.deepEqual(Object.keys(body).sort(),['endTime','startTime']);
@@ -173,7 +170,7 @@ try{
  assert.equal((await call('mes-dashboard-refresh',{date:123})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06',url:'https://evil.test'})).status,400);
  assert.equal((await call('mes-dashboard-refresh',{date:'2026-12-06'},admin,{Origin:'https://evil.test'})).status,403);
- deniedSources.add('getMachineList');deniedSources.add('selectComplishReport');deniedSources.add('selectTaskUseMaterial');
+ deniedSources.add('getMachineList');deniedSources.add('selectComplishReport');
  const partial=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
  assert.equal(partial.workorders.length,131);assert(partial.lastSuccessAt);assert.equal(partial.lastError,'');
  assert.equal(partial.workorders[0].planFollowWordNo,'SYN-FOLLOW-000');
@@ -181,7 +178,6 @@ try{
  assert.equal(partial.sourceStatus.machines.state,'unavailable');assert.equal(partial.sourceStatus.trilights.state,'unavailable');
  assert.equal(partial.sourceStatus.complish.state,'unavailable');assert.equal(partial.sourceStatus.complish.lastSuccessAt,'');
  assert(partial.sourceStatus.complish.lastAttemptAt);assert.equal(partial.sourceStatus.oee.state,'current');
- assert.equal(partial.sourceStatus.materialUses.state,'unavailable');assert.equal(partial.sourceStatus.materialUses.lastSuccessAt,'');assert(partial.sourceStatus.materialUses.lastAttemptAt);assert.deepEqual(partial.materialUses,[]);
  assert.deepEqual(partial.complishReports,[]);assert(!JSON.stringify(partial).includes('synthetic upstream text'));
  deniedSources.clear();calls=[];pass('Missing optional permissions preserve the core snapshot and mark individual sources unavailable.');
  let data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});
@@ -199,10 +195,8 @@ try{
  assert.equal(data.workorders.length,131);assert.equal(data.workorders[0].woid,'9223372036854775806');assert.equal(data.workorders[1].planQty,null);assert.equal(data.workorders[1].completedQty,0);assert.equal(data.procedures.length,1);assert.equal(data.schedules.length,1);assert.equal(data.reports.length,2);
  assert.equal(data.machines.length,3);assert.equal(data.machines[0].statusLabel,'启用');assert.equal(data.machines[0].lightLabel,'绿灯');assert.equal(data.machines[0].onlineLabel,'在线');assert.equal(data.machines[1].lightLabel,'红灯');assert.equal(data.machines[1].onlineLabel,'离线');assert.equal(data.machines[2].lightLabel,'未绑定三色灯');assert.equal(data.machines[2].statusLabel,'停用');assert(data.machines.every(r=>!('customerNo' in r)));assert(calls.some(r=>r.name==='getMachineList'));assert(calls.some(r=>r.name==='getTrilightCurrentColorList'));
  assert.equal(data.complishReports.length,2);assert.equal(data.oeeReports.length,1);assert.equal(data.errorReports.length,4);assert.equal(data.andonReports.length,1);assert.equal(data.craftHours.length,1);assert.equal(data.complishReports[0].workDate,'2026-12-06');assert.equal(data.complishReports[0].unit,'副');assert.equal(data.oeeReports[0].simDate,'2026-12-06');assert.equal(data.oeeReports[0].waitCount,null);assert.equal(data.oeeReports[0].faultCount,0);assert.equal(data.andonReports[0].responseTimeout,'正常');
- const materialStatus=data.sourceStatus.materialUses;
- assert.equal(materialStatus.state,'current');assert.equal(materialStatus.windowStart,'2026-11-07');assert.equal(materialStatus.windowEnd,'2026-12-06');
- assert.deepEqual(calls.find(r=>r.name==='selectTaskUseMaterial')?.body,{startTime:'2026-11-07 00:00:00',endTime:'2026-12-06 23:59:59',pageNum:1,pageSize:100});
- assert.deepEqual(data.materialUses.map(r=>r.id),['MU-A','MU-B','MU-U']);assert.equal(data.materialUses[0].useTime,'2026-12-06 00:30:00');assert.equal(data.materialUses[0].useQty,0);
+ assert(!calls.some(r=>r.name==='selectTaskUseMaterial'));
+ assert(!('materialUses' in data||'materialUses' in data.sourceStatus));
  assert.deepEqual(calls.filter(r=>r.name==='filterWorkorder').map(r=>r.body.pageNum),[1,2]);assert.equal(data.windowEnd,'2026-12-07 00:00:00');assert(!JSON.stringify(data).includes('synthetic-key'));assert(!JSON.stringify(data).includes('rawKey'));pass('Complete paginated snapshots preserve int64 IDs, unknown vs zero, dated tasks, schedules and individual reports.');
  const pmcFor=(feed,workorderNo)=>feed.pmc.orders.find(order=>order.key===feed.pmc.links[workorderNo]);
  const sharedPmc=pmcFor(data,'SYN-MES-000');
@@ -232,6 +226,7 @@ try{
  pass('PMC metrics use complete authorized order groups, distinct MES and warehouse quantities, and read-only scoped source facts.');
  assert.deepEqual(original(),before);assert.deepEqual(files.get('synthetic-original'),originalBytes);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='report'").get().n,1);pass('Orders, original attachments, legacy reports, versions and BF warehouse quantities remain byte-for-byte unchanged.');
  const cacheBytes=()=>db.prepare("SELECT data FROM records WHERE id='mes_dashboard_snapshot_current'").get().data;
+ assert(!('materialUses' in JSON.parse(cacheBytes())));
  const assertBoundedStorage=()=>{assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_snapshot'").get().n,1);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='mes_dashboard_status'").get().n,1);assert.deepEqual(db.prepare("SELECT data FROM records WHERE kind='mes_dashboard_batch'").all().map(row=>row.data),[JSON.stringify(legacyBatch)]);assert.deepEqual(files,originalFiles);};
  assertBoundedStorage();assert(!cacheBytes().includes('batchId'));pass('Sync stores one current cache and one status, creates no source file or batch, and preserves historical MES evidence.');
  const unchangedCache=cacheBytes(),initialSuccess=data.lastSuccessAt,cacheWrites=persisted.filter(r=>r.kind==='mes_dashboard_snapshot').length;
@@ -249,14 +244,13 @@ try{
  for(const limited of [scoped,team]){
   assert.deepEqual(limited.reports.map(r=>r.workorderNo),['SYN-MES-000']);
   assert.deepEqual(limited.errorReports.map(r=>r.lwlId).sort(),['E-OLD','E1']);
-  assert.deepEqual(limited.materialUses.map(r=>r.id),['MU-A']);
-  assert.match(limited.sourceStatus.materialUses.message,/仅显示已获授权的关联工单/);
+  assert.match(limited.sourceStatus.errors.message,/仅显示已获授权的关联工单/);
   for(const [source,field] of [['complish','complishReports'],['oee','oeeReports'],['andon','andonReports'],['craft','craftHours']]){
    assert.deepEqual(limited[field],[]);assert.equal(limited.sourceStatus[source].state,'restricted');
   }
  }
  assert.equal((await call('mes-dashboard-data',undefined,admin,{'X-Workspace-Team':'unknown'})).status,403);pass('Server-side customer grants, existing customer responsibility, business-group filters and separate sync authority are enforced.');
- deniedSources.add('getTrilightCurrentColorList');deniedSources.add('selectComplishReport');deniedSources.add('selectTaskUseMaterial');removedErrors.add('E1');
+ deniedSources.add('getTrilightCurrentColorList');deniedSources.add('selectComplishReport');removedErrors.add('E1');
  const degraded=await ok('mes-dashboard-refresh',{date:'2026-12-07'});
  assert.deepEqual(reportBodies().at(-1),{...reportRequest,endTime:'2026-12-08',did:1,shiftStartTime:'08:00:00',shiftEndTime:'20:00:00'});
  assert(degraded.lastSuccessAt>data.lastSuccessAt);assert.equal(degraded.windowStart,'2026-12-07 00:00:00');assert.equal(degraded.lastError,'');
@@ -264,18 +258,13 @@ try{
  assert.equal(degraded.machines[0].lightLabel,'绿灯');
  assert.equal(degraded.sourceStatus.complish.state,'stale');assert.equal(degraded.sourceStatus.complish.lastSuccessAt,data.sourceStatus.complish.lastSuccessAt);
  assert.equal(degraded.sourceStatus.complish.windowEnd,'2026-12-06');assert.equal(degraded.sourceStatus.oee.windowEnd,'2026-12-07');
- assert.equal(degraded.sourceStatus.materialUses.state,'stale');
- assert.equal(degraded.sourceStatus.materialUses.lastSuccessAt,data.sourceStatus.materialUses.lastSuccessAt);
- assert.equal(degraded.sourceStatus.materialUses.windowStart,data.sourceStatus.materialUses.windowStart);
- assert.equal(degraded.sourceStatus.materialUses.windowEnd,data.sourceStatus.materialUses.windowEnd);
- assert.deepEqual(degraded.materialUses,data.materialUses);
  assert.equal(degraded.sourceStatus.errors.windowStart,'2026-11-24');assert.deepEqual(degraded.errorReports.map(r=>r.lwlId).sort(),['E-B','E-OLD','E-U']);
  deniedSources.clear();removedErrors.clear();
  pass('Optional failures preserve explicitly stale rows and prior coverage; a reread removes withdrawn stops while retaining older cached days.');
  mode='optional-timeout';
  try{
   const budgeted=await ok('mes-dashboard-refresh',{date:'2026-12-07'});
-  assert.equal(budgeted.workorders.length,131);assert.equal(budgeted.lastError,'');assert.equal(budgeted.sourceStatus.machines.state,'stale');assert.equal(budgeted.sourceStatus.oee.state,'stale');assert.equal(budgeted.sourceStatus.materialUses.state,'stale');
+  assert.equal(budgeted.workorders.length,131);assert.equal(budgeted.lastError,'');assert.equal(budgeted.sourceStatus.machines.state,'stale');assert.equal(budgeted.sourceStatus.oee.state,'stale');
  }finally{Date.now=simulatedNow;mode='';}
  pass('Even an exhausted optional query budget cannot veto a completed core sync.');
  data=await ok('mes-dashboard-refresh',{date:'2026-12-06'});

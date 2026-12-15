@@ -19,7 +19,6 @@
 | 采购跟单 | [跟单总表](purchasing/采购跟单总表使用说明.md) · [供应商工作台](purchasing/供应商工作台使用说明.md) |
 | 生产计划 | [PMC 排期总表](production/PMC排期总表使用说明.md) · [部门与工序](production/department-process-workspace.md) |
 | 生产外协 | [金属外发](production/metal-outsourcing.md) |
-| MES 报工 | [看板与台账](mes/mes-dashboard.md) · [指标计算](mes/mes-dashboard-metrics-spec.md) |
 | 应收账款 | [业务流程](finance/accounts-receivable-process.md) · [权限](finance/ar-phase-one-access.md) |
 | 客服 PI | [台账登记与到期计算](finance/order-pi-workspace.md) |
 | 收款对账 | [实收与凭据](finance/receipt-ledger-workflow.md) · [三主体对账](finance/collection-workspace.md) |
@@ -31,7 +30,7 @@
 | 系统管理 | [集成设置](operations/integration-settings.md) |
 | 金蝶订单 | [采购同步](integrations/kingdee-readonly-query.md) · [销售订单](integrations/kingdee-sales-orders.md) |
 | 金蝶档案 | [供应商来源](integrations/kingdee-supplier-readonly.md) · [桌面工作台](../desktop/kingdee-workbench/README.md) |
-| MES 接入 | [LightMES 接入与维护](mes/mes-integration-guide.md) · [指标字段映射](mes/mes-metric-mapping.md) |
+| MES | [LightMES 接入与维护](mes/mes-integration-guide.md) · [数据映射与指标口径](mes/mes-dashboard-metrics-spec.md) |
 | 客户沟通 | [Chatwoot](integrations/chatwoot-trial.md) · [Gmail](../integrations/gmail-desktop-connector/README.md) |
 | 员工 CLI | [使用说明](cli/cli-employee-guide.txt) · [命令手册](../cli/README.md) · [自动升级](cli/cli-auto-update.md) |
 | CLI 维护 | [命令与导航对照](cli/cli-write-coverage.md) · [操作追踪](cli/cli-execution-log.md) |

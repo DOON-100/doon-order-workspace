@@ -124,8 +124,8 @@
 | GET | `job` | 查询/历史/能力 | [workspaceGet:309](../../app/api/workspace/%5Baction%5D/route.ts#L309) | [app/import-panel.tsx:29](../../app/import-panel.tsx#L29) |
 | POST | `match` | 修改/关联/指派 | [POST:503](../../app/api/workspace/%5Baction%5D/route.ts#L503) | [app/ar-order-pi-payments-panel.tsx:140](../../app/ar-order-pi-payments-panel.tsx#L140) |
 | POST | `member` | 保存（具体新增/修改见实现） | [POST:484](../../app/api/workspace/%5Baction%5D/route.ts#L484) | [app/support-panels.tsx:104](../../app/support-panels.tsx#L104) |
-| POST | `mes-admin-query` | 专用业务动作 | [POST:390](../../app/api/workspace/%5Baction%5D/route.ts#L390) | [app/mes-admin-panel.tsx:263](../../app/mes-admin-panel.tsx#L263) |
-| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:791](../../app/mes-dashboard-panel.tsx#L791) |
+| POST | `mes-admin-query` | 专用业务动作 | [POST:390](../../app/api/workspace/%5Baction%5D/route.ts#L390) | [app/mes-admin-panel.tsx:291](../../app/mes-admin-panel.tsx#L291) |
+| POST | `mes-dashboard-refresh` | 专用业务动作 | [POST:389](../../app/api/workspace/%5Baction%5D/route.ts#L389) | [app/mes-dashboard-panel.tsx:835](../../app/mes-dashboard-panel.tsx#L835) |
 | GET | `order-detail` | 查询/历史/能力 | [GET:330](../../app/api/workspace/%5Baction%5D/route.ts#L330) | [app/drawing-correction-panel.tsx:25](../../app/drawing-correction-panel.tsx#L25) |
 | GET | `order-history` | 查询/历史/能力 | [GET:334](../../app/api/workspace/%5Baction%5D/route.ts#L334) | [app/detail-panel.tsx:44](../../app/detail-panel.tsx#L44) |
 | POST | `pack` | 专用业务动作 | [POST:442](../../app/api/workspace/%5Baction%5D/route.ts#L442) | 未找到精确静态引用；不能据此认定未使用 |
@@ -1341,7 +1341,7 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:124](../../lib/mes-dashboard-api.ts#L124) | [app/mes-dashboard-panel.tsx:573](../../app/mes-dashboard-panel.tsx#L573) |
+| GET | `mes-dashboard-data` | 查询/历史/能力 | [mesDashboardGet:116](../../lib/mes-dashboard-api.ts#L116) | [app/mes-dashboard-panel.tsx:617](../../app/mes-dashboard-panel.tsx#L617) |
 
 <a id="module-81"></a>
 

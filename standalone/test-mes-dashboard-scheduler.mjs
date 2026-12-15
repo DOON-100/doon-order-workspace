@@ -22,7 +22,14 @@ let scheduler,calls=0,coreCalls=0,fail=false,qty=10,clock=Date.now(),timerId=0;
 const coreEndpoints=new Set(['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime']);
 const reportEndpoint='selectWorkorderTaskActionStatistics';
 const reportRequests=[];
-const optionalEndpoints=new Set(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
+const optionalEndpoints=new Set(['selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList','selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours']);
+const warmedEndpoints=['getDepartmentList','getMachineCount','getUserList','selectInspectionBatches','selectPieceWorkDetails',reportEndpoint];
+const unexpectedEndpoints=new Set();
+function requestName(url){
+ const name=url.split('/').at(-1);
+ if(!coreEndpoints.has(name)&&!optionalEndpoints.has(name)&&name!==reportEndpoint)unexpectedEndpoints.add(name);
+ return name;
+}
 const jobs=new Map(),messages=[];
 const timers={setTimeout(fn,delay){const timer={id:++timerId,at:clock+delay,fn,unref(){}};jobs.set(timer.id,timer);return timer;},clearTimeout(timer){jobs.delete(timer.id);}};
 const logger={info:message=>messages.push(message),error:message=>messages.push(message)};
@@ -36,7 +43,7 @@ function mesResponse(name){
 }
 globalThis.fetch=async(url,init)=>{
  assert.match(String(url),/^https:\/\/mes\.scheduler\.test\/lightmesapi\/open\//);assert.equal(init.method,'POST');assert.equal(init.headers.AccessKeySecret,'synthetic-scheduler-secret');calls++;
- const name=String(url).split('/').at(-1);
+ const name=requestName(String(url));
  if(name===reportEndpoint){
   reportRequests.push(JSON.parse(init.body));
   return new Response(null,{status:403});
@@ -50,7 +57,7 @@ async function testMesThread(){
  let input,arrived,requests=0;
  const server=http.createServer((req,res)=>{
   req.resume();requests++;
-  const name=req.url.split('/').at(-1);
+  const name=requestName(req.url);
   if(req.method!=='POST'||!req.url.startsWith('/lightmesapi/open/')||req.headers.accesskeysecret!==process.env.DOON_MES_ACCESS_KEY_SECRET||(!coreEndpoints.has(name)&&name!==reportEndpoint))return res.writeHead(403).end();
   const reply=()=>res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(mesResponse(name)));
   if(name==='filterWorkorder')arrived.resolve(reply);else reply();
@@ -61,7 +68,7 @@ async function testMesThread(){
  const schedulerFetch=globalThis.fetch,background=[],warmed=Promise.withResolvers();
  globalThis.fetch=async(url,init)=>{
   background.push({url,method:init.method});
-  if(background.length===16)warmed.resolve();
+  if(background.length===warmedEndpoints.length)warmed.resolve();
   return new Response(null,{status:403});
  };
  try{
@@ -84,16 +91,17 @@ async function testMesThread(){
     }
    }finally{release();result=await running;}
    assert.equal(result.status,loseLease?'failed':'complete');
-   if(loseLease){assert.deepEqual(state(),before);assert.equal(requests,1);assert.equal(background.length,16);}
+   if(loseLease){assert.deepEqual(state(),before);assert.equal(requests,1);assert.equal(background.length,warmedEndpoints.length);}
    else{
     const snapshot=JSON.parse(cache());
     assert.equal(snapshot.workorders[0].planQty,qty);
+    assert.deepEqual(snapshot.materialUses??[],[]);
     assert.deepEqual(snapshot.reports.map(row=>[row.wtaid,row.goodQty,row.approveStatus]),[['SYN-R1',qty,'1']]);
     assert.deepEqual(runtime.records().find(row=>row.id===order.id),order);
     const published=state();
     await Promise.race([warmed.promise,new Promise((_,reject)=>setTimeout(()=>reject(Error('MES prefetch timeout')),15000).unref())]);
     assert(background.every(({url,method})=>url.startsWith(settings.DOON_MES_BASE_URL+'/open/')&&method==='POST'));
-    assert(background.some(({url})=>url.endsWith('/selectPieceWorkDetails')));
+    assert.deepEqual(background.map(({url})=>url.split('/').at(-1)).sort(),warmedEndpoints);
     assert.deepEqual(state(),published);
    }
   }
@@ -144,6 +152,7 @@ try{
  runtime.env.DOON_MES_SYNC_ENABLED='0';const beforeDisabled=calls;await advance(60000);assert.equal(calls,beforeDisabled);bounded();scheduler.stop();assert.equal(jobs.size,0);
  console.log('PASS MES failures back off, keep the last successful data, conceal secrets, recover without growing history and honor a disabled task.');
  await testMesThread();
+ assert.deepEqual([...unexpectedEndpoints],[]);
 }finally{scheduler?.stop();globalThis.fetch=originalFetch;db.close();for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name];Object.assign(process.env,originalEnv);}
 
 const safeEnv=Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^DOON_|^IE_MAIL_|^SMTP_/i.test(key)));

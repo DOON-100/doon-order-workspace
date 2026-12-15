@@ -10,6 +10,14 @@ assert(dist.startsWith(output+path.sep));await fs.mkdir(output,{recursive:true})
 const root=await fs.mkdtemp(path.join(output,'mes-browser-'));
 const syncDay='2026-12-06';
 const failingEndpoints=new Set();
+const deviceReads=[];
+const removedSources={
+ spotInspections:'selectSpotInspections',repairs:'selectRepairRecords',maintenance:'selectMaintenanceTasks',
+ mouldChanges:'selectMouldChanges',mouldMaintenance:'selectMouldMaintenances',
+ fieldDefs:'listDefs',optionalFields:'listOptionalCustomFieldCodes',materialUses:'selectTaskUseMaterial',
+ points:'selectPointsRecords',workcenterOwners:'selectWorkcenterOwners',
+};
+const removedReads=[];
 let server,serverDone,browser,db,logs='',cookie='',syntheticHttpRequests=0;
 const dashboardDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
 const daysBeforeSync=days=>new Date(Date.parse(dashboardDay+'T00:00:00Z')-days*86400000).toISOString().slice(0,10);
@@ -19,7 +27,7 @@ for(const [i,row] of fixtures.entries()){
   if(i===1){row.workorderNo='2026-A-001-01-1';row.remark='2026-A-001-01';continue;}
   row.orderNumber=i===4?'SYN-MES-060':row.workorderNo;
 }
-const schedule=(workorderNo,wtid)=>({wopid:1,workorderNo,procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid,workcenterName:'Synthetic WC',machineNo:'M1',machineName:'Synthetic machine',departmentName:'装配车间 / 包装线',planQty:90,workDate:syncDay,estimatedStartTime:syncDay+' 08:00:00',estimatedEndTime:syncDay+' 18:00:00'}]});
+const schedule=(workorderNo,wtid)=>({wopid:1,workorderNo,procedureNo:'P1',procedureName:'包装',productionBackWorkcenters:[{wtid,workcenterName:'Synthetic WC',machineNo:'M1',machineName:'自动装配机',departmentName:'装配车间 / 包装线',planQty:90,workDate:syncDay,estimatedStartTime:syncDay+' 08:00:00',estimatedEndTime:syncDay+' 18:00:00'}]});
 const stopNote='SYNTHETIC STOP DETAILS\n'+('完整停机说明\n'.repeat(80));
 const resultRows=({startTime})=>[{wtaid:'SYN-RESULT',workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:6,badQtyManufacturing:0,badQtyIncoming:0,taskEndTime:startTime,workDate:syncDay,taskActionRemark:'SYN-RESULT-DETAIL '+('完整结果备注\n'.repeat(40)),approverName:'SYN-QA'}];
 const fixtureRows={
@@ -29,6 +37,14 @@ const fixtureRows={
  selectWorkorderProcedure:()=>[{wopid:1,workorderNo:'SYN-MES-060',procedureNo:'P1',procedureName:'包装',planQty:100,pendingQty:10,arrangedQty:90,completedQty:12}],
  selectProductionBackParamsByTime:()=>[schedule('SYN-MES-059','T1'),schedule('SYN-MES-060','T2')],
  selectWorkorderTaskActionStatistics:body=>{
+  if(body.status===1){
+   assert(!Object.hasOwn(body,'statusList'));
+   assert(Number.isInteger(body.pageNum)&&body.pageNum>0&&Number.isInteger(body.pageSize)&&body.pageSize>0);
+   return [
+    {wtaid:51,wtid:'T2',mid:'501',machineNo:'M1',workorderNo:'SYN-MES-060',taskNo:'TASK-51',procedureNo:'P1',procedureName:'包装',status:1,startTime:syncDay+' 09:30:00'},
+    {wtaid:52,wtid:'T1',mid:'501',machineNo:'M1',workorderNo:'SYN-MES-059',taskNo:'TASK-52',procedureNo:'P2',procedureName:'复检',status:1,startTime:syncDay+' 08:00:00',endTime:syncDay+' 09:00:00'},
+   ];
+  }
   assert.deepEqual(body,{pageNum:1,pageSize:1000,startTime:syncDay,endTime:'2026-12-07',shiftStartTime:'',shiftEndTime:'',statusList:[0,1]});
   return [
    {wtaid:1,workorderNo:'SYN-MES-060',taskNo:'TASK-1',procedureNo:'P1',procedureName:'包装',unit:'副',goodQty:12,badQtyManufacturing:0,badQtyIncoming:0,approveStatus:'审批完成',endTime:syncDay+' 12:00:00',productionBatchNo:'SYN-BATCH'},
@@ -37,57 +53,67 @@ const fixtureRows={
    {wtaid:4,workorderNo:'SYN-MES-002',taskNo:'SYN-NO-SCHEDULE',procedureNo:'P1',departmentName:'装配车间 / 包装线',endTime:syncDay+' 11:00:00'},
   ];
  },
- getMachineList:()=>[{mid:'501',machineNo:'M1',machineName:'Synthetic machine',sim:'SIM-1',status:1,departmentName:'装配车间'}],
- getTrilightCurrentColorList:()=>[{sim:'SIM-1',currentState:'001',updateDate:1796529600000,onLineStatus:true}],
+ getMachineList:()=>[
+  {mid:'501',machineNo:'M1',machineName:'自动装配机',sim:'SIM-1',status:1,departmentName:'装配车间'},
+  {mid:'502',machineNo:'M2',machineName:'手工装配台',sim:null,status:1,departmentName:'装配车间'},
+  {mid:'503',machineNo:'M3',machineName:'光学检测仪',sim:'SIM-3',status:1,departmentName:'检验车间'},
+  ...Array.from({length:66},(_,i)=>{
+   const [departmentName,name]=[['切料车间','切料机'],['精加工车间','精雕机'],['打磨车间','打磨机'],['成型车间','热压机'],['表面处理','抛光机'],['焊接车间','焊接机'],['包装车间','封口机'],['工具房','铣床']][i%8];
+   return {mid:String(504+i),machineNo:'M'+(4+i),machineName:'一二三四五六七八九'[Math.floor(i/8)]+'号'+name,departmentName,sim:i<15?'SIM-'+(4+i):null,status:1};
+  }),
+ ],
+ getTrilightCurrentColorList:()=>[
+  {sim:'SIM-1',currentState:'001',updateDate:1796529600000,onLineStatus:true},
+  {sim:'SIM-3',currentState:'000',updateDate:1796529600000,onLineStatus:false},
+  ...Array.from({length:15},(_,i)=>({sim:'SIM-'+(4+i),currentState:['001','010','100','001','001','000','001'][i%7],updateDate:1796529600000,onLineStatus:true})),
+ ],
  selectComplishReport:({status})=>[{sid:String(status),workDate:syncDay,departmentName:'装配车间 / 包装线',shiftName:'白班',taskCount:3,completedTaskCount:2,taskQty:300,completedTaskQty:200}],
- selectOeeReport:()=>[{mid:'M1',machineNo:'M1',machineName:'Synthetic machine',simDate:syncDay,departmentName:'装配车间 / 包装线',shiftName:'白班',oeeRate:75,greenRate:70}],
+ selectOeeReport:()=>[{mid:'M1',machineNo:'M1',machineName:'自动装配机',simDate:syncDay,departmentName:'装配车间 / 包装线',shiftName:'白班',oeeRate:75,greenRate:70}],
  selectErrorReport:({date})=>date===syncDay?[{lwlId:'E1',workDate:syncDay,workorderNo:'SYN-MES-060',machineNo:'M1',waitReason:'Synthetic stop',duration:20,description:stopNote}]:[],
  andonApiController:()=>[{arId:'A1',machineNo:'M1',createDate:syncDay+' 10:00:00',andonTitle:'合成安灯记录',andonStatus:'已完成'}],
  queryCraftHours:()=>[{mtid:'902',materialNo:'MAT-1',materialDesc:'合成镜架',procedureName:'包装'}],
- selectTaskUseMaterial:()=>[{id:'SYN-USE-1',useTime:syncDay+' 11:00:00',workorderNo:'SYN-MES-060',departmentName:'装配车间 / 包装线',useMaterial:'SYN-RAW-1',useMaterialName:'合成投料用料',useQty:4,unit:'副',batchNo:'SYN-MATERIAL-BATCH'}],
 };
 const adminFixtures={
- selectSpotInspections:()=>[],selectRepairRecords:()=>[],selectMouldChanges:()=>[],selectMouldMaintenances:()=>[],
- selectPointsRecords:()=>[],selectWorkcenterOwners:()=>[],listOptionalCustomFieldCodes:()=>[],
  getDepartmentList:()=>[{did:'100',departmentName:'装配车间',parentDid:'0'}],
  getTrilightCurrentColor:({sim})=>({sim,currentState:'001',onLineStatus:true}),
  getTrilightSummaryDurationTime:()=>[{color:'001',startTime:syncDay,endTime:syncDay}],
  getTrilightEfficiencyDurationTime:({sim})=>({sim,greenTime:3600,redTime:0,yellowTime:60,closeTime:0}),
  getTrilightCountByTimeSim:({sim})=>({sim,countSize:0}),
  getTimecountMessagesByTimeSim:({sim})=>({sim,countMessages:[]}),
- getMachineCount:()=>1,
- getMachineDetailById:({mid})=>{assert.equal(mid,'501');return {mid,machineNo:'M1',machineName:'合成设备',departmentName:'装配车间',status:1};},
- selectMaintenanceTasks:()=>Array.from({length:10},(_,i)=>({
-  recordNo:'SYN-MAINT-'+i,taskNo:'MAINT-'+i,machineNo:'M'+(i%3+1),planDate:daysBeforeSync(9-i),
-  status:i%5,statusName:['计划中','已完成','延误','延误后完成','待确认'][i%5],
- })),
+ getMachineCount:()=>69,
+ getMachineDetailById:({mid})=>{assert.equal(mid,'501');return {mid,machineNo:'M1',machineName:'自动装配机',departmentName:'装配车间',status:1};},
  selectInspectionBatches:()=>Array.from({length:14},(_,i)=>({
   recordNo:'SYN-QA-'+i,inspectionNo:'QA-'+i,inspectionTime:daysBeforeSync(i%7)+' 09:00:00',
   workorderNo:'SYN-WO-'+(100+i),result:i%4,resultName:['待定','合格','不合格','特采'][i%4],
  })),
  getTrilightEfficiencyOneDay:({sim,date})=>{assert.equal(sim,'SIM-1');return {sim,greenTime:date===syncDay?3600:7200,yellowTime:60,redTime:0,closeTime:null};},
  selectPieceWorkDetails:({startTime,endTime})=>{
-  if(startTime===syncDay+' 00:00:00')return [];
-  assert.equal(startTime,'2026-06-01 00:00:00');assert.equal(endTime,dashboardDay+' 23:59:59');
+  if(startTime===daysBeforeSync(10)+' 00:00:00')return [];
+  assert(['2026-06-01',dashboardDay,daysBeforeSync(6),daysBeforeSync(29)].some(day=>startTime===day+' 00:00:00'));
+  assert.equal(endTime,dashboardDay+' 23:59:59');
   return Array.from({length:32},(_,i)=>({employeeNo:'W'+(i%7+1),workorderNo:'SYN-WO-'+(100+i),taskNo:'TASK-'+(80+i),
    procedure:'包装',machineNo:'M'+(i%3+1),allocatedQty:20+i,participationHours:2,
-   allocatedHours:i===0?0:i===1?null:(i%6+1)*0.5,productionDate:daysBeforeSync(6-Math.floor(i/5)),recordNo:'SYN-D'+i}));
+   allocatedHours:i===0?0:i===1?null:(i%6+1)*0.5,productionDate:daysBeforeSync(6-Math.floor(i/5)),recordNo:'SYN-D'+i}))
+   .filter(row=>row.productionDate>=startTime.slice(0,10));
  },
  queryCraftHoursDetails:({mtid})=>{assert.equal(mtid,'902');return [{materialNo:'MAT-1',materialDesc:'合成镜架',routingsProcedureMsgList:[{procedureName:'合成包装工序'}]}];},
  selectAndonConfigByDName:({departmentName})=>departmentName==='装配车间'?[]:[{andonTitle:'合成安灯配置',andonContent:'只读安灯内容'}],
- listDefs:({entityType})=>entityType==='WORKORDER'?[]:[{fieldLabel:'合成工序自定义列',fieldCode:'SYN-FIELD'}],
  getUserList:({pageSize})=>{
   assert.equal(pageSize,500);
+  const workers=[['周宁','装配工'],['林晨','装配工'],['陈敏','检验工'],['陈敏','检验工'],['方悦','检验工'],['吴桐','包装工']];
   return Array.from({length:31},(_,i)=>({uid:i+1,employeeNo:i<6?'W'+(i+1):'SYN-EMP-'+i,
-   employeeName:i===2||i===3?'同名员工':'合成员工'+i,
-   departmentName:i%2?'装配车间':'生产车间',position:i===30?'合成末页岗位 '+('完整备注\n'.repeat(30)):'包装员',status:1}));
+   employeeName:workers[i]?.[0]??'合成员工'+i,
+   departmentName:i%2?'装配车间':'生产车间',position:i===30?'合成末页岗位 '+('完整备注\n'.repeat(30)):workers[i]?.[1]??'包装员',status:1}));
  },
 };
 const fake=http.createServer(async(req,res)=>{
  try{assert.equal(req.method,'POST');assert.equal(req.headers.accesskeyid,'synthetic-browser-key');assert.equal(req.headers.accesskeysecret,'synthetic-browser-secret');let bytes='';for await(const chunk of req)bytes+=chunk;const body=JSON.parse(bytes),name=req.url.split('/').at(-1);
+  if(Object.values(removedSources).includes(name))removedReads.push(name);
   assert(Object.hasOwn(fixtureRows,name)||Object.hasOwn(adminFixtures,name));syntheticHttpRequests++;
-  if(failingEndpoints.has(name)){res.writeHead(name==='filterWorkorder'?503:403);res.end();return;}
+  const activeTasks=name==='selectWorkorderTaskActionStatistics'&&body.status===1;
+  if(failingEndpoints.has(name)&&!activeTasks){res.writeHead(name==='filterWorkorder'?503:403);res.end();return;}
   if(Object.hasOwn(adminFixtures,name)){
+   if(body.sim||name==='getMachineDetailById')deviceReads.push(body.sim||body.mid);
    const data=adminFixtures[name](body);
    res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({success:true,code:1000,data,totalItems:data.length}));return;
   }
@@ -132,23 +158,140 @@ async function checkAdminBoards(page,assertNoPageOverflow){
   assert.equal(await button('查询').count(),0);
  };
  const idle=async()=>{await boards.getByRole('status').filter({hasText:/分钟更新|已关闭自动同步/}).first().waitFor();};
+ const dashboardEndpoint='**/api/workspace/mes-dashboard-data*';
+ let syncIntervalSeconds=300,staleLights=false;
+ const timedDashboard=async route=>{
+  const response=await route.fetch();
+  const data=await response.json();
+  if(staleLights)data.sourceStatus.trilights.state='stale';
+  await route.fulfill({response,json:{...data,lastError:'',syncIntervalSeconds}});
+ };
+ const captureBoard=async (topic,content)=>{
+  await boards.getByRole('status').filter({hasText:/每\s*5\s*分钟更新/}).first().waitFor();
+  await page.mouse.move(0,0);
+  await page.evaluate(()=>{document.activeElement?.blur();scrollTo(0,0);});
+  await page.screenshot({path:path.join(root,'mes-'+topic+'-first-screen.png'),animations:'disabled'});
+  const widget=content.locator('xpath=ancestor::article[contains(@class,"pmc-dash-widget")][1]');
+  await widget.screenshot({path:path.join(root,'mes-'+topic+'-widget.png'),animations:'disabled'});
+ };
  await page.setViewportSize({width:1440,height:1000});
  assert.equal(await page.getByRole('button',{name:/专题看板/}).count(),0);
- for(const topic of ['equipment','lights','piecework','quality','organization'])assert.equal(await link(topic).count(),1);
+ for(const topic of ['equipment','piecework','quality','organization'])assert.equal(await link(topic).count(),1);
+ assert.equal(await link('lights').count(),0);
+ const checkSource=req=>{
+  if(!req.url().includes('/mes-admin-query')||req.method()!=='POST')return;
+  const {source}=req.postDataJSON();
+  if(Object.hasOwn(removedSources,source))removedReads.push(source);
+ };
+ page.on('request',checkSource);
+ await page.route(dashboardEndpoint,timedDashboard);
  await open('equipment');
- await chart('保养状态分布').waitFor();
+ const title=name=>boards.getByRole('heading',{level:3,name,exact:true});
+ const widget=name=>boards.locator('.pmc-dash-widget').filter({has:page.getByRole('heading',{level:3,name,exact:true})});
+ const checkDeviceBar=async()=>{
+  const bar=boards.locator('.pmc-dash-bar');
+  await bar.waitFor();
+  assert.equal(await bar.locator('input[type="date"]').count(),0);
+  assert.equal(await bar.getByRole('group',{name:'统计时间范围'}).count(),0);
+  assert.equal(await bar.getByRole('button',{name:/^(今天|近\d+天|近半年|全部)$/}).count(),0);
+ };
+ const fleet=boards.getByLabel('MES 设备状态看板',{exact:true});
+ const cards=fleet.locator('.device-card');
+ const machine=fleet.locator('.device-card-name').filter({hasText:'自动装配机'});
+ await machine.waitFor();
  await chart('设备在线分布').waitFor();
  await idle();
- assert.match(await field('设备').inputValue(),/Synthetic machine/);
- await card('设备详情').click();
- await table('设备详情').getByText('合成设备',{exact:true}).waitFor();
- await card('设备保养').click();
- await table('设备保养').getByText('MAINT-0',{exact:true}).waitFor();
- assert.equal(await boards.getByRole('alert').count(),0);
- await open('lights');
+ await table('设备台账').waitFor();
+ await title('实时状态').waitFor();
+ assert.equal(await title('上次快照').count(),0);
+ await checkDeviceBar();
+ assert.doesNotMatch(await boards.innerText(),/设备点检|故障维修|设备保养|换模记录|模具保养/);
+ assert.equal(await boards.getByRole('group',{name:'统计时间范围'}).count(),0);
+ assert.equal(await boards.locator('input[type="date"]').count(),0);
+ assert.equal(await field('查询日期').count(),0);
+ assert.equal(await table('设备详情').count(),0);
+ assert.equal(await cards.count(),69);
+ const activeCard=await machine.innerText();
+ assert.match(activeCard,/SYN-MES-060/);
+ assert.match(activeCard,/包装/);
+ assert.doesNotMatch(activeCard,/SYN-MES-059|复检/);
+ assert.equal(await cards.filter({hasText:'SYN-MES-060'}).count(),1);
+ const deviceGroups=fleet.locator('.mes-device-group');
+ assert.equal(await deviceGroups.count(),10);
+ assert.equal(await deviceGroups.filter({hasText:'装配车间'}).locator('.device-card').count(),2);
+ assert.equal(await deviceGroups.filter({hasText:'检验车间'}).locator('.device-card').count(),1);
+ await assertNoPageOverflow();
+ await captureBoard('equipment',fleet);
+ await fleet.screenshot({path:path.join(root,'mes-equipment-desktop.png')});
+ await page.getByRole('button',{name:'收起导航栏',exact:true}).click();
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('button',{name:'展开导航栏',exact:true}).waitFor();
+ await assertNoPageOverflow();
+ assert.equal(await cards.count(),69);
+ await page.mouse.move(0,0);
+ await fleet.screenshot({path:path.join(root,'mes-equipment-mobile.png')});
+ await page.setViewportSize({width:1440,height:1000});
+ await page.getByRole('button',{name:'展开导航栏',exact:true}).click();
+ const search=boards.getByRole('searchbox',{name:'搜索设备',exact:true});
+ await search.fill('SYN-MES-060');
+ await cards.nth(1).waitFor({state:'hidden'});
+ await machine.waitFor();
+ assert.equal(await cards.count(),1);
+ await search.fill('SYN-MES-059');
+ await cards.first().waitFor({state:'hidden'});
+ assert.equal(await cards.count(),0);
+ pass('设备卡片显示正在加工的工单和工序，工单号可定位设备，同机已结束的任务不能命中。');
+ await search.fill('光学检测');
+ await cards.first().waitFor();
+ assert.match(await cards.innerText(),/光学检测仪/);
+ await search.fill('M69');
+ await cards.getByText('九号精雕机',{exact:true}).waitFor();
+ assert.equal(await cards.count(),1);
+ await search.fill('装配车间');
+ await machine.waitFor();
+ assert.equal(await cards.count(),2);
+ await button('筛选未接入').click();
+ assert.equal(await cards.count(),1);
+ assert.match(await cards.innerText(),/手工装配台/);
+ await search.clear();
+ await cards.nth(51).waitFor();
+ assert.equal(await cards.count(),52);
+ await button('筛选全部设备').click();
+ assert.equal(await cards.count(),69);
+ assert.deepEqual(deviceReads,[]);
+ pass('设备名称、编号和部门搜索可与接入状态组合筛选，清空搜索保留状态筛选。桌面与手机均无页面溢出。');
+ await button('只看已接入').click();
+ assert.equal(await cards.count(),17);
+ assert.equal(await cards.filter({hasText:'手工装配台'}).count(),0);
+ assert.equal(await cards.filter({hasText:'光学检测仪'}).count(),1);
+ assert.equal(await field('查询日期').count(),0);
+ await captureBoard('lights',fleet);
+ await fleet.screenshot({path:path.join(root,'mes-lights.png')});
+ await button('筛选关灯').click();
+ assert.equal(await cards.count(),2);
+ await button('查看筛选设备明细').click();
+ assert.equal(await table('设备台账').locator('tbody tr').count(),2);
+ await button('查看全部明细').click();
+ await button('筛选离线').click();
+ assert.equal(await cards.count(),1);
+ await button('查看筛选设备明细').click();
+ await table('设备台账').getByText('光学检测仪',{exact:true}).waitFor();
+ assert.equal(await table('设备台账').locator('tbody tr').count(),1);
+ await button('查看全部明细').click();
+ await button('筛选全部设备').click();
+ assert.equal(await cards.count(),69);
+ assert.deepEqual(deviceReads,[]);
+ pass('设备信息可从全部 69 台切换到已接入三色灯的 17 台，按关灯或离线筛选明细，再恢复全部设备。');
+ await machine.click();
+ await table('设备详情').getByText('自动装配机',{exact:true}).waitFor();
  await chart('灯色时长分布').waitFor();
  await idle();
- assert.match(await field('三色灯设备').inputValue(),/Synthetic machine/);
+ await checkDeviceBar();
+ const lightDetails=widget('三色灯明细');
+ await lightDetails.getByLabel('查询日期',{exact:true}).waitFor();
+ assert.equal(await field('查询日期').count(),1);
+ assert.equal(await boards.locator('input[type="date"]').count(),1);
+ assert.deepEqual(new Set(deviceReads),new Set(['501','SIM-1']));
  await card('每日时长').click();
  await table('每日时长').getByText('7200',{exact:true}).waitFor();
  await field('查询日期').fill(syncDay);
@@ -156,6 +299,24 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  await table('每日时长').getByText('0',{exact:true}).waitFor();
  await table('每日时长').getByText('未提供',{exact:true}).waitFor();
  assert.equal(await boards.getByRole('alert').count(),0);
+ await button('返回全部设备').click();
+ await table('设备台账').waitFor();
+ assert.equal(await field('查询日期').count(),0);
+ assert.equal(await table('设备详情').count(),0);
+ assert.equal(await cards.count(),69);
+ assert.equal(await fleet.locator('.device-card[aria-pressed="true"]').count(),0);
+ assert.equal(await boards.getByRole('alert').count(),0);
+ assert.deepEqual(new Set(deviceReads),new Set(['501','SIM-1']));
+ pass('选中设备后默认展示本机详情，仅三色灯明细提供单日查询。返回设备台账后清除选中状态。');
+ staleLights=true;
+ await page.goto(new URL('/mes-lights',page.url()).href,{waitUntil:'domcontentloaded'});
+ await page.locator('[data-mes-topic="mes-equipment"]').waitFor();
+ await title('上次快照').waitFor();
+ assert.equal(await title('实时状态').count(),0);
+ await checkDeviceBar();
+ await page.unroute(dashboardEndpoint,timedDashboard);
+ staleLights=false;
+ pass('三色灯旧链接进入设备信息，过期时标为上次快照，页面顶部不出现日期或范围按钮。');
  await open('quality');
  await chart('检验结果分布').waitFor();
  await chart('按日检验批次').waitFor();
@@ -163,72 +324,177 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  assert.match(await field('物料').inputValue(),/合成镜架/);
  await card('物料工艺详情').click();
  await table('物料工艺详情').getByText('合成包装工序',{exact:true}).waitFor();
- const dashboardEndpoint='**/api/workspace/mes-dashboard-data*';
- await page.route(dashboardEndpoint,async route=>{
-  const response=await route.fetch();
-  await route.fulfill({response,json:{...await response.json(),syncIntervalSeconds:2}});
- });
+ await boards.getByRole('status').filter({hasText:'已关闭自动同步'}).first().waitFor();
+ syncIntervalSeconds=2;
+ await page.route(dashboardEndpoint,timedDashboard);
  await open('piecework');
  assert.equal(await field('开始日期').inputValue(),'2026-06-01');
  assert.equal(await field('结束日期').inputValue(),dashboardDay);
  await table('个人计件').getByText('SYN-WO-100',{exact:true}).waitFor();
  await chart('按生产日分配工时').waitFor();
- await chart('员工分配工时排名').waitFor();
+ const hours=chart('各工种员工分配工时');
+ await hours.waitFor();
  await idle();
+ assert.doesNotMatch(await boards.innerText(),/作业员积分|工作中心责任人/);
  await boards.getByRole('status').filter({hasText:'分钟更新'}).first().waitFor();
  await page.waitForResponse(res=>res.url().includes('/mes-admin-query')&&res.request().postDataJSON()?.source==='pieceWork'&&res.ok());
- await page.unroute(dashboardEndpoint);
- await idle();
+ syncIntervalSeconds=300;
+ await captureBoard('piecework',hours);
+ await page.unroute(dashboardEndpoint,timedDashboard);
  pass('保持在生产计件页面即可自动刷新，期间无需点查询或刷新。');
  await page.evaluate(()=>scrollTo(0,0));
  await page.screenshot({path:path.join(root,'mes-admin-desktop.png'),fullPage:true});
+ await hours.locator('..').screenshot({path:path.join(root,'mes-positions.png')});
  await page.getByRole('button',{name:'收起导航栏',exact:true}).click();
  await page.setViewportSize({width:390,height:844});
  await page.getByRole('button',{name:'展开导航栏',exact:true}).waitFor();
  await assertNoPageOverflow();
  await chart('按生产日分配工时').waitFor();
- await chart('员工分配工时排名').waitFor();
+ await hours.waitFor();
+ await page.mouse.move(0,0);
  await page.screenshot({path:path.join(root,'mes-admin-mobile.png'),fullPage:true});
+ await checkRanking('检验工',[[/陈敏.*W3/,9.5],[/陈敏.*W4/,9],[/方悦/,7]]);
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'展开导航栏',exact:true}).click();
- await boards.getByRole('status').filter({hasText:'已关闭自动同步'}).first().waitFor();
- const ranking=chart('员工分配工时排名');
+ function byPosition(name){return hours.getByRole('group',{name,exact:true});}
  const piecework=table('个人计件');
- await ranking.getByText('合成员工0',{exact:true}).waitFor();
- const namesakes=ranking.getByRole('button').filter({hasText:'同名员工'});
- assert.equal(await namesakes.count(),2);
- assert.equal(await namesakes.filter({hasText:'W4'}).count(),1);
- const unmatched=ranking.getByRole('button').filter({hasText:'W7'});
- assert.doesNotMatch(await unmatched.innerText(),/合成员工|同名员工/);
+ async function checkRanking(position,expected){
+  const employees=byPosition(position).getByRole('button');
+  assert.equal(await employees.count(),expected.length);
+  const bars=await employees.locator('.pmc-dash-hbar-track > span').evaluateAll(nodes=>nodes.map(bar=>({
+   width:parseFloat(bar.style.width),actual:bar.getBoundingClientRect().width,
+  })));
+  assert(bars[0].actual>0);
+  for(const [index,[name,value]] of expected.entries()){
+   const row=employees.nth(index);
+   assert.match(await row.innerText(),name);
+   const {width,actual}=bars[index];
+   assert(Math.abs(width-100*value/expected[0][1])<0.01,position+'应按本工种最大工时计算条形宽度');
+   assert(Math.abs(actual-bars[0].actual*value/expected[0][1])<1,position+'同组条形实际长度应与数值成正比');
+  }
+ }
+ await checkRanking('装配工',[[/林晨/,9],[/周宁/,7]]);
+ await checkRanking('检验工',[[/陈敏.*W3/,9.5],[/陈敏.*W4/,9],[/方悦/,7]]);
+ assert.equal(await hours.getByRole('button').count(),7);
  await button('筛选姓名').waitFor();
  const unknownRow=piecework.locator('tbody tr').filter({hasText:'SYN-WO-106'});
  await unknownRow.getByText('W7',{exact:true}).waitFor();
- assert.doesNotMatch(await unknownRow.innerText(),/合成员工|同名员工/);
+ const employeeNames=/周宁|林晨|陈敏|方悦|吴桐|合成员工/;
+ assert.doesNotMatch(await unknownRow.innerText(),employeeNames);
  const beforeNames=syntheticHttpRequests;
- await namesakes.filter({hasText:'W3'}).click();
- await button('查看全部明细').waitFor();
  const matches=piecework.locator('tbody tr');
+ for(const [position,code,name,value] of [['包装工','W6','吴桐',6],['工种未提供','W7','W7',5]]){
+  const group=byPosition(position);
+  const employee=group.getByRole('button');
+  const label=await employee.innerText();
+  assert(label.includes(name)&&label.includes(String(value)));
+  if(code==='W7')assert.doesNotMatch(label,employeeNames);
+  assert.equal(await group.locator('.pmc-dash-hbar-track').count(),0);
+  await employee.click();
+  await button('查看全部明细').waitFor();
+  assert.equal(await matches.count(),4);
+  assert.equal(await matches.getByText(code,{exact:true}).count(),4);
+  await button('查看全部明细').click();
+ }
+ pass('分配工时在同工种内排序和比较，单人或未知工种只展示工时，仍能查看本人明细。');
+ await byPosition('检验工').getByRole('button').filter({hasText:'W3'}).click();
+ await button('查看全部明细').waitFor();
  assert.equal(await matches.count(),5);
  assert.equal(await matches.getByText('W3',{exact:true}).count(),5);
  const lastMatch=matches.filter({hasText:'SYN-WO-130'});
- await lastMatch.getByText('同名员工',{exact:true}).click();
+ await lastMatch.getByText('陈敏',{exact:true}).click();
  const pieceDetail=page.getByRole('dialog',{name:'个人计件详情',exact:true});
- for(const value of ['同名员工','W3','SYN-WO-130'])await pieceDetail.getByText(value,{exact:true}).waitFor();
+ for(const value of ['陈敏','W3','SYN-WO-130'])await pieceDetail.getByText(value,{exact:true}).waitFor();
  await page.keyboard.press('Escape');
  await pieceDetail.waitFor({state:'hidden'});
  await button('查看全部明细').click();
  assert.equal(syntheticHttpRequests,beforeNames);
  pass('计件排名显示姓名，区分同名员工，未匹配工号不误配。按姓名筛选和打开明细无需再查询 MES。');
- await field('开始日期').fill(syncDay);
+ async function checkColor(name,selector,tone){
+  const [expected,...actual]=await chart(name).evaluate((figure,{selector,tone})=>{
+   const marker=document.createElement('i');
+   marker.style.backgroundColor='var(--pmc-chart-'+tone+')';
+   figure.append(marker);
+   const color=getComputedStyle(marker).backgroundColor;
+   marker.remove();
+   return [color,...Array.from(figure.querySelectorAll(selector),node=>getComputedStyle(node).backgroundColor)];
+  },{selector,tone});
+  assert.notEqual(expected,'rgba(0, 0, 0, 0)');
+  assert.deepEqual([...new Set(actual)],[expected],name+' '+selector);
+ }
+ const periods=boards.getByRole('group',{name:'统计时间范围',exact:true});
+ for(const [label,start,count] of [['今天',dashboardDay,2],['近7天',daysBeforeSync(6),32],['近30天',daysBeforeSync(29),32],['全部','2026-06-01',32]]){
+  const shortcut=periods.getByRole('button',{name:label,exact:true});
+  await shortcut.click();
+  assert.equal(await shortcut.getAttribute('aria-pressed'),'true');
+  assert.equal(await field('开始日期').inputValue(),start);
+  assert.equal(await field('结束日期').inputValue(),dashboardDay);
+  await idle();
+  await card('个人计件').locator('.pmc-dash-kpi-val').filter({hasText:new RegExp('^'+count+'条$')}).waitFor();
+  const totals=await boards.locator('.pmc-dash-kpis .pmc-dash-kpi-val').allTextContents();
+  assert.deepEqual(totals,count===2?['2条','2','2','2','1.5']:['32条','3','7','32','52.5']);
+  if(label==='近7天'){
+   await page.mouse.move(0,0);
+   for(const [trend,rank,tone] of [['每日计件记录','各工序计件记录','main'],['按生产日分配工时','各工种员工分配工时','safe']]){
+    await checkColor(trend,'.mes-trend-dot.seg-ok',tone);
+    await checkColor(trend,'.pmc-dash-legend .seg-ok',tone);
+    await checkColor(rank,'.pmc-dash-hbar-track .seg-ok',tone);
+   }
+   pass('计件记录与工时的趋势、图例和条形分别显示蓝色和绿色。');
+   const heatmap=chart('每日个人产出');
+   const metric=name=>heatmap.getByRole('button',{name,exact:true});
+   const assembly=heatmap.getByRole('region',{name:'装配工 · 包装',exact:true});
+   const inspection=heatmap.getByRole('region',{name:'检验工 · 包装',exact:true});
+   await assembly.waitFor();
+   await inspection.waitFor();
+   const grid=assembly.getByRole('table');
+   const beforeHeatmap=syntheticHttpRequests;
+   await metric('分配工时').click();
+   assert.equal(await grid.getByRole('button',{name:'周宁，'+start+'，分配工时 0',exact:true}).innerText(),'0');
+   await metric('林晨，'+start+'，分配工时 缺').waitFor();
+   await grid.getByText('—',{exact:true}).first().waitFor();
+   await metric('工单数').click();
+   await metric('周宁，'+start+'，工单数 1').waitFor();
+   await metric('分配数量').click();
+   await metric('周宁，'+start+'，分配数量 20').press('Enter');
+   await button('查看全部明细').waitFor();
+   assert.equal(await matches.count(),1);
+   await matches.getByText('SYN-WO-100',{exact:true}).waitFor();
+   await card('涉及员工').press('Enter');
+   await button('查看全部明细').waitFor({state:'hidden'});
+   assert.equal(await matches.count(),25);
+   assert.equal(syntheticHttpRequests,beforeHeatmap);
+   pass('计件概览随日期汇总记录、设备、员工、工单和已知工时，键盘打开完整明细不重复查询。');
+   pass('个人产出直接按工种和工序平铺多个视图并切换三项指标，区分零值、缺值和无记录。键盘选择员工日期只联动对应计件明细。');
+   const captureWeek=async (width,height,file)=>{
+    await page.setViewportSize({width,height});
+    await page.mouse.move(0,0);
+    await page.evaluate(()=>{document.activeElement?.blur();scrollTo(0,0);});
+    await assertNoPageOverflow();
+    await page.screenshot({path:path.join(root,file),fullPage:true,animations:'disabled'});
+   };
+   await captureWeek(1440,2100,'mes-piecework-week-desktop.png');
+   await page.getByRole('button',{name:'收起导航栏',exact:true}).click();
+   await captureWeek(390,3800,'mes-piecework-week-mobile.png');
+   await page.setViewportSize({width:1440,height:1000});
+   await page.getByRole('button',{name:'展开导航栏',exact:true}).click();
+   await page.mouse.move(0,0);
+   await page.screenshot({path:path.join(root,'mes-piecework-week.png'),animations:'disabled'});
+  }
+ }
+ await field('开始日期').fill(daysBeforeSync(10));
+ assert.equal(await periods.getByRole('button',{pressed:true}).count(),0);
  await card('个人计件').getByText('暂无记录').waitFor();
  assert.equal(await boards.getByRole('table').count(),0);
  assert.equal(await boards.getByRole('figure').count(),0);
- pass('五个车间子页面自动读取各自的专题，日期变化自行更新，设备和物料直接使用可选项。');
+ pass('四个车间子页面自动读取各自的专题，日期变化自行更新，设备和物料直接使用可选项。');
 
  await open('organization');
- await field('业务对象').selectOption({label:'工单工序'});
- await card('自定义字段').click();
- await table('自定义字段').getByText('合成工序自定义列',{exact:true}).waitFor();
+ await idle();
+ assert.equal(await field('业务对象').count(),0);
+ assert.doesNotMatch(await boards.innerText(),/自定义字段|可选字段/);
+ await card('部门列表').click();
+ await table('部门列表').getByText('装配车间',{exact:true}).waitFor();
  await card('安灯配置').click();
  await field('部门名称').fill('装配车间');
  await boards.getByText('当前范围暂无记录。',{exact:true}).waitFor();
@@ -256,7 +522,7 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  await button('查看全部明细').click();
  assert.equal(await staff.locator('tbody tr').count(),25);
  assert.equal(syntheticHttpRequests,beforeFilter);
- pass('五组专题看板显示分布与趋势，区分零值和缺失值。点击部门图表可筛选并恢复全部明细，无需重新查询。');
+ pass('车间看板显示分布与趋势，区分零值和缺失值。点击部门图表可筛选并恢复全部明细，无需重新查询。');
  await button('下一页').click();
  await staff.getByText('合成员工30',{exact:true}).waitFor();
  await button('上一页').click();
@@ -285,8 +551,8 @@ async function checkAdminBoards(page,assertNoPageOverflow){
   await boards.getByRole('status').filter({hasText:'正在读取'}).first().waitFor();
   await open('equipment');
  }finally{gate.resolve();}
- await card('设备数量').click();
- await table('设备数量').waitFor();
+ await card('设备台账').click();
+ await table('设备台账').waitFor();
  assert.doesNotMatch(await boards.innerText(),/合成过期结果|合成员工30/);
  const team=page.getByRole('combobox',{name:'统一工作组',exact:true});
  async function switchTeam(value){
@@ -307,6 +573,9 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  await page.getByRole('alert').filter({hasText:'查询权限已变化'}).waitFor();
  assert.equal(await boards.count(),0);
  await page.unroute(endpoint);
+ page.off('request',checkSource);
+ assert.deepEqual(removedReads,[]);
+ pass('打开看板、切换设备、自动刷新和调整日期均未请求已移除的 MES 来源。');
  pass('切换页面丢弃迟到结果，切组或拒绝访问后撤回看板。');
 }
 try{
@@ -345,9 +614,9 @@ try{
  const ranges=page.getByRole('group',{name:'统计时间范围',exact:true});
  const coverage=page.getByRole('region',{name:'MES 时间范围覆盖',exact:true});
  const requestsBeforeRangeSelection=syntheticHttpRequests;
- for(const label of ['近半年','全部']){
+ for(const label of ['近1天','近7天','近半年','全部']){
   const range=ranges.getByRole('button',{name:label,exact:true});await range.click();assert.equal(await range.getAttribute('aria-pressed'),'true');
-  await coverage.waitFor();const scopeText=await coverage.innerText();assert.match(scopeText,/工序.*排产.*报工/s);assert.match(scopeText,/达成率/);assert.match(scopeText,/投料明细/);assert.match(scopeText,/2026-09-08/);assert.match(scopeText,/2026-11-07/);assert.match(scopeText,/2026-12-06/);
+  await coverage.waitFor();const scopeText=await coverage.innerText();assert.match(scopeText,/工序.*排产.*报工/s);assert.match(scopeText,/达成率/);assert.doesNotMatch(scopeText,/投料明细/);assert.match(scopeText,/2026-09-08/);assert.match(scopeText,/2026-12-06/);
  }
  const cycleValues=dashboard.locator('.pmc-dash-hbar-val');
  assert((await cycleValues.allTextContents()).some(value=>value.includes('—')));
@@ -489,19 +758,19 @@ try{
  await page.getByRole('button',{name:/查看报工明细.*审批中 1 笔.*审批完成 1 笔/}).click();
  await tab(/报工明细/).waitFor();assert.equal(await tab(/报工明细/).getAttribute('aria-selected'),'true');
  pass('Approved and pending MES reports open directly from the workshop card without manual confirmation.');
- for(const [name,detail,sample] of [[/达成率报表/,'达成率记录','白班'],[/设备 OEE/,'OEE 记录','Synthetic machine'],[/异常停机/,'停机记录','SYNTHETIC STOP DETAILS'],[/安灯记录/,'安灯记录','合成安灯记录'],[/投料明细/,'投料记录','SYN-MATERIAL-BATCH'],[/设备三色灯/,'设备','Synthetic machine']]){
+ assert.equal(await tab(/投料明细/).count(),0);
+ for(const [name,detail,sample] of [[/达成率报表/,'达成率记录','白班'],[/设备 OEE/,'OEE 记录','自动装配机'],[/异常停机/,'停机记录','SYNTHETIC STOP DETAILS'],[/安灯记录/,'安灯记录','合成安灯记录'],[/设备三色灯/,'设备','自动装配机']]){
   await tab(name).click();const button=page.getByRole('button',{name:`查看${detail}详情`,exact:true}).first();await button.click();const record=page.getByRole('dialog',{name:new RegExp(`^${detail}详情`)});await record.getByText(sample,{exact:false}).first().waitFor();
   if(detail==='停机记录')assert.match(await record.innerText(),/完整停机说明\s+完整停机说明/);
   await page.keyboard.press('Escape');await record.waitFor({state:'hidden'});assert(await button.evaluate(el=>document.activeElement===el));
  }
- assert.deepEqual(fingerprint(),beforeDetail);pass('Six source ledgers open read-only record details, preserve long text and return keyboard focus.');
- await page.getByRole('button',{name:/机器状态与实效/}).click();await page.getByRole('button',{name:'查看设备详情',exact:true}).click();const deviceCardDetail=page.getByRole('dialog',{name:'设备详情',exact:true});await deviceCardDetail.getByText('Synthetic machine',{exact:true}).waitFor();await page.keyboard.press('Escape');await deviceCardDetail.waitFor({state:'hidden'});pass('The equipment board opens the read-only detail from the device card.');
+ assert.deepEqual(fingerprint(),beforeDetail);pass('Five source ledgers open read-only record details, preserve long text and return keyboard focus.');
+ await page.getByRole('button',{name:/机器状态与实效/}).click();await page.locator('.device-card-name').filter({hasText:'自动装配机'}).click();const deviceCardDetail=page.getByRole('dialog',{name:'设备详情',exact:true});await deviceCardDetail.getByText('自动装配机',{exact:true}).waitFor();await page.keyboard.press('Escape');await deviceCardDetail.waitFor({state:'hidden'});pass('The equipment board opens the read-only detail from the device card.');
  await ledger.click();
  const syncButton=page.getByRole('button',{name:'同步 MES',exact:true});await page.getByLabel('同步查询日期',{exact:true}).fill(syncDay);
- await tab(/达成率报表/).click();failingEndpoints.add('selectComplishReport');failingEndpoints.add('selectTaskUseMaterial');failingEndpoints.add('selectWorkorderTaskActionStatistics');await syncButton.click();
+ await tab(/达成率报表/).click();failingEndpoints.add('selectComplishReport');failingEndpoints.add('selectWorkorderTaskActionStatistics');await syncButton.click();
  const reportStatus=page.getByRole('tabpanel').getByLabel('MES 达成率数据状态',{exact:true});await reportStatus.filter({hasText:/上次|过期|沿用|较旧|保留/}).waitFor();
- await tab(/投料明细/).click();const materialStatus=page.getByRole('tabpanel').getByLabel('MES 投料明细数据状态',{exact:true});await materialStatus.filter({hasText:/上次|过期|沿用|较旧|保留/}).waitFor();await sourceTable('MES 投料明细').getByText('合成投料用料',{exact:true}).waitFor();
- const statusAfterOptionalFailure=(await api('workspace/mes-dashboard-data')).sourceStatus;assert.equal(statusAfterOptionalFailure.complish.state,'stale');assert.equal(statusAfterOptionalFailure.materialUses.state,'stale');pass('Failed optional reports and material queries show their prior source status while the core snapshot stays usable.');
+ const statusAfterOptionalFailure=(await api('workspace/mes-dashboard-data')).sourceStatus;assert.equal(statusAfterOptionalFailure.complish.state,'stale');pass('Failed optional reports show their prior source status while the core snapshot stays usable.');
  await tab(/报工明细/).click();
  await page.getByRole('tabpanel').getByText(/报工明细本轮未更新/).waitFor();
  await sourceTable('MES 报工明细').getByText('审批中',{exact:true}).waitFor();

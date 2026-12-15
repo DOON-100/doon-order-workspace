@@ -18,7 +18,7 @@ const pass=message=>{checks.push(message);console.log('PASS '+message);};
 const destination=item=>item.view+'?'+(item.context?.tab||'');
 const roles=['admin','pmc','production','clerk','sales','finance','programmer','viewer'];
 const dashboard=[['mes-dashboard','MES 看板']];
-const topics=[['mes-equipment','设备信息'],['mes-lights','三色灯监控'],['mes-piecework','生产计件'],['mes-quality','物料与质量'],['mes-organization','组织与配置']];
+const topics=[['mes-equipment','设备信息'],['mes-piecework','生产计件'],['mes-quality','物料与质量'],['mes-organization','组织与配置']];
 const mesEntries=groups=>groups.find(group=>group.id==='production').children.filter(item=>item.id.startsWith('mes')).map(item=>[item.id,item.label]);
 
 assert.deepEqual(nav.departmentWorkspaceGroups.map(group=>group.label),['工作总览','业务部','客服与单证','工程部','PMC 计划','采购','半成品外发','电镀外发','仓储物流','生产车间','品质部','财务部','系统管理']);
@@ -56,6 +56,8 @@ const owner=member('admin',{owner:true}),ownerLeaves=leaves(nav.departmentWorksp
 assert.equal(ownerLeaves.filter(item=>item.view==='business-tools').length,1);
 const administrator=member('admin',{owner:false});
 const adminGroups=nav.departmentWorkspaceNavigation(nav.memberWorkspaceNavigation(administrator),administrator);
+assert.deepEqual(nav.resolveWorkspaceRoute('mes-lights'),{view:'mes-equipment',context:{}});
+assert.equal(nav.departmentWorkspaceBreadcrumb(adminGroups,'mes-lights').view,'mes-equipment');
 for(const [view,label] of topics){
  assert.deepEqual(nav.resolveWorkspaceRoute(view),{view,context:{}});
  const crumb=nav.departmentWorkspaceBreadcrumb(adminGroups,view);
@@ -66,7 +68,7 @@ for(const [identity,scope] of [[administrator,'synthetic-team'],[owner,'__ungrou
  const items=nav.memberWorkspaceNavigation(identity,scope);
  assert.deepEqual(mesEntries(nav.departmentWorkspaceNavigation(items,identity)),dashboard);
 }
-pass('Only active internal admins in all-team scope see five independent MES pages alongside the dashboard.');
+pass('Only active internal admins in all-team scope see four MES pages, with the former lights link opening equipment.');
 assert.equal(leaves(nav.departmentWorkspaceNavigation(nav.memberWorkspaceNavigation(administrator),administrator)).filter(item=>item.view==='business-tools').length,1);
 for(const identity of [member('sales',{owner:true}),member('admin',{owner:true,active:false})])assert(!nav.memberWorkspaceNavigation(identity).some(item=>item.id==='business-tools'));
 for(const identity of [undefined,member('supplier'),member('pmc',{active:false})])assert(leaves(nav.departmentWorkspaceNavigation(all,identity)).every(item=>item.source==='existing'),'Unauthenticated, inactive and supplier identities gain no new process pages');
@@ -94,8 +96,6 @@ assert.deepEqual(nav.departmentWorkspaceNavigationContext(result.find(item=>item
 assert.equal(JSON.stringify(sourceContext),contextBefore);
 pass('Process tabs activate and breadcrumb precisely; cross-stage links retain business scope and discard unrelated record IDs.');
 
-const unknown={id:'future-existing-route',label:'未来既有页面',icon:'unknown',group:'旧工作空间'};
-const expanded=nav.departmentWorkspaceNavigation([...all,unknown],user);
 const customerQueue='customer-followup-queue';
 assert.deepEqual(groups.find(group=>group.id==='sales').children.slice(0,2).map(item=>[item.id,item.label]),[
  ['customers','客户管理'],[customerQueue,'客户跟进']
@@ -115,6 +115,8 @@ for(const route of ['customers','accounts']){
 }
 pass('客户管理与客户跟进在业务部相邻。客户任务和提醒旧链接保留上下文，交接与公海仍进入管理页。');
 
+const unknown={id:'future-existing-route',label:'未来既有页面',icon:'unknown',group:'旧工作空间'};
+const expanded=nav.departmentWorkspaceNavigation([...all,unknown],user);
 assert.equal(leaves(expanded).filter(item=>item.view===unknown.id).length,1,'Newly supplied routes are never silently dropped');
 const grouped=nav.supplierWorkspaceNavigation(nav.productionPlanningNavigation(all,user),user);
 assert.deepEqual(nav.departmentWorkspaceNavigation(grouped,user),groups,'Previously grouped navigation can also be consumed');

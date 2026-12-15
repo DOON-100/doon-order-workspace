@@ -2,8 +2,10 @@
 
 import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
-import {ArrowLeft,ArrowUpRight,RefreshCw,Search,X} from 'lucide-react';
+import {ArrowLeft,ArrowUpRight,RefreshCw,Search,WifiOff,X} from 'lucide-react';
 import {DashboardGrid, HealthChart, Kpi, useDashboardLayout, dashboardWidgets} from './dashboard-grid';
+import {dashboardRanges, MesRangeButtons} from './mes-dashboard-ranges';
+import {TrendAreaChart} from './mes-visual-charts';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Tabs,TabsList,TabsTrigger,TabsContent} from '@/components/ui/tabs';
@@ -14,7 +16,6 @@ import {
   mesComplishColumns,
   mesErrorColumns,
   mesMachineColumns,
-  mesMaterialUseColumns,
   mesOeeColumns,
   mesOrderColumns,
   mesProcedureColumns,
@@ -75,7 +76,6 @@ const widgets = dashboardWidgets({
   planChart: ['月 / 周 / 日 生产计划概览', 12],
   orderFunnel: ['订单投产与流转漏斗图', 6],
   kitHealth: ['投产齐套与过程配套健康状态', 6],
-  materialFeeding: ['投料记录与物料消耗', 12],
   machineBoard: ['设备三色灯状态快照（按车间 / 产线分组）', 12],
   efficiency: ['设备实效管理（三色灯稼动构成 / 停机原因 / 安灯）', 12],
 });
@@ -83,7 +83,7 @@ const widgets = dashboardWidgets({
 const VIEW_WIDGETS: Record<Exclude<MesViewMode, 'ledger'>, Set<WidgetId>> = {
   orders: new Set(['kpis', 'pmcInbound', 'otdDonut', 'cycleDist', 'orderProgress']),
   workshop: new Set(['deptCards', 'dailyOutput', 'shortageRank', 'reportQuality']),
-  plan: new Set(['pmcInbound', 'planKpis', 'planChart', 'orderFunnel', 'kitHealth', 'materialFeeding']),
+  plan: new Set(['pmcInbound', 'planKpis', 'planChart', 'orderFunnel', 'kitHealth']),
   machines: new Set(['machineBoard', 'efficiency']),
 };
 
@@ -92,7 +92,6 @@ const LAYOUT_STORAGE_PREFIX = 'doon:mes-dashboard-layout:v8:';
 const ORDER_WALL_LIMIT = 48;
 const MISSING_CUSTOMER = '␀';
 const empty: MesRow[] = [];
-const TIME_RANGE_LABELS: Record<MesTimeRange, string> = {'30d': '近30天', '90d': '近90天', '180d': '近半年', all: '全部'};
 
 function fmt(n: number | null | undefined): string {
   return n == null ? '—' : n.toLocaleString('zh-CN');
@@ -159,6 +158,7 @@ function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workor
   );
 }
 
+const dashboardSources = Object.keys(mesSourceLabels) as Source[];
 type RecordSource = Exclude<Source, 'trilights' | 'craft'>;
 type OpenRow = (row: MesRow, trigger: HTMLElement) => void;
 
@@ -169,7 +169,6 @@ const RECORD_SOURCES = {
   oee: {label: 'OEE 记录', key: 'machineNo', columns: mesOeeColumns, rows: (data: MesDashboardData) => data.oeeReports, identity: ['mid', 'simDate', 'machineNo', 'departmentName', 'shiftName']},
   errors: {label: '停机记录', key: 'waitReason', columns: mesErrorColumns, rows: (data: MesDashboardData) => data.errorReports, identity: ['lwlId']},
   andon: {label: '安灯记录', key: 'andonTitle', columns: mesAndonColumns, rows: (data: MesDashboardData) => data.andonReports, identity: ['arId']},
-  materialUses: {label: '投料记录', key: 'useMaterialName', columns: mesMaterialUseColumns, rows: (data: MesDashboardData) => data.materialUses, identity: ['id']},
 } satisfies Record<RecordSource, {label: string; key: string; columns: MesColumn[]; rows: (data: MesDashboardData) => MesRow[] | undefined; identity: string[]}>;
 
 const STATUS_LABELS: Record<MesSourceStatus['state'], string> = {
@@ -201,7 +200,7 @@ function TimeRangeCoverage({range, coverage}: {
   return (
     <section className="mes-time-coverage" aria-label="MES 时间范围覆盖" aria-live="polite">
       <div className="mes-time-coverage-summary">
-        <strong>{TIME_RANGE_LABELS[range]}{range === 'all' && '缓存记录'}</strong>
+        <strong>{dashboardRanges[range]}{range === 'all' && '缓存记录'}</strong>
         {coverage?.requestedStart && <span>报表筛选 {sourceWindow(coverage.requestedStart, coverage.requestedEnd)}</span>}
         {coverage?.earliestDay && <span>缓存最早记录日期 {coverage.earliestDay}</span>}
         {coverage?.reportWindow.start
@@ -397,33 +396,67 @@ function AdminResults({rows, columns, label}: {rows: MesRow[]; columns: MesColum
   </>;
 }
 
-type DeviceTone = 'red' | 'amber' | 'green' | 'off';
-const deviceTone = (row: MesRow): DeviceTone => {
-  if (mesText(row.status) !== '1' || !mesText(row.sim)) return 'off';
-  const light = mesText(row.currentState);
-  return light === '100' ? 'red' : light === '010' ? 'amber' : light === '001' ? 'green' : 'off';
+const deviceLabels = {
+  red: '红灯', amber: '黄灯', green: '绿灯', closed: '关灯', offline: '离线',
+  unbound: '未接入', disabled: '停用', off: '无回传', stale: '上次快照',
 };
-const deviceOrder: Record<DeviceTone, number> = {red: 0, amber: 1, green: 2, off: 3};
+type DeviceTone = keyof typeof deviceLabels;
+const deviceOrder = Object.keys(deviceLabels) as DeviceTone[];
+const deviceColors: Record<DeviceTone, string> = {
+  red: 'var(--pmc-chart-late)', amber: 'var(--pmc-chart-warn)', green: 'var(--pmc-chart-safe)',
+  closed: 'var(--text-3)', offline: 'var(--text-2)', unbound: 'var(--pmc-chart-muted)',
+  disabled: 'var(--border-strong)', off: 'var(--pmc-chart-muted)', stale: 'var(--text-3)',
+};
+function deviceTone(row: MesRow, stale: boolean): DeviceTone {
+  if (mesText(row.status) === '0') return 'disabled';
+  if (!mesText(row.sim)) return 'unbound';
+  if (stale) return 'stale';
+  if (row.onlineLabel === '离线') return 'offline';
+  if (mesText(row.status) !== '1' || row.onlineLabel !== '在线') return 'off';
+  const light = mesText(row.currentState);
+  return light === '100' ? 'red' : light === '010' ? 'amber' : light === '001' ? 'green' : light === '000' ? 'closed' : 'off';
+}
 
-function MesDeviceBoard({rows, onOpen}: {rows: MesRow[]; onOpen: OpenRow}) {
+export type MesDeviceBoardProps = {
+  rows: MesRow[];
+  onOpen: (row: MesRow, trigger: HTMLButtonElement) => void;
+  onViewRows?: (rows: MesRow[], filter: string) => void;
+  compact?: boolean;
+  stale?: boolean;
+  scopeLabel?: string;
+  tasks?: Map<string, MesRow[]>;
+  onReset?: () => void;
+  selectedId?: string;
+};
+
+function MesDeviceBoard({rows, onOpen, onViewRows, compact = false, stale = false, scopeLabel, tasks, onReset, selectedId}: MesDeviceBoardProps) {
   const [tone, setTone] = useState<DeviceTone | 'all'>('all');
+  const [search, setSearch] = useState('');
   const [groupBy, setGroupBy] = useState<'workshop' | 'line'>('workshop');
-  const cards = useMemo(() => rows.map(row => ({row, tone: deviceTone(row)})), [rows]);
+  const cards = useMemo(() => rows.map(row => ({
+    row, tone: deviceTone(row, stale), name: mesText(row.machineName) || mesText(row.machineNo) || '未命名设备',
+    active: tasks?.get(mesText(row.mid)),
+  })), [rows, stale, tasks]);
   const counts = useMemo(() => {
-    const c: Record<DeviceTone, number> = {red: 0, amber: 0, green: 0, off: 0};
-    for (const card of cards) c[card.tone]++;
+    const c = new Map<DeviceTone, number>();
+    for (const card of cards) c.set(card.tone, (c.get(card.tone) ?? 0) + 1);
     return c;
   }, [cards]);
+  const keyword = search.trim().toLowerCase();
   const shown = useMemo(
-    () => cards.filter(card => tone === 'all' || card.tone === tone).sort((a, b) => deviceOrder[a.tone] - deviceOrder[b.tone] || mesText(a.row.machineName).localeCompare(mesText(b.row.machineName), 'zh-CN')),
-    [cards, tone],
+    () => cards.filter(({row, tone: state, name, active}) => (tone === 'all' || state === tone)
+      && (!keyword || [name, row.machineNo, row.departmentName].some(value => mesText(value).toLowerCase().includes(keyword))
+        || active?.some(job => mesText(job.workorderNo).toLowerCase().includes(keyword))))
+      .sort((a, b) => Number(!!b.active) - Number(!!a.active) || deviceOrder.indexOf(a.tone) - deviceOrder.indexOf(b.tone)
+        || a.name.localeCompare(b.name, 'zh-CN', {numeric: true})),
+    [cards, tone, keyword],
   );
   const grouped = useMemo(() => {
     const map = new Map<string, typeof shown>();
     for (const card of shown) {
       const raw = mesText(card.row.departmentName);
       const parts = raw.split('/').map(p => p.trim()).filter(Boolean);
-      const key =
+      const key = compact ? raw || '未标注部门' :
         groupBy === 'workshop'
           ? parts[0] || '未标注车间'
           : parts.length >= 2
@@ -437,76 +470,87 @@ function MesDeviceBoard({rows, onOpen}: {rows: MesRow[]; onOpen: OpenRow}) {
       .map(([name, items]) => ({
         name,
         items,
+        processing: items.filter(i => i.active).length,
         red: items.filter(i => i.tone === 'red').length,
         amber: items.filter(i => i.tone === 'amber').length,
         green: items.filter(i => i.tone === 'green').length,
       }))
-      .sort((a, b) => b.red - a.red || b.green - a.green || b.items.length - a.items.length);
-  }, [shown, groupBy]);
+      .sort((a, b) => b.processing - a.processing || b.red - a.red || b.green - a.green || b.items.length - a.items.length);
+  }, [shown, groupBy, compact]);
 
-  const filters: {id: DeviceTone | 'all'; label: string}[] = [
-    {id: 'all', label: '全部设备'},
-    {id: 'red', label: '红灯 · 需处理'},
-    {id: 'amber', label: '黄灯 · 关注'},
-    {id: 'green', label: '绿灯 · 正常'},
-    {id: 'off', label: '无回传 / 停用'},
-  ];
+  const states = deviceOrder.filter(id => counts.has(id) || tone === id);
+  const filter = [scopeLabel, tone === 'all' ? '' : deviceLabels[tone], search.trim()].filter(Boolean).join(' · ');
+  const reset = () => {setSearch(''); setTone('all'); onReset?.();};
   return (
-    <section className="min-w-0" aria-label="MES 设备状态看板">
-      <div className="panel-tools justify-between flex-wrap gap-2">
-        <span className="subtitle">{cards.length} 台 · 共 {grouped.length} 个{groupBy === 'workshop' ? '车间' : '产线/工序'}分组，红灯优先</span>
-        <div className="pmc-dash-seg" role="group" aria-label="设备分组方式">
-          <button type="button" className={groupBy === 'workshop' ? 'is-active' : ''} onClick={() => setGroupBy('workshop')}>按车间分组</button>
-          <button type="button" className={groupBy === 'line' ? 'is-active' : ''} onClick={() => setGroupBy('line')}>按产线/工序分组</button>
-        </div>
-      </div>
-      <div className="device-board-summary">
-        {filters.map(f => (
-          <button
-            type="button"
-            key={f.id}
-            className={'device-board-filter ' + (tone === f.id ? 'is-active' : '')}
-            onClick={() => setTone(f.id)}
-            aria-label={'筛选' + f.label}
-          >
-            <span className={'device-board-dot ' + (f.id === 'all' ? 'is-all' : 'device-board-dot--' + f.id)} />
-            {f.label}
-            <b>{f.id === 'all' ? cards.length : counts[f.id as DeviceTone]}</b>
+    <section className="mes-device-compact min-w-0" data-subset={!!scopeLabel} aria-label="MES 设备状态看板">
+      <div className="mes-fleet-strip">
+        <div className="mes-fleet-pills" role="group" aria-label="设备状态筛选">
+          <button type="button" className={'mes-fleet-pill is-total' + (tone === 'all' ? ' is-active' : '')}
+            onClick={reset} aria-label="筛选全部设备" aria-pressed={tone === 'all'}>
+            <span>{scopeLabel || '全部设备'}</span>
+            <strong>{cards.length}</strong>
           </button>
-        ))}
+          {states.map(id => <button key={id} type="button"
+            className={'mes-fleet-pill' + (tone === id ? ' is-active' : '')}
+            aria-label={'筛选' + deviceLabels[id]} aria-pressed={tone === id}
+            onClick={() => setTone(tone === id ? 'all' : id)}>
+            <i style={{background: deviceColors[id]}} />
+            <span>{deviceLabels[id]}</span>
+            <strong>{counts.get(id) ?? 0}</strong>
+          </button>)}
+        </div>
+        <div className="mes-fleet-search">
+          {!compact && <div className="pmc-dash-seg" role="group" aria-label="设备分组方式">
+            <button type="button" className={groupBy === 'workshop' ? 'is-active' : ''} onClick={() => setGroupBy('workshop')}>按车间</button>
+            <button type="button" className={groupBy === 'line' ? 'is-active' : ''} onClick={() => setGroupBy('line')}>按产线</button>
+          </div>}
+          <label><Search size={14} aria-hidden="true" />
+            <Input type="search" aria-label="搜索设备" placeholder="设备名、编号、部门或工单号" value={search}
+              onChange={event => setSearch(event.target.value)} />
+          </label>
+          <div className="mes-fleet-meta" aria-live="polite">
+            <span>{grouped.length} 个部门 · {shown.length} 台</span>
+            {onViewRows && shown.length > 0 && <Button size="sm" variant="link" aria-label="查看筛选设备明细"
+              onClick={() => onViewRows(shown.map(card => card.row), filter)}>查看明细</Button>}
+            {filter && <Button size="sm" variant="link" onClick={reset}>清除筛选</Button>}
+          </div>
+        </div>
       </div>
       {grouped.length ? (
         <div className="mes-device-groups">
           {grouped.map(g => (
-            <div key={g.name} className="mes-device-group">
+            <div key={g.name} className={'mes-device-group' + (g.items.length > 3 ? ' is-wide' : '')}>
               <div className="mes-device-group-head">
                 <div className="mes-device-group-title">
                   <span>{g.name}</span>
                   <span className="mes-dept-pill is-muted">{g.items.length} 台</span>
                 </div>
                 <div className="mes-device-group-badges">
+                  {g.processing > 0 && <span className="mes-dept-pill is-brand">加工中 {g.processing}</span>}
                   {g.red > 0 && <span className="mes-dept-pill is-late">红灯 {g.red}</span>}
                   {g.amber > 0 && <span className="mes-dept-pill is-warn">黄灯 {g.amber}</span>}
                   {g.green > 0 && <span className="mes-dept-pill is-ok">绿灯 {g.green}</span>}
                 </div>
               </div>
               <div className="device-board-grid">
-                {g.items.map(({row, tone: cardTone}, i) => (
-                  <article key={mesText(row.mid) + ':' + i} className={'device-card device-card--' + cardTone} aria-label={mesText(row.machineName) + ' ' + mesText(row.lightLabel)}>
-                    <div className="device-card-head">
-                      <span className="device-card-light">{mesText(row.lightLabel)}</span>
-                      <span className="device-card-online">{mesText(row.onlineLabel)}</span>
+                {g.items.map(({row, name, tone: cardTone, active}) => (
+                  <button key={row.mid} type="button" className={'mes-compact-card device-card device-card-name device-card--' + cardTone}
+                    title={[name, row.machineNo, deviceLabels[cardTone]].filter(Boolean).join(' · ')}
+                    aria-pressed={!!selectedId && selectedId === mesText(row.mid)}
+                    onClick={e => onOpen(row, e.currentTarget)}>
+                    <div className="mes-compact-card-top">
+                      <strong>{name}</strong>
+                      <span className="mes-machine-state">
+                        {cardTone === 'offline' ? <WifiOff size={12} /> : cardTone !== 'unbound' && <i />}
+                        {deviceLabels[cardTone]}
+                      </span>
                     </div>
-                    <button type="button" className="device-card-name text-link text-left" aria-label="查看设备详情" aria-description={mesText(row.machineName) || undefined} onClick={e => onOpen(row, e.currentTarget)}>
-                      {mesText(row.machineName) || '未命名设备'}
-                    </button>
-                    <div className="device-card-line" title={mesText(row.departmentName)}>{mesText(row.departmentName) || '未标注车间'}</div>
-                    <div className="device-card-foot">
-                      <span className="device-card-status">{mesText(row.statusLabel)}</span>
-                      <span className="device-card-code">{mesText(row.machineNo)}</span>
-                    </div>
-                    {mesText(row.lightUpdatedAt) && <div className="device-card-time">更新 {mesText(row.lightUpdatedAt)}</div>}
-                  </article>
+                    <span className="mes-machine-code">{mesText(row.machineNo) || '—'}</span>
+                    {active?.map(job => <span className="mes-machine-job" key={JSON.stringify([job.workorderNo, job.procedureNo, job.procedureName])}>
+                      <b>{job.workorderNo}</b>
+                      <span>加工中{job.procedureName || job.procedureNo ? ' · ' + (job.procedureName || job.procedureNo) : ''}</span>
+                    </span>)}
+                  </button>
                 ))}
               </div>
             </div>
@@ -906,7 +950,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                 ['soonWip', `7天内到期 (${kpis.soonOrderCount})`],
                 ['normalWip', `正常在制 (${kpis.normalOrderCount})`],
                 ['noDueDate', `缺交期 (${kpis.missingDueOrderCount})`],
-                ['done', `已完工 · ${TIME_RANGE_LABELS[timeRange]} (${analytics.doneOrders.length})`],
+                ['done', `已完工 · ${dashboardRanges[timeRange]} (${analytics.doneOrders.length})`],
                 ['all', `全部 (${kpis.totalOrders})`],
               ] as Array<[OrderWallFilter, string]>).map(([k, lbl]) => (
                 <button key={k} type="button" aria-pressed={orderWallFilter === k} className={orderWallFilter === k ? 'is-active' : ''} onClick={() => {setOrderWallFilter(k); setShowAllOrders(false);}}>
@@ -1127,7 +1171,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
           <SourceStatus source="machines" status={sources?.machines} />
           <SourceStatus source="trilights" status={sources?.trilights} />
           {visible.machineMessage && <p className="subtitle">{visible.machineMessage}</p>}
-          {sourceHasRows(sources?.machines) && <MesDeviceBoard rows={analytics.machinesScoped} onOpen={openSourceRecord('machines')} />}
+          {sourceHasRows(sources?.machines) && <MesDeviceBoard rows={analytics.machinesScoped} stale={sources?.trilights?.state !== 'current'} onOpen={openSourceRecord('machines')} />}
         </div>
       );
     }
@@ -1138,9 +1182,17 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
       const useQtyMode = hasComplish && units.size === 1;
       const points = useQtyMode ? analytics.outputTrend : analytics.outputTrend.filter(p => p.planTasks > 0 || p.doneTasks > 0 || p.shortageTasks > 0);
       const useTaskMode = !useQtyMode && hasComplish && points.length > 0;
-      const maxVal = useQtyMode
-        ? Math.max(...known.map(p => (p.doneQty ?? 0) + (p.shortageQty ?? 0)), 1)
-        : Math.max(...points.map(p => p.doneTasks + p.shortageTasks), 1);
+      const trendUnit = useQtyMode ? (known[0]?.unit || '件') : '项';
+      const trendBuckets = points.map(p => ({
+        key: p.key,
+        label: p.label,
+        value: useQtyMode ? (p.doneQty ?? 0) : p.doneTasks,
+        rows: empty,
+        color: 'var(--pmc-chart-main)',
+        hint: useQtyMode
+          ? `${p.key} · 计划 ${quantity(p.planQty, p.unit)} · 完成 ${quantity(p.doneQty, p.unit)} · 欠数 ${quantity(p.shortageQty, p.unit)} · 达成率 ${rate(p.ratePct)}`
+          : `${p.key} · 计划任务 ${fmt(p.planTasks)} 项 · 完成 ${fmt(p.doneTasks)} 项 · 欠数 ${fmt(p.shortageTasks)} 项 · 任务达成率 ${rate(p.taskRatePct)}`,
+      }));
       return (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1150,46 +1202,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
               ))}
             </div>
             <span className="text-xs text-muted-foreground">
-              {departmentLabel || '全部生产部门'}{useTaskMode ? ' · 按任务项' : ''}
+              {departmentLabel || '全部生产部门'}{useTaskMode ? ' · 按完成任务项' : ' · 按已完成产量'}
             </span>
           </div>
           <SourceStatus source="complish" status={sources?.complish} />
-          {useQtyMode || useTaskMode ? (
-            <>
-              <div className="pmc-dash-bars mes-bars-chart" style={{gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))`}}>
-                {points.map(p => {
-                  const done = useQtyMode ? p.doneQty : p.doneTasks;
-                  const shortage = useQtyMode ? p.shortageQty : p.shortageTasks;
-                  const total = done === null || shortage === null ? null : done + shortage;
-                  const height = Math.round(((total ?? 0) / maxVal) * 130);
-                  const h = useQtyMode ? height : Math.max(10, height);
-                  const okH = total ? Math.round(((done ?? 0) / total) * h) : 0;
-                  const lateH = Math.max(0, h - okH);
-                  return (
-                    <button
-                      key={p.key}
-                      type="button"
-                      className="pmc-dash-bar-col"
-                      title={useQtyMode
-                        ? `${p.key} · 计划 ${quantity(p.planQty, p.unit)} · 完成 ${quantity(p.doneQty, p.unit)} · 欠数 ${quantity(p.shortageQty, p.unit)} · 达成率 ${rate(p.ratePct)}`
-                        : `${p.key} · 计划任务 ${fmt(p.planTasks)} 项 · 完成 ${fmt(p.doneTasks)} 项 · 欠数 ${fmt(p.shortageTasks)} 项 · 任务达成率 ${rate(p.taskRatePct)}`}
-                      onClick={() => openLedgerTab('complish')}
-                    >
-                      <span className="pmc-dash-bar-val">{useQtyMode ? quantity(total, p.unit) : `${fmt(total)} 项`}</span>
-                      <span className="pmc-dash-bar-stack" style={{height: h}}>
-                        <span className="seg-ok" style={{height: okH}} />
-                        <span className="seg-late" style={{height: lateH}} />
-                      </span>
-                      <span className="pmc-dash-bar-lbl">{p.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="pmc-dash-legend mes-bars-legend">
-                <span><i className="seg-ok" />{useQtyMode ? '已完成产量' : '已完成任务（项）'}</span>
-                <span><i className="seg-late" />{useQtyMode ? '未完成欠数' : '未完成欠数任务（项）'}</span>
-              </div>
-            </>
+          {(useQtyMode || useTaskMode) && trendBuckets.length > 0 ? (
+            <TrendAreaChart buckets={trendBuckets} unit={trendUnit} onSelect={() => openLedgerTab('complish')} />
           ) : (
             <p className="pmc-dash-empty">当前范围缺少可按同一单位比较的产量趋势数据。<button type="button" className="text-link" onClick={() => openLedgerTab('complish')}>查看达成率明细</button></p>
           )}
@@ -1391,8 +1409,15 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
 
     if (id === 'planChart') {
       const rows = analytics.planRows;
-      const maxPlan = Math.max(...rows.map(row => row.orderCount), 1);
       const activePlan = rows.find(r => r.key === selectedPlanKey) ?? rows[0];
+      const planBuckets = rows.map(row => ({
+        key: row.key,
+        label: row.label,
+        value: row.orderCount,
+        rows: empty,
+        color: 'var(--pmc-chart-main)',
+        hint: `${row.label} · ${row.orderCount} 订单 · ${row.scheduleCount} 排产项 · 计划 ${quantity(row.planQty, row.unit)} · 欠数 ${quantity(row.shortageQty, row.unit)} · 逾期 ${row.overdueCount} 单`,
+      }));
       return (
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1401,38 +1426,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                 <button key={k} type="button" className={planGranularity === k ? 'is-active' : ''} onClick={() => {setPlanGranularity(k); setSelectedPlanKey('');}}>{lbl}</button>
               ))}
             </div>
-            <span className="text-xs text-muted-foreground">柱高表示订单数</span>
+            <span className="text-xs text-muted-foreground">点击周期节点查看计划详情</span>
           </div>
           {activePlan ? (
             <>
-              <div className="pmc-dash-bars mes-bars-chart mes-plan-bars" style={{gridTemplateColumns: `repeat(${rows.length}, minmax(52px, 1fr))`}}>
-                {rows.map(row => {
-                  const h = Math.round((row.orderCount / maxPlan) * 130);
-                  const lateH = row.orderCount ? Math.round((row.overdueCount / row.orderCount) * h) : 0;
-                  const isActive = activePlan.key === row.key;
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      className={`pmc-dash-bar-col ${isActive ? 'mes-plan-bar-active' : ''}`}
-                      onClick={() => setSelectedPlanKey(row.key)}
-                      aria-pressed={isActive}
-                      title={`${row.label} · ${row.orderCount} 订单 · ${row.scheduleCount} 排产项 · 计划 ${quantity(row.planQty, row.unit)} · 欠数 ${quantity(row.shortageQty, row.unit)}`}
-                    >
-                      <span className="pmc-dash-bar-val">{fmt(row.orderCount)} 单</span>
-                      <span className="pmc-dash-bar-stack" style={{height: h}}>
-                        <span className="seg-ok" style={{height: h - lateH}} />
-                        <span className="seg-late" style={{height: lateH}} />
-                      </span>
-                      <span className="pmc-dash-bar-lbl">{planGranularity === 'day' ? row.label.slice(5) : row.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="pmc-dash-legend mes-bars-legend">
-                <span><i className="seg-ok" />其他订单</span>
-                <span><i className="seg-late" />逾期未完工订单</span>
-              </div>
+              <TrendAreaChart buckets={planBuckets} unit="单" activeKey={activePlan.key}
+                onSelect={bucket => setSelectedPlanKey(bucket.key)} />
               <div className="mes-plan-detail-strip">
                 <div className="mes-plan-stats">
                   <PlanStat label="选中周期" value={activePlan.label} />
@@ -1664,39 +1663,6 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
       );
     }
 
-    if (id === 'materialFeeding') {
-      const mf = analytics.materialFeeding;
-      const maxMat = Math.max(...mf.topMaterials.map(m => m.count), 1);
-      return (
-        <div className="space-y-4">
-          <SourceStatus source="materialUses" status={sources?.materialUses} />
-          <div className="mes-eff-kpis">
-            {metric('投料记录总数', fmt(mf.totalRecords), '条')}
-            {metric('有投料记录的订单', rate(mf.orderCoveragePct), `${fmt(mf.coveredOrders)} 订单`)}
-            {metric('涉及物料种类', fmt(mf.materialTypes), '种')}
-          </div>
-          {mf.topMaterials.length > 0 && (
-            <div className="border-t pt-3">
-              {ledgerHeading('高频投料物料前 6 名', 'materialUses', '查看投料明细')}
-              <div className="pmc-dash-hbars is-stacked">
-                {mf.topMaterials.map(m => (
-                  <button key={m.code} type="button" className="pmc-dash-hbar" onClick={() => openLedgerTab('materialUses')}>
-                    <span className="pmc-dash-hbar-name" title={`${m.code} ${m.name}`}>{m.name}</span>
-                    <span className="pmc-dash-hbar-track">
-                      <span className="seg-ok" style={{width: `${(m.count / maxMat) * 100}%`}} />
-                    </span>
-                    <span className="pmc-dash-hbar-val">
-                      {m.qty !== null && m.unit ? `${fmt(m.qty)} ${m.unit}` : `${fmt(m.count)} 次`}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      );
-    }
-
     const kitSection = (stage: 'launch' | 'process') => {
       const launch = stage === 'launch';
       const metrics = launch ? analytics.launchKitMetrics.filter(k => k.key !== 'material') : analytics.processKitMetrics;
@@ -1747,7 +1713,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
       <Button variant="outline" size="sm" onClick={() => void load()}>重新加载</Button>
     </div>;
     return <Suspense fallback={<p role="status">正在加载看板…</p>}>
-      <MesAdminPanel key={scope + topic} topic={topic} actorId={actorId} data={visible} Results={AdminResults}
+      <MesAdminPanel key={scope + topic} topic={topic} actorId={actorId} data={visible} Results={AdminResults} DeviceBoard={MesDeviceBoard}
         onAccessDenied={() => setDenied(true)} />
     </Suspense>;
   }
@@ -1769,11 +1735,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
             ))}
           </div>
 
-          <div className="pmc-dash-seg" role="group" aria-label="统计时间范围">
-            {(Object.keys(TIME_RANGE_LABELS) as MesTimeRange[]).map(range => (
-              <button key={range} type="button" aria-pressed={timeRange === range} className={timeRange === range ? 'is-active' : ''} onClick={() => setTimeRange(range)}>{TIME_RANGE_LABELS[range]}</button>
-            ))}
-          </div>
+          <MesRangeButtons labels={dashboardRanges} value={timeRange} onChange={setTimeRange} />
 
           {analytics && analytics.departments.length > 0 && (
             <select
@@ -1834,10 +1796,10 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
           {visible.configured && <details className="mes-source-summary">
             <summary>
               同步状态
-              {Object.values(visible.sourceStatus ?? {}).some(status => status.state === 'stale' || status.state === 'unavailable') && ' · 部分来源待同步'}
+              {dashboardSources.some(source => ['stale', 'unavailable'].includes(visible.sourceStatus?.[source]?.state)) && ' · 部分来源待同步'}
             </summary>
             <div className="mes-source-grid">
-              {(Object.keys(mesSourceLabels) as Source[]).map(source => <SourceStatus key={source} source={source} status={visible.sourceStatus?.[source]} overview />)}
+              {dashboardSources.map(source => <SourceStatus key={source} source={source} status={visible.sourceStatus?.[source]} overview />)}
             </div>
           </details>}
 
@@ -1879,7 +1841,6 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                       ['errors', `异常停机 (${sourceHasRows(visible.sourceStatus?.errors) ? analytics.errorScoped.length : '—'})`],
                       ['andon', `安灯记录 (${sourceHasRows(visible.sourceStatus?.andon) ? analytics.andonScoped.length : '—'})`],
                       ['reports', `报工明细 (${filteredReports.length})`],
-                      ['materialUses', `投料明细 (${sourceHasRows(visible.sourceStatus?.materialUses) ? analytics.materialUsesScoped.length : '—'})`],
                       ['machines', `设备三色灯 (${sourceHasRows(visible.sourceStatus?.machines) ? analytics.machinesScoped.length : '—'})`],
                     ].map(([tid, lbl]) => (
                       <TabsTrigger value={tid} key={tid}>{lbl}</TabsTrigger>
@@ -1897,7 +1858,6 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                 <TabsContent value="errors">{renderSourceTable('errors', analytics.errorScoped, 'MES 异常停机记录', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="andon">{renderSourceTable('andon', analytics.andonScoped, 'MES 安灯报表')}</TabsContent>
                 <TabsContent value="reports">{renderSourceTable('reports', filteredReports, 'MES 报工明细', openWorkorderFromTable)}</TabsContent>
-                <TabsContent value="materialUses">{renderSourceTable('materialUses', analytics.materialUsesScoped, 'MES 投料明细', openWorkorderFromTable)}</TabsContent>
                 <TabsContent value="machines">
                   <SourceStatus source="trilights" status={visible.sourceStatus?.trilights} />
                   {visible.machineMessage && <p className="subtitle px-2 pb-2">{visible.machineMessage}</p>}
@@ -1908,8 +1868,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
           ) : (
             <DashboardGrid key={storageKey} dashboard={dashboard} renderWidgetBody={renderWidgetBody}
               visible={id => VIEW_WIDGETS[viewMode].has(id) &&
-                (id !== 'reportQuality' || analytics.reportQuality.totalRecords > 0) &&
-                (id !== 'materialFeeding' || analytics.materialFeeding.totalRecords > 0)} />
+                (id !== 'reportQuality' || analytics.reportQuality.totalRecords > 0)} />
           )}
         </>
       )}

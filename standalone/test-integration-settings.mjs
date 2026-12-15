@@ -24,7 +24,7 @@ let child,done,browser,admin,logs='',rejectReports=false;
 const requests=[];
 const probes=['filterWorkorder','selectWorkorderProcedure','selectProductionBackParamsByTime','selectWorkorderTaskActionStatistics'];
 const allowed=new Set([...probes,'selectWorkorderReportDataByTime','selectProceduresReportDataByTime','getMachineList',
- 'selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours','selectTaskUseMaterial']);
+ 'selectComplishReport','selectOeeReport','selectErrorReport','andonApiController','queryCraftHours']);
 const fake=http.createServer(async(req,res)=>{
  const name=req.url.split('/').at(-1);
  const auth=[serverKeys,webKeys].find(pair=>pair.DOON_MES_ACCESS_KEY_ID===req.headers.accesskeyid&&pair.DOON_MES_ACCESS_KEY_SECRET===req.headers.accesskeysecret);

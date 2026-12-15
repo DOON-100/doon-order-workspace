@@ -1,6 +1,7 @@
 import {mesDate,mesFinished,mesNumber,mesOrderView,mesParentWorkorderNo,mesText,type MesDashboardData,type MesRow,type MesSourceStatus} from './mes-dashboard';
 
-export type MesTimeRange = '30d' | '90d' | '180d' | 'all';
+const rangeDays = {'1d': 1, '7d': 7, '30d': 30, '90d': 90, '180d': 180};
+export type MesTimeRange = keyof typeof rangeDays | 'all';
 export type MesPlanGranularity = 'month' | 'week' | 'day';
 export type MesTrendGranularity = MesPlanGranularity;
 export type MesOrderRunState = 'producing' | 'waiting' | 'done';
@@ -13,7 +14,7 @@ export type MesTimeCoverage = {
   requestedStart: string;
   requestedEnd: string;
   reports: Array<{
-    source: 'reports' | 'complish' | 'oee' | 'andon' | 'errors' | 'materialUses';
+    source: 'reports' | 'complish' | 'oee' | 'andon' | 'errors';
     windowStart: string;
     windowEnd: string;
     state: MesSourceStatus['state'];
@@ -188,6 +189,69 @@ function sumKnown(values: (number | null)[]): number | null {
   return values.length && sum <= Number.MAX_SAFE_INTEGER ? sum : null;
 }
 
+export function mesEmployeeLabels(employees: {key: string; rows: MesRow[]}[]) {
+  const labels = new Map<string, string>();
+  const counts = new Map<string, number>();
+  for (const {key, rows} of employees) {
+    const name = mesText(rows[0].employeeName);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    labels.set(key, name);
+  }
+  for (const [code, name] of labels) {
+    if (!name) labels.set(code, '工号 ' + code);
+    else if (counts.get(name)! > 1) labels.set(code, name + '（' + code + '）');
+  }
+  return labels;
+}
+
+export function mesPieceGroups(rows: MesRow[]) {
+  let ignored = 0;
+  const grouped = groupByKey(rows, row => {
+    const code = mesText(row.employeeNo);
+    if (!code || !mesDate(row.productionDate)) {ignored++; return '';}
+    const position = mesText(row.employeePosition), procedure = mesText(row.procedure);
+    return JSON.stringify([position, procedure, position && procedure ? '' : code]);
+  });
+  const groups = Array.from(grouped, ([key, rows]) => {
+    const {employeePosition, procedure, employeeName, employeeNo} = rows[0];
+    const label = [employeePosition || '工种未提供', procedure || '工序未提供'];
+    if (!employeePosition || !procedure) label.push(employeeName ? employeeName + '（' + employeeNo + '）' : '工号 ' + employeeNo);
+    return {key, label: label.join(' · '), rows};
+  }).sort((a, b) => b.rows.length - a.rows.length || a.label.localeCompare(b.label, 'zh-CN'));
+  return {groups, ignored};
+}
+
+export type MesPieceMetric = 'allocatedQty' | 'allocatedHours' | 'workorderNo';
+
+function pieceValue(rows: MesRow[], metric: MesPieceMetric) {
+  if (metric !== 'workorderNo') return sumKnown(rows.map(row => mesNumber(row[metric])));
+  const orders = new Set(rows.map(row => mesText(row.workorderNo)));
+  return !orders.size || orders.has('') ? null : orders.size;
+}
+
+export function mesPieceWeek(rows: MesRow[], metric: MesPieceMetric, start: string, end: string, page: number) {
+  const byDay = groupByKey(rows, row => mesDate(row.productionDate));
+  const dates = [...byDay.keys()].sort();
+  const last = dates.at(-1) ?? end;
+  const anchor = last > end ? last : end;
+  const first = dates[0] < start ? dates[0] : start;
+  const offsets = [...new Set(dates.map(day => Math.floor(diffDays(day, anchor) / 7)))].reverse();
+  const index = Math.min(page, Math.max(0, offsets.length - 1));
+  const until = addDays(anchor, -7 * (offsets[index] ?? 0));
+  const days = Array.from({length: 7}, (_, i) => addDays(until, i - 6)).filter(day => day >= first);
+  const employees = groupByKey(days.flatMap(day => byDay.get(day) ?? []), row => mesText(row.employeeNo));
+  const names = mesEmployeeLabels(Array.from(employees, ([key, rows]) => ({key, rows})));
+  const people = Array.from(employees, ([code, records]) => {
+    const daily = groupByKey(records, row => mesDate(row.productionDate));
+    const cells = days.map(day => {
+      const rows = daily.get(day) ?? [];
+      return {rows, value: pieceValue(rows, metric)};
+    });
+    return {code, label: names.get(code)!, cells, total: pieceValue(records, metric)};
+  }).sort((a, b) => a.label.localeCompare(b.label, 'zh-CN'));
+  return {days, people, pages: offsets.length, index};
+}
+
 function sumQuantities(rows: QuantityTotals[]): QuantityTotals {
   const unit = rows[0]?.unit || '';
   if (!unit || rows.some(row => row.unit.toUpperCase() !== unit.toUpperCase())) {
@@ -281,10 +345,33 @@ export function resolveMesAsOfDay(data: MesDashboardData | null): string {
   return mesDate(data?.lastSuccessAt) || mesDate(data?.windowStart) || new Date().toLocaleDateString('sv-SE', {timeZone: 'Asia/Shanghai'});
 }
 
-function rangeStart(range: MesTimeRange, asOf: string): string {
-  if (range === 'all') return '';
-  const days = range === '30d' ? 30 : range === '90d' ? 90 : 180;
-  return addDays(asOf, 1 - days);
+export function mesActiveTasksByMachine(data: MesDashboardData, rows: MesRow[]): Map<string, MesRow[]> {
+  const result = new Map<string, MesRow[]>();
+  if (!rows.length) return result;
+  const machines = groupByKey(data.machines, row => mesText(row.mid));
+  const numbers = groupByKey(data.machines, row => mesText(row.machineNo));
+  const orders = groupByKey(data.workorders, row => mesText(row.workorderNo));
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const mid = mesText(row.mid), no = mesText(row.machineNo);
+    const candidates = mid ? machines.get(mid) : numbers.get(no);
+    if (candidates?.length !== 1) continue;
+    const id = mesText(candidates[0].mid), machineNo = mesText(candidates[0].machineNo);
+    if (machines.get(id)?.length !== 1 || (no && machineNo && no !== machineNo)) continue;
+    const workorderNo = mesText(row.workorderNo), order = orders.get(workorderNo);
+    if (order?.length !== 1 || mesFinished(order[0])) continue;
+    const key = JSON.stringify([id, workorderNo, mesText(row.procedureNo) || mesText(row.procedureName)]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const tasks = result.get(id);
+    if (tasks) tasks.push(row);
+    else result.set(id, [row]);
+  }
+  return result;
+}
+
+export function mesRangeStart(range: MesTimeRange, asOf: string): string {
+  return range === 'all' ? '' : addDays(asOf, 1 - rangeDays[range]);
 }
 
 function periodKey(day: string, granularity: MesPlanGranularity) {
@@ -293,7 +380,7 @@ function periodKey(day: string, granularity: MesPlanGranularity) {
 }
 
 function timeCoverage(data: MesDashboardData, range: MesTimeRange, asOf: string, reportAsOf: string): MesTimeCoverage {
-  const requestedStart = rangeStart(range, reportAsOf);
+  const requestedStart = mesRangeStart(range, reportAsOf);
   const requestedEnd = reportAsOf;
   const coreStart = mesDate(data.windowStart);
   const coreEnd = mesDate(data.windowEnd);
@@ -318,7 +405,6 @@ function timeCoverage(data: MesDashboardData, range: MesTimeRange, asOf: string,
     {source: 'oee', rows: data.oeeReports, dateKey: 'simDate'},
     {source: 'andon', rows: data.andonReports, dateKey: 'createDate'},
     {source: 'errors', rows: data.errorReports, dateKey: 'workDate'},
-    {source: 'materialUses', rows: data.materialUses, dateKey: 'useTime'},
   ] as const;
   const reports: MesTimeCoverage['reports'] = datedSources.map(({source, rows, dateKey}) => {
     const status = data.sourceStatus?.[source];
@@ -346,7 +432,7 @@ export function buildMesAnalytics(
   const reportAsOf = mesDate(data.windowStart) || asOf;
   const coverage = timeCoverage(data, opts.timeRange, asOf, reportAsOf);
   const soonCutoff = addDays(asOf, 7);
-  const orderStart = rangeStart(opts.timeRange, asOf);
+  const orderStart = mesRangeStart(opts.timeRange, asOf);
   const inOrderRange = (day: string) => Boolean(day && day <= asOf && day >= orderStart);
   const inReportRange = (day: string) => Boolean(day && day <= reportAsOf && day >= coverage.requestedStart);
   const complishAll = data.complishReports || [];
@@ -1040,32 +1126,6 @@ export function buildMesAnalytics(
     byProcedure: reportByProcedure.slice(0, 6),
   };
 
-  const materialState = data.sourceStatus?.materialUses?.state;
-  const materialAvailable = materialState === 'current' || materialState === 'stale';
-  const materialUsesScoped = materialAvailable ? scopedReports(data.materialUses || [], 'useTime') : [];
-  const fedWorkorderNos = new Set<string>();
-  const matCountMap = new Map<string, {code: string; name: string; unit: string; qty: number | null; count: number}>();
-  for (const row of materialUsesScoped) {
-    const wo = mesText(row.workorderNo);
-    if (wo) fedWorkorderNos.add(wo);
-    const code = mesText(row.useMaterial) || mesText(row.useMaterialName) || '未标注物料';
-    const current = matCountMap.get(code);
-    const name = current?.name || mesText(row.useMaterialName) || code;
-    const unit = mesText(row.unit);
-    const commonUnit = unit && (!current || unit.toUpperCase() === current.unit.toUpperCase());
-    const qty = commonUnit ? sumKnown([current ? current.qty : 0, mesNumber(row.useQty)]) : null;
-    matCountMap.set(code, {code, name, unit: commonUnit ? current?.unit || unit : '', qty, count: (current?.count || 0) + 1});
-  }
-  const fedOrdersCount = ordersForCharts.filter(o => o.workorders.some(w => fedWorkorderNos.has(mesText(w.workorderNo)))).length;
-  const materialFeeding = {
-    totalRecords: materialUsesScoped.length,
-    coveredWorkorders: fedWorkorderNos.size,
-    coveredOrders: fedOrdersCount,
-    orderCoveragePct: materialAvailable ? completionRate(ordersForCharts.length, fedOrdersCount) : null,
-    materialTypes: matCountMap.size,
-    topMaterials: [...matCountMap.values()].sort((a, b) => b.count - a.count).slice(0, 6),
-  };
-
   return {
     asOf,
     reportAsOf,
@@ -1139,9 +1199,7 @@ export function buildMesAnalytics(
     proceduresScoped,
     reportsScoped,
     schedulesScoped,
-    materialUsesScoped,
     reportQuality,
-    materialFeeding,
     launchKitMetrics,
     processKitMetrics,
     pipelineSteps,

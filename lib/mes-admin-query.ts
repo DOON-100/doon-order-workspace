@@ -3,20 +3,16 @@ import {mesDate,mesText,type MesColumn,type MesRow} from './mes-dashboard';
 import {mesBinding,mesConfiguration,mesFormatTimestamp,mesRead,mesSettings,type MesConfig} from './mes-dashboard-client';
 import {mesSyncIntervalFor} from './mes-dashboard-config';
 import {
- mesAdminSources,mesEmployeeFields,mesPulseCounters,mesMaterialRouteColumns,mesMaterialProcedureColumns,mesMaterialHoursColumns,
+ mesAdminSources,mesPulseCounters,mesMaterialRouteColumns,mesMaterialProcedureColumns,mesMaterialHoursColumns,
  type MesAdminInput,type MesAdminResult,type MesAdminSource,
 } from './mes-admin-sources';
 
 type Fields=Record<string,unknown>;
-type Route={path:string;shape:'paged'|'list'|'object'|'count';params?:Fields};
+type Route={path:string;shape:'paged'|'list'|'object'|'count';params?:Fields;idField?:string};
 const routes:Record<MesAdminSource['key'],Route>={
  machineCount:{path:'/open/machine/getMachineCount',shape:'count'},
+ activeTasks:{path:'/open/workorderController/selectWorkorderTaskActionStatistics',shape:'paged',params:{status:1},idField:'wtaid'},
  machineDetail:{path:'/open/machine/getMachineDetailById',shape:'object'},
- spotInspections:{path:'/open/equipmentInspection/selectSpotInspections',shape:'paged'},
- repairs:{path:'/open/equipmentInspection/selectRepairRecords',shape:'paged',params:{statusList:[0,1,2,3,4]}},
- maintenance:{path:'/open/equipmentInspection/selectMaintenanceTasks',shape:'paged',params:{statusList:[0,1,2,3,4]}},
- mouldChanges:{path:'/open/equipmentInspection/selectMouldChanges',shape:'paged'},
- mouldMaintenance:{path:'/open/equipmentInspection/selectMouldMaintenances',shape:'paged',params:{stateList:[0,1]}},
  lightCurrent:{path:'/open/trilightSummary/getTrilightCurrentColor',shape:'object'},
  lightChanges:{path:'/open/trilightSummary/getTrilightSummaryDurationTime',shape:'list'},
  lightDay:{path:'/open/trilightSummary/getTrilightEfficiencyOneDay',shape:'object'},
@@ -24,15 +20,11 @@ const routes:Record<MesAdminSource['key'],Route>={
  pulseCount:{path:'/open/trilightSummary/getTrilightCountByTimeSim',shape:'object'},
  pulseDetails:{path:'/open/trilightSummary/getTimecountMessagesByTimeSim',shape:'object'},
  pieceWork:{path:'/open/points/selectPieceWorkDetails',shape:'paged'},
- points:{path:'/open/points/selectPointsRecords',shape:'paged'},
- workcenterOwners:{path:'/open/points/selectWorkcenterOwners',shape:'paged'},
  inspectionBatches:{path:'/open/equipmentInspection/selectInspectionBatches',shape:'paged',params:{statusList:[1,2,3]}},
  materialDetail:{path:'/open/material/queryCraftHoursDetails',shape:'list'},
  departments:{path:'/open/userController/getDepartmentList',shape:'list'},
- users:{path:'/open/userController/getUserList',shape:'paged'},
+ users:{path:'/open/userController/getUserList',shape:'paged',idField:'uid'},
  andonConfig:{path:'/open/userController/selectAndonConfigByDName',shape:'list'},
- fieldDefs:{path:'/open/entityCustomFieldDefController/listDefs',shape:'list'},
- optionalFields:{path:'/open/entityCustomFieldDefController/listOptionalCustomFieldCodes',shape:'list'},
 };
 
 function queryDay(value?:string){
@@ -58,9 +50,6 @@ function parameters({key,filter}:MesAdminSource,input:MesAdminInput):Fields{
    if(start>end)throw new AppError('MES 查询开始日期不能晚于结束日期。');
    return {startTime:start+' 00:00:00',endTime:end+' 23:59:59'};
   }
-  case 'entity':
-   if(ref!=='WORKORDER'&&ref!=='WORKORDER_PROCEDURE')throw new AppError('请选择工单或工单工序。');
-   return {entityType:ref};
   case 'department':
    if(!ref||ref.length>128||/[\u0000-\u001f\u007f]/.test(ref))throw new AppError('请填写有效的部门名称。');
    return {departmentName:ref};
@@ -124,11 +113,18 @@ function* sourceRows(source:MesAdminSource,raw:Fields){
  }else yield project(raw,source.columns);
 }
 
+function isActiveTask(raw:Fields,row:MesRow){
+ if(Object.hasOwn(raw,'status')&&raw.status!==1&&raw.status!=='1')return false;
+ if(!row.workorderNo||!row.mid&&!row.machineNo||row.endTime)return false;
+ const start=mesText(row.startTime);
+ return start.length>10&&!!mesDate(start)&&Date.parse(start.replace(' ','T')+'+08:00')<=Date.now();
+}
+
 const maxRows=20000,maxBytes=32*1024*1024;
 function tooLarge():never{throw new AppError('MES 结果超过 20,000 条或 32 MiB，请缩小查询范围。',502);}
 
 async function readRows(config:MesConfig,source:MesAdminSource,body:Fields,deadline:number,check?:()=>Promise<void>){
- const {path,shape}=routes[source.key],paged=shape==='paged';
+ const {path,shape,idField='recordNo'}=routes[source.key],paged=shape==='paged';
  const rows:MesRow[]=[],seen=new Set<string>(),encoder=new TextEncoder();
  let received=0,output=0,total:number|undefined;
  for(let pageNum=1;pageNum<=200;pageNum++){
@@ -144,25 +140,27 @@ async function readRows(config:MesConfig,source:MesAdminSource,body:Fields,deadl
   if(data.length>maxRows)tooLarge();
   if(paged){
    const count=result.totalItems;
-   if(!Number.isSafeInteger(count)||count<0||total!==undefined&&total!==count||rows.length+data.length>count)invalid();
+   if(!Number.isSafeInteger(count)||count<0||total!==undefined&&total!==count||seen.size+data.length>count)invalid();
    if(count>maxRows)tooLarge();
    total=count;
   }
   for(const item of data){
-   for(const row of sourceRows(source,object(item))){
+   const raw=object(item);
+   for(const row of sourceRows(source,raw)){
     if(!Object.values(row).some(value=>value!==null&&value!==''))invalid();
     if(paged){
-     const id=mesText(source.key==='users'?row.uid:row.recordNo);
+     const id=mesText(row[idField]);
      if(!id||seen.has(id))throw new AppError('MES 分页记录缺少唯一标识或出现重复，请重新查询。',502);
      seen.add(id);
     }
+    if(source.key==='activeTasks'&&!isActiveTask(raw,row))continue;
     output+=encoder.encode(JSON.stringify(row)).length;
     if(rows.length>=maxRows||output>maxBytes)tooLarge();
     rows.push(row);
    }
   }
   if(Date.now()>=deadline)throw new AppError('MES 查询超时，请缩小查询范围。',504);
-  if(!paged||rows.length===total)return {rows,bytes:output};
+  if(!paged||seen.size===total)return {rows,bytes:output};
   if(!data.length)invalid();
  }
  throw new AppError('MES 查询超过分页上限，请缩小查询范围。',502);
@@ -234,14 +232,13 @@ async function readSource(config:MesConfig,input:MesAdminInput,interval?:number|
 
 export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interval?:number|null):Promise<MesAdminResult>{
  const result=await readSource(config,input,interval);
- if(!result.total||!Object.hasOwn(mesEmployeeFields,input.source))return result;
- const field=mesEmployeeFields[input.source as keyof typeof mesEmployeeFields];
- const names=new Map<string,string|null>();
+ if(!result.total||input.source!=='pieceWork')return result;
+ const employees=new Map<string,MesRow|null>();
  try{
   const roster=await readSource(config,{source:'users'},interval);
   for(const user of roster.rows){
-   const code=mesText(user.employeeNo),name=mesText(user.employeeName);
-   if(code)names.set(code,names.has(code)?null:name||null);
+   const code=mesText(user.employeeNo);
+   if(code)employees.set(code,employees.has(code)?null:user);
   }
  }catch(error){
   if(!(error instanceof AppError)||![429,502,504].includes(error.status))throw error;
@@ -249,13 +246,8 @@ export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interva
  const encoder=new TextEncoder();
  let bytes=0;
  const rows=result.rows.map(row=>{
-  const code=mesText(row[field]);
-  let employeeName=names.get(code)??null;
-  if(field==='ownerEmployeeNo'&&code.includes(',')){
-   const codes=code.split(',').map(part=>part.trim()).filter(Boolean);
-   employeeName=codes.map(id=>names.get(id)||'工号 '+id).join('、')||null;
-  }
-  const named={...row,employeeName};
+  const employee=employees.get(mesText(row.employeeNo));
+  const named={...row,employeeName:mesText(employee?.employeeName)||null,employeePosition:mesText(employee?.position)||null};
   bytes+=encoder.encode(JSON.stringify(named)).length;
   if(bytes>maxBytes)tooLarge();
   return named;
@@ -263,10 +255,7 @@ export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interva
  return {...result,rows};
 }
 
-const automaticInputs=mesAdminSources.flatMap<MesAdminInput>(({key:source,filter})=>{
- if(!filter||filter==='period')return [{source}];
- return filter==='entity'?['WORKORDER','WORKORDER_PROCEDURE'].map(ref=>({source,ref})):[];
-});
+const automaticInputs=mesAdminSources.filter(s=>!s.filter||s.filter==='period').map(({key})=>({source:key}));
 
 let warming=false;
 export async function warmMesAdminQueries(){

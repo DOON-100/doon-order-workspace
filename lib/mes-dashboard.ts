@@ -117,13 +117,7 @@ export const mesAndonColumns:MesColumn[]=[
  {key:'andonStatus',label:'状态'},{key:'allTime',label:'总耗时(分)',type:'number'},{key:'responseTimeout',label:'响应超时'},
  {key:'processingTimeout',label:'处理超时'},{key:'submitName',label:'发起人'},{key:'finishName',label:'处理人'},
 ];
-export const mesMaterialUseColumns:MesColumn[]=[
- {key:'useTime',label:'投料时间',type:'date'},{key:'workorderNo',label:'工单号'},{key:'departmentName',label:'车间 / 产线'},
- {key:'machineName',label:'设备名称'},{key:'procedureName',label:'工序名称'},{key:'useMaterial',label:'物料编码'},
- {key:'useMaterialName',label:'物料名称'},{key:'useQty',label:'投料数量',type:'number'},{key:'unit',label:'单位'},
- {key:'batchNo',label:'物料批次'},{key:'userName',label:'操作人'},
-];
-export const mesSourceLabels={reports:'报工明细',machines:'设备台账',trilights:'三色灯',complish:'达成率',oee:'OEE',errors:'异常停机',andon:'安灯',craft:'工艺资料',materialUses:'投料明细'} as const;
+export const mesSourceLabels={reports:'报工明细',machines:'设备台账',trilights:'三色灯',complish:'达成率',oee:'OEE',errors:'异常停机',andon:'安灯',craft:'工艺资料'} as const;
 export type MesOptionalSource=keyof typeof mesSourceLabels;
 export type MesSourceStatus={
  state:'unavailable'|'current'|'stale'|'restricted';
@@ -144,4 +138,4 @@ export type MesPmcOrderMetrics={
  lineConflict?:true;
 };
 export type MesPmcData={orders:MesPmcOrderMetrics[];links:Record<string,string>};
-export type MesDashboardData={configured:boolean;configurationMessage:string;canRefresh:boolean;syncIntervalSeconds?:number|null;lastSuccessAt:string;lastAttemptAt:string;lastError:string;sourceLabel:string;windowStart:string;windowEnd:string;reportMessage:string;machineMessage:string;sourceStatus:Record<MesOptionalSource,MesSourceStatus>;history?:import('./mes-dashboard-history').MesHistory;orderResults?:MesRow[];procedureResults?:MesRow[];workorders:MesRow[];procedures:MesRow[];schedules:MesRow[];reports:MesRow[];machines:MesRow[];complishReports?:MesRow[];oeeReports?:MesRow[];errorReports?:MesRow[];andonReports?:MesRow[];craftHours?:MesRow[];materialUses?:MesRow[];pmc?:MesPmcData};
+export type MesDashboardData={configured:boolean;configurationMessage:string;canRefresh:boolean;syncIntervalSeconds?:number|null;lastSuccessAt:string;lastAttemptAt:string;lastError:string;sourceLabel:string;windowStart:string;windowEnd:string;reportMessage:string;machineMessage:string;sourceStatus:Record<MesOptionalSource,MesSourceStatus>;history?:import('./mes-dashboard-history').MesHistory;orderResults?:MesRow[];procedureResults?:MesRow[];workorders:MesRow[];procedures:MesRow[];schedules:MesRow[];reports:MesRow[];machines:MesRow[];complishReports?:MesRow[];oeeReports?:MesRow[];errorReports?:MesRow[];andonReports?:MesRow[];craftHours?:MesRow[];pmc?:MesPmcData};

@@ -50,9 +50,9 @@ async function check(input,path,body,data,expected){
  checked.add(source.key);
  const columns=new Set(source.columns.map(c=>c.key));
  assert.equal(columns.size,source.columns.length,source.key);
- const directory=[{uid:1,employeeNo:'P1',employeeName:'合成甲',position:hidden},{uid:2,employeeNo:'E1',employeeName:'合成乙'},{uid:3,employeeNo:'E2',employeeName:'合成丙'}];
+ const directory=[{uid:1,employeeNo:'P1',employeeName:'合成甲',position:'合成装配工',departmentName:hidden}];
  const rosterUrl=baseUrl+'/open/userController/getUserList';
- const named=['pieceWork','points','workcenterOwners'].includes(input.source);
+ const named=input.source==='pieceWork';
  reply=(_,url)=>named&&url===rosterUrl?{success:true,data:directory,totalItems:directory.length}
   :{success:true,data,totalItems:body.pageNum?data.length:undefined,message:hidden};
  const start=calls.length,response=await api(input);
@@ -72,11 +72,9 @@ async function check(input,path,body,data,expected){
 }
 const page={pageNum:1,pageSize:500},start='2026-06-01',end='2026-06-05';
 const period={startTime:start+' 00:00:00',endTime:end+' 23:59:59'};
-const byUpdate=(source,path,fields,params={})=>check({source,start,end},path,{...page,...period,...params},
- [{recordNo:'TEST-1',...fields,unlisted:hidden}],[{recordNo:'TEST-1',...fields}]);
 const sim='SIM-01',singleDay={ref:sim,start};
 const lightTime={sim,startTime:period.startTime,endTime:start+' 23:59:59'};
-const count={source:'machineCount'},users={source:'users'};
+const count={source:'machineCount'},users={source:'users'},activeTasks={source:'activeTasks'};
 try{
  const original={...member};
  for(const change of [{role:'sales'},{role:'supplier'},{active:false},{personnelType:'external'}]){
@@ -87,27 +85,41 @@ try{
  await assert.rejects(api(users,{'X-Workspace-Team':'team-1'}),{status:403});
  for(const input of [null,{}, {source:'constructor'},{source:'deleteUser'},{...users,url:'https://other.invalid'},
   {...users,pageSize:10000},{...users,tid:'1'},{source:'machineDetail',ref:'9223372036854775808'},
-  {source:'materialDetail',ref:2},{source:'fieldDefs',ref:'USER'},{source:'andonConfig',ref:' '},
+  {...activeTasks,start},{...activeTasks,ref:'1'},{...activeTasks,status:'1'},{...activeTasks,statusList:'1'},
+  {source:'materialDetail',ref:2},{source:'andonConfig',ref:' '},
   {source:'lightDay',ref:sim},{source:'lightDay',...singleDay,end},{source:'pulseCount',start,ref:'bad sim'},
-  {source:'points',start:'2026-02-30',end},{source:'points',start:end,end:start}]){
+  {source:'workcenterOwners'},{source:'fieldDefs',ref:'WORKORDER'},{source:'optionalFields',ref:'WORKORDER_PROCEDURE'},
+  ...['points','spotInspections','repairs','maintenance','mouldChanges','mouldMaintenance','materialUses'].map(source=>({source,start,end})),
+  {source:'pieceWork',start:'2026-02-30',end},{source:'pieceWork',start:end,end:start}]){
   await assert.rejects(api(input),{status:400});
  }
  assert.equal(calls.length,0);
 
  await check(count,'machine/getMachineCount',{},0,[{count:0}]);
+ const task={machineNo:'M1',workorderNo:'WO1',taskNo:'T1',procedureNo:'P1',procedureName:'装配',startTime:'2025-12-31 23:50:00'};
+ const excluded=[{status:2},{status:null},{endTime:period.startTime},{startTime:null},{startTime:'2026-02-30 12:00:00'},
+  {startTime:'2026-01-01'},{startTime:'2099-01-01 00:00:00'},{machineNo:''},{workorderNo:' '}];
+ await check(activeTasks,'workorderController/selectWorkorderTaskActionStatistics',{status:1,...page},[
+  {...task,wtaid:'LONG_ID',wtid:2,status:1,approveStatus:hidden,employeeName:hidden},
+  {workorderNo:'WO2',mid:'LONG_ID',wtaid:3,startTime:'2026-01-01T00:00:00Z',endTime:null},
+  ...excluded.map((fields,i)=>({...task,wtaid:i+10,...fields})),
+ ],[{...task,wtaid:longId,wtid:'2',endTime:null},{workorderNo:'WO2',mid:longId,wtaid:'3',startTime:'2026-01-01 08:00:00'}]);
+ reply=({pageNum})=>({success:true,totalItems:2,data:[{...task,wtaid:pageNum,status:pageNum===1?2:'1'}]});
+ const running=await (await api(activeTasks)).json();
+ assert.equal(running.total,1);
+ assert.deepEqual(running.rows.map(row=>row.wtaid),['2']);
+ assert.deepEqual(calls.at(-1).body,{status:1,pageNum:2,pageSize:500});
+ reply=()=>({success:true,totalItems:2,data:[{...task,wtaid:1,status:2}]});
+ await assert.rejects(api(activeTasks),{status:502});
  await check({source:'machineDetail',ref:longId},'machine/getMachineDetailById',{mid:longId},
   {mid:'LONG_ID',machineNo:'M1',documents:hidden,machineImage:hidden},[{mid:longId,machineNo:'M1'}]);
- await byUpdate('spotInspections','equipmentInspection/selectSpotInspections',{machineNo:'M1',status:1});
- await byUpdate('repairs','equipmentInspection/selectRepairRecords',{repairNo:'R1',status:0},{statusList:[0,1,2,3,4]});
- await byUpdate('maintenance','equipmentInspection/selectMaintenanceTasks',{taskNo:'T1',status:4},{statusList:[0,1,2,3,4]});
- await byUpdate('mouldChanges','equipmentInspection/selectMouldChanges',{mouldNo:'M1',type:2});
- await byUpdate('mouldMaintenance','equipmentInspection/selectMouldMaintenances',{maintainOrder:'M1',state:0},{stateList:[0,1]});
- await byUpdate('inspectionBatches','equipmentInspection/selectInspectionBatches',{inspectionNo:'I1',result:0},{statusList:[1,2,3]});
- await check({source:'points',start,end},'points/selectPointsRecords',{...page,...period},
-  [{recordNo:'PT1',operatorEmployeeNo:'P1',points:-1.5}],[{operatorEmployeeNo:'P1',employeeName:'合成甲',points:-1.5}]);
- await byUpdate('pieceWork','points/selectPieceWorkDetails',{allocatedHours:null,allocatedQty:0,participationHours:1.25});
- await check({source:'workcenterOwners'},'points/selectWorkcenterOwners',page,
-  [{recordNo:'WC1',ownerEmployeeNo:'E1,E2'}],[{ownerEmployeeNo:'E1,E2',employeeName:'合成乙、合成丙'}]);
+ const inspection={recordNo:'TEST-1',inspectionNo:'I1',result:0};
+ await check({source:'inspectionBatches',start,end},'equipmentInspection/selectInspectionBatches',
+  {...page,...period,statusList:[1,2,3]},[{...inspection,unlisted:hidden}],[inspection]);
+ const piece={source:'pieceWork',start,end};
+ const pieceRow={recordNo:'TEST-1',employeeNo:'P1',allocatedHours:null,allocatedQty:0,participationHours:1.25};
+ await check(piece,'points/selectPieceWorkDetails',{...page,...period},
+  [{...pieceRow,unlisted:hidden}],[{...pieceRow,employeeName:'合成甲',employeePosition:'合成装配工'}]);
 
  await check({source:'lightCurrent',ref:sim},'trilightSummary/getTrilightCurrentColor',{sim},
   {sim,onLineStatus:false,currentState:'001'},[{sim,onLineStatus:'否',currentState:'001'}]);
@@ -136,27 +148,23 @@ try{
  await check({source:'departments'},'userController/getDepartmentList',{},[{did:3,didType:'00'}],[{did:'3',didType:'00'}]);
  await check({source:'andonConfig',ref:'Dept'},'userController/selectAndonConfigByDName',{departmentName:'Dept'},
   [{andonTitle:'Test'}],[{andonTitle:'Test'}]);
- await check({source:'fieldDefs',ref:'WORKORDER'},'entityCustomFieldDefController/listDefs',{entityType:'WORKORDER'},
-  [{fieldCode:'F',enabled:0}],[{fieldCode:'F',enabled:0}]);
- await check({source:'optionalFields',ref:'WORKORDER_PROCEDURE'},'entityCustomFieldDefController/listOptionalCustomFieldCodes',
-  {entityType:'WORKORDER_PROCEDURE'},[{fieldLabel:'Label',optionsJson:hidden}],[{fieldLabel:'Label'}]);
- assert.equal(checked.size,23);
+ assert.equal(checked.size,15);
  assert.equal(checked.size,mesAdminSources.length);
 
- const piece={source:'pieceWork',start,end};
  const pieces=['001','1','A','B',null].map((employeeNo,i)=>({recordNo:String(i),employeeNo,allocatedHours:i}));
- const directory=[['001','甲'],['1','乙'],['A','丙'],['A','丁']].map(([employeeNo,employeeName],i)=>({uid:i,employeeNo,employeeName,position:hidden}));
+ const directory=[['001','甲'],['1','乙'],['A','丙'],['A','丁']].map(([employeeNo,employeeName],i)=>({uid:i,employeeNo,employeeName,position:i?'合成装配工':'合成检验工',departmentName:hidden}));
  const paged=data=>({success:true,data,totalItems:data.length});
  reply=(_,url)=>paged(url.endsWith('/getUserList')?directory:pieces);
  const names=await (await api(piece)).json();
  assert.deepEqual(names.rows.map(row=>row.employeeName),['甲','乙',null,null,null]);
+ assert.deepEqual(names.rows.map(row=>row.employeePosition),['合成检验工','合成装配工',null,null,null]);
  assert.deepEqual(names.rows.map(row=>row.employeeNo),pieces.map(row=>row.employeeNo));
  assert.deepEqual(names.rows.map(row=>row.allocatedHours),[0,1,2,3,4]);
  assert(!JSON.stringify(names).includes(hidden));
  reply=(_,url)=>url.endsWith('/getUserList')?{success:false}:paged(pieces);
  const unmatched=await (await api(piece)).json();
  assert.equal(unmatched.total,pieces.length);
- assert(unmatched.rows.every(row=>row.employeeName===null));
+ assert(unmatched.rows.every(row=>row.employeeName===null&&row.employeePosition===null));
  reply=(_,url)=>{
   if(url.endsWith('/getUserList'))member.active=false;
   return paged(member.active?pieces:directory);
@@ -177,7 +185,7 @@ try{
   }else await assert.rejects(api(users),{status:502});
  }
  reply=()=>({success:true,data:[],totalItems:0});
- assert.deepEqual(await mesAdminQuery(mesConfiguration().config,{source:'points'}),{rows:[],total:0});
+ assert.deepEqual(await mesAdminQuery(mesConfiguration().config,{source:'pieceWork'}),{rows:[],total:0});
  assert.equal(calls.at(-1).body.startTime,period.startTime);
  reply=()=>({success:true,data:{sim,countMessages:[{count:[1]}]}});
  await assert.rejects(api(pulse),{status:502});
@@ -191,7 +199,7 @@ try{
  Object.assign(member,original);
  reply=()=>{env.DOON_MES_ACCESS_KEY_ID='synthetic-rotated';return {success:true,data:1};};
  await assert.rejects(api(count),{status:409});
- console.log('PASS 23 synthetic MES administrator queries, fixed requests, complete pagination, nested details, field filtering and authorization rechecks.');
+ console.log('PASS 15 synthetic MES administrator queries, active task filtering, complete pagination, nested details and authorization rechecks.');
  const range={startTime:'2026-10-24 00:00:00',endTime:'2026-10-25 00:00:00'};
  for(const name of ['procedures','schedules']){
   const attempts=[];
@@ -234,27 +242,30 @@ try{
  assert.equal(reads.length,0);
  Object.assign(env,{DOON_MES_SYNC_ENABLED:'1',DOON_MES_SYNC_INTERVAL_SECONDS:'300'});
  await Promise.all([warmMesAdminQueries(),warmMesAdminQueries()]);
- assert.equal(reads.length,16);
+ const expectedWarm=['getMachineCount','getDepartmentList','getUserList','selectInspectionBatches','selectPieceWorkDetails','selectWorkorderTaskActionStatistics'];
+ assert.deepEqual(reads.map(r=>r.path).sort(),expectedWarm.sort());
+ assert.deepEqual(reads.filter(r=>r.path==='selectWorkorderTaskActionStatistics').map(r=>r.body),[{status:1,...page}]);
+ assert.equal((await query(activeTasks)).total,0);
  assert(peak<=2);
- assert.deepEqual(reads.filter(r=>r.path==='listDefs').map(r=>r.body.entityType).sort(),['WORKORDER','WORKORDER_PROCEDURE']);
- assert.equal(reads.filter(r=>r.body.startTime===period.startTime&&r.body.endTime==='2030-12-16 23:59:59').length,8);
+ assert.deepEqual(reads.filter(r=>r.body.startTime===period.startTime&&r.body.endTime==='2030-12-16 23:59:59').map(r=>r.path).sort(),
+  ['selectInspectionBatches','selectPieceWorkDetails']);
  const first=await query(count);
  assert.equal(first.rows[0].count,3);
  assert.deepEqual(await query(count),first);
- assert.equal((await query({source:'points',start,end:'2030-12-16'})).total,0);
+ assert.equal((await query({...piece,end:'2030-12-16'})).total,0);
  await assert.rejects(api({...count,ref:'1'}),{status:400});
  await assert.rejects(api(count,{'X-Workspace-Team':'team-1'}),{status:403});
  member.active=false;
  await assert.rejects(api(count),{status:403});
  Object.assign(member,original);
- assert.equal(reads.length,16);
+ assert.equal(reads.length,expectedWarm.length);
  const detail=ref=>query({source:'machineDetail',ref});
  const results=await Promise.all([detail('1'),detail('2'),detail('1')]);
  assert.deepEqual(results.map(item=>item.rows[0].mid),['1','2','1']);
- assert.equal(reads.length,18);
+ assert.equal(reads.length,expectedWarm.length+2);
  assert.deepEqual(await detail('1'),results[0]);
- await query({source:'points',start,end});
- assert.equal(reads.length,19);
+ await query(piece);
+ assert.equal(reads.length,expectedWarm.length+3);
  now=Date.parse(first.syncedAt)+299999;
  assert.deepEqual(await query(count),first);
  now++;

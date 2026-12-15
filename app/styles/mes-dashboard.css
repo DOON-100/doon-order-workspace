@@ -26,6 +26,11 @@
   color: var(--text-3, #6b7280);
 }
 
+.mes-dept-pill.is-brand {
+  background: var(--brand-50);
+  color: var(--brand-h);
+}
+
 .mes-dept-card-body {
   display: flex;
   align-items: center;
@@ -555,6 +560,316 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.mes-device-compact {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+
+.mes-fleet-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--subtle);
+}
+
+.mes-fleet-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mes-fleet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, color .15s ease;
+}
+
+.mes-fleet-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mes-fleet-pill strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mes-fleet-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.mes-fleet-pill.is-active {
+  border-color: var(--brand);
+  background: var(--brand-50);
+  color: var(--brand-h);
+}
+
+.mes-fleet-pill.is-active strong {
+  color: var(--brand-h);
+}
+
+.mes-fleet-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-left: auto;
+}
+
+.mes-fleet-search label {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: min(230px, 100%);
+}
+
+.mes-fleet-search label > svg {
+  position: absolute;
+  left: 10px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.mes-fleet-search input {
+  height: 30px;
+  padding-left: 30px;
+  font-size: 12px;
+  background: var(--surface);
+}
+
+.mes-fleet-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.mes-fleet-meta button {
+  height: 22px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+.mes-machine-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink, var(--text-2));
+}
+
+.mes-machine-state i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--card-tone, var(--text-3));
+}
+
+.mes-device-compact .mes-device-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 10px;
+  margin-top: 0;
+}
+
+.mes-device-compact .mes-device-group {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.mes-device-compact .mes-device-group.is-wide {
+  grid-column: 1 / -1;
+}
+
+.mes-device-compact .mes-device-group-head {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.mes-device-compact .mes-device-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mes-device-compact .device-board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr));
+  gap: 6px;
+  padding: 0;
+  align-items: start;
+}
+
+.mes-device-compact .mes-compact-card.device-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 3px;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  padding: 7px 10px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--card-tone, var(--border-strong));
+  border-radius: var(--r-sm);
+  box-shadow: none;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+
+.mes-compact-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mes-device-compact .device-card--green {
+  --card-tone: var(--pmc-chart-safe);
+  --ink: var(--success-fg);
+}
+
+.mes-device-compact .device-card--amber {
+  --card-tone: var(--pmc-chart-warn);
+  --ink: var(--warning-fg);
+}
+
+.mes-device-compact .device-card--red {
+  --card-tone: var(--pmc-chart-late);
+  --ink: var(--danger-fg);
+}
+
+.mes-device-compact .device-card--offline,
+.mes-device-compact .device-card--unbound,
+.mes-device-compact .device-card--closed,
+.mes-device-compact .device-card--disabled,
+.mes-device-compact .device-card--off,
+.mes-device-compact .device-card--stale {
+  --card-tone: var(--border-strong);
+  --ink: var(--text-3);
+  background: var(--subtle);
+}
+
+.mes-device-compact .device-card--offline strong,
+.mes-device-compact .device-card--unbound strong,
+.mes-device-compact .device-card--closed strong,
+.mes-device-compact .device-card--disabled strong {
+  color: var(--text-2);
+}
+
+.mes-device-compact .mes-compact-card:has(.mes-machine-job) {
+  background: var(--surface);
+  border-color: var(--brand-100);
+}
+
+.mes-device-compact .device-card:hover {
+  border-color: var(--brand);
+  background: var(--row-hover);
+}
+
+.mes-device-compact .device-card[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: var(--brand-50);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 18%, transparent);
+}
+
+.mes-device-compact button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.mes-device-compact .device-card strong,
+.mes-machine-code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mes-device-compact .device-card strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mes-machine-code {
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.3;
+}
+
+.mes-machine-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 4px 6px;
+  margin-top: 2px;
+  border-radius: 4px;
+  background: var(--brand-50);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.mes-machine-job b {
+  color: var(--brand-h);
+  font-weight: 600;
+}
+
+@container (max-width: 720px) {
+  .mes-fleet-search {
+    width: 100%;
+    margin-left: 0;
+  }
+  .mes-fleet-search label {
+    flex: 1;
+    width: auto;
+  }
+}
+
 .mes-overdue-donut .pmc-dash-donut-wrap {
   justify-content: center;
   gap: 20px;
@@ -677,7 +992,8 @@
 }
 
 [data-mes-dashboard] .pmc-dash-bar-left,
-[data-mes-dashboard] .pmc-dash-seg {
+[data-mes-dashboard] .pmc-dash-seg,
+.mes-query-controls .pmc-dash-seg {
   min-width: 0;
   flex-wrap: wrap;
 }
@@ -712,6 +1028,87 @@
   align-self: center;
 }
 
+.mes-query-chart[data-measure="allocatedHours"] .seg-ok {
+  background: var(--pmc-chart-safe);
+}
+
+.mes-positions {
+  container-type: inline-size;
+  display: grid;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mes-position-groups,
+.mes-position-individuals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 312px), 1fr));
+  gap: 12px;
+}
+
+.mes-position-heading,
+.mes-position-heading span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mes-position-heading {
+  color: var(--text);
+  font-size: 14px;
+}
+
+.mes-position-heading span {
+  flex: none;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.mes-position-groups .pmc-dash-hbars {
+  grid-template-columns: minmax(88px, 32%) minmax(0, 1fr) max-content;
+  column-gap: 10px;
+}
+
+.mes-position-groups .pmc-dash-hbar {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.mes-positions .pmc-dash-hbar-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mes-position-individuals .pmc-dash-hbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.mes-position-individuals {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 0 24px;
+}
+
+.mes-position-individuals > section {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(88px, 32%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.mes-position-individuals .mes-position-heading strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+
+@container (max-width: 400px) {
+  .mes-position-individuals > section { padding-inline: 0; }
+}
+
 .mes-query-chart :is(.pmc-dash-hbar, .pmc-dash-bar-col):focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: -2px;
@@ -732,4 +1129,764 @@
 
 .mes-query-controls input[list] {
   width: min(21rem, 100%);
+}
+
+.mes-selected-device-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--brand-100);
+  border-radius: var(--r-md);
+  background: var(--brand-50);
+}
+
+.mes-selected-device-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.mes-lights-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  font-size: 12px;
+}
+
+.mes-lights-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mes-records-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+}
+
+.mes-records-title,
+.mes-records-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mes-heat-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.mes-heat-controls,
+.mes-heat-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.mes-heat-select {
+  height: 32px;
+  max-width: 100%;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mes-heat-pager {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-heat-page-num {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.mes-heat-group-count {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-heat-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 540px), 1fr));
+  gap: 12px;
+}
+
+.mes-heat-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.mes-heat-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.mes-heat-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.mes-heat-card-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-heat-card-meta b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.mes-heat-mini-scale {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.mes-heat-mini-scale i {
+  display: inline-block;
+  width: 48px;
+  height: 6px;
+  border-radius: 999px;
+}
+
+.mes-heat-grid {
+  display: grid;
+  max-height: 20rem;
+  gap: 4px;
+  overflow: auto;
+  text-align: center;
+  font-size: 12px;
+  padding-bottom: 2px;
+}
+
+.mes-heat-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+
+.mes-heat-row.is-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-weight: 500;
+}
+
+.mes-heat-row.is-summary {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.mes-heat-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  padding-right: 8px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mes-heat-sticky-col.is-label {
+  font-weight: 500;
+  color: var(--text);
+  line-height: 32px;
+}
+
+.mes-heat-total-head,
+.mes-heat-total {
+  padding: 0 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.mes-heat-total {
+  line-height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+}
+
+.mes-heat-empty {
+  height: 32px;
+  line-height: 32px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  color: var(--text-3);
+}
+
+.mes-heat-btn {
+  height: 32px;
+  width: 100%;
+  min-width: 44px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform .1s ease, box-shadow .15s ease, border-color .15s ease;
+}
+
+.mes-heat-btn[data-kind="zero"] {
+  border-color: var(--border);
+  font-weight: 500;
+}
+
+.mes-heat-btn[data-kind="missing"] {
+  border: 1px dashed var(--warning-border);
+  font-weight: 500;
+}
+
+.mes-heat-btn:hover {
+  border-color: var(--brand);
+  box-shadow: var(--sh-sm);
+}
+
+.mes-heat-btn[aria-pressed="true"] {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand) 22%, transparent);
+}
+
+.mes-heat-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-heat-scale,
+.mes-heat-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mes-heat-bar {
+  width: 96px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.mes-heat-key i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.mes-heat-key i.is-empty {
+  background: var(--subtle);
+}
+
+.mes-heat-key i.is-zero {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.mes-heat-key i.is-missing {
+  background: var(--warning-bg);
+  border: 1px dashed var(--warning-border);
+}
+
+/* SVG Trend Area Chart */
+.mes-trend-wrap {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mes-trend-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-trend-summary strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.mes-trend-canvas {
+  position: relative;
+  width: 100%;
+  height: 176px;
+}
+
+.mes-trend-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mes-trend-gridline {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.mes-trend-meanline {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+
+.mes-trend-axis {
+  fill: var(--text-3);
+  font-size: 10px;
+}
+
+.mes-trend-points {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.mes-trend-hit {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.mes-trend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition: transform .12s ease;
+}
+
+.mes-trend-dot.seg-ok {
+  background: var(--pmc-chart-main);
+}
+
+.mes-trend-dot.seg-late {
+  background: var(--pmc-chart-late);
+}
+
+.mes-query-chart[data-measure="allocatedHours"] .mes-trend-dot.seg-ok {
+  background: var(--pmc-chart-safe);
+}
+
+.mes-trend-hit:hover .mes-trend-dot,
+.mes-trend-hit:focus-visible .mes-trend-dot,
+.mes-trend-hit.is-current .mes-trend-dot {
+  transform: scale(1.45);
+}
+
+.mes-trend-hit.is-current .mes-trend-dot {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 28%, transparent);
+}
+
+.mes-trend-peak {
+  position: absolute;
+  bottom: 18px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.mes-trend-mean-key i {
+  display: inline-block;
+  width: 14px;
+  height: 0;
+  border-top: 1.5px dashed var(--text-3);
+  vertical-align: middle;
+}
+
+/* 24h Trilight Timeline */
+.mes-timeline-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.mes-timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.mes-timeline-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mes-timeline-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mes-timeline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 11px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.mes-timeline-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.mes-timeline-chip b {
+  color: var(--text);
+}
+
+.mes-timeline-track {
+  position: relative;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.mes-timeline-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0.92;
+  transition: opacity .12s ease;
+}
+
+.mes-timeline-seg:hover {
+  opacity: 1;
+  box-shadow: inset 0 0 0 1.5px var(--surface);
+}
+
+.mes-timeline-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+/* Craft Process Flow */
+.mes-craft-wrap {
+  display: grid;
+  gap: 10px;
+}
+
+.mes-craft-material {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  background: var(--subtle);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.mes-craft-route {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+
+.mes-craft-route-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.mes-craft-route-head > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mes-craft-steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 4px;
+}
+
+.mes-craft-step-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mes-craft-step {
+  display: grid;
+  gap: 3px;
+  min-width: 136px;
+  max-width: 190px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-top: 3px solid var(--pmc-chart-main);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.mes-craft-step:hover {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
+
+.mes-craft-step-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mes-craft-seq {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--brand-50);
+  color: var(--brand-h);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.mes-craft-step strong {
+  font-size: 12.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mes-craft-dept {
+  font-size: 11px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mes-craft-specs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.mes-craft-arrow {
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+/* Inspection QA Matrix */
+.mes-qa-matrix {
+  display: grid;
+  gap: 8px;
+}
+
+.mes-qa-row {
+  display: grid;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mes-qa-row:hover {
+  border-color: var(--brand);
+  background: var(--row-hover);
+}
+
+.mes-qa-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.mes-qa-nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mes-qa-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--subtle);
+}
+
+.mes-qa-bar .is-pass { background: var(--pmc-chart-safe); }
+.mes-qa-bar .is-fail { background: var(--pmc-chart-late); }
+.mes-qa-bar .is-other { background: var(--border-strong); }
+
+/* Org Department Tree */
+.mes-org-tree {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.mes-org-node {
+  display: grid;
+  gap: 6px;
+}
+
+.mes-org-children {
+  display: grid;
+  gap: 6px;
+  padding-left: 14px;
+  border-left: 2px solid var(--border);
+}
+
+.mes-org-card {
+  display: grid;
+  gap: 6px;
+  padding: 9px 11px;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.mes-org-card:hover {
+  border-color: var(--brand);
+  background: var(--brand-50);
+}
+
+.mes-org-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mes-org-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.mes-org-positions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }

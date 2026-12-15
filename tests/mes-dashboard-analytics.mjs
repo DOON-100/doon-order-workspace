@@ -5,7 +5,7 @@ const bundle = await build({
   entryPoints: ['lib/mes-dashboard-analytics.ts'],
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
-const {buildMesAnalytics} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
+const {buildMesAnalytics, mesActiveTasksByMachine, mesPieceGroups, mesPieceWeek} = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].contents).toString('base64')}`);
 
 const options = {dept: '', timeRange: '30d', trendGranularity: 'day', planGranularity: 'day'};
 const snapshot = {
@@ -17,6 +17,67 @@ const workorder = (workorderNo, fields = {}) => ({
   unit: 'PCS', planQty: 100, completedQty: 0, ...fields,
 });
 const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...data}, {...options, ...overrides});
+
+{
+  const piece = {employeeNo: 'W1', employeeName: '陈敏', employeePosition: '装配工', procedure: '装配',
+    productionDate: '2026-12-01', allocatedQty: 2, allocatedHours: 0.5, workorderNo: 'WO1'};
+  const rows = [piece, {...piece, allocatedQty: 3}, {...piece, productionDate: '2026-12-07', allocatedQty: 0},
+    {...piece, employeeNo: 'W2'}, {...piece, employeeNo: 'W2', allocatedQty: null, workorderNo: 'WO2'},
+    {...piece, productionDate: '2026-11-23'}];
+  const {groups, ignored} = mesPieceGroups([...rows, {...piece, procedure: '校正'}, {...piece, employeePosition: '检验工'},
+    ...['W3', 'W4'].map(employeeNo => ({...piece, employeeNo, employeePosition: null})),
+    ...['W5', 'W6'].map(employeeNo => ({...piece, employeeNo, procedure: null})),
+    {...piece, employeeNo: ''}, {...piece, productionDate: null}]);
+  assert.equal(ignored, 2);
+  assert.deepEqual(groups.map(g => g.rows.length).sort(), [1, 1, 1, 1, 1, 1, 6]);
+  const week = (metric, page = 0) => mesPieceWeek(rows, metric, '2026-11-17', '2026-12-07', page);
+  const {days, people, pages} = week('allocatedQty');
+  assert.equal(pages, 2);
+  assert.deepEqual([days.length, days[0], days.at(-1)], [7, '2026-12-01', '2026-12-07']);
+  assert.equal(week('allocatedQty', 1).days.at(-1), '2026-11-23');
+  const first = people.find(p => p.code === 'W1'), second = people.find(p => p.code === 'W2');
+  assert.match(first.label, /陈敏.*W1/);
+  assert.match(second.label, /陈敏.*W2/);
+  assert.deepEqual(first.cells.map(cell => cell.value), [5, null, null, null, null, null, 0]);
+  assert.deepEqual([first.cells[0].rows.length, first.cells[1].rows.length, first.total], [2, 0, 5]);
+  assert.deepEqual([second.cells[0].rows.length, second.cells[0].value, second.total], [2, null, null]);
+  assert.equal(week('allocatedHours').people.find(p => p.code === 'W1').total, 1.5);
+  const tasks = week('workorderNo').people;
+  assert.deepEqual(tasks.map(p => p.total).sort(), [1, 2]);
+  assert.equal(tasks.find(p => p.code === 'W1').cells[0].value, 1);
+  console.log('PASS MES piecework: job and process groups, daily quantities, hours, distinct orders and nonempty weeks.');
+}
+
+{
+  const task = {mid: '501', machineNo: 'M1', workorderNo: 'O1', procedureNo: 'P1', procedureName: '包装'};
+  const data = {
+    ...snapshot,
+    machines: [
+      {mid: 501, machineNo: 'M1', machineName: '设备一'}, {mid: '502', machineNo: 'M2'},
+      {mid: '503', machineNo: 'M3'}, {mid: '504', machineNo: 'M3'},
+      {mid: '505', machineNo: 'M5'}, {mid: '505', machineNo: 'M6'}, {machineNo: 'M7'},
+    ],
+    workorders: [workorder('O1'), workorder('O2'), workorder('O3', {status: 9}),
+      workorder('O4', {actualCompleteTime: '2026-12-05'}), workorder('O5'), workorder('O5')],
+    schedules: [{...task, workDate: '2026-12-07'}],
+  };
+  const active = mesActiveTasksByMachine(data, [
+    task, {...task, wtaid: 'other'}, {...task, procedureNo: 'P2', procedureName: '检验'},
+    {...task, workorderNo: 'O2', machineNo: null}, {...task, mid: null, machineNo: 'M2'},
+    {...task, mid: '504', machineNo: 'M3'},
+  ]);
+  assert.deepEqual([...active.keys()], ['501', '502', '504']);
+  assert.deepEqual(active.get('501').map(r => [r.workorderNo, r.procedureNo]), [['O1', 'P1'], ['O1', 'P2'], ['O2', 'P1']]);
+  assert.equal(active.get('502')[0].machineNo, 'M2');
+  assert.equal(mesActiveTasksByMachine(data, []).size, 0);
+  const invalid = [
+    {mid: 'unknown'}, {machineNo: 'M2'}, {mid: null, machineNo: 'M3'}, {mid: '505', machineNo: 'M5'},
+    {mid: '', machineNo: 'M6'}, {mid: '', machineNo: 'M7'}, {mid: '', machineNo: '', machineName: '设备一'},
+    {workorderNo: 'missing'}, {workorderNo: 'O3'}, {workorderNo: 'O4'}, {workorderNo: 'O5'},
+  ];
+  assert.equal(mesActiveTasksByMachine(data, invalid.map(fields => ({...task, ...fields}))).size, 0);
+  console.log('PASS MES active tasks: unique machine and authorized order links, distinct steps, no schedule fallback.');
+}
 
 const orders = analyze({workorders: [
   workorder('SYN-ROW-01', {orderNumber: 'O-1', unit: '副'}),
@@ -276,6 +337,15 @@ assert.equal(historicalWindow.coverage.earliestDay, '');
 assert.equal(coverageOf(historicalWindow, 'complish').limited, false);
 assert.equal(coverageOf(historicalWindow, 'oee').limited, true);
 assert.equal(coverageOf(historicalWindow, 'errors').limited, true);
+for (const [timeRange, expectedDays] of [['1d', ['2026-10-01']], ['7d', ['2026-09-25', '2026-09-30', '2026-10-01']]]) {
+  const {coverage, complishScoped} = analyze({
+    windowStart: '2026-10-01 00:00:00', windowEnd: '2026-10-02 00:00:00',
+    complishReports: ['2026-09-24', '2026-09-25', '2026-09-30', '2026-10-01', '2026-10-02'].map(workDate => ({workDate})),
+  }, {timeRange});
+  assert.equal(coverage.requestedStart, expectedDays[0]);
+  assert.equal(coverage.requestedEnd, '2026-10-01');
+  assert.deepEqual(complishScoped.map(row => row.workDate), expectedDays);
+}
 console.log('PASS MES analytics: authorized oldest record, finite coverage, stale/missing/restricted sources and historical range boundaries.');
 
 const report = (unit, fields = {}) => ({
@@ -338,39 +408,10 @@ assert.deepEqual(multipleProcedures.byUnit.map(row => [row.count, row.good, row.
 assert.deepEqual(multipleProcedures.byProcedure.map(row => row.good), [7, 9]);
 console.log('PASS MES analytics: approval counts are separate from approved quality metrics, with independent units and unknown quantities.');
 
-const materialUse = (useMaterial, useQty, unit, fields = {}) => ({
-  workorderNo: 'SYN-SHOP-A', departmentName: 'SYN-Shop A / Common Line', useTime: '2026-10-01', useMaterial, useQty, unit, ...fields,
-});
-const historicalMaterials = {
-  ...source, windowStart: '2026-10-01 00:00:00', windowEnd: '2026-10-02 00:00:00',
-  sourceStatus: {materialUses: sourceStatus('stale', '2026-09-02', '2026-10-01')},
-  materialUses: [
-    materialUse('SYN-KNOWN', 2, 'PCS', {useTime: '2026-09-02'}), materialUse('SYN-KNOWN', 3, 'pcs'),
-    materialUse('SYN-UNKNOWN-UNIT', 4, 'PCS'), materialUse('SYN-UNKNOWN-UNIT', 6, null),
-    materialUse('SYN-MIXED-UNIT', 7, 'PCS'), materialUse('SYN-MIXED-UNIT', 8, 'BOX'),
-    materialUse('SYN-UNKNOWN-QTY', 2, 'KG'), materialUse('SYN-UNKNOWN-QTY', null, 'kg'),
-    materialUse('SYN-KNOWN', 99, 'PCS', {departmentName: 'SYN-Shop B / Common Line'}),
-    materialUse('SYN-KNOWN', 99, 'PCS', {departmentName: null}),
-    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: '2026-09-01'}),
-    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: '2026-10-02'}),
-    materialUse('SYN-KNOWN', 99, 'PCS', {useTime: null}),
-  ],
-};
-const feeding = analyze(historicalMaterials, {dept: 'SYN-Shop A'});
-assert.equal(coverageOf(feeding, 'materialUses').state, 'stale');
-assert.equal(coverageOf(feeding, 'materialUses').windowStart, '2026-09-02');
-assert.equal(feeding.materialFeeding.totalRecords, 8);
-assert.equal(feeding.materialFeeding.orderCoveragePct, 100);
-const materialByCode = Object.fromEntries(feeding.materialFeeding.topMaterials.map(row => [row.code, row]));
-assert.equal(materialByCode['SYN-KNOWN'].qty, 5);
-for (const code of ['SYN-UNKNOWN-UNIT', 'SYN-MIXED-UNIT', 'SYN-UNKNOWN-QTY']) {
-  assert.equal(materialByCode[code].qty, null);
-  assert.equal(materialByCode[code].count, 2);
-}
-const unavailableMaterials = analyze({...historicalMaterials, sourceStatus: {materialUses: sourceStatus('unavailable', '', '')}});
-assert.deepEqual(unavailableMaterials.materialUsesScoped, []);
-assert.equal(unavailableMaterials.materialFeeding.orderCoveragePct, null);
-console.log('PASS MES analytics: material date and department scope, stale coverage, and unknown or incompatible units and amounts.');
+const legacy = analyze({materialUses: [{useTime: '2024-01-01'}], sourceStatus: {materialUses: sourceStatus('stale', '', '')}});
+assert.equal(coverageOf(legacy, 'materialUses'), undefined);
+assert.equal(legacy.coverage.earliestDay, '');
+assert(!('materialFeeding' in legacy));
 
 const crossShop = {
   workorders: [
@@ -411,7 +452,9 @@ const liveAndHistorical = {workorders: [
   explicitOrder('OLD-DONE', {status: 9, endTime: '2026-10-01', actualCompleteTime: '2026-10-02'}),
   explicitOrder('EARLY-DONE', {status: 9, endTime: '2026-12-15', actualCompleteTime: '2026-12-06'}),
 ]};
-for (const timeRange of ['30d', '90d', '180d', 'all']) {
+for (const [timeRange, sampleCount, rate] of [
+  ['1d', 0, null], ['7d', 1, 100], ['30d', 1, 100], ['90d', 2, 50], ['180d', 2, 50], ['all', 2, 50],
+]) {
   const {ordersForCharts, wipOrders, producingOrders, waitingOrders, kpis, otdBuckets} = analyze(liveAndHistorical, {timeRange});
   assert.deepEqual(producingOrders.map(o => o.orderNo).sort(), ['DAY-8', 'FAR', 'TODAY']);
   assert.deepEqual(waitingOrders.map(o => o.orderNo).sort(), ['DAY-7', 'NEAR', 'UNDATED']);
@@ -427,8 +470,8 @@ for (const timeRange of ['30d', '90d', '180d', 'all']) {
   assert.equal(kpis.overdueOrderCount, 2);
   assert.equal(otdBuckets.find(b => b.key === 'overdueWip').count, kpis.overdueOrderCount);
   assert.equal(ordersForCharts.filter(o => o.overdueDays > 0).length, kpis.overdueOrderCount);
-  assert.equal(kpis.otdSampleCount, timeRange === '30d' ? 1 : 2);
-  assert.equal(kpis.otdRatePct, timeRange === '30d' ? 100 : 50);
+  assert.equal(kpis.otdSampleCount, sampleCount);
+  assert.equal(kpis.otdRatePct, rate);
   assert.equal(ordersForCharts.length, kpis.wipOrderCount + kpis.otdSampleCount);
 }
 console.log('PASS MES analytics: all unfinished orders stay visible across ranges, with only completed OTD samples filtered by date.');

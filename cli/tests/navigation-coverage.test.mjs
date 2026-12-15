@@ -26,7 +26,8 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
     return JSON.parse(await fs.readFile(output, 'utf8'));
   }
   const report = await audit('supported-stage-only', 0);
-  for (const id of ['pmc-dashboard', 'supplier-pending-dashboard', 'mes-dashboard', 'mes-equipment', 'mes-lights', 'mes-piecework', 'mes-quality', 'mes-organization']) {
+  assert(!report.navigation.some(entry => entry.entryId === 'mes-lights'));
+  for (const id of ['pmc-dashboard', 'supplier-pending-dashboard', 'mes-dashboard', 'mes-equipment', 'mes-piecework', 'mes-quality', 'mes-organization']) {
     const entry = report.navigation.find(item => item.entryId === id);
     assert(entry, id);
     assert.equal(entry.status, id === 'pmc-dashboard' ? 'presentation-with-related-queries' : 'explicit-boundary');
@@ -41,7 +42,6 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
   assert(report.sourceHashes[service.routeSource.path]); assert(report.sourceHashes[service.renderSource.path]);
   assert(report.limitations.some(text => text.includes('不代表逐按钮')));
 
-  const stagePath = 'app/business-process-panel.tsx';
   const queue = report.navigation.find(entry => entry.entryId === 'customer-followup-queue');
   assert.equal(queue.department, 'sales');
   assert.deepEqual(queue.families, ['sales customers', 'sales customer-tasks']);
@@ -49,6 +49,7 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
     assert(queue.registeredCommands.some(command => command.name === name), name);
   }
 
+  const stagePath = 'app/business-process-panel.tsx';
   assert(original[stagePath].includes("view:'service-workspace'"));
   await fs.writeFile(path.join(dir, stagePath), original[stagePath].replace("view:'service-workspace'", "view:'synthetic-unknown-stage'"));
   const unknown = await audit('unknown-stage', 2);

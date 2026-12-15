@@ -3,21 +3,16 @@ import type {MesAdminPage} from './mes-admin-pages';
 
 export type MesAdminInput={source:string;ref?:string;start?:string;end?:string};
 export type MesAdminResult={rows:MesRow[];total:number;syncedAt?:string};
-type Filter='light'|'machine'|'material'|'department'|'entity'|'period';
+type Filter='light'|'machine'|'material'|'department'|'period';
 
 const text=(key:string,label:string):MesColumn=>({key,label});
 const number=(key:string,label:string):MesColumn=>({key,label,type:'number'});
 const date=(key:string,label:string):MesColumn=>({key,label,type:'date'});
 const group=(group:MesAdminPage)=><K extends string>(key:K,label:string,columns:MesColumn[],filter?:Filter)=>({key,label,group,columns,filter});
-const equipment=group('mes-equipment'),light=group('mes-lights'),production=group('mes-piecework'),quality=group('mes-quality'),organization=group('mes-organization');
-export const mesEmployeeFields={pieceWork:'employeeNo',points:'operatorEmployeeNo',workcenterOwners:'ownerEmployeeNo'} as const;
+const equipment=group('mes-equipment'),production=group('mes-piecework'),quality=group('mes-quality'),organization=group('mes-organization');
 const machineNo=text('machineNo','设备编号'),sim=text('sim','三色灯 SIM'),departmentName=text('departmentName','部门名称');
-const mouldNo=text('mouldNo','模具编号'),workorderNo=text('workorderNo','工单号'),taskNo=text('taskNo','任务单号');
+const workorderNo=text('workorderNo','工单号'),taskNo=text('taskNo','任务单号');
 const recordNo=text('recordNo','记录编号'),createTime=date('createTime','创建时间'),updateTime=date('updateTime','更新时间');
-const finishTime=date('finishTime','完成时间'),confirmTime=date('confirmTime','确认时间');
-const maintainer=text('maintainerEmployeeNo','保养人工号'),inspector=text('inspectorEmployeeNo','检验员工号');
-const statusColumns=[text('statusName','状态'),number('status','状态编码')];
-const fieldColumns=[text('fieldCode','字段编码'),text('fieldLabel','显示名称')];
 const durationColumns=[sim,number('greenTime','绿灯时长（秒）'),number('yellowTime','黄灯时长（秒）'),
  number('redTime','红灯时长（秒）'),number('closeTime','关灯时长（秒）')];
 export const mesPulseCounters=Array.from({length:10},(_,i)=>number('count'+(i+1),`第 ${i+1} 段脉冲（3 秒）`));
@@ -62,54 +57,30 @@ function materialOrder({key}:MesColumn){
 
 export const mesAdminSources=[
  equipment('machineCount','设备数量',[number('count','设备数量')]),
+ equipment('activeTasks','加工中工单',[
+  workorderNo,machineNo,text('procedureNo','工序编号'),text('procedureName','工序名称'),
+  date('startTime','开始加工时间'),date('endTime','报工时间'),taskNo,text('mid','设备 ID'),text('wtid','任务 ID'),text('wtaid','任务执行 ID'),
+ ]),
  equipment('machineDetail','设备详情',[
   machineNo,text('machineName','设备名称'),departmentName,number('status','启用状态'),sim,
   text('machineBrand','品牌'),text('machineModel','型号'),text('machineFunction','概要'),text('serialNumber','序列号'),
   text('fixedAssetsCode','固定资产编码'),text('supplier','供应商'),text('manufacturer','制造商'),
   date('productionDate','出厂日期'),date('receiveDate','安装验收日期'),date('firstDate','启用日期'),text('useTime','使用时间'),text('mid','设备 ID'),
  ],'machine'),
- equipment('spotInspections','设备点检',[
-  machineNo,date('inspectionDate','点检日期'),text('shiftName','班次'),...statusColumns,text('problem','发现的问题'),
-  text('inspectorEmployeeNo','点检人工号'),finishTime,updateTime,recordNo,
- ],'period'),
- equipment('repairs','故障维修',[
-  text('repairNo','维修单号'),machineNo,...statusColumns,date('reportTime','报修时间'),text('reporterEmployeeNo','报修人工号'),
-  text('repairmanEmployeeNo','维修人工号'),finishTime,confirmTime,updateTime,recordNo,
- ],'period'),
- equipment('maintenance','设备保养',[
-  taskNo,machineNo,date('planDate','计划日期'),...statusColumns,maintainer,finishTime,
-  text('confirmerEmployeeNo','确认人工号'),confirmTime,updateTime,recordNo,
- ],'period'),
- equipment('mouldChanges','换模记录',[
-  mouldNo,machineNo,number('type','换模类型（1 上模 / 2 下模）'),text('changerEmployeeNo','换模人员工号'),
-  date('upMouldTime','上模时间'),date('downMouldTime','下模时间'),updateTime,recordNo,
- ],'period'),
- equipment('mouldMaintenance','模具保养',[
-  text('maintainOrder','保养单号'),mouldNo,maintainer,date('maintainTime','保养时间'),text('stateName','审核状态'),
-  number('state','审核状态编码'),updateTime,recordNo,
- ],'period'),
- light('lightCurrent','实时灯色',[sim,text('currentState','灯色编码'),text('onLineStatus','是否在线'),date('updateDate','更新时间')],'light'),
- light('lightChanges','灯色变化',[date('startTime','开始时间'),date('endTime','结束时间'),text('color','灯色编码')],'light'),
- light('lightDay','每日时长',durationColumns,'light'),
- light('lightDuration','区间时长',durationColumns,'light'),
- light('pulseCount','脉冲计数',[sim,number('countSize','脉冲总数')],'light'),
- light('pulseDetails','脉冲明细',[sim,number('sno','三色灯序号'),number('endtime','结束时间戳'),number('duration','持续时间'),...mesPulseCounters],'light'),
+ equipment('lightCurrent','实时灯色',[sim,text('currentState','灯色编码'),text('onLineStatus','是否在线'),date('updateDate','更新时间')],'light'),
+ equipment('lightChanges','灯色变化',[date('startTime','开始时间'),date('endTime','结束时间'),text('color','灯色编码')],'light'),
+ equipment('lightDay','每日时长',durationColumns,'light'),
+ equipment('lightDuration','区间时长',durationColumns,'light'),
+ equipment('pulseCount','脉冲计数',[sim,number('countSize','脉冲总数')],'light'),
+ equipment('pulseDetails','脉冲明细',[sim,number('sno','三色灯序号'),number('endtime','结束时间戳'),number('duration','持续时间'),...mesPulseCounters],'light'),
  production('pieceWork','个人计件',[
-  text('employeeName','姓名'),text('employeeNo','员工工号'),workorderNo,taskNo,text('procedure','工序'),machineNo,number('allocatedQty','分配数量'),
+  text('employeeName','姓名'),text('employeePosition','工种'),text('employeeNo','员工工号'),workorderNo,taskNo,text('procedure','工序'),machineNo,number('allocatedQty','分配数量'),
   number('participationHours','参与时长（小时）'),number('allocatedHours','分配工时'),date('productionDate','绩效归属生产日期'),
   date('reportTime','报工完成时间'),number('status','报工状态编码'),text('reportRecordNo','报工记录编号'),createTime,updateTime,recordNo,
  ],'period'),
- production('points','作业员积分',[
-  text('employeeName','作业员姓名'),text('operatorEmployeeNo','作业员工号'),date('recordTime','积分产生时间'),text('pointItem','积分项'),number('points','分值'),
-  text('relatedBizNo','关联单号'),text('remark','补充说明'),updateTime,recordNo,
- ],'period'),
- production('workcenterOwners','工作中心责任人',[
-  text('workcenterNo','工作中心编号'),text('workcenterName','工作中心名称'),machineNo,text('employeeName','责任人姓名'),text('ownerEmployeeNo','责任人工号'),
-  date('effectiveTime','生效时间'),updateTime,recordNo,
- ]),
  quality('inspectionBatches','生产检验批',[
   text('inspectionNo','检验批号'),text('inspectionTypeName','检验类型'),text('resultName','判定结果'),date('inspectionTime','检验日期'),
-  workorderNo,taskNo,text('procedure','工序'),machineNo,inspector,text('productionEmployeeNo','生产人员工号'),
+  workorderNo,taskNo,text('procedure','工序'),machineNo,text('inspectorEmployeeNo','检验员工号'),text('productionEmployeeNo','生产人员工号'),
   number('reviewerStatus','审核状态'),date('reviewerTime','审核时间'),number('status','检验状态编码'),
   number('inspectionType','检验类型编码'),number('result','判定结果编码'),updateTime,recordNo,
  ],'period'),
@@ -124,10 +95,6 @@ export const mesAdminSources=[
  ]),
  organization('andonConfig','安灯配置',[text('andonTitle','配置标题'),text('andonContent','配置内容'),text('color','显示颜色'),
   text('wid','车间 ID'),text('ascId','配置 ID')],'department'),
- organization('fieldDefs','自定义字段',[
-  ...fieldColumns,text('entityType','实体类型'),text('fieldType','字段类型'),number('required','是否必填'),number('enabled','是否启用'),
-  number('sortNo','排序序号'),number('maxLength','最大长度'),text('optionsJson','扩展配置'),text('webId','列配置 ID'),text('ecfdId','字段 ID'),
- ],'entity'),
- organization('optionalFields','可选字段',fieldColumns,'entity'),
+
 ];
 export type MesAdminSource=typeof mesAdminSources[number];

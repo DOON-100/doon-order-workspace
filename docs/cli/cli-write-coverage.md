@@ -65,8 +65,7 @@
 | production | `supplier-outsourcing` | 有相关命令 | `purchasing outsource`、`purchasing suppliers`、`purchasing supplier-quotes` | 按命令帮助核对 |
 | production | `finished-outsourcing` | 部分操作受限 | `operations finished` | 只验证员工侧；供应商本人动作留供应商门户，不代行 |
 | production | `mes-dashboard` | 部分操作受限 | 无 | MES 看板未接入 CLI，报工和原件命令不提供看板写入或 MES 同步 |
-| production | `mes-equipment` | 网页只读 | 无 | 设备信息仅供内部管理员在全部授权组查看 |
-| production | `mes-lights` | 网页只读 | 无 | 三色灯监控仅供内部管理员在全部授权组查看 |
+| production | `mes-equipment` | 网页只读 | 无 | 设备信息和三色灯仅供内部管理员在全部授权组查看 |
 | production | `mes-piecework` | 网页只读 | 无 | 生产计件仅供内部管理员在全部授权组查看 |
 | production | `mes-quality` | 网页只读 | 无 | 物料与质量仅供内部管理员在全部授权组查看 |
 | production | `mes-organization` | 网页只读 | 无 | 组织与配置仅供内部管理员在全部授权组查看 |
