@@ -47,6 +47,142 @@
   font-size: 12px;
 }
 
+[data-integration-settings] .integration-field-error {
+  color: var(--danger-fg);
+  font-size: 12px;
+}
+
+[data-integration-settings] .integration-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--text-3);
+}
+
+[data-integration-settings] button[aria-pressed='true'] .integration-dot {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+}
+
+[data-integration-settings] .integration-dot.is-active {
+  background: var(--success-fg);
+}
+
+[data-integration-settings] .integration-dot.is-warn {
+  background: var(--warning-fg);
+}
+
+[data-integration-settings] .integration-member-stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+[data-integration-settings] .integration-member-overview {
+  display: grid;
+  gap: 8px;
+}
+
+[data-integration-settings] .integration-stale {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--warning-border);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-size: 13px;
+}
+
+[data-integration-settings] .integration-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+[data-integration-settings] .integration-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--subtle);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+[data-integration-settings] .integration-chip:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+[data-integration-settings] .integration-chip.is-current {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+[data-integration-settings] .integration-chip.is-tag {
+  cursor: default;
+  padding-right: 6px;
+}
+
+[data-integration-settings] .integration-chip.is-tag:hover {
+  border-color: var(--border);
+  color: var(--text);
+}
+
+[data-integration-settings] .integration-chip.is-tag button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+[data-integration-settings] .integration-chip.is-tag button:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+[data-integration-settings] .integration-granted-box {
+  display: grid;
+  gap: 6px;
+}
+
+[data-integration-settings] .integration-granted-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+[data-integration-settings] .integration-clear-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+[data-integration-settings] .integration-clear-link:hover {
+  color: var(--danger-fg);
+  text-decoration: underline;
+}
+
 [data-integration-settings] .integration-status {
   display: flex;
   flex-wrap: wrap;

@@ -111,7 +111,7 @@ try {
   assert.deepEqual(calls[3].body, {...page, startTime: today, endTime: tomorrow, statusList: [0, 1], shiftStartTime: '', shiftEndTime: ''});
   reset();
   deny = 'selectWorkorderTaskActionStatistics';
-  await rejected('mes', {...mes, DOON_MES_DEPARTMENT_ID: '5', DOON_MES_SHIFT_START: '08:00:00', DOON_MES_SHIFT_END: '17:00:00'}, /报工明细/);
+  await rejected('mes', {...mes, DOON_MES_DEPARTMENT_ID: '5', DOON_MES_SHIFT_START: '08:00:00', DOON_MES_SHIFT_END: '17:00:00'}, /报工明细.*(?:鉴权|权限)/);
   assert.deepEqual(calls[3].body, {...page, startTime: today, endTime: tomorrow, statusList: [0, 1], did: 5, shiftStartTime: '08:00:00', shiftEndTime: '17:00:00'});
   reset();
   malformed = true;
@@ -120,7 +120,7 @@ try {
   for (const [name, response, label] of [
     ['filterWorkorder', {data: []}, /工单/],
     ['filterWorkorder', {totalItems: 0}, /工单/],
-    ['filterWorkorder', {totalItems: 20001}, /工单/],
+    ['filterWorkorder', {totalItems: 20001}, /工单.*20000/],
     ['filterWorkorder', {data: [mesRows.filterWorkorder, mesRows.filterWorkorder]}, /工单/],
     ['selectWorkorderProcedure', {data: [{}]}, /工序/],
     ['selectProductionBackParamsByTime', {data: [{productionBackWorkcenters: [null]}]}, /排产/],

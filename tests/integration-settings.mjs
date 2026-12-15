@@ -203,6 +203,7 @@ try {
   assert.equal(probes.at(-1).section, 'deepseek');
   assert.equal(probes.at(-1).settings.DOON_DEEPSEEK_API_KEY, secrets.newKey);
   assert.equal(modelSaved.history[0].actorId, actor.id);
+  assert.deepEqual(modelSaved.history[0].fields, ['DeepSeek API 密钥']);
   const bytes = await fs.readFile(encrypted);
   redacted(bytes.toString('latin1'));
   assert.equal((await fs.stat(path.join(dataDir, 'backup-keys', 'integration-settings.key'))).size, 32);
@@ -279,12 +280,24 @@ try {
   const connected = await reopened.request(change(offline, 'kingdee', {DOON_KINGDEE_READONLY_ENABLED: '1', DOON_KINGDEE_ACCOUNT_ID: 'other'}));
   assert.equal(reopened.env.DOON_KINGDEE_CLIENT_SECRET, secrets.newApplication);
   assert.equal(timers.size, 0);
-  console.log('PASS Kingdee schedule validation, registration, stop, rollback and restart use the selected settings.');
+  const probesBeforeLocal = probes.length;
+  const mesLocal = await reopened.request(change(connected, 'mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '180'}));
+  assert.equal(probes.length, probesBeforeLocal);
+  assert.deepEqual(mesLocal.history[0].fields, ['同步间隔（秒）']);
+  const lockFile = encrypted + '.lock';
+  await fs.writeFile(lockFile, '');
+  await rejected(reopened.request(change(mesLocal, 'mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '240'})), 423);
+  const staleAt = new Date(Date.now() - 60000);
+  await fs.utimes(lockFile, staleAt, staleAt);
+  const recovered = await reopened.request(change(mesLocal, 'mes', {DOON_MES_SYNC_INTERVAL_SECONDS: '240'}));
+  assert.equal(probes.length, probesBeforeLocal);
+  assert.equal(section(recovered, 'mes').fields.find(f => f.key === 'DOON_MES_SYNC_INTERVAL_SECONDS').value, '240');
+  console.log('PASS Kingdee schedule validation, registration, stop, rollback, local-only MES edit and stale lock recovery.');
 
   const probeCount = probes.length, smtpCount = smtp.verified.length;
   probeHook = () => {throw Error(secrets.upstream);};
   smtp.fail = true;
-  const mesDisabled = await reopened.request(change(connected, 'mes', {DOON_MES_READONLY_ENABLED: '0'}));
+  const mesDisabled = await reopened.request(change(recovered, 'mes', {DOON_MES_READONLY_ENABLED: '0'}));
   const bothDisabled = await reopened.request(change(mesDisabled, 'mail', {DOON_IE_MAIL_ENABLED: '0'}));
   reopened.stop();
   const restarted = start();

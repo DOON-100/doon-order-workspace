@@ -78,6 +78,21 @@ const catalog={
  ])},
 };
 const actions={save:'保存配置',rollback:'恢复上一版',reset:'恢复服务器配置'};
+const probeTriggerKeys={
+ mes:['DOON_MES_READONLY_ENABLED','DOON_MES_BASE_URL','DOON_MES_WORKORDER_STATUSES','DOON_MES_ACCESS_KEY_ID','DOON_MES_ACCESS_KEY_SECRET','DOON_MES_DEPARTMENT_ID','DOON_MES_SHIFT_START','DOON_MES_SHIFT_END'],
+ kingdee:['DOON_KINGDEE_READONLY_ENABLED','DOON_KINGDEE_SALES_WRITE_ENABLED','DOON_KINGDEE_CLIENT_ID','DOON_KINGDEE_CLIENT_SECRET','DOON_KINGDEE_INSTANCE_ID','DOON_KINGDEE_ACCOUNT_ID','DOON_KINGDEE_PENDING_SYNC_ENABLED','DOON_KINGDEE_SUPPLIER_SYNC_ENABLED'],
+ mail:['DOON_IE_MAIL_ENABLED','DOON_IE_MAIL_FROM','DOON_IE_MAIL_AUTH_CODE','DOON_IE_WORKSPACE_URL'],
+ deepseek:['DOON_DEEPSEEK_ENABLED','DOON_DEEPSEEK_API_KEY'],
+};
+function needsRemoteProbe(id,prev,next,testing,restoring){
+ if(testing)return true;
+ if(!enabled(id,next))return false;
+ if(restoring||!enabled(id,prev))return true;
+ return probeTriggerKeys[id].some(key=>prev[key]!==next[key]);
+}
+function changedFieldLabels(id,prev,next){
+ return catalog[id].fields.filter(f=>prev[f.key]!==next[f.key]).map(f=>f.label);
+}
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
 function object(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
 function parseJson(text){
@@ -308,11 +323,12 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   });
   return {version:version(),sections,history:state.history,message};
  }
- async function validate(id,c,testing){
+ async function validate(id,c,testing,restoring){
+  const prev=current(id);
   const active=enabled(id,c);
   if(id==='mes'){
    if(!active&&c.DOON_MES_SYNC_ENABLED==='1'&&!testing)fail('自动同步须启用 MES 只读连接。');
-   if(active||testing||c.DOON_MES_BASE_URL!==current(id).DOON_MES_BASE_URL&&c.DOON_MES_BASE_URL)checkTarget(c,server.mes,allowed);
+   if(active||testing||c.DOON_MES_BASE_URL!==prev.DOON_MES_BASE_URL&&c.DOON_MES_BASE_URL)checkTarget(c,server.mes,allowed);
    if(!active&&!testing)return;
    const readiness=mesConfigurationReadiness({...c,DOON_MES_READONLY_ENABLED:'1'});
    if(!readiness.configured)fail(readiness.message);
@@ -324,6 +340,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
    checkKingdeeBinding(db,c);
   }
   if(!active&&!testing)return '已停用。';
+  if(!needsRemoteProbe(id,prev,c,testing,restoring))return '本地参数已校验。';
   if(id==='mail'){
    const adapter=createIeMailAdapter({...c,DOON_IE_MAIL_ENABLED:'1'});
    if(!adapter.configured)fail('请核对发件邮箱、授权码和中台访问地址。');
@@ -337,7 +354,8 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   const prior=schedules[id];
   if(prior.some(task=>task.running))fail('同步任务正在执行，请在任务结束后重试。',423);
   const next=setupSchedules(id,c,db,api);
-  const event={section:catalog[id].label,action:actions[action],actor:actor.name,actorId:actor.id,at:new Date().toISOString()};
+  const touched=changedFieldLabels(id,current(id),c);
+  const event={section:catalog[id].label,action:actions[action],actor:actor.name,actorId:actor.id,at:new Date().toISOString(),...(touched.length?{fields:touched}:{})};
   const updated={version:randomUUID(),active:{...state.active,[id]:override},previous:{...state.previous,[id]:state.active[id]??null},
    history:[event,...state.history].slice(0,50)};
   try{
@@ -345,7 +363,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
    vault.write(updated,state.version);
   }catch(error){
    next.forEach(task=>task.stop());
-   if(error.status===409)throw error;
+   if(error.status===409||error.status===423)throw error;
    fail('无法启用或保存集成设置，原配置已保留。',503);
   }
   prior.forEach(task=>task.stop());
@@ -373,7 +391,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   if(!testing&&JSON.stringify(override)===JSON.stringify(state.active[id]??null))return view('配置没有变化。');
   busy=true;
   try{
-   const result=await validate(id,c,testing);
+   const result=await validate(id,c,testing,restoring);
    const fresh=authorize();
    if(fresh.id!==actor.id||stopped)fail('当前会话已变化，操作未生效。',403);
    if(testing)return view(result);

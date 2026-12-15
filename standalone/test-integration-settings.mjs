@@ -235,6 +235,8 @@ async function browserChecks(state,viewer){
  await customer.press('ArrowDown');
  await customer.press('Enter');
  assert.equal(await codes.inputValue(),'A\nSYN-B');
+ await panel.getByRole('button',{name:'移除客户 SYN-B',exact:true}).click();
+ assert.equal(await codes.inputValue(),'A');
  await codes.fill('A\nB');
  await button(state.sections.find(s=>s.id==='mail').label).click();
  const discard=page.getByRole('dialog',{name:'放弃修改',exact:true});

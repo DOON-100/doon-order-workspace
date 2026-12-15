@@ -1,6 +1,23 @@
 import {createCipheriv,createDecipheriv,randomBytes,randomUUID} from 'node:crypto';
-import {closeSync,existsSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,fsyncSync,mkdirSync,openSync,readFileSync,renameSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+
+const STALE_LOCK_MS=30000;
+function acquireLock(lock){
+ try{return openSync(lock,'wx',0o600);}catch(error){
+  if(error?.code!=='EEXIST')throw error;
+  let stale=false;
+  try{stale=Date.now()-statSync(lock).mtimeMs>STALE_LOCK_MS;}catch{stale=false;}
+  if(stale){
+   rmSync(lock,{force:true});
+   try{return openSync(lock,'wx',0o600);}catch(retry){
+    if(retry?.code==='EEXIST')throw Object.assign(Error('集成配置正在保存，请稍后重试。'),{status:423});
+    throw retry;
+   }
+  }
+  throw Object.assign(Error('集成配置正在保存，请稍后重试。'),{status:423});
+ }
+}
 
 export function integrationVault(dataDir){
  const directory=join(dataDir,'backup-keys');
@@ -28,7 +45,7 @@ export function integrationVault(dataDir){
  }
  function write(state,expected){
   const lock=file+'.lock',temp=file+'.'+randomUUID();
-  const exclusive=openSync(lock,'wx',0o600);
+  const exclusive=acquireLock(lock);
   try{
    if((read()?.version??null)!==expected)throw Object.assign(Error('集成配置已变化，请重新加载。'),{status:409});
    const iv=randomBytes(12),secret=key(expected===null);
