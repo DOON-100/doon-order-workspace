@@ -284,7 +284,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
  const initialVersion=randomUUID();
  const version=()=>state.version??initialVersion;
  const current=id=>state.active[id]??server[id];
- if(!restricted&&port!==8797){
+ if(!restricted){
   try{state=vault.read()??state;}catch{
    locked=true;
    console.error('集成设置解密失败，已停止加载外部连接。');
@@ -292,7 +292,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
  }
  for(const id of Object.keys(catalog)){
   schedules[id]=[];
-  if(locked||restricted||port===8797){
+  if(locked||restricted){
    for(const [flag,label] of jobs[id]||[]){
     if(server[id][flag]==='1')console.error('当前入口未启动'+label+'定时同步。');
    }
@@ -373,7 +373,7 @@ export function createIntegrationSettings({dataDir,db,env,api,port,restricted,en
   delete warnings[id];
  }
  async function handle(body,authorize,inUse){
-  if(restricted||port===8797)fail('当前入口不允许管理集成。',403);
+  if(restricted)fail('当前入口不允许管理集成。',403);
   const actor=authorize();
   if(locked||stopped)fail('集成设置不可用，请检查服务状态和加密文件。',503);
   if(body===undefined)return view();

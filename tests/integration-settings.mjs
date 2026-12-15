@@ -331,7 +331,6 @@ try {
     assert.equal(timers.size, 0);
     isolated.stop();
   };
-  await assertIsolated({port: 8797}, 403);
   await assertIsolated({restricted: true}, 403);
   assert.deepEqual(await fs.readFile(encrypted), vault);
   vault[vault.length - 1] ^= 1;
@@ -343,7 +342,7 @@ try {
   assert.equal(unexpectedNetwork, 0);
   redacted(log);
   assert.deepEqual(db.prepare('SELECT * FROM records').all(), beforeSwitch);
-  console.log('PASS Restricted and 8797 controllers stay offline. Tampered ciphertext blocks access without activating server defaults.');
+  console.log('PASS Restricted controllers stay offline. Tampered ciphertext blocks access without activating server defaults.');
 } finally {
   for (const controller of controllers) controller.stop();
   globalThis.fetch = originalFetch;

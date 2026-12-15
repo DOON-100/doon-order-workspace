@@ -68,7 +68,6 @@ const probeTriggerKeys:Record<Section['id'],Set<string>>={
 
 function accessProblem(){
  if(typeof location==='undefined')return '';
- if(location.port==='8797')return '本地测试环境不开放集成设置。';
  if(location.protocol==='https:')return '';
  if(location.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(location.hostname))return '';
  return '请通过 HTTPS 或本机回环地址打开集成设置。';
