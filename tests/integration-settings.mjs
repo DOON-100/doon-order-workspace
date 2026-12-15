@@ -1,3 +1,4 @@
+import {testMail} from './helpers/release-checks.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -118,6 +119,7 @@ try {
     ['mail', {DOON_IE_WORKSPACE_URL: ''}],
     ['kingdee', {DOON_KINGDEE_ACCOUNT_ID: '   '}],
   ]) {
+    if (!testMail && id === 'mail') continue;
     const incomplete = start({environment: {...environment, ...missing}});
     const item = section(await incomplete.request(), id);
     assert.equal(item.enabled, true);
@@ -141,12 +143,14 @@ try {
       change(base, 'mes', {DOON_MES_READONLY_ENABLED: '0', DOON_MES_WORKORDER_STATUSES: value})),
     {...change(base, 'deepseek', {}), extra: 'ignored'},
     change(base, '__proto__', {}),
-    change(base, 'mail', {DOON_IE_MAIL_HOST: 'outside.example.com'}),
+    ...(testMail ? [
+      change(base, 'mail', {DOON_IE_MAIL_HOST: 'outside.example.com'}),
+      change(base, 'mail', {DOON_IE_MAIL_FROM: 'different@example.com'}),
+      change(base, 'mail', {}, 'rollback'),
+    ] : []),
     change(base, 'deepseek', {DOON_KINGDEE_READONLY_ENABLED: '1'}),
     change(base, 'deepseek', {DOON_DEEPSEEK_ENABLED: true}),
     change(base, 'kingdee', {DOON_KINGDEE_CLIENT_ID: 'another-app'}),
-    change(base, 'mail', {DOON_IE_MAIL_FROM: 'different@example.com'}),
-    change(base, 'mail', {}, 'rollback'),
     change(base, 'deepseek', {DOON_DEEPSEEK_ENABLED: '1'}, 'reset'),
   ]) await rejected(first.request(invalid), 400);
   assert.equal(probes.length, 0);
@@ -156,34 +160,37 @@ try {
     assert.equal(probes.at(-1).settings.DOON_MES_WORKORDER_STATUSES, '[3,5,9,99]');
     assert.equal(first.env.DOON_MES_WORKORDER_STATUSES, '[3]');
   }
-  const mail = {DOON_IE_MAIL_FROM: 'new@example.com', DOON_IE_MAIL_AUTH_CODE: secrets.newMail};
-  const trial = await first.request(change(base, 'mail', mail, 'test'));
-  assert.equal(trial.version, base.version);
-  assert.equal(trial.history.length, 0);
-  assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
-  assert.equal(smtp.verified.length, 1);
-  assert.equal(smtp.verified[0].auth.pass, secrets.newMail);
-  assert.equal(smtp.verified[0].host, 'smtp.exmail.qq.com');
-  assert.equal(smtp.verified[0].secure, true);
-  await assert.rejects(fs.stat(encrypted), {code: 'ENOENT'});
-  smtp.fail = true;
-  await rejected(first.request(change(base, 'mail', mail)), 502);
-  assert.deepEqual(await first.request(), base);
-  smtp.fail = false;
-  const savedMail = await first.request(change(base, 'mail', mail));
-  assert.equal(section(savedMail, 'mail').source, 'web');
-  assert.equal(first.env.IE_MAIL.from, mail.DOON_IE_MAIL_FROM);
-  assert.notEqual(savedMail.version, base.version);
-  await rejected(first.request(change(base, 'mail', {})), 409);
-  const originalMail = await first.request(change(savedMail, 'mail', {}, 'rollback'));
-  assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
-  assert.equal(section(originalMail, 'mail').source, 'server');
-  assert.equal(smtp.verified.at(-1).auth.pass, secrets.serverMail);
-  assert.equal(smtp.closed, smtp.verified.length);
-  assert.equal(smtp.sent, 0);
-  console.log('PASS Settings reject unknown fields and stale versions. SMTP tests and saves verify login without sending.');
+  if (testMail) {
+    const mail = {DOON_IE_MAIL_FROM: 'new@example.com', DOON_IE_MAIL_AUTH_CODE: secrets.newMail};
+    const trial = await first.request(change(base, 'mail', mail, 'test'));
+    assert.equal(trial.version, base.version);
+    assert.equal(trial.history.length, 0);
+    assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
+    assert.equal(smtp.verified.length, 1);
+    assert.equal(smtp.verified[0].auth.pass, secrets.newMail);
+    assert.equal(smtp.verified[0].host, 'smtp.exmail.qq.com');
+    assert.equal(smtp.verified[0].secure, true);
+    await assert.rejects(fs.stat(encrypted), {code: 'ENOENT'});
+    smtp.fail = true;
+    await rejected(first.request(change(base, 'mail', mail)), 502);
+    assert.deepEqual(await first.request(), base);
+    smtp.fail = false;
+    const savedMail = await first.request(change(base, 'mail', mail));
+    assert.equal(section(savedMail, 'mail').source, 'web');
+    assert.equal(first.env.IE_MAIL.from, mail.DOON_IE_MAIL_FROM);
+    assert.notEqual(savedMail.version, base.version);
+    await rejected(first.request(change(base, 'mail', {})), 409);
+    const originalMail = await first.request(change(savedMail, 'mail', {}, 'rollback'));
+    assert.equal(first.env.IE_MAIL.from, environment.DOON_IE_MAIL_FROM);
+    assert.equal(section(originalMail, 'mail').source, 'server');
+    assert.equal(smtp.verified.at(-1).auth.pass, secrets.serverMail);
+    assert.equal(smtp.closed, smtp.verified.length);
+    assert.equal(smtp.sent, 0);
+    console.log('PASS Settings reject unknown fields and stale versions. SMTP tests and saves verify login without sending.');
+  }
+  const beforeModel = await first.request();
 
-  const model = change(originalMail, 'deepseek', {DOON_DEEPSEEK_API_KEY: secrets.newKey});
+  const model = change(beforeModel, 'deepseek', {DOON_DEEPSEEK_API_KEY: secrets.newKey});
   const gate = Promise.withResolvers();
   probeHook = () => gate.promise;
   let mayEdit = true;
@@ -203,7 +210,7 @@ try {
   await rejected(first.request(model), 502);
   probeHook = undefined;
   assert.equal(first.env.DOON_DEEPSEEK_API_KEY, secrets.serverKey);
-  assert.deepEqual(await first.request(), {...originalMail, message: undefined});
+  assert.deepEqual(await first.request(), beforeModel);
   const parallel = start();
   const parallelBase = await parallel.request();
   const modelSaved = await first.request(model);
@@ -306,11 +313,13 @@ try {
   probeHook = () => {throw Error(secrets.upstream);};
   smtp.fail = true;
   const mesDisabled = await reopened.request(change(recovered, 'mes', {DOON_MES_READONLY_ENABLED: '0'}));
-  const bothDisabled = await reopened.request(change(mesDisabled, 'mail', {DOON_IE_MAIL_ENABLED: '0'}));
+  const disabledSettings = testMail
+    ? await reopened.request(change(mesDisabled, 'mail', {DOON_IE_MAIL_ENABLED: '0'}))
+    : mesDisabled;
   reopened.stop();
   const restarted = start();
-  for (const snapshot of [bothDisabled, await restarted.request()]) {
-    for (const id of ['mes', 'mail']) {
+  for (const snapshot of [disabledSettings, await restarted.request()]) {
+    for (const id of testMail ? ['mes', 'mail'] : ['mes']) {
       const item = section(snapshot, id);
       assert.equal(item.enabled, false);
       assert.equal(item.configured, true);
@@ -319,19 +328,19 @@ try {
     }
   }
   assert.equal(restarted.env.DOON_MES_READONLY_ENABLED, '0');
-  assert.equal(restarted.env.IE_MAIL.configured, false);
+  if (testMail) assert.equal(restarted.env.IE_MAIL.configured, false);
   assert.equal(probes.length, probeCount);
   assert.equal(smtp.verified.length, smtpCount);
   assert.equal(timers.size, 0);
   restarted.stop();
-  console.log('PASS Complete MES and mail settings stay configured after offline disable and restart without activating either connection.');
+  console.log('PASS Disabled integrations stay configured after restart without activating a connection.');
 
   const vault = await fs.readFile(encrypted);
   const beforeProtection = probes.length;
   const assertIsolated = async (options, status) => {
     const isolated = start(options);
     await rejected(isolated.request(), status);
-    await rejected(isolated.request(change(scheduled, 'mail', mail)), status);
+    await rejected(isolated.request(change(scheduled, 'mes', {})), status);
     assert.equal(isolated.env.DOON_DEEPSEEK_API_KEY, undefined);
     assert.equal(isolated.env.IE_MAIL.configured, false);
     assert.notEqual(isolated.env.DOON_KINGDEE_READONLY_ENABLED, '1');

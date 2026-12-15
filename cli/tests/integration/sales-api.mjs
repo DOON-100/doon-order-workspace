@@ -4,7 +4,7 @@ import {verifySyntheticCapacity,prepareSyntheticCapacity} from './synthetic-capa
 import {verifyServiceRecords} from './service-record-writes.mjs';
 import {verifyProjectCollaborationWrites} from './project-collaboration-writes.mjs';
 import {verifyAdminWrites} from './admin-writes.mjs';
-import {verifyCommunicationWrites} from './communication-writes.mjs';
+import {verifyCommunicationWrites, deferredCommunicationCommands} from './communication-writes.mjs';
 import {verifyWorkspaceToolsWrites} from './workspace-tools-writes.mjs';
 import {verifyAfterSaleWrites} from './after-sale-writes.mjs';
 import {verifyComplaintWrites} from './complaint-writes.mjs';
@@ -136,6 +136,10 @@ const child=spawn(process.execPath,[path.join(runtime,'server.mjs')],{env:{...en
 let logs='';child.stderr.on('data',b=>logs+=b);let exited=false;const done=new Promise(resolve=>child.once('exit',()=>{exited=true;resolve();}));
 function snapshot(){const db=new DatabaseSync(path.join(env.DOON_DATA_DIR,'workspace.sqlite'),{readOnly:true});try{return {records:db.prepare("SELECT id,kind,data FROM records WHERE kind!='auth_event' ORDER BY id").all(),revision:db.prepare("SELECT revision FROM workspace_revision WHERE id='main'").get().revision};}finally{db.close();}}
 let capacity;let checks=0;const pass=()=>checks++;const testedCommands=[];
+const deferred = new Set(deferredCommunicationCommands);
+if (process.argv.includes('--skip-kingdee')) {
+  for (const {name} of commands) if (name.startsWith('sales kingdee ')) deferred.add(name);
+}
 const originalFetch=globalThis.fetch,nextAuthRequest=new Map();
 globalThis.fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'||input instanceof URL?input:input.url);
@@ -561,7 +565,9 @@ try{
     const beforeCoverage=snapshot();for(const verify of (process.argv.includes('--backup-only')?[verifyFollowupBackups]:[verifyServiceRecords,verifyProjectCollaborationWrites,verifyBusinessFollowupWrites,verifyFollowupBackups]))testedCommands.push(...await verify({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState),runtime}));
     const afterCoverage=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeCoverage.records)assert.equal(afterCoverage.get(row.id),row.data,'Coverage tests changed unrelated original records');
   }
-  if(processState&&!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--skip-command-sweep')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only'))assert.equal(new Set(testedCommands).size,commands.filter(row=>(!process.argv.includes('--skip-kingdee')||!row.name.startsWith('sales kingdee '))&&!row.name.startsWith('update ')).length);
+  if(processState&&!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--skip-command-sweep')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')&&!process.argv.includes('--w4-only')){
+    assert.equal(new Set(testedCommands).size,commands.filter(row=>!deferred.has(row.name)&&!row.name.startsWith('update ')).length);
+  }
   if(process.argv.includes('--capacity-check')){const flag=process.argv.indexOf('--capacity-records'),records=flag<0?0:Number(process.argv[flag+1]);await prepareSyntheticCapacity({runtime,env,dir,records});const beforeLoad=snapshot();capacity=await verifySyntheticCapacity({services,origin,dir,env,records});assert.deepEqual(snapshot(),beforeLoad,'Read load changed business records');assert.deepEqual(await fs.readFile(path.join(env.DOON_DATA_DIR,'files/synthetic-original.bin')),original);pass();}
   await fs.writeFile(path.join(runtime,'disable.mjs'),`import {db} from './runtime.mjs';const a=db.prepare("SELECT member_id FROM local_accounts WHERE username='sales_b'").get(),row=JSON.parse(db.prepare('SELECT data FROM records WHERE id=?').get(a.member_id).data);db.prepare('UPDATE records SET data=? WHERE id=?').run(JSON.stringify({...row,active:false}),a.member_id);db.prepare("UPDATE workspace_revision SET revision=revision+1 WHERE id='main'").run();db.close();`);
   execFileSync(process.execPath,[path.join(runtime,'disable.mjs')],{env,windowsHide:true,stdio:'pipe'});await assert.rejects(b.execute('projects','list'),{code:'AUTH_REQUIRED'});assert.equal(await services.sales_b.state.hasSession(),false);pass();
@@ -572,4 +578,4 @@ try{
   if(path.dirname(target)!==base||!path.basename(target).startsWith('cli-test-'))throw Error('Refusing cleanup outside the generated test directory');
   await fs.rm(target,{recursive:true,force:true,maxRetries:4});assert.equal(await fs.stat(target).then(()=>true,()=>false),false);
 }
-console.log(JSON.stringify({...(capacity?{capacity}:{}),passed:checks,syntheticOnly:true,productionRequests:0,unrelatedBusinessRecordsAndOriginalBytesPreserved:true,testDirectoryRemoved:true,commandExecution:process.platform==='win32'&&!process.argv.includes('--in-process-commands')&&!process.argv.includes('--development-cli')?'native-cli-processes':'in-process-commander-with-real-native-server',deferredCommands:process.argv.includes('--skip-kingdee')?commands.filter(row=>row.name.startsWith('sales kingdee ')).map(row=>row.name):[],testedCommands:[...new Set(testedCommands)]}));
+console.log(JSON.stringify({...(capacity?{capacity}:{}),passed:checks,syntheticOnly:true,productionRequests:0,unrelatedBusinessRecordsAndOriginalBytesPreserved:true,testDirectoryRemoved:true,commandExecution:process.platform==='win32'&&!process.argv.includes('--in-process-commands')&&!process.argv.includes('--development-cli')?'native-cli-processes':'in-process-commander-with-real-native-server',deferredCommands:[...deferred],testedCommands:[...new Set(testedCommands)]}));

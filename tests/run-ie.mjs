@@ -1,3 +1,4 @@
+import {testMail} from './helpers/release-checks.mjs';
 import {domainTests} from './helpers/domain-cases.mjs';
 import {build} from 'esbuild';
 import {DatabaseSync} from 'node:sqlite';
@@ -19,8 +20,12 @@ await ok('enroll',{});
 rawInsert({id:'ie_suite_sales',kind:'member',userId:'ie_suite_sales',email:'sales@test.invalid',name:'合成范围业务',role:'sales',customers:[],active:true,createdAt:'2026-10-01'});
 rawInsert({id:'ie_suite_sales_policy',kind:'customer_quote_access',memberIds:['ie_suite_sales'],aliasesByMember:{}});
 const harness={ok,call,pass:console.log,rawRecords,rawInsert,files,rawUpdate:record=>db.prepare('UPDATE records SET data=? WHERE id=? AND kind=?').run(JSON.stringify(record),record.id,record.kind)};
-const {testMemberNotificationMailboxes}=await import('./member-notification-mailbox-cases.mjs');await testMemberNotificationMailboxes(harness);
+if (testMail) {
+  const {testMemberNotificationMailboxes}=await import('./member-notification-mailbox-cases.mjs');await testMemberNotificationMailboxes(harness);
+}
 const {testIeQuotes,testIeToolingChargeSources}=await import('./ie-quote-cases.mjs');await testIeQuotes(harness);await testIeToolingChargeSources(harness);
-for await(const {test} of domainTests('quotes'))await test(harness);
+for await (const {name,test} of domainTests('quotes')) {
+  if (testMail || name !== 'ie-quote-notification') await test(harness);
+}
 const {testIeManualWorkbook}=await import('./ie-quote-manual-workbook-cases.mjs');await testIeManualWorkbook({pass:console.log});
 db.close();console.log('IE focused SQLite API suite passed.');

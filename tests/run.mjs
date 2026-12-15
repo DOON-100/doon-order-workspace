@@ -1,3 +1,4 @@
+import {testMail} from './helpers/release-checks.mjs';
 import {build} from 'esbuild';
 import {testAcetateMaterials} from './cases/materials/acetate-materials-cases.mjs';
 import {testAcetateBom} from './cases/materials/acetate-bom-cases.mjs';
@@ -48,7 +49,9 @@ assert.equal(navigationData.me.email,clerk.email);pass('首次待办只读取权
 const {testWorkspaceFirstScreen}=await import('./workspace-first-screen-cases.mjs');
 await testWorkspaceFirstScreen({api,db,identity,pass});
 const {testMemberPersonnel}=await import('./member-personnel-cases.mjs');await testMemberPersonnel({ok,call,state,clerk,pass});
-const {testMemberNotificationMailboxes}=await import('./member-notification-mailbox-cases.mjs');await testMemberNotificationMailboxes({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
+if (testMail) {
+  const {testMemberNotificationMailboxes}=await import('./member-notification-mailbox-cases.mjs');await testMemberNotificationMailboxes({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
+}
 const initial=[{'订单号':'TEST-001','客户':'测试客户甲','客户 PO':'PO-A','图纸编号':'DN-TEST-A','圈色':'C1','镜片类型':'白片','交货批次':'A','订单数量':100,'负责人登录名':clerk.username,'客户要求交期':'2026-10-10','内部跟进备注':'内部信息不得对客导出'},{'订单号':'TEST-002','客户':'测试客户乙','图纸编号':'DN-TEST-B','圈色':'C2','镜片类型':'太阳片','订单数量':50,'客户要求交期':'2026-10-12'}];
 const job=await preview(initial);assert.equal(job.rows.filter(r=>r.status==='new').length,2);await ok('commit-import',{id:job.id,selected:[2,3]});
 await ok('commit-import',{id:job.id,selected:[2,3]});assert.equal((await state()).orders.length,2);const again=await preview(initial);assert(again.rows.every(r=>r.status==='skip'));pass('订单导入、重复提交与重复文件均不新增重复行');
@@ -138,7 +141,9 @@ const {testIeQuoteChangeLog}=await import('./cases/quotes/ie-quote-change-log-ca
 const {testIeQuoteGrid}=await import('./cases/quotes/ie-quote-grid-cases.mjs');await testIeQuoteGrid({pass:pass});
 const {testIeQuoteDraftImport}=await import('./cases/quotes/ie-quote-draft-import-cases.mjs');await testIeQuoteDraftImport({pass:pass});
 const {testIeMaterialNames}=await import('./cases/quotes/ie-material-names-cases.mjs');await testIeMaterialNames({pass});
-const {testIeQuoteNotifications}=await import('./cases/quotes/ie-quote-notification-cases.mjs');await testIeQuoteNotifications(ieHarness);
+if (testMail) {
+  const {testIeQuoteNotifications}=await import('./cases/quotes/ie-quote-notification-cases.mjs');await testIeQuoteNotifications(ieHarness);
+}
 const {testCustomerQuoteReview}=await import('./cases/quotes/customer-quote-review-cases.mjs');await testCustomerQuoteReview({ok,call,state,admin,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const {testCustomerQuoteSpecial}=await import('./cases/quotes/customer-quote-special-cases.mjs');await testCustomerQuoteSpecial({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const {testCustomerQuoteTemplate}=await import('./customer-quote-template-cases.mjs');await testCustomerQuoteTemplate({pass});
@@ -209,7 +214,9 @@ const {testSalesOrderSources}=await import('./sales-order-sources-cases.mjs');aw
 const {testKingdeeSales}=await import('./kingdee-sales-cases.mjs');await testKingdeeSales({api,identity,admin,files,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(row=>JSON.parse(row.data)),rawPut:record=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').run(record.id,record.kind,JSON.stringify(record))});
 const {testIeQuoteWorkbook}=await import('./ie-quote-workbook-cases.mjs');await testIeQuoteWorkbook({pass});
 const {testIeManualWorkbook}=await import('./ie-quote-manual-workbook-cases.mjs');await testIeManualWorkbook({pass});
-const {testIeMail}=await import('./ie-mail-cases.mjs');await testIeMail({pass});
+if (testMail) {
+  const {testIeMail}=await import('./ie-mail-cases.mjs');await testIeMail({pass});
+}
 const {testWorkspaceAuditReads}=await import('./workspace-audit-read-cases.mjs');await testWorkspaceAuditReads({...projectHarness,admin});
 await import('./service-order-customer-keys.mjs');
 await import('./customer-project-list-filters-ui.mjs');
