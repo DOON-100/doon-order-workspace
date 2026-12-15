@@ -11,8 +11,10 @@ const teamId='SYN-TEAM-A', customerId='SYN-C'
 const team=(id,sales,customer)=>({kind:'customer_project_team',id,name:id,active:true,
   salesMemberIds:[sales.id],serviceMemberIds:[],leaderIds:[],customerIds:[customer]})
 const numberPath=(year,customer=customerId,team=teamId)=>'-number?'+new URLSearchParams({teamId:team,customerId:customer,year})
+const samplePath=(year,orderType='样板单')=>numberPath(year)+'&'+new URLSearchParams({orderType})
 const withPo=(input,po,billDate=input.draft.order.billDate)=>({...input,token:token(),
   draft:{...input.draft,order:{...input.draft.order,billDate,po}}})
+const voidOrder=({id,teamId,version,revision})=>({id,teamId,version,revision,status:'void',token:token()})
 const request=(path,body,user=alice,group='')=>h.request('sales-entry'+path,body,user,'https://synthetic.test',{'X-Workspace-Team':group})
 async function ok(...args) {
   const response=await request(...args), data=await response.json()
@@ -23,11 +25,33 @@ async function fails(status,...args) {
   const response=await request(...args)
   assert.equal(response.status,status,(await response.json()).error)
 }
+async function expectPoConflict(input) {
+  const response=await request('-approve',input)
+  assert.equal(response.status,409)
+  assert.equal((await response.json()).error,'该生产单号已使用，请返回核对并更换单号。')
+}
+async function approveRestore(input,previous) {
+  const restored=await ok('-approve',input)
+  assert.equal(restored.row.id,previous.row.id)
+  assert.equal(restored.row.status,'approved')
+  assert.equal(restored.row.po,input.draft.order.po)
+  assert.equal(restored.draft.order.po,restored.row.po)
+  assert.equal(restored.row.version,previous.row.version+1)
+  assert.equal(restored.row.revision,input.revision+1)
+  assert.deepEqual(restored.versions,[restored.row.version,...previous.versions])
+  const detail='-detail?id='+restored.row.id
+  assert.deepEqual(await ok(detail),restored)
+  const original=await ok(detail+'&version='+previous.row.version)
+  assert.deepEqual(original.draft,previous.draft)
+  assert.deepEqual(original.glossary,previous.glossary)
+  return restored
+}
 try {
   for (const row of [alice,bob,...denied,team(teamId,alice,customerId),team('SYN-TEAM-B',bob,'SYN-C2'),
     {kind:'customer_account',id:'SYN-C2',customer:'Second',customerCode:'SYN-CODE-B',active:true},
     {kind:'sales_order_source',id:'SYN-OLD-SAMPLE',orderNo:'PO#2026-SYN-CODE-WEB-YB-007'},
     {kind:'kingdee_sales_draft',id:'SYN-OLD-STANDARD',orderNo:'PO#2026-SYN-CODE-010'},
+    {kind:'order',id:'SYN-OLD-CUSTOM',orderNo:'PO# 2026-SYN-CODE-样板 / Ref-A'},
     {kind:'order',id:'SYN-OTHER-CUSTOMER',orderNo:'2026-SYN-CODE-B-999'},
     {kind:'order',id:'SYN-NUMERIC-CUSTOMER',customer:'SYN-CODE-888',orderNo:'2026-SYN-CODE-888-01'},
     {kind:'order',id:'SYN-SPLIT',orderNo:'2026-SYN-CODE-003-01'},
@@ -55,7 +79,11 @@ try {
   await fails(403,numberPath('2026','SYN-C2'))
   await fails(409,numberPath('2026'),undefined,h.admin,'SYN-TEAM-B')
   await fails(400,numberPath('2026-01'))
+  await fails(400,samplePath('2026','样板单-无效'))
+  await fails(403,samplePath('2026'),undefined,bob)
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-013'})
+  assert.deepEqual(await ok(samplePath('2026')),{po:'2026-SYN-CODE-YB-013'})
+  assert.deepEqual(await ok(samplePath('2027','样板单-翻单')),{po:'2027-SYN-CODE-YB-'})
   assert.deepEqual(await ok(numberPath('2026','SYN-C2','SYN-TEAM-B'),undefined,bob),{po:'2026-SYN-CODE-B-1000'})
   assert.deepEqual(await ok(numberPath('2027')),{po:'2027-SYN-CODE-'})
   assert.deepEqual(h.rows(),original)
@@ -76,16 +104,21 @@ try {
   await fails(400,'-approve',{...approve,draft:{...draft,order:{...order,reviewedAt:'2026-01-15T00:00:00Z',formatVersion:2},
     lines:[{...line,urgent:true,requestedDelivery:'2026-01-01'}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,pFields:{P10:'Black SYN-123'}}]}})
-  for(const po of ['SYN-FORGED','2025-SYN-CODE-001','2026-SYN-CODE-B-001','2026-SYN-CODE-WEB-013',
-    '2026-SYN-CODE-','2026-SYN-CODE-000','2026-SYN-CODE--1','2026-SYN-CODE-1.5','2026-SYN-CODE-12X'])
-    await fails(400,'-approve',withPo(approve,po))
-  for(const po of ['','2027-SYN-CODE-'])await fails(400,'-approve',withPo(approve,po,'2027-01-15'))
-  for(const suffix of ['003','004','005','7','007','010','012'])await fails(409,'-approve',withPo(approve,'2026-SYN-CODE-'+suffix))
+  const sample={...approve,draft:{...draft,order:{...order,orderType:'样板单'}}}
+  for(const input of [approve,sample]) {
+    for (const po of ['   ','2026-SYN-CODE-','2026-SYN-CODE-   ','2026-SYN-CODE-YB-','SYN-CODE-YB-006-01','C93-YB-006-01',
+      '2025-SYN-CODE-YB-006-01','2026-SYN-OTHER-006','2026-SYN-CODEX-006'])
+      await fails(400,'-approve',withPo(input,po))
+    await fails(400,'-approve',withPo(input,'','2027-01-15'))
+  }
+  for(const suffix of ['003-01','YB-004-2','005复色3','WEB-YB-007','010','WEB-012','B-999'])
+    await expectPoConflict(withPo(sample,'2026-SYN-CODE-'+suffix))
+  await expectPoConflict(withPo(approve,'  2026-SYN-CODE-样板 / ref-a  '))
   const first=await ok('-approve',approve), {id,po}=first.row
   assert.equal(po,'2026-SYN-CODE-013')
   assert.equal(first.draft.order.po,po)
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-014'})
-  await fails(409,'-approve',withPo(approve,'2026-SYN-CODE-0013'))
+  await expectPoConflict(withPo(sample,'  2026-SYN-CODE-013  '))
   assert.equal(first.row.reviewedBy,alice.name)
   assert.equal(first.row.reviewer,approve.reviewer)
   assert.equal(first.row.total,4.01)
@@ -120,6 +153,7 @@ try {
   const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,note,lines:[{...line,quantity:'4'}]}}
   await fails(403,'-approve',revision,bob)
   await fails(400,'-approve',withPo(revision,'2026-SYN-CODE-014'))
+  await fails(409,'-approve',withPo(revision,po,'2027-01-15'))
   const second=await ok('-approve',revision)
   assert.equal(second.row.po,po)
   assert.equal(second.glossary.black,'新黑')
@@ -160,15 +194,28 @@ try {
   assert.deepEqual(await ok('-approve',manual),copied)
   await fails(409,'-approve',{...manual,token:token()})
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-028'})
-  const status={id,teamId,token:token(),revision:2,version:2,status:'void'}
+  const restoreInput=({id,teamId,customerId,version,revision,reviewer},draft)=>({
+    id,teamId,customerId,version,revision,reviewer,draft,restore:true,token:token(),glossaryVersion:latest.glossaryVersion
+  })
+  const status=voidOrder(second.row)
   await fails(403,'-status',status,bob)
-  assert.equal((await ok('-status',status)).status,'void')
-  assert.equal((await ok('-status',status)).revision,3)
+  const voided=await ok('-status',status)
+  assert.deepEqual(voided,{...second.row,status:'void',revision:3})
+  assert.deepEqual(await ok('-status',status),voided)
   await fails(409,'-approve',{...copy,token:token()})
+  assert.deepEqual((await ok(detail)).row,voided)
+  await fails(400,'-status',{...status,token:token(),revision:3,status:'approved'})
+  const restore=restoreInput(voided,second.draft)
+  await fails(403,'-approve',restore,bob)
+  await fails(400,'-approve',{...restore,id:undefined,version:undefined,revision:undefined,token:token()})
+  await fails(409,'-approve',{...restore,customerId:'SYN-C2',token:token()})
+  await fails(409,'-approve',{...restore,restore:undefined,token:token()})
+  const restored=await approveRestore(restore,second)
+  assert.deepEqual(await ok('-approve',restore),restored)
+  assert.deepEqual(restored.draft.note,note)
+  await fails(409,'-approve',{...restore,token:token()})
+  await fails(409,'-approve',restoreInput(restored.row,restored.draft))
   await fails(409,'-approve',withPo({...approve,glossaryVersion:latest.glossaryVersion},po))
-  const restored=await ok('-status',{...status,token:token(),revision:3,status:'approved'})
-  assert.equal(restored.version,2)
-  assert.equal(restored.revision,4)
   await fails(409,'-status',{...status,token:token()})
   await fails(503,'-translate',{teamId,texts:['unlisted phrase']})
   const fetch=globalThis.fetch
@@ -199,7 +246,7 @@ try {
   assert.equal(rows.filter(row=>row.kind==='sales_entry_glossary').length,1)
   for (const user of [bob,h.viewer]) assert.equal(rows.filter(row=>row.kind==='audit' && row.actorId===user.id).length,1)
   assert.equal(rows.filter(row=>row.kind==='audit' && row.actorId===alice.id).length,6)
-  assert.equal(rows.filter(row=>row.kind==='sales_entry_version').length,3)
+  assert.equal(rows.filter(row=>row.kind==='sales_entry_version').length,4)
   assert.ok(!JSON.stringify(rows).includes(image))
   const originalPut=h.env.BUCKET.put, size=h.files.size
   let arrivals=0,resume
@@ -209,12 +256,14 @@ try {
     if (++arrivals===2) resume()
     await ready
   }
-  const concurrent={...approve,glossaryVersion:latest.glossaryVersion,
-    draft:{...draft,order:{...order,orderType:'样板单',po:'2026-SYN-CODE-028'}}}
+  const concurrent=withPo({...sample,glossaryVersion:latest.glossaryVersion},'2026-SYN-CODE-YB-028')
   const results=await Promise.all([1,2].map(()=>request('-approve',{...concurrent,token:token()})))
   assert.deepEqual(results.map(r=>r.status).sort(),[200,409])
   assert.equal((await results.find(r=>r.ok).json()).row.po,concurrent.draft.order.po)
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-029'})
+  assert.deepEqual(await ok(samplePath('2026')),{po:'2026-SYN-CODE-YB-029'})
+  await expectPoConflict(withPo(copy,concurrent.draft.order.po))
+  await expectPoConflict(withPo(concurrent,manual.draft.order.po))
   assert.equal(h.files.size,size+1)
   h.env.BUCKET.put=originalPut
   const service=seller('SYN-SERVICE'), other=seller('SYN-OTHER')
@@ -230,8 +279,8 @@ try {
   assert.deepEqual((await ok('',undefined,service)).teams.map(row=>row.id),[teamId])
   await fails(403,'',undefined,service,'SYN-TEAM-B')
   await fails(403,'-approve',{...concurrent,token:token(),teamId:'SYN-TEAM-B',customerId:'SYN-C2'},service)
-  const serviceOrder=withPo(concurrent,'2027-SYN-CODE-7','2027-01-15')
-  assert.deepEqual(await ok(numberPath('2027'),undefined,service),{po:'2027-SYN-CODE-'})
+  const serviceOrder=withPo(concurrent,'2027-SYN-CODE-YB-7','2027-01-15')
+  assert.deepEqual(await ok(samplePath('2027'),undefined,service),{po:'2027-SYN-CODE-YB-'})
   const approved=await ok('-approve',serviceOrder,service)
   assert.equal(approved.row.po,serviceOrder.draft.order.po)
   assert.equal(approved.row.reviewedBy,service.name)
@@ -248,14 +297,77 @@ try {
   h.put({kind:'sales_entry_order',id:oldRow.id,teamId,version:oldRow.version,row:oldRow})
   const oldRevision={...approve,glossaryVersion:latest.glossaryVersion,id:oldRow.id,version:oldRow.version,revision:oldRow.revision}
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-036'})
-  assert.equal((await ok('-approve',withPo(oldRevision,oldRow.po))).row.po,oldRow.po)
-  const gap=withPo(concurrent,'2026-SYN-CODE-008')
+  const revisedWeb=await ok('-approve',withPo(oldRevision,oldRow.po))
+  assert.equal(revisedWeb.row.po,oldRow.po)
+  const gap=withPo(concurrent,'2026-SYN-CODE-YB-008')
   assert.equal((await ok('-approve',gap)).row.po,gap.draft.order.po)
   assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-036'})
-  const snap=rows.find(row=>row.kind==='sales_entry_version' && row.version===2)
+  const oldSample={...first.row,id:'SYN-LEGACY-SAMPLE',orderType:'样板单',po:'2026-SYN-CODE-036'}
+  h.put({kind:'sales_entry_order',id:oldSample.id,teamId,version:oldSample.version,row:oldSample})
+  const reviseSample={...oldRevision,id:oldSample.id,draft:sample.draft}
+  const revised=await ok('-approve',withPo(reviseSample,oldSample.po))
+  assert.equal(revised.row.po,oldSample.po)
+  const reorder={...copy,token:token(),sourceId:revised.row.id,sourceVersion:revised.row.version,
+    draft:{...draft,order:{...order,orderType:'样板单-翻单'}}}
+  const repeated=await ok('-approve',reorder)
+  assert.equal(repeated.row.po,'2026-SYN-CODE-YB-037')
+  assert.equal(repeated.draft.order.po,repeated.row.po)
+  h.put({kind:'order',id:'SYN-CUSTOMER-YB',customer:'SYN-CODE-YB',orderNo:'2026-SYN-CODE-YB-038'})
+  h.put({kind:'order',id:'SYN-CUSTOMER-YB-2',customer:'SYN-CODE-YB',orderNo:'2026-SYN-CODE-YB-999'})
+  await expectPoConflict(withPo(concurrent,'2026-SYN-CODE-YB-038'))
+  assert.deepEqual(await ok(samplePath('2026')),{po:'2026-SYN-CODE-YB-039'})
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-038'})
+
+  // 作废单释放完整单号并退出续号。原号被复用后仍能读取原单，重新审核时才检查冲突。
+  const recycled=await ok('-status',voidOrder(repeated.row))
+  assert.deepEqual(await ok(samplePath('2026')),{po:repeated.row.po})
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-037'})
+  const reused=await ok('-approve',withPo(concurrent,repeated.row.po))
+  assert.equal(reused.row.po,repeated.row.po)
+  assert.notEqual(reused.row.id,repeated.row.id)
+  const recycledPath='-detail?id='+recycled.id
+  const previous=await ok(recycledPath)
+  assert.equal(previous.row.status,'void')
+  const restoreSample=restoreInput(recycled,previous.draft)
+  await expectPoConflict(restoreSample)
+  assert.deepEqual(await ok(recycledPath),previous)
+  const renumbered=withPo(restoreSample,'2026-SYN-CODE-YB-039')
+  renumbered.draft.order.customerPo='SYN-UPDATED'
+  const recovered=await approveRestore(renumbered,repeated)
+  assert.equal(recovered.row.customerPo,'SYN-UPDATED')
+  assert.deepEqual(await ok('-detail?id='+reused.row.id),reused)
+  assert.deepEqual(await ok(numberPath('2026')),{po:'2026-SYN-CODE-040'})
+
+  // 只对完整单号查重。不同前导零、类别标记及分单后缀均可独立开单。
+  const standard={...approve,glossaryVersion:latest.glossaryVersion}
+  for (const suffix of ['037','0037','YB-37','YB-037-01','YB-037-02','YB-38','000','1.5','12X']) {
+    const po='2026-SYN-CODE-'+suffix
+    assert.equal((await ok('-approve',withPo(standard,po))).row.po,po)
+  }
+  const custom=await ok('-approve',withPo(concurrent,'2026-SYN-CODE-YB-006-01'))
+  assert.equal(custom.row.po,'2026-SYN-CODE-YB-006-01')
+  const freeText=await ok('-approve',withPo(concurrent,'  2026-SYN-CODE-临时单 / Ref-B（补件）  '))
+  assert.equal(freeText.row.po,'2026-SYN-CODE-临时单 / Ref-B（补件）')
+  assert.equal(freeText.draft.order.po,freeText.row.po)
+  await expectPoConflict(withPo(standard,'2026-SYN-CODE-临时单 / ref-b（补件）'))
+  const otherCustomer={...standard,teamId:'SYN-TEAM-B',customerId:'SYN-C2',
+    draft:{...draft,order:{...order,customer:'SYN-CODE-B',salesperson:bob.name}}}
+  await ok('-approve',withPo(otherCustomer,'2026-SYN-CODE-B-Ref-01'),bob)
+  await expectPoConflict(withPo(standard,'2026-SYN-CODE-B-ref-01'))
+  assert.deepEqual(await ok(samplePath('2026')),{po:'2026-SYN-CODE-YB-040'})
+
+  // 自定义及旧版单号均可原样修订、作废和恢复。
+  const revisedCustom=await ok('-approve',{...standard,token:token(),id:custom.row.id,version:custom.row.version,
+    revision:custom.row.revision,draft:custom.draft})
+  assert.equal(revisedCustom.row.po,custom.row.po)
+  for (const archived of [revisedWeb,revised,revisedCustom,freeText]) {
+    const removed=await ok('-status',voidOrder(archived.row))
+    await approveRestore(restoreInput(removed,archived.draft),archived)
+  }
+  const snap=rows.find(row=>row.kind==='sales_entry_version' && row.orderId===id && row.version===restored.row.version)
   h.files.set(snap.fileKey,'{}')
   await fails(409,detail)
-  console.log('销售开单 API 权限、生产单号预填与查重、审核归档、并发版本、复制翻单、公司共享词库与附件校验通过。')
+  console.log('销售开单 API 权限、生产单号预填与查重、作废释放与恢复冲突、审核归档、并发版本、复制翻单、公司共享词库与附件校验通过。')
 } finally {
   await h.close()
 }

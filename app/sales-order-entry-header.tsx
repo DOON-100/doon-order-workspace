@@ -4,7 +4,7 @@ import {Card} from '@/components/ui/card'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {DatePickerInput,normalizedPickerDate,type DatePickerInputProps} from '@/components/ui/date-picker-input'
-import {addSalesDays,isUrgentDelivery,orderTypes,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
+import {addSalesDays,isSampleOrder,isUrgentDelivery,orderTypes,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryCustomer,SalesEntryData} from '@/lib/sales-order-entry-contract'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {Field,Input} from './ui'
@@ -43,13 +43,14 @@ export function SalesDelivery({billDate,value,urgent=false,onChange,header=false
   </>
 }
 
-export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,poLocked,poHint,issue}:{
+export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHint,issue}:{
   order:SalesOrder; customerId:string; data:SalesEntryData; onCustomer:(customer:SalesEntryCustomer)=>void
-  onChange:(values:Partial<SalesOrder>)=>void; locked:boolean; poLocked:boolean; poHint?:string; issue?:string
+  onChange:(values:Partial<SalesOrder>)=>void; mode:'new'|'copy'|'revise'|'restore'; poHint?:string; issue?:string
 }) {
   const customers=useMemo(()=>data.customers.map(c=>({value:c.id,label:c.customerCode,keywords:c.customer})),[data.customers])
   const customer=data.customers.find(c=>c.id===customerId)
-  const numberHelp=poLocked?'已归档，保留原号':poHint||(order.po.endsWith('-')?'请在末尾补填序号':'年份-客户编号-序号')
+  const poLocked=mode==='revise',categoryLocked=poLocked||mode==='copy'
+  const numberHelp=poLocked?'已归档，保留原号':poHint||(isSampleOrder(order.orderType)?'默认带 YB，可自填后缀':'年份和客户编号后可自填')
   const field=(key:keyof SalesOrder,label:string,content:ReactNode,required=false)=>
     <div className="field relative min-w-0" data-field={key} data-invalid={key===issue}>
       <span>{label}{['customerPo','collection','deliveryDate'].includes(key)?'（选填）':''}{required && <b> *</b>}
@@ -65,13 +66,14 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,locked,po
   return <Card className="soe-section gap-0 border-border py-0">
     <header><h3>订单抬头</h3><span>以下信息会自动带入所有订单明细</span><small><b>*</b> 必填项</small></header>
     <div className="soe-fields grid grid-cols-1 gap-4 p-4.5 @[546px]:grid-cols-2 @[821px]:grid-cols-3">
-      {field('customer','客户',<SalesEntryPicker aria-label="客户" value={customerId} options={customers} disabled={locked}
+      {field('customer','客户',<SalesEntryPicker aria-label="客户" value={customerId} options={customers} disabled={mode!=='new'}
         placeholder="搜索客户编号或名称" onChange={id=>onCustomer(data.customers.find(c=>c.id===id)!)}/>,true)}
-      {pick('orderType','订单类别',choices(orderTypes.filter(t=>!locked||t.startsWith(order.orderType.slice(0,2)))),true)}
+      {pick('orderType','订单类别',choices(orderTypes.filter(t=>!categoryLocked||isSampleOrder(t)===isSampleOrder(order.orderType))),true)}
       {pick('styleCode','类别代码',styles,true)}
       {field('po','生产单号',<Input aria-label="生产单号" aria-describedby="soe-po-help" aria-invalid={issue==='po'}
         readOnly={poLocked} disabled={!customer} value={order.po} maxLength={256} placeholder="选择客户后预填"
-        onChange={e=>onChange({po:e.target.value.trim()})}/>,true)}
+        onChange={e=>onChange({po:e.target.value})}
+        onBlur={()=>{if(!poLocked&&order.po!==order.po.trim())onChange({po:order.po.trim()})}}/>,true)}
       {pick('salesperson','业务员',choices(customer?.salespeople||[]),true)}
       {field('billDate','单据日期',<SalesEntryDate ariaLabel="单据日期" value={order.billDate} onChange={billDate=>onChange({billDate})}/>,true)}
       <div className="field relative min-w-0"><span>订单币种</span><Input aria-label="订单币种" readOnly value="USD · 美元"/></div>

@@ -53,15 +53,15 @@ export function translateOrderNoteForEnglish(text:string) {
   }).join('\n')
 }
 
-export const salesPoPrefix = (year:string,customer:string) =>
-  customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-' : ''
+export const isSampleOrder = (orderType:string) => orderType.startsWith('样板')
 
-export function salesPoIssue(po:string,prefix:string) {
-  if (!po || po===prefix) return '请补填生产单号末尾的单据序号。'
-  if (!po.startsWith(prefix)) return '生产单号须以单据年份和客户编号“'+prefix+'”开头。'
-  const digits=po.slice(prefix.length)
-  if (!/^\d+$/.test(digits) || !Number.isSafeInteger(Number(digits)) || Number(digits)<1)
-    return '生产单号的单据序号须为有效的正整数。'
+export const salesPoPrefix = (year:string,customer:string,orderType='') =>
+  customer && /^\d{4}$/.test(year) && year>='1900' ? year+'-'+customer+'-'+(isSampleOrder(orderType)?'YB-':'') : ''
+
+export function salesPoIssue(po:string,base:string) {
+  po=po.trim()
+  if (!po || po===base || po.toUpperCase()===base+'YB-') return '请在年份和客户编号后补填生产单号。'
+  if (!po.startsWith(base)) return '请核对单据年份和客户编号，生产单号须以“'+base+'”开头。'
   return ''
 }
 
@@ -134,7 +134,7 @@ const bands = [[50,5,0],[100,8,0],[200,10,0],[300,0,50],[500,0,40],[1000,0,30],[
 export function calcProductionQty(orderType:string, quantity:number|null) {
   if (quantity===null || !Number.isInteger(quantity) || quantity<=0) return {productionQty:null,lossQty:null,lossRule:''}
   const [,fixed,perThousand] = bands.find(([max])=>quantity<=max)!
-  const sample = orderType.startsWith('样板') && quantity<5
+  const sample = isSampleOrder(orderType) && quantity<5
   const lossQty = sample ? 5-quantity : fixed || Math.ceil(quantity*perThousand/1000)
   const productionQty = quantity+lossQty
   const rule = sample ? '样板单补至5副' : fixed ? '固定+'+fixed+'副' : '加'+(perThousand/10)+'%'

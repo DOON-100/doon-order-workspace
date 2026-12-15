@@ -26,6 +26,15 @@ assert.equal(doonUnitPrice(null),null)
 assert.equal(newOrder().customerGrade,'AAA')
 assert.equal(newOrder().qualityGrade,'3Q')
 
+const base=sales.salesPoPrefix('2026','C93')
+assert.equal(base,'2026-C93-')
+for (const type of ['样板单','样板单-翻单']) assert.equal(sales.salesPoPrefix('2026','C93',type),base+'YB-')
+for (const type of ['大货单','大货单-翻单']) assert.equal(sales.salesPoPrefix('2026','C93',type),base)
+for (const po of ['',base,base+'  ',base+'YB-','2025-C93-007','2026-C931-01','C93-YB-006-01'])
+  assert.ok(sales.salesPoIssue(po,base))
+for (const suffix of ['YB-006-01','006-01','007A','样板 / 补件','A-0'])
+  assert.equal(sales.salesPoIssue(base+suffix,base),'')
+
 // 增删行和粘贴扩行时，译文必须跟随原行，不能从旧快照覆盖后来修改的其他格。
 {
   const line = text=>({...newLine(),pFields:{P10:text,P15:'白'}})

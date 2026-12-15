@@ -30,9 +30,10 @@ const draftSchema=z.object({
 }).strict()
 export const approveSchema=z.object({
   ...mutation,customerId:id,glossaryVersion,draft:draftSchema,reviewer:field.trim(),
-  id:id.optional(),version:version.optional(),revision:version.optional(),sourceId:id.optional(),sourceVersion:version.optional()
+  id:id.optional(),version:version.optional(),revision:version.optional(),restore:z.literal(true).optional(),
+  sourceId:id.optional(),sourceVersion:version.optional()
 }).strict()
-export const statusSchema=z.object({...mutation,id,version,revision:version,status:z.enum(['approved','void'])}).strict()
+export const statusSchema=z.object({...mutation,id,version,revision:version,status:z.literal('void')}).strict()
 export const glossarySchema=z.object({token:mutation.token,teamId:field.optional(),glossaryVersion,glossary:z.record(text.trim().min(1),text.trim().min(1))}).strict()
 export const translateSchema=z.object({
   teamId:field.optional(),
@@ -50,7 +51,8 @@ export type SalesEntryCustomer = Pick<CustomerAccount,'id'|'customer'|'customerC
 
 type Summary = Pick<ReturnType<typeof analyze>,'totalQuantity'|'totalProductionQty'|'total'>
 type Header = Pick<SalesDraft['order'],'po'|'billDate'|'customer'|'customerGrade'|'customerPo'|'orderType'|'styleCode'|'salesperson'>
-export type SalesEntryRow = Omit<z.infer<typeof statusSchema>,'token'> & Header & Summary & {
+export type SalesEntryRow = Omit<z.infer<typeof statusSchema>,'token'|'status'> & Header & Summary & {
+  status:'approved'|'void'
   customerId:string
   lineCount:number
   drawings:string

@@ -108,7 +108,11 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const scope=useBusinessTeamScope()
   const [data,setData]=useState<SalesEntryData>()
   const [current,setCurrent]=useState(fresh),[serial,setSerial]=useState(0)
-  const [history,setHistory]=useState(false),[kind,setKind]=useState<SheetKind>('pmc')
+  const [view,setView]=useState('new'),[kind,setKind]=useState<SheetKind>('pmc')
+  const listing=view!=='new',trash=view==='trash'
+  const [activeOrders,voidOrders]=useMemo(()=>[
+    data?.orders.filter(row=>row.status==='approved')??[],data?.orders.filter(row=>row.status==='void')??[]
+  ],[data?.orders])
   const [modal,setModal]=useState<Modal>(),[detail,setDetail]=useState<SalesEntryDetail>()
   const [savedDrafts,setSavedDrafts]=useState<SavedSalesDraft[]>([]),[previewDraft,setPreviewDraft]=useState<SavedSalesDraft>()
   const [shareTerm,setShareTerm]=useState(false)
@@ -119,15 +123,18 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const read=useRef<AbortController|null>(null)
   const editCell=useRef<(row:number,field:string,value:string)=>void>(null)
   const {draft:entered,approved,customerId,previous,source,dirty,saved,fixedPoYear}=current
+  const restoring=previous?.status==='void'
+  const mode=restoring?'restore':previous?'revise':source?'copy':'new'
   const customer=data?.customers.find(c=>c.id===customerId)
   const teamId=data?.teamId||customer?.teamId||''
   const draftScopeKey=data&&userId?.trim()?userId.trim()+'::'+((data.teamId||scope?.teamId)?.trim()||'default'):''
-  const year=entered.order.billDate.slice(0,4),prefix=salesPoPrefix(year,entered.order.customer)
-  const suggest=!!(teamId&&customerId&&prefix&&!previous&&fixedPoYear===undefined)
+  const year=entered.order.billDate.slice(0,4),orderType=entered.order.orderType
+  const prefix=salesPoPrefix(year,entered.order.customer,orderType)
+  const suggest=!!(teamId&&customerId&&prefix&&mode!=='revise'&&fixedPoYear===undefined)
   const number=useQuery<SalesEntryNumber>({
-    queryKey:['sales-entry-number',teamId,customerId,year,serial,refreshId],
+    queryKey:['sales-entry-number',teamId,customerId,year,orderType,activeOrders.length,serial,refreshId],
     enabled:suggest,gcTime:0,
-    queryFn:({signal})=>request('sales-entry-number?'+new URLSearchParams({teamId,customerId,year}),undefined,{signal})
+    queryFn:({signal})=>request('sales-entry-number?'+new URLSearchParams({teamId,customerId,year,orderType}),undefined,{signal})
   })
   const po=suggest?number.data?.po??prefix:entered.order.po
   const draft=useMemo(()=>entered.order.po===po?entered:{...entered,order:{...entered.order,po}},[entered,po])
@@ -145,7 +152,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     setDetail(undefined);setPreviewDraft(undefined);setModal(undefined);setError('')
   }
   function changeOrder(next:LocalOrder){
-    close();setCurrent(next);setKind('pmc');setIssue(undefined);setChoosing(undefined);setHistory(false);setShareTerm(false)
+    close();setCurrent(next);setKind('pmc');setIssue(undefined);setChoosing(undefined);setView('new');setShareTerm(false)
     setNote('');setSerial(n=>n+1);token.current=''
     requestAnimationFrame(()=>root.current?.scrollIntoView({block:'start'}))
   }
@@ -294,9 +301,9 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     void run(async ()=>{
       if(!visibleDrafts.includes(item))throw new Error('该草稿已不在当前授权范围内。')
       const {draft,customerId,fixedPoYear,previous,source}=item
-      if(previous&&!db.orders.some(row=>row.id===previous.id&&row.status!=='void'&&
+      if(previous&&!db.orders.some(row=>row.id===previous.id&&row.status===previous.status&&
         row.version===previous.version&&row.revision===previous.revision))
-        throw new Error('该修订草稿对应的原订单状态或版本已变化，请从历史订单重新核对。')
+        throw new Error('原订单状态或版本已变化，请从历史订单或回收站重新核对。')
       if(shouldSave&&saved?.id!==item.id)await persistDraft('auto')
       changeOrder({draft,customerId,fixedPoYear,previous,source,dirty:false,saved:item})
       setChoosing(item.choosing)
@@ -323,7 +330,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     const notePatch=shouldSyncNote?{note:syncUrgentNote(draft.note,nowUrgent,next.deliveryDate)}:{}
     if(values.po!==undefined)return edit({order:next,...notePatch},{fixedPoYear:year})
     // 逐键重输日期时，等年份完整后再决定是否撤销手填号。
-    if(!previous&&values.billDate!==undefined&&nextYear!==(fixedPoYear??year)&&salesPoPrefix(nextYear,next.customer))
+    if(mode!=='revise'&&values.billDate!==undefined&&nextYear!==(fixedPoYear??year)&&salesPoPrefix(nextYear,next.customer))
       return edit({order:{...next,po:''},...notePatch},{fixedPoYear:undefined})
     edit({order:next,...notePatch})
   }
@@ -381,7 +388,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     })
   }
   function review(){
-    const problem=!previous&&prefix&&salesPoIssue(order.po,prefix)
+    const problem=mode!=='revise'&&prefix&&salesPoIssue(order.po,salesPoPrefix(year,order.customer))
     const first=problem?{text:problem,field:'po',row:null}:report.issues[0]
     if(first){
       setIssue({...first,row:first.field==='items'?0:first.row,field:first.field==='items'?'drawing':first.field})
@@ -399,7 +406,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     const body:SalesEntryApprove={
       token:token.current||=clientId(),teamId,customerId,reviewer,glossaryVersion:db.glossaryVersion,
       draft:(db.salesFormatVersion??0)>=3?draft:legacyDraft,
-      ...previous?{id:previous.id,version:previous.version,revision:previous.revision}:
+      ...previous?{id:previous.id,version:previous.version,revision:previous.revision,restore:restoring||undefined}:
         source?{sourceId:source.id,sourceVersion:source.version}:{}
     }
     void run(async signal=>{
@@ -431,20 +438,21 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   }
   async function act(row:SalesEntryRow,type:HistoryAction){
     if(type==='view')return openDetail(row)
-    if(type==='status'){
-      const {id,version,revision,teamId,status}=row,verb=status==='void'?'恢复':'作废'
-      if(!await confirmAction({title:verb+'订单',description:'确认'+verb+' '+row.po+'？原单号和历史版本将保留。',confirmLabel:'确认'+verb,danger:status!=='void'}))return
+    if(type==='void'){
+      const {id,version,revision,teamId}=row
+      if(!await confirmAction({title:'作废订单',description:'确认作废 '+row.po+'？订单将移入回收站，释放生产单号和序号。恢复时需重新审核。',confirmLabel:'确认作废',danger:true}))return
       return run(async signal=>{
-        updateRow(await request('sales-entry-status',{id,version,revision,teamId,token:clientId(),status:status==='void'?'approved':'void'},{signal}))
+        updateRow(await request('sales-entry-status',{id,version,revision,teamId,token:clientId(),status:'void'},{signal}))
         if(previous?.id===id&&!dirty){setCurrent(fresh());setSerial(n=>n+1)}
+        setNote('订单已移入回收站，生产单号和序号已释放。')
       })
     }
     if(!await discard('替换'))return
-    const copy=type==='copy'
+    const copy=type==='copy',restore=type==='restore'
     void run(async signal=>{
       const value:SalesEntryDetail=await request(detailsPath(row),undefined,{signal})
-      if(value.row.status==='void'||value.versions[0]!==row.version||value.row.revision!==row.revision)
-        throw new Error('订单状态或版本已变化，请刷新历史订单。')
+      if((value.row.status==='void')!==restore||value.versions[0]!==row.version||value.row.revision!==row.revision)
+        throw new Error('订单状态或版本已变化，请刷新后重新核对。')
       const next=await companyGlossary(signal)
       if(signal.aborted)return
       updateGlossary(next)
@@ -453,33 +461,36 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         orderType:original.orderType.slice(0,3)+'-翻单'}:{...original,reviewedAt:undefined}
       const lines=copy?before.lines.map(l=>({...l,requestedDelivery:'',urgent:false})):before.lines
       const note=copy?syncUrgentNote(before.note,false,''):before.note
-      changeOrder({dirty:true,customerId:row.customerId,draft:{...before,order,lines,note},...copy?{source:row}:{previous:row}})
+      changeOrder({dirty:true,customerId:row.customerId,draft:{...before,order,lines,note},
+        fixedPoYear:restore?order.billDate.slice(0,4):undefined,...copy?{source:row}:{previous:row}})
     })
   }
   const editing=(item:SavedSalesDraft)=>saved?.id===item.id&&!approved
   const previewLines=previewDraft&&analyze(previewDraft.draft).resolved
-  const {customer:label,po:draftPo,orderType,totalQuantity}=previewDraft?.summary??{}
+  const {customer:label,po:draftPo,orderType:draftType,totalQuantity}=previewDraft?.summary??{}
   const modalProps={close,error,busy}
   return <div ref={root} className="sales-order-entry soe-page @container grid min-w-0 grid-cols-1 gap-4.5" aria-busy={busy}>
     <div className="soe-top row-actions min-w-0 items-end justify-between">
       <div><div className="eyebrow">ORDER WORKSPACE</div><h2 className="text-xl font-bold tracking-tight @[546px]:text-2xl">销售开单</h2>
-        <p>{history?'查看已归档的订单、版本与原始单据。':previous?
+        <p>{trash?'作废订单不占用生产单号和序号。':listing?'查看已归档的订单、版本与原始单据。':restoring?
+          '正在恢复 '+previous.po+'，可修改生产单号，审核通过后回到历史订单。':previous?
           previous.po+' · v'+previous.version+(approved?' · 已审核':' · 修订中'):source?'翻单来源　'+source.po:'选客户和订单类别，确认表头后填写销售订单。'}</p>
       </div>
       <div className="row-actions min-w-0">
-        <Tabs value={history?'history':'new'} onValueChange={v=>{setHistory(v==='history');setError('');setNote('')}}>
+        <Tabs value={view} onValueChange={v=>{setView(v);setError('');setNote('')}}>
           <TabsList aria-label="开单视图"><TabsTrigger disabled={busy} value="new">新建开单</TabsTrigger>
-            <TabsTrigger disabled={busy} value="history">历史订单 ({db.orders.length})</TabsTrigger></TabsList>
+            <TabsTrigger disabled={busy} value="history">历史订单 ({activeOrders.length})</TabsTrigger>
+            <TabsTrigger disabled={busy} value="trash">回收站 ({voidOrders.length})</TabsTrigger></TabsList>
         </Tabs>
         <Button variant="outline" disabled={busy} onClick={()=>{setError('');setModal('glossary')}}><BookOpen/>词库维护 ({Object.keys(db.glossary).length})</Button>
-        {!history&&!approved&&draftScopeKey&&<Button variant="outline" disabled={busy||!canSaveDraft}
+        {!listing&&!approved&&draftScopeKey&&<Button variant="outline" disabled={busy||!canSaveDraft}
           onClick={()=>run(()=>persistDraft('manual'))}><Save/>暂存草稿</Button>}
-        {!history&&<Button variant="outline" disabled={busy||(!hasChanges&&!canSaveDraft&&!approved)} onClick={newOrderForm}>{approved?<><Plus/>继续开单</>:<><RotateCcw/>清空当前草稿</>}</Button>}
+        {!listing&&<Button variant="outline" disabled={busy||(!hasChanges&&!canSaveDraft&&!approved)} onClick={newOrderForm}>{approved?<><Plus/>继续开单</>:<><RotateCcw/>清空当前草稿</>}</Button>}
       </div>
     </div>
     {!modal&&error&&<div className="error sticky top-1 z-10" role="alert">{error} <Button size="xs" variant="ghost" className="float-right" onClick={()=>setError('')}>关闭</Button></div>}
-    {!modal&&note&&!ready&&<div className="soe-draft-toast notice rounded-md bg-secondary px-3.5 py-2.5 text-secondary-foreground" role="status">{note} <Button size="xs" variant="ghost" onClick={()=>setNote('')}>关闭</Button></div>}
-    {!history&&visibleDrafts.length>0&&<section className="panel soe-section soe-drafts" aria-label="草稿箱">
+    {!modal&&note&&(listing||!ready)&&<div className="soe-draft-toast notice rounded-md bg-secondary px-3.5 py-2.5 text-secondary-foreground" role="status">{note} <Button size="xs" variant="ghost" onClick={()=>setNote('')}>关闭</Button></div>}
+    {!listing&&visibleDrafts.length>0&&<section className="panel soe-section soe-drafts" aria-label="草稿箱">
       <header>
         <h3><FileClock size={16}/> 草稿箱 <Badge variant="secondary">{visibleDrafts.length} / {salesDraftLimit}</Badge></h3>
         <span>离开页面会自动暂存未审核草稿，最多保留 {salesDraftLimit} 份；点击可预览或继续修改。</span>
@@ -492,7 +503,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
               <strong className="truncate text-sm">{customer}</strong>
               <span className="row-actions justify-end">
                 {active&&<Badge>编辑中</Badge>}
-                {[item.conflictCopy&&'冲突副本',item.previous&&'修订',item.source&&'翻单',item.choosing&&'调整表头']
+                {[item.conflictCopy&&'冲突副本',item.previous&&(item.previous.status==='void'?'恢复':'修订'),item.source&&'翻单',item.choosing&&'调整表头']
                   .map(tag=>tag&&<Badge key={tag} variant="secondary">{tag}</Badge>)}
                 <small className="muted tabular-nums">{!active&&item.reason==='auto'&&'自动暂存 '}{dateTime(item.savedAt)}</small>
               </span>
@@ -514,10 +525,10 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         })}
       </div>
     </section>}
-    {history?<SalesHistory orders={db.orders} act={act} busy={busy} onNew={newOrderForm}/>:<>
+    {listing?<SalesHistory key={view} trash={trash} orders={trash?voidOrders:activeOrders} act={act} busy={busy} onNew={newOrderForm}/>:<>
       <fieldset className="soe-stack @container grid min-w-0 grid-cols-1 gap-4.5" disabled={busy}>
-        <OrderHeader order={order} customerId={customerId} data={db} locked={!!previous||!!source} onCustomer={selectCustomer}
-          poLocked={!!previous} poHint={suggest&&number.isPending?'正在查询序号…':suggest&&number.isError?'查询失败，请手填序号':undefined}
+        <OrderHeader order={order} customerId={customerId} data={db} mode={mode} onCustomer={selectCustomer}
+          poHint={suggest&&number.isPending?'正在查询序号…':suggest&&number.isError?'查询失败，请手填单号':undefined}
           onChange={changeHeader} issue={issue?.field}/>
         <HeaderPicker selected={choosing??draft.pColumns} enabled={!!customerId&&!!order.orderType} ready={ready}
           onSelect={codes=>choosing?setChoosing(codes):edit({pColumns:codes})}
@@ -559,7 +570,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         </Card>
       </>}
     </>}
-    {modal==='review'&&<EntryDialog {...modalProps} title="开单自动审核" description={'请核对生产单号和三张单据。确认后'+(previous?'保留原单号并生成新版本。':'按填写的生产单号归档。')}>
+    {modal==='review'&&<EntryDialog {...modalProps} title="开单自动审核" description={'请核对生产单号和三张单据。确认后'+(restoring?'按填写的生产单号恢复订单并生成新版本。':previous?'保留原单号并生成新版本。':'按填写的生产单号归档。')}>
       <div className="soe-facts">{[order.po,order.customer,order.orderType,report.resolved.length+' 条明细','订单数量 '+report.totalQuantity,'US$ '+usd(report.total)].map(v=><strong key={v}>{v}</strong>)}</div>
       <ReviewChecks draft={draft} report={report} glossary={glossary}/>
       <label className="field">审核人<Input value={reviewer} maxLength={256} onChange={e=>{token.current='';setReviewer(e.target.value)}}/></label>
@@ -574,7 +585,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     {previewDraft&&previewLines&&<EntryDialog {...modalProps} wide title={['草稿预览',label,draftPo].filter(Boolean).join(' · ')}
       description={'暂存于 '+dateTime(previewDraft.savedAt)+'（只读预览，点击「继续编辑」可恢复修改）。'}>
       <SalesFacts items={[
-        ['客户',label],['生产单号',draftPo||'未填'],['订单类别',orderType||'未选'],['单据日期',previewDraft.draft.order.billDate],
+        ['客户',label],['生产单号',draftPo||'未填'],['订单类别',draftType||'未选'],['单据日期',previewDraft.draft.order.billDate],
         ['已填明细',previewLines.length+' 行'],['总数量',totalQuantity],['总金额','US$ '+usd(previewDraft.summary.total)]
       ]}/>
       {!!previewDraft.draft.pColumns.length&&<div className="row-actions text-xs text-muted-foreground">已选工艺列

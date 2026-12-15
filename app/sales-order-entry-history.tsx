@@ -41,25 +41,28 @@ export function EntryDialog({title,description,children,close,wide=false,busy=fa
 const titles=['下单日期','生产单号','客户','订单类别','类别代码','客户 PO','订单数量','总金额 (US$)','审核人 / 时间','状态','操作']
 const values=(r:SalesEntryRow)=>[r.billDate,r.po,[r.customer,r.customerGrade].filter(Boolean).join(' · '),r.orderType,r.styleCode,r.customerPo,
   r.totalQuantity,r.total,r.reviewer+' '+dateTime(r.reviewedAt),r.status==='void'?'已作废':'已审核']
-export type HistoryAction='view'|'copy'|'revise'|'status'
+export type HistoryAction='view'|'copy'|'revise'|'void'|'restore'
+const actionLabels={view:'查看详情',copy:'复制翻单',revise:'修订',void:'作废',restore:'恢复'}
 
-export function SalesHistory({orders,act,busy,onNew}:{onNew:()=>void;orders:SalesEntryRow[];act:(row:SalesEntryRow,action:HistoryAction)=>void;busy:boolean}){
-  const [query,setQuery]=useState(''),[type,setType]=useState(''),[status,setStatus]=useState('')
+export function SalesHistory({orders,trash,act,busy,onNew}:{onNew:()=>void;orders:SalesEntryRow[];trash:boolean;act:(row:SalesEntryRow,action:HistoryAction)=>void;busy:boolean}){
+  const [query,setQuery]=useState(''),[type,setType]=useState('')
+  const title=trash?'回收站':'历史订单'
+  const actions:HistoryAction[]=trash?['view','restore']:['view','copy','revise','void']
   const [page,setPage]=useState(0)
-  const matches=useMemo(()=>orders.filter(r=>(!status||status===r.status)&&(!type||type===r.orderType)&&
-    [r.po,r.customer,r.customerPo,r.salesperson,r.drawings,r.models,r.reviewer,r.reviewedBy].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[orders,status,type,query])
+  const matches=useMemo(()=>orders.filter(r=>(!type||type===r.orderType)&&
+    [r.po,r.customer,r.customerPo,r.salesperson,r.drawings,r.models,r.reviewer,r.reviewedBy].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[orders,type,query])
   const model=useSortedExcelColumnFilters(matches,values),{rows}=model
   useEffect(()=>setPage(0),[matches,model.sort.value,model.filters])
   const current=Math.min(page,Math.max(0,Math.ceil(rows.length/20)-1))
   return <Card className="soe-section gap-0 border-border py-0">
-    <header><h3>历史销售订单 <Badge variant="secondary">{orders.length} 单</Badge></h3><span>审核通过后自动归档，可查看版本、重新下载或复制翻单。</span>
+    <header><h3>{trash?'销售订单回收站':'历史销售订单'} <Badge variant="secondary">{orders.length} 单</Badge></h3>
+      <span>{trash?'点「恢复」可修改单号，审核通过后回到历史订单。':'审核通过后自动归档，可查看版本、重新下载或复制翻单。'}</span>
       <div className="row-actions min-w-0"><Button size="sm" disabled={busy} onClick={onNew}><Plus/>新建销售订单</Button></div>
     </header><div className="row-actions min-w-0 bg-muted px-4.5 py-3">
-      <div className="search w-105 max-w-full"><Search size={15}/><Input className="flex-1" aria-label="搜索历史订单" value={query} placeholder="单号、客户、业务员、图纸号、客款号或审核人" onChange={e=>setQuery(e.target.value)}/></div>
+      <div className="search w-105 max-w-full"><Search size={15}/><Input className="flex-1" aria-label={'搜索'+title} value={query} placeholder="单号、客户、业务员、图纸号、客款号或审核人" onChange={e=>setQuery(e.target.value)}/></div>
       <SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>
-      <SalesEntryPicker aria-label="筛选订单状态" options={[{value:'',label:'全部状态'},{value:'approved',label:'已审核'},{value:'void',label:'已作废'}]} value={status} onChange={setStatus}/>
-    </div><div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label="历史订单列表">
-    <ExcelTable aria-label="历史订单" className="soe-history w-full min-w-[1250px]" filterModel={model}>
+    </div><div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={title+'列表'}>
+    <ExcelTable aria-label={title} className="soe-history w-full min-w-[1250px]" filterModel={model}>
       <thead><tr>{titles.map(title=><th key={title} data-excel-no-filter={title==='操作'?'':undefined}>{title}</th>)}</tr></thead>
       <tbody>{rows.slice(current*20,current*20+20).map(row=>{
         const cells=values(row),active=row.status==='approved'
@@ -70,14 +73,15 @@ export function SalesHistory({orders,act,busy,onNew}:{onNew:()=>void;orders:Sale
           <td><strong>US${usd(row.total)}</strong></td><td className="min-w-34">{row.reviewer}<br/><small>{dateTime(row.reviewedAt)}</small></td>
           <td className="min-w-20"><span className={active?'pill green':'pill amber'}>{cells[9]}</span></td>
           <td className="min-w-56"><div className="flex justify-center gap-1">
-            {(['view','copy','revise','status'] as const).map(action=>(active||action==='view'||action==='status')&&
+            {actions.map(action=>
               <Button key={action} size="xs" variant="link" disabled={busy} onClick={()=>act(row,action)}>
-                {{view:'查看详情',copy:'复制翻单',revise:'修订',status:active?'作废':'恢复'}[action]}</Button>)}
+                {actionLabels[action]}</Button>)}
           </div></td>
         </tr>
       })}</tbody>
     </ExcelTable></div>
-    {!rows.length&&<Empty title="暂无符合条件的订单" detail={orders.length?'请调整关键词或筛选条件。':'审核完成的订单会自动归档到这里。'}/>}
+    {!rows.length&&<Empty title={trash&&!orders.length?'回收站为空':'暂无符合条件的订单'}
+      detail={orders.length?'请调整关键词或筛选条件。':trash?'已作废的订单会显示在这里。':'审核完成的订单会自动归档到这里。'}/>}
     <Pager count={rows.length} page={current} setPage={setPage}/>
   </Card>
 }
