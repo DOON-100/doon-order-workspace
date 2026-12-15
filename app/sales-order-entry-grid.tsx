@@ -271,7 +271,9 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     if (field==='requestedDelivery') {
       const date = value.replace(/^(?:加急|URGENT)\s*/i,'')
       const requestedDelivery = isTbc(date) ? 'TBC' : normalizedPickerDate(date) ?? date
-      return replaceLine(row,{requestedDelivery,urgent:date!==value})
+      const urgent = requestedDelivery!=='TBC' && (date!==value ||
+        !!requestedDelivery && resolved.some(line=>line.sourceRow===row && line.urgent))
+      return replaceLine(row,{requestedDelivery,urgent})
     }
     const column=columns.find(c=>keyOf(c)===field)
     if (column) replaceLine(row,pasteValue(lines[row],column,value,row))

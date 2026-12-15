@@ -30,9 +30,9 @@ export function SalesDelivery({billDate,value,urgent=false,onChange,header=false
   const checked=!waiting&&(urgent||isUrgentDelivery(value))
   const toggle=(active:boolean)=>onChange(active&&header&&!validSalesDate(date)?addSalesDays(billDate,10):waiting?'':date,active)
   const change=(next:string)=>isUrgentDelivery(next)?onChange(header?addSalesDays(billDate,10):'',true):
-    isTbc(next)?onChange('TBC',false):onChange(next,header&&checked)
+    isTbc(next)?onChange('TBC',false):onChange(next,checked)
   const picker=<SalesEntryDate ariaLabel={header?'默认要求交期':'本行交期'} value={date} minDate={billDate}
-    disabled={disabled||(!header&&checked)} onChange={change}/>
+    disabled={disabled} onChange={change}/>
   const options=<div className={header?'absolute top-0 right-0 flex gap-3 font-semibold text-primary':'flex min-h-9 items-center gap-4 self-end'}>
     <label className="flex cursor-pointer items-center gap-1"><input type="checkbox" disabled={disabled} checked={waiting} onChange={e=>change(e.target.checked?'TBC':'')}/>TBC 待复</label>
     <label className="flex cursor-pointer items-center gap-1"><input type="checkbox" disabled={disabled} checked={checked} onChange={e=>toggle(e.target.checked)}/>加急</label>
