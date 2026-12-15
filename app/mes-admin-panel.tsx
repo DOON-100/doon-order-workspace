@@ -6,7 +6,7 @@ import {useQueries} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {mesAdminPages, type MesAdminPage} from '@/lib/mes-admin-pages';
-import {mesAdminSources, type MesAdminInput, type MesAdminResult, type MesAdminSource} from '@/lib/mes-admin-sources';
+import {mesAdminSources, mesEmployeeFields, type MesAdminInput, type MesAdminResult, type MesAdminSource} from '@/lib/mes-admin-sources';
 import {mesDate, mesMachineColumns, mesMachineView, mesText, mesValue, type MesColumn, type MesDashboardData, type MesRow} from '@/lib/mes-dashboard';
 import {getBusinessTeamScope} from './business-team-client';
 import {DashboardGrid, HealthChart, Kpi, dashboardWidgets, useDashboardLayout} from './dashboard-grid';
@@ -39,11 +39,11 @@ const chartsBySource: Partial<Record<Source['key'], Chart[]>> = {
   lightChanges: [share('灯色记录分布', 'color', '段')],
   pieceWork: [
     days('按生产日分配工时', 'productionDate', '工时', 'allocatedHours'),
-    rank('员工分配工时排名', 'employeeNo', '工时', 'allocatedHours'),
+    rank('员工分配工时排名', mesEmployeeFields.pieceWork, '工时', 'allocatedHours'),
     days('每日计件记录', 'productionDate', '条'), rank('各工序计件记录', 'procedure', '条'),
   ],
-  points: [rank('作业员积分排名', 'operatorEmployeeNo', '分', 'points'), rank('各积分项分值', 'pointItem', '分', 'points')],
-  workcenterOwners: [rank('各责任人关联记录', 'ownerEmployeeNo', '条')],
+  points: [rank('作业员积分排名', mesEmployeeFields.points, '分', 'points'), rank('各积分项分值', 'pointItem', '分', 'points')],
+  workcenterOwners: [rank('各责任人关联记录', mesEmployeeFields.workcenterOwners, '条')],
   inspectionBatches: [share('检验结果分布', 'resultName', '批'), days('按日检验批次', 'inspectionTime', '批')],
   materialDetail: [rank('工艺路线明细分布', 'routingsName', '条')],
   andonConfig: [rank('安灯配置分布', 'andonTitle', '项')],
@@ -87,7 +87,7 @@ function chartData(chart: Chart, rows: MesRow[]) {
   }
   const buckets = [...grouped.values()];
   if (mode === 'days') buckets.sort((a, b) => a.key.localeCompare(b.key));
-  if (mode === 'rank') buckets.sort((a, b) => b.value - a.value);
+  if (mode === 'rank') rankBuckets(buckets, field);
   return {buckets, note: notes.join('。')};
 }
 
@@ -367,4 +367,18 @@ export default function MesAdminPanel({topic, actorId, data, Results, onAccessDe
     <DashboardGrid dashboard={dashboard} renderWidgetBody={renderWidget}
       visible={id => id === 'summary' || (id === 'records' ? !!current : populated.some(([key]) => key === id))} />
   </section>;
+}
+
+function rankBuckets(buckets: Bucket[], field: string) {
+  buckets.sort((a, b) => b.value - a.value);
+  if (!Object.values(mesEmployeeFields).some(key => key === field)) return;
+  const counts = new Map<string, number>();
+  for (const bucket of buckets) {
+    const name = mesText(bucket.rows[0].employeeName);
+    bucket.label = name || '工号 ' + bucket.key;
+    counts.set(bucket.label, (counts.get(bucket.label) ?? 0) + 1);
+  }
+  for (const bucket of buckets) {
+    if (counts.get(bucket.label)! > 1) bucket.label += '（' + bucket.key + '）';
+  }
 }

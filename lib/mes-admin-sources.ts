@@ -10,6 +10,7 @@ const number=(key:string,label:string):MesColumn=>({key,label,type:'number'});
 const date=(key:string,label:string):MesColumn=>({key,label,type:'date'});
 const group=(group:MesAdminPage)=><K extends string>(key:K,label:string,columns:MesColumn[],filter?:Filter)=>({key,label,group,columns,filter});
 const equipment=group('mes-equipment'),light=group('mes-lights'),production=group('mes-piecework'),quality=group('mes-quality'),organization=group('mes-organization');
+export const mesEmployeeFields={pieceWork:'employeeNo',points:'operatorEmployeeNo',workcenterOwners:'ownerEmployeeNo'} as const;
 const machineNo=text('machineNo','设备编号'),sim=text('sim','三色灯 SIM'),departmentName=text('departmentName','部门名称');
 const mouldNo=text('mouldNo','模具编号'),workorderNo=text('workorderNo','工单号'),taskNo=text('taskNo','任务单号');
 const recordNo=text('recordNo','记录编号'),createTime=date('createTime','创建时间'),updateTime=date('updateTime','更新时间');
@@ -94,16 +95,16 @@ export const mesAdminSources=[
  light('pulseCount','脉冲计数',[sim,number('countSize','脉冲总数')],'light'),
  light('pulseDetails','脉冲明细',[sim,number('sno','三色灯序号'),number('endtime','结束时间戳'),number('duration','持续时间'),...mesPulseCounters],'light'),
  production('pieceWork','个人计件',[
-  text('employeeNo','员工工号'),workorderNo,taskNo,text('procedure','工序'),machineNo,number('allocatedQty','分配数量'),
+  text('employeeName','姓名'),text('employeeNo','员工工号'),workorderNo,taskNo,text('procedure','工序'),machineNo,number('allocatedQty','分配数量'),
   number('participationHours','参与时长（小时）'),number('allocatedHours','分配工时'),date('productionDate','绩效归属生产日期'),
   date('reportTime','报工完成时间'),number('status','报工状态编码'),text('reportRecordNo','报工记录编号'),createTime,updateTime,recordNo,
  ],'period'),
  production('points','作业员积分',[
-  text('operatorEmployeeNo','作业员工号'),date('recordTime','积分产生时间'),text('pointItem','积分项'),number('points','分值'),
+  text('employeeName','作业员姓名'),text('operatorEmployeeNo','作业员工号'),date('recordTime','积分产生时间'),text('pointItem','积分项'),number('points','分值'),
   text('relatedBizNo','关联单号'),text('remark','补充说明'),updateTime,recordNo,
  ],'period'),
  production('workcenterOwners','工作中心责任人',[
-  text('workcenterNo','工作中心编号'),text('workcenterName','工作中心名称'),machineNo,text('ownerEmployeeNo','责任人工号'),
+  text('workcenterNo','工作中心编号'),text('workcenterName','工作中心名称'),machineNo,text('employeeName','责任人姓名'),text('ownerEmployeeNo','责任人工号'),
   date('effectiveTime','生效时间'),updateTime,recordNo,
  ]),
  quality('inspectionBatches','生产检验批',[

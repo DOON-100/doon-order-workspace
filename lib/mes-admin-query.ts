@@ -3,7 +3,7 @@ import {mesDate,mesText,type MesColumn,type MesRow} from './mes-dashboard';
 import {mesBinding,mesConfiguration,mesFormatTimestamp,mesRead,mesSettings,type MesConfig} from './mes-dashboard-client';
 import {mesSyncIntervalFor} from './mes-dashboard-config';
 import {
- mesAdminSources,mesPulseCounters,mesMaterialRouteColumns,mesMaterialProcedureColumns,mesMaterialHoursColumns,
+ mesAdminSources,mesEmployeeFields,mesPulseCounters,mesMaterialRouteColumns,mesMaterialProcedureColumns,mesMaterialHoursColumns,
  type MesAdminInput,type MesAdminResult,type MesAdminSource,
 } from './mes-admin-sources';
 
@@ -202,7 +202,7 @@ async function limited(run:()=>Promise<MesAdminResult>){
  }
 }
 
-export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interval?:number|null,refresh=false):Promise<MesAdminResult>{
+async function readSource(config:MesConfig,input:MesAdminInput,interval?:number|null,refresh=false):Promise<MesAdminResult>{
  const source=mesAdminSources.find(s=>s.key===input?.source);
  if(!source)throw new AppError('请选择有效的 MES 只读来源。');
  const body={...routes[source.key].params,...parameters(source,input)},deadline=Date.now()+60000;
@@ -232,6 +232,37 @@ export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interva
  return request;
 }
 
+export async function mesAdminQuery(config:MesConfig,input:MesAdminInput,interval?:number|null):Promise<MesAdminResult>{
+ const result=await readSource(config,input,interval);
+ if(!result.total||!Object.hasOwn(mesEmployeeFields,input.source))return result;
+ const field=mesEmployeeFields[input.source as keyof typeof mesEmployeeFields];
+ const names=new Map<string,string|null>();
+ try{
+  const roster=await readSource(config,{source:'users'},interval);
+  for(const user of roster.rows){
+   const code=mesText(user.employeeNo),name=mesText(user.employeeName);
+   if(code)names.set(code,names.has(code)?null:name||null);
+  }
+ }catch(error){
+  if(!(error instanceof AppError)||![429,502,504].includes(error.status))throw error;
+ }
+ const encoder=new TextEncoder();
+ let bytes=0;
+ const rows=result.rows.map(row=>{
+  const code=mesText(row[field]);
+  let employeeName=names.get(code)??null;
+  if(field==='ownerEmployeeNo'&&code.includes(',')){
+   const codes=code.split(',').map(part=>part.trim()).filter(Boolean);
+   employeeName=codes.map(id=>names.get(id)||'工号 '+id).join('、')||null;
+  }
+  const named={...row,employeeName};
+  bytes+=encoder.encode(JSON.stringify(named)).length;
+  if(bytes>maxBytes)tooLarge();
+  return named;
+ });
+ return {...result,rows};
+}
+
 const automaticInputs=mesAdminSources.flatMap<MesAdminInput>(({key:source,filter})=>{
  if(!filter||filter==='period')return [{source}];
  return filter==='entity'?['WORKORDER','WORKORDER_PROCEDURE'].map(ref=>({source,ref})):[];
@@ -245,7 +276,7 @@ export async function warmMesAdminQueries(){
  const queue=[...automaticInputs],until=Date.now()+60000;
  const consume=async()=>{
   while(queue.length&&Date.now()<until){
-   try{await mesAdminQuery(config,queue.shift()!,interval,true);}
+   try{await readSource(config,queue.shift()!,interval,true);}
    catch(error){if(error instanceof AppError&&error.status===409)break;}
   }
  };

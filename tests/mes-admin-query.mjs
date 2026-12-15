@@ -40,7 +40,7 @@ let reply;
 globalThis.fetch=async(url,init)=>{
  const body=JSON.parse(init.body);
  calls.push({url,body,method:init.method,redirect:init.redirect});
- const response=reply(body);
+ const response=reply(body,url);
  return new Response(JSON.stringify(response).replaceAll('"LONG_ID"',longId));
 };
 
@@ -50,9 +50,15 @@ async function check(input,path,body,data,expected){
  checked.add(source.key);
  const columns=new Set(source.columns.map(c=>c.key));
  assert.equal(columns.size,source.columns.length,source.key);
- reply=()=>({success:true,data,totalItems:body.pageNum?data.length:undefined,message:hidden});
+ const directory=[{uid:1,employeeNo:'P1',employeeName:'合成甲',position:hidden},{uid:2,employeeNo:'E1',employeeName:'合成乙'},{uid:3,employeeNo:'E2',employeeName:'合成丙'}];
+ const rosterUrl=baseUrl+'/open/userController/getUserList';
+ const named=['pieceWork','points','workcenterOwners'].includes(input.source);
+ reply=(_,url)=>named&&url===rosterUrl?{success:true,data:directory,totalItems:directory.length}
+  :{success:true,data,totalItems:body.pageNum?data.length:undefined,message:hidden};
  const start=calls.length,response=await api(input);
- assert.deepEqual(calls.slice(start),[{url:baseUrl+'/open/'+path,body,method:'POST',redirect:'error'}]);
+ const requests=[{url:baseUrl+'/open/'+path,body,method:'POST',redirect:'error'}];
+ if(named)requests.push({url:rosterUrl,body:page,method:'POST',redirect:'error'});
+ assert.deepEqual(calls.slice(start),requests);
  assert.equal(response.headers.get('cache-control'),'no-store');
  const result=await response.json();
  assert(Number.isFinite(Date.parse(result.syncedAt)));
@@ -97,10 +103,11 @@ try{
  await byUpdate('mouldChanges','equipmentInspection/selectMouldChanges',{mouldNo:'M1',type:2});
  await byUpdate('mouldMaintenance','equipmentInspection/selectMouldMaintenances',{maintainOrder:'M1',state:0},{stateList:[0,1]});
  await byUpdate('inspectionBatches','equipmentInspection/selectInspectionBatches',{inspectionNo:'I1',result:0},{statusList:[1,2,3]});
- await byUpdate('points','points/selectPointsRecords',{operatorEmployeeNo:'P1',points:-1.5});
+ await check({source:'points',start,end},'points/selectPointsRecords',{...page,...period},
+  [{recordNo:'PT1',operatorEmployeeNo:'P1',points:-1.5}],[{operatorEmployeeNo:'P1',employeeName:'合成甲',points:-1.5}]);
  await byUpdate('pieceWork','points/selectPieceWorkDetails',{allocatedHours:null,allocatedQty:0,participationHours:1.25});
  await check({source:'workcenterOwners'},'points/selectWorkcenterOwners',page,
-  [{recordNo:'WC1',ownerEmployeeNo:'E1,E2'}],[{ownerEmployeeNo:'E1,E2'}]);
+  [{recordNo:'WC1',ownerEmployeeNo:'E1,E2'}],[{ownerEmployeeNo:'E1,E2',employeeName:'合成乙、合成丙'}]);
 
  await check({source:'lightCurrent',ref:sim},'trilightSummary/getTrilightCurrentColor',{sim},
   {sim,onLineStatus:false,currentState:'001'},[{sim,onLineStatus:'否',currentState:'001'}]);
@@ -135,6 +142,28 @@ try{
   {entityType:'WORKORDER_PROCEDURE'},[{fieldLabel:'Label',optionsJson:hidden}],[{fieldLabel:'Label'}]);
  assert.equal(checked.size,23);
  assert.equal(checked.size,mesAdminSources.length);
+
+ const piece={source:'pieceWork',start,end};
+ const pieces=['001','1','A','B',null].map((employeeNo,i)=>({recordNo:String(i),employeeNo,allocatedHours:i}));
+ const directory=[['001','甲'],['1','乙'],['A','丙'],['A','丁']].map(([employeeNo,employeeName],i)=>({uid:i,employeeNo,employeeName,position:hidden}));
+ const paged=data=>({success:true,data,totalItems:data.length});
+ reply=(_,url)=>paged(url.endsWith('/getUserList')?directory:pieces);
+ const names=await (await api(piece)).json();
+ assert.deepEqual(names.rows.map(row=>row.employeeName),['甲','乙',null,null,null]);
+ assert.deepEqual(names.rows.map(row=>row.employeeNo),pieces.map(row=>row.employeeNo));
+ assert.deepEqual(names.rows.map(row=>row.allocatedHours),[0,1,2,3,4]);
+ assert(!JSON.stringify(names).includes(hidden));
+ reply=(_,url)=>url.endsWith('/getUserList')?{success:false}:paged(pieces);
+ const unmatched=await (await api(piece)).json();
+ assert.equal(unmatched.total,pieces.length);
+ assert(unmatched.rows.every(row=>row.employeeName===null));
+ reply=(_,url)=>{
+  if(url.endsWith('/getUserList'))member.active=false;
+  return paged(member.active?pieces:directory);
+ };
+ await assert.rejects(api(piece),{status:403});
+ Object.assign(member,original);
+ console.log('PASS 计件人员按完整工号关联，缺失、冲突和名册读取失败时保留工号，返回姓名前复核权限。');
 
  for(const mode of ['complete','duplicate','missing','changed','overflow','noTotal','unknownField']){
   reply=({pageNum})=>{

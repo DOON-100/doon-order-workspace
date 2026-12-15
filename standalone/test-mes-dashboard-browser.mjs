@@ -78,7 +78,8 @@ const adminFixtures={
  listDefs:({entityType})=>entityType==='WORKORDER'?[]:[{fieldLabel:'合成工序自定义列',fieldCode:'SYN-FIELD'}],
  getUserList:({pageSize})=>{
   assert.equal(pageSize,500);
-  return Array.from({length:31},(_,i)=>({uid:i+1,employeeNo:'SYN-EMP-'+i,employeeName:'合成员工'+i,
+  return Array.from({length:31},(_,i)=>({uid:i+1,employeeNo:i<6?'W'+(i+1):'SYN-EMP-'+i,
+   employeeName:i===2||i===3?'同名员工':'合成员工'+i,
    departmentName:i%2?'装配车间':'生产车间',position:i===30?'合成末页岗位 '+('完整备注\n'.repeat(30)):'包装员',status:1}));
  },
 };
@@ -190,6 +191,34 @@ async function checkAdminBoards(page,assertNoPageOverflow){
  await page.screenshot({path:path.join(root,'mes-admin-mobile.png'),fullPage:true});
  await page.setViewportSize({width:1440,height:1000});
  await page.getByRole('button',{name:'展开导航栏',exact:true}).click();
+ await boards.getByRole('status').filter({hasText:'已关闭自动同步'}).first().waitFor();
+ const ranking=chart('员工分配工时排名');
+ const piecework=table('个人计件');
+ await ranking.getByText('合成员工0',{exact:true}).waitFor();
+ const namesakes=ranking.getByRole('button').filter({hasText:'同名员工'});
+ assert.equal(await namesakes.count(),2);
+ assert.equal(await namesakes.filter({hasText:'W4'}).count(),1);
+ const unmatched=ranking.getByRole('button').filter({hasText:'W7'});
+ assert.doesNotMatch(await unmatched.innerText(),/合成员工|同名员工/);
+ await button('筛选姓名').waitFor();
+ const unknownRow=piecework.locator('tbody tr').filter({hasText:'SYN-WO-106'});
+ await unknownRow.getByText('W7',{exact:true}).waitFor();
+ assert.doesNotMatch(await unknownRow.innerText(),/合成员工|同名员工/);
+ const beforeNames=syntheticHttpRequests;
+ await namesakes.filter({hasText:'W3'}).click();
+ await button('查看全部明细').waitFor();
+ const matches=piecework.locator('tbody tr');
+ assert.equal(await matches.count(),5);
+ assert.equal(await matches.getByText('W3',{exact:true}).count(),5);
+ const lastMatch=matches.filter({hasText:'SYN-WO-130'});
+ await lastMatch.getByText('同名员工',{exact:true}).click();
+ const pieceDetail=page.getByRole('dialog',{name:'个人计件详情',exact:true});
+ for(const value of ['同名员工','W3','SYN-WO-130'])await pieceDetail.getByText(value,{exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await pieceDetail.waitFor({state:'hidden'});
+ await button('查看全部明细').click();
+ assert.equal(syntheticHttpRequests,beforeNames);
+ pass('计件排名显示姓名，区分同名员工，未匹配工号不误配。按姓名筛选和打开明细无需再查询 MES。');
  await field('开始日期').fill(syncDay);
  await card('个人计件').getByText('暂无记录').waitFor();
  assert.equal(await boards.getByRole('table').count(),0);
