@@ -42,6 +42,13 @@ test('source audit accepts supported stage-only routes but rejects unknown and s
   assert(report.limitations.some(text => text.includes('不代表逐按钮')));
 
   const stagePath = 'app/business-process-panel.tsx';
+  const queue = report.navigation.find(entry => entry.entryId === 'customer-followup-queue');
+  assert.equal(queue.department, 'sales');
+  assert.deepEqual(queue.families, ['sales customers', 'sales customer-tasks']);
+  for (const name of ['sales customers followup-add', 'sales customers schedule-set', 'sales customer-tasks save']) {
+    assert(queue.registeredCommands.some(command => command.name === name), name);
+  }
+
   assert(original[stagePath].includes("view:'service-workspace'"));
   await fs.writeFile(path.join(dir, stagePath), original[stagePath].replace("view:'service-workspace'", "view:'synthetic-unknown-stage'"));
   const unknown = await audit('unknown-stage', 2);

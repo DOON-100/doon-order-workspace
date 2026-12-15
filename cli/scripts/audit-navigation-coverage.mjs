@@ -13,7 +13,8 @@ const map={
  'mes-dashboard':boundary([],'MES 看板未接入 CLI，报工和原件命令不提供看板写入或 MES 同步'),
  ...Object.fromEntries(['mes-equipment','mes-lights','mes-piecework','mes-quality','mes-organization'].map(id=>
   [id,boundary([],'MES 专题仅供内部管理员在网页只读查询，CLI 不提供看板写入或专题查询')])),
- reports:linked(['system workspace']),customers:linked(['sales customers','sales customer-tasks','sales attachments','finance payment-terms']),
+ reports:linked(['system workspace']),customers:linked(['sales customers','sales attachments','finance payment-terms']),
+ 'customer-followup-queue':linked(['sales customers','sales customer-tasks'],'客户档案的跟进记录、下次安排和客户任务。项目开发中的“我的客户跟进”沿用 sales followups'),
  'customer-projects':linked(['sales projects','sales followups','sales attachments','engineering projects','finance project','system collaboration']),
  sales:linked(['sales orders','sales sources']), 'customer-quotes':linked(['sales quotes']), 'customer-price-archive':linked(['sales prices']),
  'sales-order-entry':boundary([],'销售开单仅在网页审核、归档和下载三张表，CLI 不提供开单或修改历史版本的命令'),

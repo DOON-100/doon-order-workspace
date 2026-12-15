@@ -106,7 +106,7 @@ check('business query recognizes explicit identifiers inside supported natural w
 });
 check('customer tasks keep exact customer identity, owner and due date without treating permission as responsibility',()=>{
  const transfers={customers:projects.customers,handoffs:[],poolRequests:[],claims:[],sales:[],canApprove:false,tasks:[{id:'own',title:'Synthetic own duty',customerId:'customer-1',ownerId:member.id,owner:member.name,due:'2026-10-12',status:'受阻',canEdit:true},{id:'other',title:'Synthetic visible duty',customerId:'',ownerId:'other',due:'bad',status:'待接手',canEdit:true},{id:'closed',status:'完成'}]};
- const rows=f.buildFrameworkDepartmentTodos(member,undefined,transfers);assert.equal(rows.length,2);assert.equal(rows[0].view,'customers');assert.equal(rows[0].tab,'tasks');assert.equal(rows[0].recordId,'own');assert.equal(rows[0].customerId,'customer-1');assert.equal(rows[0].mine,true);assert.equal(rows[1].mine,false);assert.equal(rows[1].customer,'未关联客户');assert.equal(rows[1].date,'');
+ const rows=f.buildFrameworkDepartmentTodos(member,undefined,transfers);assert.equal(rows.length,2);assert.equal(rows[0].view,'customer-followup-queue');assert.equal(rows[0].tab,'tasks');assert.equal(rows[0].recordId,'own');assert.equal(rows[0].customerId,'customer-1');assert.equal(rows[0].mine,true);assert.equal(rows[1].mine,false);assert.equal(rows[1].customer,'未关联客户');assert.equal(rows[1].date,'');
 });
 check('funding reminders use the server gate until current sales declares the agreed deposit, independent of official paid balance',()=>{
  const g={fundingReminder:true,productionId:'prod-gate',piId:'pi-gate',piVersion:2,fundingBasisCurrent:true,canDeclareDeposit:true};
@@ -126,6 +126,6 @@ check('finance reminders use current server action permissions and exact task li
 check('customer next-action reminders use current primary responsibility and explicit follow-up values',()=>{
  const accounts=[{id:'customer-1',customer:'Synthetic',customerCode:'SYN',salesMemberIds:[member.id],salesName:member.name}];
  const profiles=[{id:'customer-1',workflow:{primarySalesMemberId:'someone-else',next:'Synthetic next action',nextDate:'2026-10-20',followState:'进行中'}}];
- const row=f.buildFrameworkCustomerTodos(member,accounts,profiles)[0];assert.equal(row.mine,false);assert.equal(row.customerId,'customer-1');assert.equal(row.tab,'workflow');assert.equal(row.date,'2026-10-20');assert.equal(f.buildFrameworkCustomerTodos(member,accounts,[{...profiles[0],workflow:{...profiles[0].workflow,followState:'暂停'}}]).length,0);
+ const row=f.buildFrameworkCustomerTodos(member,accounts,profiles)[0];assert.equal(row.mine,false);assert.equal(row.customerId,'customer-1');assert.equal(row.view,'customer-followup-queue');assert.equal(row.tab,'workflow');assert.equal(row.date,'2026-10-20');assert.equal(f.buildFrameworkCustomerTodos(member,accounts,[{...profiles[0],workflow:{...profiles[0].workflow,followState:'暂停'}}]).length,0);
 });
 console.log(`Framework checks passed: ${checks}`);

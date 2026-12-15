@@ -37,7 +37,7 @@
 
 客户开发 → 需求与报价。
 
-导航范围：`customers`、`customer-projects`、`process-rfq`、`sales`、`customer-quotes`、`sales-order-entry`、`customer-price-archive`、`mail`、`whatsapp`、`communications`。
+导航范围：`customers`、`customer-followup-queue`、`customer-projects`、`process-rfq`、`sales`、`customer-quotes`、`sales-order-entry`、`customer-price-archive`、`mail`、`whatsapp`、`communications`。
 
 | 业务对象 | 查询/读取接口 | 保存、变更及专用动作 | 字段与规则来源 |
 | --- | --- | --- | --- |

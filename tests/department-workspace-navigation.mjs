@@ -96,6 +96,25 @@ pass('Process tabs activate and breadcrumb precisely; cross-stage links retain b
 
 const unknown={id:'future-existing-route',label:'未来既有页面',icon:'unknown',group:'旧工作空间'};
 const expanded=nav.departmentWorkspaceNavigation([...all,unknown],user);
+const customerQueue='customer-followup-queue';
+assert.deepEqual(groups.find(group=>group.id==='sales').children.slice(0,2).map(item=>[item.id,item.label]),[
+ ['customers','客户管理'],[customerQueue,'客户跟进']
+]);
+assert.equal(nav.departmentWorkspaceBreadcrumb(groups,customerQueue).departmentId,'sales');
+assert(!leaves(nav.departmentWorkspaceNavigation(all.filter(item=>item.id!=='customers'),user)).some(item=>item.id===customerQueue));
+for(const identity of [undefined,member('supplier'),member('sales',{active:false})]){
+ assert(!leaves(nav.departmentWorkspaceNavigation(all,identity)).some(item=>item.id===customerQueue));
+}
+for(const route of ['customers','accounts']){
+ for(const context of [{tab:'tasks',recordId:'task'},{tab:'tasks',customerId:'client',recordId:'task'},{tab:'workflow',customerId:'client',recordId:'client'}]){
+  assert.deepEqual(nav.resolveWorkspaceRoute(route,context),{view:customerQueue,context});
+ }
+ for(const context of [{},{customerId:'client'},{tab:'workflow'},{tab:'workflow',customerId:'client',recordId:'handoff'}]){
+  assert.deepEqual(nav.resolveWorkspaceRoute(route,context),{view:'customers',context});
+ }
+}
+pass('客户管理与客户跟进在业务部相邻。客户任务和提醒旧链接保留上下文，交接与公海仍进入管理页。');
+
 assert.equal(leaves(expanded).filter(item=>item.view===unknown.id).length,1,'Newly supplied routes are never silently dropped');
 const grouped=nav.supplierWorkspaceNavigation(nav.productionPlanningNavigation(all,user),user);
 assert.deepEqual(nav.departmentWorkspaceNavigation(grouped,user),groups,'Previously grouped navigation can also be consumed');

@@ -20,6 +20,7 @@ export const panels={
  LossPanel:workspacePanel(()=>import('./loss-panel').then(m=>m.LossPanel),'losses'),
  PmcPanel:workspacePanel(()=>import('./pmc-panel').then(m=>m.PmcPanel),'pmc'),
  PmcDashboardPanel:workspacePanel(()=>import('./pmc-dashboard-panel').then(m=>m.PmcDashboardPanel),'pmc-dashboard'),
+ CustomerFollowupQueue:workspacePanel(()=>import('./customer-followup-queue').then(m=>m.CustomerFollowupQueue),'customer-followup-queue'),
  CustomerProjectPanel:workspacePanel(()=>import('./customer-project-panel').then(m=>m.CustomerProjectPanel),'customer-projects'),
  ArRedesignPreviewPanel:workspacePanel(()=>import('./ar-redesign-preview-panel').then(m=>m.ArRedesignPreviewPanel),'ar-workspace'),
  PaymentTermsPanel:workspacePanel(()=>import('./payment-terms-panel').then(m=>m.PaymentTermsPanel),'payment-terms'),

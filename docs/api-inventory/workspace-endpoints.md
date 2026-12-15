@@ -114,7 +114,7 @@
 | POST | `comment` | 新增/登记/上传 | [POST:477](../../app/api/workspace/%5Baction%5D/route.ts#L477) | [app/customer-project-panel.tsx:214](../../app/customer-project-panel.tsx#L214) |
 | POST | `commit-import` | 解析/预览/导入（不能假定无副作用） | [POST:465](../../app/api/workspace/%5Baction%5D/route.ts#L465) | [app/import-panel.tsx:28](../../app/import-panel.tsx#L28) |
 | POST | `correction` | 修改/关联/指派 | [POST:508](../../app/api/workspace/%5Baction%5D/route.ts#L508) | [app/purchase-panel.tsx:47](../../app/purchase-panel.tsx#L47) |
-| GET | `data` | 查询/历史/能力 | [workspaceGet:277](../../app/api/workspace/%5Baction%5D/route.ts#L277) | [app/customer-directory-panel.tsx:104](../../app/customer-directory-panel.tsx#L104) |
+| GET | `data` | 查询/历史/能力 | [workspaceGet:277](../../app/api/workspace/%5Baction%5D/route.ts#L277) | [app/customer-directory-panel.tsx:134](../../app/customer-directory-panel.tsx#L134) |
 | GET | `delivery-dashboard-export` | 读取/文件/导出 | [GET:328](../../app/api/workspace/%5Baction%5D/route.ts#L328) | [app/delivery-dashboard-panel.tsx:92](../../app/delivery-dashboard-panel.tsx#L92) |
 | POST | `edit-order` | 修改/关联/指派 | [POST:466](../../app/api/workspace/%5Baction%5D/route.ts#L466) | [app/detail-panel.tsx:23](../../app/detail-panel.tsx#L23) |
 | POST | `enroll` | 专用业务动作 | [POST:393](../../app/api/workspace/%5Baction%5D/route.ts#L393) | [app/assignment-panel.tsx:16](../../app/assignment-panel.tsx#L16) |
@@ -163,12 +163,12 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| POST | `customer-import` | 解析/预览/导入（不能假定无副作用） | [collaborationPost:157](../../lib/collaboration-api.ts#L157) | [app/customer-directory-panel.tsx:118](../../app/customer-directory-panel.tsx#L118) |
-| GET | `customer-master-capabilities` | 查询/历史/能力 | [collaborationGet:74](../../lib/collaboration-api.ts#L74) | [app/customer-directory-panel.tsx:66](../../app/customer-directory-panel.tsx#L66) |
+| POST | `customer-import` | 解析/预览/导入（不能假定无副作用） | [collaborationPost:157](../../lib/collaboration-api.ts#L157) | [app/customer-directory-panel.tsx:148](../../app/customer-directory-panel.tsx#L148) |
+| GET | `customer-master-capabilities` | 查询/历史/能力 | [collaborationGet:74](../../lib/collaboration-api.ts#L74) | [app/customer-directory-panel.tsx:53](../../app/customer-directory-panel.tsx#L53) |
 | GET | `customer-master-data` | 查询/历史/能力 | [collaborationGet:68](../../lib/collaboration-api.ts#L68) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-master-patch` | 专用业务动作 | [collaborationPost:102](../../lib/collaboration-api.ts#L102) | 未找到精确静态引用；不能据此认定未使用 |
-| POST | `customer-save` | 保存（具体新增/修改见实现） | [collaborationPost:181](../../lib/collaboration-api.ts#L181) | [app/customer-directory-panel.tsx:97](../../app/customer-directory-panel.tsx#L97) |
-| GET | `customer-template` | 读取/文件/导出 | [collaborationGet:88](../../lib/collaboration-api.ts#L88) | [app/customer-directory-panel.tsx:143](../../app/customer-directory-panel.tsx#L143) |
+| POST | `customer-save` | 保存（具体新增/修改见实现） | [collaborationPost:181](../../lib/collaboration-api.ts#L181) | [app/customer-directory-panel.tsx:122](../../app/customer-directory-panel.tsx#L122) |
+| GET | `customer-template` | 读取/文件/导出 | [collaborationGet:88](../../lib/collaboration-api.ts#L88) | [app/customer-directory-panel.tsx:299](../../app/customer-directory-panel.tsx#L299) |
 | GET | `factory-order-export` | 读取/文件/导出 | [collaborationGet:95](../../lib/collaboration-api.ts#L95) | [app/factory-order-panel.tsx:51](../../app/factory-order-panel.tsx#L51) |
 | POST | `factory-order-save` | 保存（具体新增/修改见实现） | [collaborationPost:204](../../lib/collaboration-api.ts#L204) | [app/factory-order-panel.tsx:41](../../app/factory-order-panel.tsx#L41) |
 | POST | `factory-order-table-commit` | 解析/预览/导入（不能假定无副作用） | [collaborationPost:148](../../lib/collaboration-api.ts#L148) | [app/factory-order-panel.tsx:47](../../app/factory-order-panel.tsx#L47) |
@@ -177,8 +177,8 @@
 | POST | `factory-order-template` | 专用业务动作 | [collaborationPost:122](../../lib/collaboration-api.ts#L122) | [app/factory-order-panel.tsx:28](../../app/factory-order-panel.tsx#L28) |
 | GET | `factory-order-templates` | 读取/文件/导出 | [collaborationGet:86](../../lib/collaboration-api.ts#L86) | [app/factory-order-panel.tsx:27](../../app/factory-order-panel.tsx#L27) |
 | GET | `factory-orders` | 查询/历史/能力 | [collaborationGet:87](../../lib/collaboration-api.ts#L87) | [app/business-process-panel.tsx:16](../../app/business-process-panel.tsx#L16) |
-| GET | `kingdee-export` | 读取/文件/导出 | [collaborationGet:89](../../lib/collaboration-api.ts#L89) | [app/customer-directory-panel.tsx:143](../../app/customer-directory-panel.tsx#L143) |
-| POST | `kingdee-template` | 专用业务动作 | [collaborationPost:178](../../lib/collaboration-api.ts#L178) | [app/customer-directory-panel.tsx:118](../../app/customer-directory-panel.tsx#L118) |
+| GET | `kingdee-export` | 读取/文件/导出 | [collaborationGet:89](../../lib/collaboration-api.ts#L89) | [app/customer-directory-panel.tsx:309](../../app/customer-directory-panel.tsx#L309) |
+| POST | `kingdee-template` | 专用业务动作 | [collaborationPost:178](../../lib/collaboration-api.ts#L178) | [app/customer-directory-panel.tsx:148](../../app/customer-directory-panel.tsx#L148) |
 | POST | `workflow` | 专用业务动作 | [collaborationPost:237](../../lib/collaboration-api.ts#L237) | [app/collaboration-panel.tsx:44](../../app/collaboration-panel.tsx#L44) |
 
 <a id="module-4"></a>
@@ -446,7 +446,7 @@
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
 | POST | `service-attachment` | 新增/登记/上传 | [serviceWorkspacePost:119](../../lib/service-workspace-api.ts#L119) | [app/service-workspace-panel.tsx:189](../../app/service-workspace-panel.tsx#L189) |
-| GET | `service-data` | 查询/历史/能力 | [serviceWorkspaceGet:84](../../lib/service-workspace-api.ts#L84) | [app/customer-directory-panel.tsx:75](../../app/customer-directory-panel.tsx#L75) |
+| GET | `service-data` | 查询/历史/能力 | [serviceWorkspaceGet:84](../../lib/service-workspace-api.ts#L84) | [app/customer-directory-panel.tsx:152](../../app/customer-directory-panel.tsx#L152) |
 | GET | `service-file` | 读取/文件/导出 | [serviceWorkspaceGet:84](../../lib/service-workspace-api.ts#L84) | [app/service-followup-board.tsx:75](../../app/service-followup-board.tsx#L75) |
 | GET | `service-history` | 查询/历史/能力 | [serviceWorkspaceGet:84](../../lib/service-workspace-api.ts#L84) | [app/service-followup-board.tsx:39](../../app/service-followup-board.tsx#L39) |
 | POST | `service-receipt` | 专用业务动作 | [serviceWorkspacePost:119](../../lib/service-workspace-api.ts#L119) | [app/service-workspace-panel.tsx:190](../../app/service-workspace-panel.tsx#L190) |
@@ -543,12 +543,12 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `customer-workflow-data` | 查询/历史/能力 | [customerWorkflowGet:83](../../lib/customer-workflow-api.ts#L83) | [app/customer-directory-panel.tsx:72](../../app/customer-directory-panel.tsx#L72) |
-| GET | `customer-workflow-export` | 读取/文件/导出 | [customerWorkflowGet:73](../../lib/customer-workflow-api.ts#L73) | [app/customer-directory-panel.tsx:139](../../app/customer-directory-panel.tsx#L139) |
-| POST | `customer-workflow-followup` | 新增/登记/上传 | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | 未找到精确静态引用；不能据此认定未使用 |
+| GET | `customer-workflow-data` | 查询/历史/能力 | [customerWorkflowGet:83](../../lib/customer-workflow-api.ts#L83) | [app/customer-directory-panel.tsx:143](../../app/customer-directory-panel.tsx#L143) |
+| GET | `customer-workflow-export` | 读取/文件/导出 | [customerWorkflowGet:73](../../lib/customer-workflow-api.ts#L73) | [app/customer-directory-panel.tsx:301](../../app/customer-directory-panel.tsx#L301) |
+| POST | `customer-workflow-followup` | 新增/登记/上传 | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | [app/customer-workflow-panel.tsx:99](../../app/customer-workflow-panel.tsx#L99) |
 | GET | `customer-workflow-history` | 查询/历史/能力 | [customerWorkflowGet:83](../../lib/customer-workflow-api.ts#L83) | 未找到精确静态引用；不能据此认定未使用 |
-| POST | `customer-workflow-profile-save` | 保存（具体新增/修改见实现） | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | 未找到精确静态引用；不能据此认定未使用 |
-| POST | `customer-workflow-schedule` | 专用业务动作 | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | 未找到精确静态引用；不能据此认定未使用 |
+| POST | `customer-workflow-profile-save` | 保存（具体新增/修改见实现） | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | [app/customer-workflow-panel.tsx:110](../../app/customer-workflow-panel.tsx#L110) |
+| POST | `customer-workflow-schedule` | 专用业务动作 | [customerWorkflowPost:99](../../lib/customer-workflow-api.ts#L99) | [app/customer-workflow-panel.tsx:99](../../app/customer-workflow-panel.tsx#L99) |
 
 <a id="module-28"></a>
 
@@ -598,7 +598,7 @@
 | POST | `customer-workflow-pool-request` | 专用业务动作 | [customerWorkflowTransferPost:43](../../lib/customer-workflow-transfers.ts#L43) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-workflow-pool-withdraw` | 取消/回收/归档/恢复等状态动作 | [customerWorkflowTransferPost:43](../../lib/customer-workflow-transfers.ts#L43) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-workflow-primary` | 专用业务动作 | [customerWorkflowTransferPost:43](../../lib/customer-workflow-transfers.ts#L43) | 未找到精确静态引用；不能据此认定未使用 |
-| GET | `customer-workflow-transfers` | 查询/历史/能力 | [customerWorkflowTransferGet:31](../../lib/customer-workflow-transfers.ts#L31) | [app/customer-workflow-panel.tsx:41](../../app/customer-workflow-panel.tsx#L41) |
+| GET | `customer-workflow-transfers` | 查询/历史/能力 | [customerWorkflowTransferGet:31](../../lib/customer-workflow-transfers.ts#L31) | [app/customer-workflow-panel.tsx:66](../../app/customer-workflow-panel.tsx#L66) |
 
 <a id="module-31"></a>
 
@@ -613,7 +613,7 @@
 | POST | `customer-project-bulk-link` | 专用业务动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | [app/customer-project-panel.tsx:224](../../app/customer-project-panel.tsx#L224) |
 | POST | `customer-project-communication` | 专用业务动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-project-confirmation` | 专用业务动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | 未找到精确静态引用；不能据此认定未使用 |
-| GET | `customer-project-data` | 查询/历史/能力 | [customerProjectGet:95](../../lib/customer-project-api.ts#L95) | [app/customer-dossier-panel.tsx:94](../../app/customer-dossier-panel.tsx#L94) |
+| GET | `customer-project-data` | 查询/历史/能力 | [customerProjectGet:95](../../lib/customer-project-api.ts#L95) | [app/customer-dossier-panel.tsx:112](../../app/customer-dossier-panel.tsx#L112) |
 | POST | `customer-project-dispatch-receive` | 专用业务动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-project-drawing` | 专用业务动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-project-drawing-withdraw` | 取消/回收/归档/恢复等状态动作 | [customerProjectPost:142](../../lib/customer-project-api.ts#L142) | 未找到精确静态引用；不能据此认定未使用 |
@@ -660,7 +660,7 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `customer-project-followup-data` | 查询/历史/能力 | [customerProjectFollowupGet:53](../../lib/customer-project-followup-api.ts#L53) | [app/customer-directory-panel.tsx:75](../../app/customer-directory-panel.tsx#L75) |
+| GET | `customer-project-followup-data` | 查询/历史/能力 | [customerProjectFollowupGet:53](../../lib/customer-project-followup-api.ts#L53) | [app/customer-followup-queue.tsx:65](../../app/customer-followup-queue.tsx#L65) |
 | GET | `customer-project-followup-history` | 查询/历史/能力 | [customerProjectFollowupGet:53](../../lib/customer-project-followup-api.ts#L53) | [app/customer-project-followup-panel.tsx:103](../../app/customer-project-followup-panel.tsx#L103) |
 | POST | `customer-project-followup-import` | 解析/预览/导入（不能假定无副作用） | [customerProjectFollowupPost:85](../../lib/customer-project-followup-api.ts#L85) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `customer-project-followup-mail-classify` | 专用业务动作 | [customerProjectFollowupPost:85](../../lib/customer-project-followup-api.ts#L85) | [app/customer-project-followup-panel.tsx:97](../../app/customer-project-followup-panel.tsx#L97) |
@@ -782,7 +782,7 @@
 | --- | --- | --- | --- | --- |
 | POST | `payment-terms-authorize` | 专用业务动作 | [paymentTermsPost:34](../../lib/payment-terms-api.ts#L34) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `payment-terms-authorizers-save` | 保存（具体新增/修改见实现） | [paymentTermsPost:34](../../lib/payment-terms-api.ts#L34) | 未找到精确静态引用；不能据此认定未使用 |
-| GET | `payment-terms-data` | 查询/历史/能力 | [paymentTermsGet:26](../../lib/payment-terms-api.ts#L26) | [app/customer-directory-panel.tsx:63](../../app/customer-directory-panel.tsx#L63) |
+| GET | `payment-terms-data` | 查询/历史/能力 | [paymentTermsGet:26](../../lib/payment-terms-api.ts#L26) | [app/customer-directory-panel.tsx:50](../../app/customer-directory-panel.tsx#L50) |
 | POST | `payment-terms-disable` | 取消/回收/归档/恢复等状态动作 | [paymentTermsPost:34](../../lib/payment-terms-api.ts#L34) | 未找到精确静态引用；不能据此认定未使用 |
 | GET | `payment-terms-history` | 查询/历史/能力 | [paymentTermsGet:26](../../lib/payment-terms-api.ts#L26) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `payment-terms-save` | 保存（具体新增/修改见实现） | [paymentTermsPost:34](../../lib/payment-terms-api.ts#L34) | 未找到精确静态引用；不能据此认定未使用 |
@@ -904,7 +904,7 @@
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
 | POST | `unified-communication-complete-review` | 专用业务动作 | [unifiedCommunicationPost:56](../../lib/unified-communication-api.ts#L56) | 未找到精确静态引用；不能据此认定未使用 |
-| GET | `unified-communication-data` | 查询/历史/能力 | [unifiedCommunicationGet:36](../../lib/unified-communication-api.ts#L36) | [app/customer-dossier-panel.tsx:96](../../app/customer-dossier-panel.tsx#L96) |
+| GET | `unified-communication-data` | 查询/历史/能力 | [unifiedCommunicationGet:36](../../lib/unified-communication-api.ts#L36) | [app/customer-dossier-panel.tsx:114](../../app/customer-dossier-panel.tsx#L114) |
 | GET | `unified-communication-history` | 查询/历史/能力 | [unifiedCommunicationGet:36](../../lib/unified-communication-api.ts#L36) | [app/unified-communication-panel.tsx:41](../../app/unified-communication-panel.tsx#L41) |
 | POST | `unified-communication-return` | 专用业务动作 | [unifiedCommunicationPost:56](../../lib/unified-communication-api.ts#L56) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `unified-communication-save` | 保存（具体新增/修改见实现） | [unifiedCommunicationPost:56](../../lib/unified-communication-api.ts#L56) | 未找到精确静态引用；不能据此认定未使用 |

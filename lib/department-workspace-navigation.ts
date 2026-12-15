@@ -28,7 +28,7 @@ export type WorkspaceDepartmentId=typeof departmentWorkspaceGroups[number]['id']
 
 const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
  overview:['workbench','business-process','personal-tasks','reports'],
- sales:['customers','customer-projects','process-rfq','sales','customer-quotes','sales-order-entry','customer-price-archive','mail','whatsapp','communications'],
+ sales:['customers','customer-followup-queue','customer-projects','process-rfq','sales','customer-quotes','sales-order-entry','customer-price-archive','mail','whatsapp','communications'],
  service:['service','order-confirmations','factory-orders','kingdee-sales','process-complaint','completed'],
  engineering:['ie-quotes','engineering-materials','engineering-drawings','process-sample','process-engineering-change'],
  planning:['production-planning','pmc-handoff','process-material-kit','pmc','pmc-dashboard','dashboard','planning-control','orders','mine'],
@@ -43,6 +43,7 @@ const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
 };
 
 const existingNestedRoutes=[
+ {id:'customer-followup-queue',label:'客户跟进',icon:'messages',parents:['customers']},
  {id:'documents',label:'客户与内部单据',icon:'text',parents:['communications']},
  {id:'service-followups',label:'订单事项与跟进',icon:'support',parents:['service','service-workspace']},
  {id:'shipment-followups',label:'发运与签收跟进',icon:'truck',parents:['logistics-waybills']},

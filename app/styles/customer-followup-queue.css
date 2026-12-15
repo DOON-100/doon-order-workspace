@@ -1,0 +1,15 @@
+.customer-followup-queue .followup-customer {
+ display:flex;
+ flex-wrap:wrap;
+ gap:8px;
+ align-items:center;
+}
+.customer-followup-queue .followup-text {
+ min-width:190px;
+ max-width:340px;
+ white-space:pre-wrap;
+ overflow-wrap:anywhere;
+}
+.customer-followup-queue summary {cursor:pointer;color:var(--brand)}
+.customer-followup-queue [data-reminder="已逾期"] {color:var(--danger-fg)}
+.customer-followup-queue [data-reminder="今日跟进"] {color:var(--brand)}

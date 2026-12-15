@@ -8,12 +8,12 @@ import type {CustomerAccount} from '@/lib/domain';
 import type {WorkspaceNavigate} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
 import {dateTime} from './ui';
-import {CustomerWorkflowTasks} from './customer-workflow-tasks';
+import {useDirtyChange} from './use-dirty-change';
 import {CustomerWorkflowPanel} from './customer-workflow-panel';
 import {CustomerWorkflowFiles} from './customer-workflow-files';
 import './styles/customer-dossier.css';
 
-type Props={data:Data;customerId:string;onClose:()=>void;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void;initialTaskId?:string};
+type Props={data:Data;customerId:string;maintenance?:ReactNode;onClose:()=>void;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void};
 type Row=Record<string,unknown>;
 type LinkedRow={id:string;customerId:string;title:string;description:string;status:string;updatedAt:string};
 type Project=LinkedRow&{code:string;dueDate:string};
@@ -82,35 +82,48 @@ function Section<T>({title,state,reload,onOpen,children}:{title:string;state:Sec
  return <section className="panel dossier-section" aria-label={title}>
   <div className="dossier-section-heading"><h3>{title}{state.status==='ready'&&<span className="dossier-count">{state.items.length} 条可见记录</span>}</h3><div className="dossier-actions"><Button type="button" size="sm" variant="ghost" disabled={state.status==='loading'} onClick={reload} aria-label={'重新读取'+title}><RefreshCw size={14}/>刷新</Button><Button type="button" size="sm" variant="outline" onClick={onOpen}>查看{title}<ArrowRight size={14}/></Button></div></div>
   <div aria-live="polite">
-   {state.status==='loading'?<p className="dossier-state" role="status">正在读取{title}…</p>:state.status==='denied'||state.status==='error'?<div className={'dossier-state dossier-state-'+state.status} role={state.status==='error'?'alert':'status'}><b>{state.status==='denied'?'访问范围未确认':'读取未完成'}</b><p>{state.message}</p><span>本区尚未取得完整结果。</span></div>:state.status==='ready'&&(state.items.length?children(state.items):<p className="dossier-state">当前可访问范围内，暂无关联此客户的{title}记录。</p>)}
+   {state.status==='loading'?<p className="dossier-state" role="status">正在读取{title}…</p>:state.status==='denied'||state.status==='error'?<div className={'dossier-state dossier-state-'+state.status} role={state.status==='error'?'alert':'status'}><b>{state.status==='denied'?'访问范围未确认':'读取未完成'}</b><p>{state.message}</p><span>本区尚未取得完整结果。</span></div>:state.status==='ready'&&(state.items.length?children(state.items):<p className="dossier-state">暂无{title}记录</p>)}
   </div>
  </section>;
 }
 
-function DossierContent({data,customer,onClose,onNavigate,onDirtyChange,initialTaskId}:{data:Data;customer:CustomerAccount;onClose:()=>void;onNavigate:WorkspaceNavigate;onDirtyChange?:(dirty:boolean)=>void;initialTaskId?:string}){
- const [workflowDirty,setWorkflowDirty]=useState(false),[fileDirty,setFileDirty]=useState(false),[taskDirty,setTaskDirty]=useState(false);
- useEffect(()=>{onDirtyChange?.(workflowDirty||fileDirty||taskDirty);},[workflowDirty,fileDirty,taskDirty,onDirtyChange]);
- useEffect(()=>()=>onDirtyChange?.(false),[onDirtyChange]);
+function DossierContent({data,customer,onClose,onNavigate,onDirtyChange,maintenance}:Omit<Props,'customerId'>&{customer:CustomerAccount}){
+ const [workflowDirty,setWorkflowDirty]=useState(false),[fileDirty,setFileDirty]=useState(false);
+ useDirtyChange(workflowDirty||fileDirty,onDirtyChange);
+ const [showRelated,setShowRelated]=useState(false);
+ const needsCheck=/待核查|待核对/.test(customer.notes||'');
+ const directory=customer.directory;
+ return <div className="customer-dossier">
+  <div className="dossier-heading"><div><Button type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><h2>{customer.customer}</h2></div><span className={'dossier-badge '+(customer.active?'':'dossier-badge-muted')}>{customer.active?'有效客户':'已停用 · 记录保留'}</span></div>
+  <section className="panel dossier-section" aria-label="客户基础信息">
+   <div className="dossier-section-heading"><h3>客户基础信息</h3>{maintenance}</div>
+   <dl className="dossier-basics"><div><dt>客户编号</dt><dd>{customer.customerCode||'未填写'}</dd></div><div><dt>国家 / 地区</dt><dd>{directory?.country||'待核查'}</dd></div><div><dt>客户等级</dt><dd>{directory?.grade||'待核查'}</dd></div><div><dt>品质要求</dt><dd>{directory?.qualityGrade||'待核查'}</dd></div><div><dt>产品难度</dt><dd>{directory?.productDifficulty||'待核查'}</dd></div><div><dt>客户分组</dt><dd>{directory?.bucket||'待核查'}</dd></div><div><dt>重点关注</dt><dd>{directory?.focus===true?'是':directory?.focus===false?'否':'待核查'}</dd></div><div><dt>登记日期（原始资料）</dt><dd>{directory?.registeredOn||'待核查'}</dd></div><div><dt>交接日期（原始资料）</dt><dd>{directory?.handoffOn||'待核查'}</dd></div><div><dt>业务负责人</dt><dd>{customer.salesName||'未填写'}</dd></div><div><dt>客服负责人</dt><dd>{customer.serviceName||'未填写'}</dd></div><div><dt>PMC 负责人</dt><dd>{customer.pmcName||'未填写'}</dd></div><div><dt>系统建档时间</dt><dd>{dateTime(customer.createdAt)}</dd></div><div><dt>最近更新</dt><dd>{dateTime(customer.updatedAt)}</dd></div></dl><div className={'dossier-notes '+(needsCheck?'dossier-notes-pending':'')}><h4>{needsCheck?'待核查备注 / 客户备注':'客户备注'}</h4><p className="dossier-text">{customer.notes||'暂无备注'}</p></div></section>
+  <CustomerWorkflowPanel data={data} customer={customer} onDirtyChange={setWorkflowDirty}/>
+  <CustomerWorkflowFiles data={data} customerId={customer.id} onDirtyChange={setFileDirty}/>
+  <div className="dossier-actions">
+   <Button type="button" variant="outline" aria-expanded={showRelated} onClick={()=>setShowRelated(value=>!value)}>{showRelated?'收起':'查看'}关联项目、客服记录与报价</Button>
+   <Button type="button" variant="ghost" onClick={()=>onNavigate('customer-followup-queue',{customerId:customer.id})}>前往客户跟进<ArrowRight size={15}/></Button>
+  </div>
+  {showRelated&&<RelatedRecords data={data} customer={customer} onNavigate={onNavigate}/>}
+ </div>;
+}
+
+function RelatedRecords({data,customer,onNavigate}:Pick<Props,'data'|'onNavigate'>&{customer:CustomerAccount}){
  const projects=useSection('customer-project-data','projects',customer.id,toProject,data.revision);
  const service=useSection('service-data','records',customer.id,toService,data.revision);
  const communication=useSection('unified-communication-data','items',customer.id,toCommunication,data.revision);
  const quoteAllowed=data.customerQuoteAccess===true;
  const showIntegrationDetail=['admin','programmer'].includes(data.me.role);
- const needsCheck=/待核查|待核对/.test(customer.notes||'');
- const directory=customer.directory;
- return <div className="customer-dossier">
-  <div className="dossier-heading"><div><Button type="button" variant="ghost" size="sm" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><p className="dossier-eyebrow">统一客户档案</p><h2>{customer.customer}</h2><p className="dossier-muted">通用资料、联系方式、跟进与交接在同一客户档案留存，按现有权限读取和维护。</p></div><span className={'dossier-badge '+(customer.active?'':'dossier-badge-muted')}>{customer.active?'有效客户':'已停用 · 记录保留'}</span></div>
-  <section className="panel dossier-section" aria-label="客户基础信息"><h3>客户基础信息</h3><dl className="dossier-basics"><div><dt>正式客户编码</dt><dd>{customer.customerCode||'未填写'}</dd></div><div><dt>国家 / 地区</dt><dd>{directory?.country||'待核查'}</dd></div><div><dt>客户等级</dt><dd>{directory?.grade||'待核查'}</dd></div><div><dt>品质要求</dt><dd>{directory?.qualityGrade||'待核查'}</dd></div><div><dt>产品难度</dt><dd>{directory?.productDifficulty||'待核查'}</dd></div><div><dt>客户分组</dt><dd>{directory?.bucket||'待核查'}</dd></div><div><dt>重点关注</dt><dd>{directory?.focus===true?'是':directory?.focus===false?'否':'待核查'}</dd></div><div><dt>登记日期（原始资料）</dt><dd>{directory?.registeredOn||'待核查'}</dd></div><div><dt>交接日期（原始资料）</dt><dd>{directory?.handoffOn||'待核查'}</dd></div><div><dt>业务负责人</dt><dd>{customer.salesName||'未填写'}</dd></div><div><dt>客服负责人</dt><dd>{customer.serviceName||'未填写'}</dd></div><div><dt>PMC 负责人</dt><dd>{customer.pmcName||'未填写'}</dd></div><div><dt>系统建档时间</dt><dd>{dateTime(customer.createdAt)}</dd></div><div><dt>最近更新</dt><dd>{dateTime(customer.updatedAt)}</dd></div></dl><p className="dossier-muted">登记及交接日期按原始资料核对填写，系统建档时间单独记录。</p><div className={'dossier-notes '+(needsCheck?'dossier-notes-pending':'')}><h4>{needsCheck?'待核查备注 / 客户备注':'客户备注'}</h4><p className="dossier-text">{customer.notes||'暂无备注'}</p></div></section>
-  <CustomerWorkflowTasks data={data} customerId={customer.id} initialTaskId={initialTaskId} onDirtyChange={setTaskDirty}/><CustomerWorkflowPanel data={data} customer={customer} onDirtyChange={setWorkflowDirty}/><CustomerWorkflowFiles data={data} customerId={customer.id} onDirtyChange={setFileDirty}/>
+ return <>
   <Section title="前期开发" state={projects.state} reload={projects.reload} onOpen={()=>onNavigate('customer-projects',{customerId:customer.id})}>{items=><><ul className="dossier-list">{items.slice(0,8).map(row=><li key={row.id}><div className="dossier-record-heading"><h4>{row.title||'未填写项目标题'}</h4><span className="dossier-badge">{projectStatuses[row.status]||'状态待核对'}</span></div><p className="dossier-meta">{row.code||'未填写项目编号'}{row.dueDate&&<> · 计划日期 {row.dueDate}</>} · 更新 {dateTime(row.updatedAt)}</p><SummaryText value={row.description}/><Button variant="outline" size="sm" onClick={()=>onNavigate('customer-projects',{customerId:customer.id,projectId:row.id,tab:'directory'})}>查看此项目</Button></li>)}</ul>{items.length>8&&<p className="dossier-muted">此处显示最近更新的 8 条，其余请进入客户项目查看。</p>}</>}</Section>
-  <Section title="客服档案与跟进" state={service.state} reload={service.reload} onOpen={()=>onNavigate('service',{customerId:customer.id})}>{items=><><ul className="dossier-list">{serviceSummaryRows(items).map(row=><li key={row.id}><div className="dossier-record-heading"><h4>{row.title||'未填写记录标题'}</h4><span className="dossier-badge">{serviceStatuses[row.status]||'状态待核对'}</span></div><p className="dossier-meta">{serviceTypes[row.type]||'其他记录'} · 更新 {dateTime(row.updatedAt)}{row.nextFollowUp&&<> · 下次跟进 {row.nextFollowUp}</>}</p>{row.contact.length>0&&<dl className="dossier-contacts">{row.contact.map(field=><div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}<SummaryText value={row.description}/><Button variant="outline" size="sm" onClick={()=>onNavigate('service',{customerId:customer.id,recordId:row.id})}>查看此记录</Button></li>)}</ul>{items.length>12&&<p className="dossier-muted">此处优先显示客户联系档案及最近跟进，共 12 条，其余请进入客服工作台查看。</p>}</>}</Section>
+  <Section title="客服业务记录" state={service.state} reload={service.reload} onOpen={()=>onNavigate('service',{customerId:customer.id})}>{items=><><ul className="dossier-list">{serviceSummaryRows(items).map(row=><li key={row.id}><div className="dossier-record-heading"><h4>{row.title||'未填写记录标题'}</h4><span className="dossier-badge">{serviceStatuses[row.status]||'状态待核对'}</span></div><p className="dossier-meta">{serviceTypes[row.type]||'其他记录'} · 更新 {dateTime(row.updatedAt)}{row.nextFollowUp&&<> · 下次跟进 {row.nextFollowUp}</>}</p>{row.contact.length>0&&<dl className="dossier-contacts">{row.contact.map(field=><div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}<SummaryText value={row.description}/><Button variant="outline" size="sm" onClick={()=>onNavigate('service',{customerId:customer.id,recordId:row.id})}>查看此记录</Button></li>)}</ul>{items.length>12&&<p className="dossier-muted">此处优先显示客户联系档案及最近跟进，共 12 条，其余请进入客服工作台查看。</p>}</>}</Section>
   <Section title="统一沟通" state={communication.state} reload={communication.reload} onOpen={()=>onNavigate('communications',{customerId:customer.id})}>{items=><><p className="dossier-muted">人工录入内容与内部草稿；草稿不代表已发送。{showIntegrationDetail&&' 邮件、WhatsApp 和 AI 尚未接通。'}</p><ul className="dossier-list">{items.slice(0,8).map(row=><li key={row.id}><div className="dossier-record-heading"><h4>{row.title||'未填写沟通标题'}</h4><span className="dossier-badge">{communicationStatuses[row.status]||'状态待核对'}</span></div><p className="dossier-meta">{channels[row.channel]||'其他'} · {row.occurredAt?dateTime(row.occurredAt):'未填写沟通时间'} · 更新 {dateTime(row.updatedAt)}</p>{row.requiresRecheck&&<p className="dossier-review-note">原文已变更，需重新核对草稿。</p>}<h5>录入的原文</h5><SummaryText value={row.description} label="原文"/>{row.draftText&&<div className="dossier-draft"><h5>内部草稿 · 未发送</h5><SummaryText value={row.draftText} label="草稿"/></div>}<Button variant="outline" size="sm" onClick={()=>onNavigate('communications',{customerId:customer.id,recordId:row.id})}>查看此沟通</Button></li>)}</ul>{items.length>8&&<p className="dossier-muted">此处显示最近更新的 8 条，其余请进入统一沟通查看。</p>}</>}</Section>
-  <section className="panel dossier-section" aria-label="报价与附件入口"><h3>报价与附件</h3><p className="dossier-muted">按当前客户直接查看对应报价与附件，所有功能沿用当前账号授权。</p><div className="dossier-actions dossier-module-links">{quoteAllowed&&<Button type="button" variant="outline" onClick={()=>onNavigate('customer-quotes',{customerId:customer.id})}>查看客户报价<ArrowRight size={14}/></Button>}<Button type="button" variant="outline" onClick={()=>onNavigate('customer-projects',{customerId:customer.id})}>查看项目附件<ArrowRight size={14}/></Button><Button type="button" variant="outline" onClick={()=>onNavigate('service',{customerId:customer.id})}>查看客服附件<ArrowRight size={14}/></Button></div>{!quoteAllowed&&<p className="dossier-muted">当前账号未开放客户报价入口。</p>}</section>
- </div>;
+  <section className="panel dossier-section" aria-label="报价与附件入口"><h3>报价与附件</h3><div className="dossier-actions dossier-module-links">{quoteAllowed&&<Button type="button" variant="outline" onClick={()=>onNavigate('customer-quotes',{customerId:customer.id})}>查看客户报价<ArrowRight size={14}/></Button>}<Button type="button" variant="outline" onClick={()=>onNavigate('customer-projects',{customerId:customer.id})}>查看项目附件<ArrowRight size={14}/></Button><Button type="button" variant="outline" onClick={()=>onNavigate('service',{customerId:customer.id})}>查看客服附件<ArrowRight size={14}/></Button></div>{!quoteAllowed&&<p className="dossier-muted">当前账号未开放客户报价入口。</p>}</section>
+ </>;
 }
 
-export function CustomerDossierPanel({data,customerId,onClose,onNavigate,onDirtyChange,initialTaskId}:Props){
+export function CustomerDossierPanel({data,customerId,onClose,...rest}:Props){
  const customer=data.customerAccounts?.find(row=>row.id===customerId);
  if(!customer||!data.me.active)return <section className="panel dossier-section"><Button type="button" variant="outline" onClick={onClose}><ArrowLeft size={15}/>返回客户清单</Button><p className="dossier-state">当前客户不在可见清单内，或登录账号已停用。请刷新客户清单后核对。</p></section>;
- return <DossierContent key={`${data.me.id}:${customer.id}`} data={data} customer={customer} onClose={onClose} onNavigate={onNavigate} onDirtyChange={onDirtyChange} initialTaskId={initialTaskId}/>;
+ return <DossierContent key={`${data.me.id}:${customer.id}`} data={data} customer={customer} onClose={onClose} {...rest}/>;
 }

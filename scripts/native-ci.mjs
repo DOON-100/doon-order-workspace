@@ -13,7 +13,7 @@ export const suites = {
   engineering: ['run-domain engineering', 'drawing-deadline', 'original-file-preview-dialog', 'pdf-original-preview'],
   quotes: ['run-ie', 'customer-quote-template-cases', 'customer-quote-write-grants', 'customer-service-quote-readonly', 'quote-request-cases', 'ie-quote-selection', 'ie-source-formula', 'customer-price-archive-ui'],
   suppliers: ['supplier-import', 'supplier-operations', 'supplier-workspace', 'supplier-workspace-preservation', 'kingdee-supplier-catalog', 'kingdee-supplier-catalog-ui'],
-  service: ['service-order-customer-keys', 'customer-workflow', 'customer-workflow-json', 'customer-workflow-quote-files', 'customer-workflow-tasks', 'unified-communication'],
+  service: ['service-order-customer-keys', 'customer-directory', 'customer-master-scope', 'customer-workflow-tasks-ui', 'customer-workflow', 'customer-workflow-json', 'customer-workflow-quote-files', 'customer-workflow-tasks', 'unified-communication'],
   collaboration: ['business-followup', 'handoff-business', 'handoff-audit-isolation', 'project-collaboration-ui'],
   finished: ['finished-supplier', 'finished-department-ui'],
   sales: ['sales-order-entry', 'sales-order-entry-api', 'sales-order-sources-cases', 'sales-color-fields', 'kingdee-sales-cases', 'kingdee-sales-source-import'],
@@ -31,7 +31,7 @@ const areas = {
   engineering: /^(engineering-(drawing|sop)|drawing-deadline)/,
   quotes: /^(ie-|customer-(quote|price)|quote-request|excel-clipboard$)/,
   suppliers: /^(supplier-(import|operations|workspace)|kingdee-supplier)/,
-  service: /^(customer-workflow|unified-communication|service-(followup|workspace|order))/,
+  service: /^(customer-(workflow|directory|dossier|followup-queue)|unified-communication|service-(followup|workspace|order))/,
   collaboration: /^(business-followup|project-collaboration|handoff-business)/,
   finished: /^finished-(supplier|department)/,
   sales: /^(sales-(color|order)|kingdee-sales|excel-clipboard$)/,
@@ -67,6 +67,7 @@ export function selectTests(files) {
     if (!matches.length) return full('公共代码或尚未登记模块');
     matches.forEach(key => selected.add(key));
     if (name === 'mes-pmc-metrics') selected.add('planning');
+    if (name === 'customer-followup-queue') selected.add('projects');
     if (name.startsWith('customer-project-finance')) selected.add('receivables');
     if (name.startsWith('ie-quote-handoff')) selected.add('engineering');
   }

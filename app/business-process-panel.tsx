@@ -10,7 +10,7 @@ type Entry={label:string;view:string;tab?:string};
 type Stage={id:string;title:string;department:string;input:string;output:string;gate:string;entries:Entry[];parallel?:boolean};
 const task=(label:string,tab:string):Entry=>({label,view:'process-workspace',tab});
 const stages:Stage[]=[
- {id:'S01',title:'市场与客户开发',department:'业务 → 客服',input:'客户线索、沟通记录与历史合作资料',output:'客户责任归属、开发项目与下一次跟进',gate:'客户身份、联系人和需求来源明确。',entries:[{label:'客户责任清单',view:'customers'},{label:'客户项目开发',view:'customer-projects'}]},
+ {id:'S01',title:'市场与客户开发',department:'业务 → 客服',input:'客户线索、沟通记录与历史合作资料',output:'客户责任归属、开发项目与下一次跟进',gate:'客户身份、联系人和需求来源明确。',entries:[{label:'客户管理',view:'customers'},{label:'客户跟进',view:'customer-followup-queue'},{label:'客户项目开发',view:'customer-projects'}]},
  {id:'S02',title:'需求与项目评估',department:'业务 / 客服 → 工程 / PMC',input:'款式、图纸、数量、质量要求与目标交期',output:'需求评估、可行性结论与待确认事项',gate:'缺失资料指定负责人；交期与工艺风险有结论。',entries:[task('询价与需求评估','rfq'),{label:'工程协作',view:'engineering-drawings'}]},
  {id:'S03',title:'报价与成本核算',department:'工程 / 采购 → 业务',input:'确认需求、BOM / 工艺、物料及外协价格依据',output:'报价版本、币种、条款与客户反馈',gate:'价格采用版本、数量口径与特殊费用可追溯。',entries:[{label:'客户报价',view:'customer-quotes'},{label:'历史报价档案',view:'customer-price-archive'}]},
  {id:'S04',title:'客户确认与订单评审',department:'业务 → 客服 → PMC',input:'客户订单、报价、PI、交期与付款条件',output:'评审结论、内部订单、风险与交接记录',gate:'款式、数量、交期、包装和特殊要求完成核对。',entries:[{label:'订单与 PI',view:'order-confirmations'},{label:'中英内部订单',view:'factory-orders'},{label:'PMC 交接',view:'pmc-handoff'}]},

@@ -10,7 +10,8 @@
 | overview | `business-process` | 页面展示，可查相关数据 | `system workspace` | 端到端总览是导航与解释；不增加跨阶段自动批准或统一完成门禁 |
 | overview | `personal-tasks` | 有相关命令 | `system workspace`、`system collaboration` | 按命令帮助核对 |
 | overview | `reports` | 有相关命令 | `system workspace` | 按命令帮助核对 |
-| sales | `customers` | 有相关命令 | `sales customers`、`sales customer-tasks`、`sales attachments`、`finance payment-terms` | 按命令帮助核对 |
+| sales | `customers` | 有相关命令 | `sales customers`、`sales attachments`、`finance payment-terms` | 按命令帮助核对 |
+| sales | `customer-followup-queue` | 有相关命令 | `sales customers`、`sales customer-tasks` | 客户档案的跟进记录、下次安排和客户任务。项目开发中的“我的客户跟进”沿用 sales followups |
 | sales | `customer-projects` | 有相关命令 | `sales projects`、`sales followups`、`sales attachments`、`engineering projects`、`finance project`、`system collaboration` | 按命令帮助核对 |
 | sales | `process-rfq` | 有相关命令 | `sales inquiries` | 按命令帮助核对 |
 | sales | `sales` | 有相关命令 | `sales orders`、`sales sources` | 按命令帮助核对 |

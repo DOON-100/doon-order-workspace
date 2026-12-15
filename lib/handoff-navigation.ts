@@ -7,7 +7,7 @@ export const handoffNavigation = [
  {id:'mail',label:'邮箱',group:'工作区',icon:'mail'},
  {id:'whatsapp',label:'WhatsApp',group:'工作区',icon:'message'},
  {id:'communications',label:'统一沟通',group:'工作区',icon:'messages'},
- {id:'customers',label:'客户清单',group:'客户业务',icon:'customer'},
+ {id:'customers',label:'客户管理',group:'客户业务',icon:'customer'},
  {id:'customer-projects',label:'前期开发',group:'客户业务',icon:'project'},
  {id:'service',label:'客户订单',group:'客户业务',icon:'orders'},
  {id:'order-confirmations',label:'客户发票',group:'客户业务',icon:'document',parent:'service'},
@@ -32,7 +32,7 @@ export const directWorkspaceNavigation = [
  {id:'ie-quotes',label:'IE 工程报价',icon:'engineering'},
  {id:'factory-orders',label:'生产订单',icon:'languages'},
  {id:'kingdee-sales',label:'金蝶销售订单',icon:'upload'},
- {id:'customers',label:'客户责任清单',icon:'customer'},
+ {id:'customers',label:'客户管理',icon:'customer'},
  {id:'ar-workspace',label:'应收账款工作空间',icon:'finance'},
  {id:'pmc-handoff',label:'PMC 交接工作台',icon:'people'},
  {id:'pmc',label:'PMC 排期总表',icon:'production'},
@@ -91,6 +91,10 @@ export function workspacePrimaryView(view:string){const department=workspaceDepa
 export function resolveWorkspaceView(requested:string,context:WorkspaceNavigationContext={}){let view=({rules:'business-rules',knowledge:'business-rules',home:'workbench',inbox:'communications',mailbox:'mail',accounts:'customers',projects:'customer-projects'} as Record<string,string>)[requested]||requested;const department=workspaceDepartment(view);if(view===department&&context.tab&&departmentTabs[department]?.some(t=>t.view===context.tab))view=context.tab;return view;}
 export function resolveWorkspaceRoute(requested:string,context:WorkspaceNavigationContext={}){
  const view=resolveWorkspaceView(requested,context);
+ if(view==='customers'){
+  const reminder=context.tab==='workflow'&&context.customerId&&context.recordId===context.customerId;
+  if(context.tab==='tasks'||reminder)return {view:'customer-followup-queue',context};
+ }
  if(view!=='mes')return {view,context};
  if(context.tab==='history'||(!context.tab&&context.orderId))return {view,context};
  return {view:'mes-dashboard',context:departmentNavigationContext(context,view)};
