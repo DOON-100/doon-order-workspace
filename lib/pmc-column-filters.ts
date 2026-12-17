@@ -1,5 +1,5 @@
 import {productTypeOf,type Order,type Report} from './domain';
-import {balance,currentStage,ownerLabel} from './ledger';
+import {balance,currentStage,normalizeOwnerLabel,ownerLabel} from './ledger';
 import {factoryName,type ProductionScope} from './manufacturing';
 import {pmcColumns,pmcValue,reviewLabels} from './pmc';
 
@@ -39,7 +39,7 @@ export function parsePmcColumnFilters(raw:string|null):PmcColumnFilters{
  const filters:PmcColumnFilters={};
  for(const [column,value] of Object.entries(parsed)){
   if(!(pmcFilterColumns as readonly string[]).includes(column)||typeof value!=='string')throw new Error('PMC列筛选包含无效字段或筛选值。');
-  filters[column as PmcFilterColumn]=value;
+  filters[column as PmcFilterColumn]=column==='owner'?normalizeOwnerLabel(value):value;
  }
  return filters;
 }

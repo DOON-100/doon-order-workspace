@@ -7,5 +7,9 @@ const columnNumber=(code:string)=>[...code].reduce((n,c)=>n*26+c.charCodeAt(0)-6
 const legacyCalculated=(code:string)=>!!code&&columnNumber(code)>=columnNumber('BJ');
 export function orderExportExtras(o:Order,additionalSourceCodes:string[]=[]){
  const excluded=new Set([...standardSourceCodes,...additionalSourceCodes]);
- return Object.fromEntries(Object.entries(o.extra||{}).filter(([key,value])=>{const code=sourceCode(key);return !excluded.has(code)&&!legacyCalculated(code)&&!standardLabels.has(sourceLabel(key))&&!(key==='圈色'&&clean(value)===clean(o.color));}));
+ return Object.fromEntries(Object.entries(o.extra||{}).filter(([key,value])=>{
+  if(key==='跟单员'&&excluded.has('B'))return false;
+  const code=sourceCode(key);
+  return !excluded.has(code)&&!legacyCalculated(code)&&!standardLabels.has(sourceLabel(key))&&!(key==='圈色'&&clean(value)===clean(o.color));
+ }));
 }

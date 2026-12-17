@@ -30,7 +30,7 @@ import {DropdownMenu,DropdownMenuContent,DropdownMenuCheckboxItem,DropdownMenuTr
 import {Progress} from '@/components/ui/progress';
 import {Input,Choice,Empty,request,type Act} from './ui';
 const ReceivingPanel=lazy(()=>import('./supplier-panel').then(module=>({default:module.SupplierPanel})));
-import {active,warehouse,currentStage,ownerLabel,balance} from '@/lib/ledger';
+import {active,warehouse,currentStage,normalizeOwnerLabel,orderOwnerDisplay,ownerLabel,balance} from '@/lib/ledger';
 const FinishedSupplierPanel=lazy(()=>import('./finished-supplier-panel').then(module=>({default:module.FinishedSupplierPanel})));
 const CollaborationPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CollaborationPanel})));
 const CustomerMasterPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CustomerMasterPanel})));
@@ -206,8 +206,12 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  useEffect(()=>{window.scrollTo({top:0,behavior:'instant'});document.querySelector(`[data-nav-id="${view}"]`)?.scrollIntoView({block:'nearest'});},[view,me?.id]);
  const action=useCallback<Act>(async(name,body)=>{setBusy(true);try{const result=await request(name,body);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:name==='commit-import'?`已合并 ${result.count||0} 条记录。`:name==='preview'?'差异预览已生成，请核对后提交。':'已保存。',error:false});return result;}catch(e){setNotice({text:(e as Error).message,error:true});throw e;}finally{setBusy(false);}},[cache]);
  const filters={q,customer,owner,status,mine:view==='mine'?'1':''};
- const baseOrders=useMemo(()=>['orders','mine','reports'].includes(view)?orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||(o.ownerUsername===owner||ownerLabel(o)===owner))&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))):[],[orders,reports,me,view,q,customer,owner,status]);
- const names=(mail:string)=>data?.members.find(m=>m.username===mail)?.name||mail||'待分配';
+ const baseOrders=useMemo(()=>['orders','mine','reports'].includes(view)?orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||ownerLabel(o)===owner)&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))):[],[orders,reports,me,view,q,customer,owner,status]);
+ const displayOwner=(o:Order)=>orderOwnerDisplay(o,o.ownerUsername&&data?.members.find(m=>m.username===o.ownerUsername)?.name);
+ const extraValue=(o:Order,key:string)=>{
+  const value=o.extra[key]||'';
+  return key==='B · 跟单员'||key==='跟单员'?normalizeOwnerLabel(value):value;
+ };
  const extraKeys=useMemo(()=>[...new Set(orders.flatMap(o=>Object.keys(o.extra||{})))].filter(key=>key!==deliveryMonthLabel),[orders]);
  const hiddenExtras=useMemo<VisibilityState>(()=>Object.fromEntries(extraKeys.map(k=>['extra:'+k,false])),[extraKeys]);
  const visibility=useMemo(()=>({...hiddenExtras,...columnChoices}),[hiddenExtras,columnChoices]);
@@ -221,7 +225,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   {accessorKey:'drawing',header:'图纸编号',size:140,cell:({row})=><><b>{row.original.drawing}</b><span className="subline">{row.original.batch||'未分批'}</span></>},
   {id:'productType',header:'产品类型',size:125,accessorFn:o=>productTypeOf(o)||'未填写',cell:({getValue})=><b>{String(getValue())}</b>},
   {id:'colorLens',header:'色号 · 镜片',size:158,accessorFn:o=>o.color+' · '+o.lens},
-  {id:'owner',header:'负责人',size:145,accessorFn:o=>o.ownerUsername?names(o.ownerUsername):ownerLabel(o)},
+  {id:'owner',header:'负责人',size:145,accessorFn:displayOwner},
   {accessorKey:'quantity',header:'订单数量',size:110,cell:({getValue})=><b>{Number(getValue()).toLocaleString()}</b>},
   {id:'packed',header:'包装入仓',size:143,accessorFn:o=>warehouse(o)??packed(o,reports),cell:({row})=><div><b>{(warehouse(row.original)??packed(row.original,reports)).toLocaleString()}</b><span className="muted"> / {row.original.quantity.toLocaleString()}</span><Progress className="h-1.5 mt-2 w-24" value={row.original.quantity?Math.min(100,100*(warehouse(row.original)??packed(row.original,reports))/row.original.quantity):0}/></div>},
   {id:'balance',header:'出货欠数',size:110,accessorFn:o=>balance(o,reports),cell:({row})=><b className={(balance(row.original,reports)??0)>0?'text-orange-700':''}>{balance(row.original,reports)?.toLocaleString()??'待核对'}</b>},
@@ -232,7 +236,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   {id:'promise',header:'回复交期',size:140,accessorFn:o=>o.promiseConfirmed?o.promisedDate:'待确认'},
   {id:'progress',header:'当前进度',size:180,accessorFn:o=>o.ledger?currentStage(o):progress(o,reports),cell:({row})=><span className={'pill '+((warehouse(row.original)??packed(row.original,reports))>row.original.quantity?'red':(warehouse(row.original)??packed(row.original,reports))>0?'green':'blue')}>{row.original.ledger?currentStage(row.original):progress(row.original,reports)}</span>},
   {id:deliveryMonthColumnId,header:deliveryMonthLabel,accessorFn:deliveryMonthOf,size:220,cell:renderDeliveryMonth},
-  ...extraKeys.map(k=>({id:'extra:'+k,header:k,accessorFn:(o:Order)=>o.extra[k]||'',size:170})),
+  ...extraKeys.map(k=>({id:'extra:'+k,header:k,accessorFn:(o:Order)=>extraValue(o,k),size:170})),
  ],[reports,data?.members,data?.losses,extraKeys,renderDeliveryMonth]);
  const visibleColumnKeys=columns.map(column=>column.id||('accessorKey' in column?String(column.accessorKey):'')).filter(key=>visibility[key]!==false);
  const orderFilterValues=useCallback((o:Order)=>visibleColumnKeys.map(key=>{
@@ -241,7 +245,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
    case 'drawing':return [o.drawing,o.batch||'未分批'].join(' · ');
    case 'productType':return productTypeOf(o)||'未填写';
    case 'colorLens':return o.color+' · '+o.lens;
-   case 'owner':return o.ownerUsername?names(o.ownerUsername):ownerLabel(o);
+   case 'owner':return displayOwner(o);
    case 'quantity':return o.quantity.toLocaleString();
    case 'packed':return `${(warehouse(o)??packed(o,reports)).toLocaleString()} / ${o.quantity.toLocaleString()}`;
    case 'balance':return balance(o,reports)?.toLocaleString()??'待核对';
@@ -252,7 +256,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
    case 'promise':return o.promiseConfirmed?o.promisedDate:'待确认';
    case 'progress':return o.ledger?currentStage(o):progress(o,reports);
    case deliveryMonthColumnId:return deliveryMonthOf(o);
-   default:return key.startsWith('extra:')?o.extra[key.slice(6)]||'':'';
+   default:return key.startsWith('extra:')?extraValue(o,key.slice(6)):'';
   }
  }),[visibleColumnKeys.join('|'),reports,data?.members,data?.losses]);
  const columnModel=useExcelColumnFilters(baseOrders,orderFilterValues),filtered=columnModel.rows;

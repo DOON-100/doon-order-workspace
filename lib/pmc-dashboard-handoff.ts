@@ -1,6 +1,6 @@
 import {getSoonCutoff} from './business-date';
 import type {Order, Report} from './domain';
-import {balance} from './ledger';
+import {balance,normalizeOwnerLabel} from './ledger';
 import {pmcValue} from './pmc';
 import type {PmcColumnFilters} from './pmc-column-filters';
 
@@ -60,6 +60,10 @@ export function consumePmcDashboardHandoff(): PmcDashboardHandoff | null {
   }
   if (!item || typeof item.createdAt !== 'number') return null;
   if (Date.now() - item.createdAt > HANDOFF_TTL_MS) return null;
+  if (typeof item.owner === 'string') item.owner = normalizeOwnerLabel(item.owner);
+  if (typeof item.columnFilters?.owner === 'string') {
+    item.columnFilters = {...item.columnFilters, owner: normalizeOwnerLabel(item.columnFilters.owner)};
+  }
   return item;
 }
 

@@ -1,6 +1,6 @@
 import type {DeliveryDateEvidence} from './delivery-date-evidence';
 import type {Order} from './domain';
-import {active,dateValue,outstanding,ownerLabel,promisedDue} from './ledger';
+import {active,dateValue,normalizeOwnerLabel,outstanding,ownerLabel,promisedDue} from './ledger';
 
 export const deliveryDashboardLabels={
  'customer-overdue':'客户交期逾期',
@@ -34,7 +34,8 @@ export function deliveryBusinessDate(asOf:string){
 }
 
 export function filterDeliveryDashboardOrders(orders:readonly Order[],{customer,owner,month}:DashboardScope){
- return orders.filter(order=>active(order)&&(!customer||order.customer===customer)&&(!owner||ownerLabel(order)===owner)&&(!month||promisedDue(order).startsWith(month)));
+ const label=normalizeOwnerLabel(owner);
+ return orders.filter(order=>active(order)&&(!customer||order.customer===customer)&&(!label||ownerLabel(order)===label)&&(!month||promisedDue(order).startsWith(month)));
 }
 
 export function deliveryDashboardRows(orders:readonly Order[],asOf:string,evidence:Readonly<Record<string,DeliveryDateEvidence>>={}):DeliveryDashboardRow[]{

@@ -5,6 +5,7 @@ import {spawn,execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import * as XLSX from 'xlsx';
 const {chromium}=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
+const ownersOnly=process.argv.includes('--owners-only');
 const root=await fs.mkdtemp(path.resolve('test-output/pmc-browser-')),dist=path.resolve(process.env.DOON_TEST_DIST||'test-output/pmc-build'),origin='http://127.0.0.1:18791',env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_KINGDEE_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:root,DOON_HOST:'127.0.0.1',DOON_PORT:'18791',DOON_NO_AUTO_BACKUP:'1'};
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe'});
 const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1];
@@ -12,18 +13,93 @@ const server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'p
 let browser,cookie='';const checks=[],errors=[];const pass=s=>{checks.push(s);console.log('PASS '+s);};
 async function api(route,body){const res=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(res.headers.get('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];const d=await res.json();assert.equal(res.status,200,JSON.stringify(d));return d;}
 async function eventually(fn){for(let i=0;i<50;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100));}assert.fail('Condition not met');}
+async function checkOwnerGrouping(page){
+ const owner=page.getByLabel('PMC跟单员',{exact:true});
+ const status=page.locator('.pmc-sheet-status');
+ const waitCount=count=>status.getByText(String(count),{exact:true}).waitFor();
+ async function checkRows(count){
+  await waitCount(count);
+  assert.deepEqual(await owner.getByRole('option',{name:/^tina$/i}).allTextContents(),['TINA']);
+  const column=await page.getByRole('columnheader',{name:'跟单员',exact:true}).evaluate(th=>th.cellIndex);
+  const rows=page.locator('.pmc-sheet tr[data-line-id]');
+  await rows.first().waitFor();
+  assert.deepEqual([...new Set(await rows.evaluateAll((list,index)=>list.map(row=>row.cells[index].innerText),column))],['TINA']);
+ }
+ const before=await api('workspace/data');
+ const ids=before.orders.filter(o=>o.ledger.sourceRow<=1174&&o.ledger.sourceRow%2).map(o=>o.id);
+ assert.equal(ids.length,585);
+ assert.deepEqual(await owner.getByRole('option',{name:/^tina$/i}).allTextContents(),['TINA']);
+ await owner.selectOption('TINA');
+ await checkRows(ids.length);
+ await owner.selectOption('');
+ await waitCount(1171);
+ await page.getByRole('button',{name:'筛选跟单员',exact:true}).click();
+ const menu=page.getByRole('dialog',{name:'筛选跟单员',exact:true});
+ await menu.getByLabel('搜索跟单员筛选值',{exact:true}).fill('tina');
+ const options=menu.getByRole('button',{name:/^tina$/i});
+ assert.deepEqual(await options.allTextContents(),['TINA']);
+ await options.click();
+ await checkRows(ids.length);
+ const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'导出当前总表',exact:true}).click()]);
+ const book=XLSX.read(await fs.readFile(await download.path()));
+ const exported=XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]]);
+ assert.deepEqual(exported.map(row=>row['_明细编号']).sort(),ids.sort());
+ assert.deepEqual([...new Set(exported.map(row=>row['跟单员']))],['TINA']);
+ pass('三种大小写的跟单员在工具栏、列筛选和导出中均归为 TINA，585 条厂内明细无遗漏或重复');
+ for(const [scope,route,count] of [['厂内自制','/pmc',585],['成品外发','/finished-outsourcing',3]]){
+  await page.goto(origin+'/pmc-dashboard');
+  await page.getByRole('button',{name:'全部时间',exact:true}).click();
+  await page.getByRole('group',{name:'生产范围'}).getByRole('button',{name:scope,exact:true}).click();
+  const rank=page.locator('.pmc-dash-hbar').filter({has:page.getByText(/^tina$/i)});
+  await rank.first().waitFor();
+  assert.deepEqual(await rank.locator('.pmc-dash-hbar-name').allTextContents(),['TINA']);
+  assert.equal(await rank.getAttribute('title'),`点击查看「TINA」对应的 ${count} 条明细`);
+  await rank.click();
+  await page.waitForURL(url=>url.pathname===route);
+  await checkRows(count);
+  assert.equal(await owner.inputValue(),'TINA');
+ }
+ await page.goto(origin+'/orders');
+ await page.getByLabel('负责人筛选',{exact:true}).click();
+ const orderOptions=page.getByRole('option',{name:/^tina$/i});
+ await orderOptions.first().waitFor();
+ assert.deepEqual(await orderOptions.allTextContents(),['TINA']);
+ await orderOptions.click();
+ await page.locator('.panel-tools').getByText('588 条',{exact:true}).waitFor();
+ assert.deepEqual((await api('workspace/data')).orders,before.orders);
+ pass('排期看板厂内、外发各只列一个 TINA，点击回查条数与看板一致；动态订单负责人选项一致且原始明细未改');
+}
 try{
  for(let i=0;i<50;i++){try{if((await fetch(origin+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
  await api('auth/login',{username:'admin',password:initial});await api('auth/password',{currentPassword:initial,password:'PMC-Test-Admin-2026!'});
  for(const username of ['candy_test','tina_test'])await api('auth/accounts',{username,name:username==='candy_test'?'Candy 验收':'Tina 验收',role:'pmc',password:'PMC-Test-Initial-2026!',customers:[]});
- await api('auth/accounts',{username:'sales_test',name:'销售验收',role:'sales',password:'PMC-Test-Initial-2026!',customers:['C00']});
+ await api('auth/accounts',{username:'sales_test',name:'销售验收',role:'sales',password:'PMC-Test-Initial-2026!',orderScope:'assigned',customers:['C00']});
  const sheet={I3:{t:'s',v:'订单号'},M3:{t:'s',v:'订单数量'},BF3:{t:'s',v:'包装入仓数量'}};
  for(let row=4;row<1175;row++)for(const [col,v] of Object.entries({B:row%2?'TINA':'CANDY',C:'C00',I:'2026-TEST-'+String(Math.floor((row-4)/3)+1).padStart(3,'0'),J:'DN'+(2100+Math.floor((row-4)/3)),L:'C'+((row-4)%3+1),H:'太阳片',M:50,N:50,T:'2026-09-25',U:'2026-09-24',AB:'待电镀回货后进入包装。',AC:'2026-09-15',AD:'2026-09-16',AE:'2026-09-16',AF:'2026-09-17',BF:0}))sheet[col+row]={t:typeof v==='number'?'n':'s',v};
  sheet.BF5={t:'n',v:50};sheet.BD6={t:'n',v:50};sheet.BF6={t:'n',v:20};delete sheet.AC7;sheet.AC8={t:'s',v:'-'};
- sheet['!ref']='A1:BF1174';const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'动态表');const form=new FormData();form.set('file',new File([XLSX.write(book,{type:'buffer',bookType:'xlsx'})],'PMC验收虚拟订单.xlsx'));form.set('mode','active');let job=await api('workspace/ledger-preview',form);while(job.status!=='已完成')job=await api('workspace/ledger-commit',{id:job.id,offset:job.offset});
+ sheet.C9={t:'s',v:'C01'};
+ for(const [i,name] of ['tina','Tina','TINA'].entries()){
+  sheet['B'+(5+i*2)]={t:'s',v:name};
+  const row=1175+i;
+  for(const col of ['C','J','L','H','M','N','T','U','BF'])sheet[col+row]=sheet[col+(7+i)];
+  sheet['A'+row]={t:'s',v:'合成外发厂'};
+  sheet['B'+row]={t:'s',v:name};
+  sheet['I'+row]={t:'s',v:'TEST-EXTERNAL-'+i};
+ }
+ sheet['!ref']='A1:BF1177';const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'动态表');const form=new FormData();form.set('file',new File([XLSX.write(book,{type:'buffer',bookType:'xlsx'})],'PMC验收虚拟订单.xlsx'));form.set('mode','active');let job=await api('workspace/ledger-preview',form);while(job.status!=='已完成')job=await api('workspace/ledger-commit',{id:job.id,offset:job.offset});
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']});
  async function login(name){const context=await browser.newContext({viewport:{width:1600,height:1080}}),page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin);await page.getByLabel('登录账号',{exact:true}).fill(name);await page.getByLabel('登录密码',{exact:true}).fill('PMC-Test-Initial-2026!');await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByLabel('当前密码',{exact:true}).fill('PMC-Test-Initial-2026!');await page.getByLabel('新密码',{exact:true}).fill('PMC-Test-Personal-2026!');await page.getByLabel('确认新密码',{exact:true}).fill('PMC-Test-Personal-2026!');await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/password'&&r.ok()),page.getByRole('button',{name:'保存密码并进入',exact:true}).click()]);await page.getByRole('button',{name:'保存密码并进入',exact:true}).waitFor({state:'hidden'});await page.goto(origin+'/pmc');return {context,page};}
  const {context,page}=await login('candy_test');await page.getByRole('heading',{name:'PMC 排期总表',exact:true}).waitFor();assert.equal(new URL(page.url()).pathname,'/pmc');await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();pass('PMC账号登录后打开排期总表，共1171条明细');
+ await checkOwnerGrouping(page);
+ const sales=await login('sales_test');
+ await sales.page.getByLabel('PMC跟单员',{exact:true}).selectOption('TINA');
+ await sales.page.locator('.pmc-sheet-status').getByText('584',{exact:true}).waitFor();
+ assert(await sales.page.getByRole('button',{name:/^原表5行 PMC排期/}).isDisabled());
+ await sales.page.getByRole('button',{name:'清除筛选',exact:true}).click();
+ pass('按客户授权的只读账号仅能筛出 584 条 TINA 明细，不能修改排期');
+ if(!ownersOnly){
+ await page.goto(origin+'/pmc');
+ await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();
  const table=page.locator('.pmc-sheet'),row4=table.locator('tr[data-line-id]').first();assert.match(await row4.innerText(),/^4\s/);if(Math.round((await row4.boundingBox()).height)!==76)console.log(await row4.evaluate(el=>[...el.cells].map(c=>({text:c.innerText.slice(0,20),height:c.getBoundingClientRect().height,padding:getComputedStyle(c).padding,child:[...c.children].map(x=>({tag:x.tagName,height:x.getBoundingClientRect().height,line:getComputedStyle(x).lineHeight,margin:getComputedStyle(x).margin}))}))));assert.equal(Math.round((await row4.boundingBox()).height),76);assert((await table.locator('tr[data-line-id]').count())<=28);
  const stageFilter=page.getByLabel('PMC当前工序',{exact:true});
  await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);
@@ -87,13 +163,15 @@ try{
  await page.getByRole('button',{name:'选此订单',exact:true}).first().click();await page.getByRole('button',{name:'批量排期 / 备注',exact:true}).click();await page.getByLabel('批量修改字段',{exact:true}).selectOption('AB');await page.getByLabel('批量修改内容',{exact:true}).fill('9月17日供应商复期');assert.equal(await page.locator('.pmc-batch-preview tbody tr').count(),3);await page.getByRole('button',{name:'确认保存 3 条',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});state=await api('workspace/data');assert.equal(state.orders.filter(o=>o.notes.includes('9月17日供应商复期')).length,3);pass('按订单选3行，预览后批量追加备注只修改指定行');
  await page.getByRole('button',{name:'待处理原表5行',exact:true}).click();await page.getByLabel('待处理原因',{exact:true}).fill('等电镀仓核对数量');await page.getByRole('button',{name:'保存待处理',exact:true}).click();await eventually(async()=>/待处理\s*1/.test(await page.locator('.pmc-counts').innerText()));await page.getByRole('button',{name:'回到上次位置',exact:true}).click();await page.getByText('等电镀仓核对数量',{exact:true}).waitFor();pass('待处理必须记录原因，继续核对可回到上次位置');
  const tina=await login('tina_test');await tina.page.getByRole('heading',{name:'PMC 排期总表',exact:true}).waitFor();assert.match(await tina.page.locator('.pmc-review-card').innerText(),/开始第一轮核对/);assert.match(await tina.page.locator('.pmc-peer-progress').innerText(),/Candy 验收/);pass('Tina首页独立核对进度，可见Candy进度概要');
- const sales=await login('sales_test');await sales.page.getByRole('heading',{name:'权限受限',exact:true}).waitFor();assert(await sales.page.getByRole('button',{name:/^原表4行 PMC排期/}).isDisabled());pass('销售进入总表显示彩色只读提醒，编辑入口禁用');
+ await sales.page.getByRole('heading',{name:'权限受限',exact:true}).waitFor();assert(await sales.page.getByRole('button',{name:/^原表4行 PMC排期/}).isDisabled());pass('销售进入总表显示彩色只读提醒，编辑入口禁用');
  await chooseColumn('原行号','5',sales.page,'5');await eventually(async()=>await sales.page.locator('.pmc-sheet tr[data-line-id]').count()===1);assert.match(await sales.page.locator('.pmc-sheet tr[data-line-id]').innerText(),/^5\s/);assert(await sales.page.getByRole('button',{name:/^原表5行 PMC排期/}).isDisabled());await sales.page.getByRole('button',{name:'清除筛选',exact:true}).click();pass('只读成员可按表头筛选，筛选不开放编辑权限');
  await page.getByRole('button',{name:'清除筛选',exact:true}).click();await page.locator('.pmc-scroll').evaluate(el=>{el.scrollTop=0;el.scrollLeft=0;});
  const rowHeights=await table.locator('tr[data-line-id]').evaluateAll(rows=>rows.map(r=>Math.round(r.getBoundingClientRect().height)));assert(rowHeights.every(h=>h===76),JSON.stringify(rowHeights));
  await page.route('**/api/workspace/pmc-save',route=>route.abort());await page.getByRole('button',{name:/^原表4行 PMC排期/}).click();await page.getByLabel('编辑 4 PMC排期',{exact:true}).fill('2026-09-29');await page.getByLabel('编辑 4 PMC排期',{exact:true}).press('Tab');await page.getByText('单元格未保存',{exact:false}).waitFor();assert.match(await page.locator('.pmc-conflict').innerText(),/2026-09-29/);await page.getByRole('button',{name:'动态订单总表',exact:false}).click();assert.equal(new URL(page.url()).pathname,'/pmc');await page.unroute('**/api/workspace/pmc-save');await page.getByRole('button',{name:'已核对，保存我的输入',exact:true}).click();await page.locator('.pmc-conflict').waitFor({state:'hidden'});state=await api('workspace/data');assert.equal(state.orders.find(o=>o.id===a.id).plannedDate,'2026-09-29');pass('断网保存失败保留输入，阻止离页，恢复后可重新保存');
  await page.screenshot({path:path.join(root,'pmc-overview.png'),fullPage:true});await page.getByRole('button',{name:'专注表格',exact:true}).click();await page.screenshot({path:path.join(root,'pmc-focus.png'),fullPage:true});await page.locator('.pmc-scroll').evaluate(el=>el.scrollLeft=el.scrollWidth);await page.screenshot({path:path.join(root,'pmc-dates-review.png'),fullPage:true});assert.deepEqual(errors,[]);pass('核对和待处理行保持固定高度，专注模式与页面无浏览器运行错误');
- await fs.writeFile('test-output/pmc-browser-result.json',JSON.stringify({passed:checks.length,checks,root,at:new Date().toISOString()},null,2));console.log(JSON.stringify({root,passed:checks.length}));
+ }
+ assert.deepEqual(errors,[]);
+ await fs.writeFile(ownersOnly?path.join(root,'owners-result.json'):'test-output/pmc-browser-result.json',JSON.stringify({passed:checks.length,checks,root,at:new Date().toISOString()},null,2));console.log(JSON.stringify({root,passed:checks.length}));
 }catch(e){console.error(logs);if(browser){const page=browser.contexts()[0]?.pages()[0];if(page){await page.screenshot({path:path.join(root,'failure.png'),fullPage:true}).catch(()=>{});await fs.writeFile(path.join(root,'failure.txt'),await page.locator('body').innerText());}}console.error('Evidence: '+root);throw e;}
 finally{await browser?.close();server.kill();}
 

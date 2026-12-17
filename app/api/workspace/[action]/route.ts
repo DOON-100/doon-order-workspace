@@ -18,7 +18,7 @@ import {drawingCorrectionPost} from '@/lib/drawing-correction-api';
 import {engineeringDrawingGet,engineeringDrawingPost} from '@/lib/engineering-drawing-api';
 import {engineeringSopGet,engineeringSopPost} from '@/lib/engineering-sop-api';
 import {finishedSupplierGet,finishedSupplierPost,assertLegacyFinishedMutation} from '@/lib/finished-supplier-api';
-import {active,warehouse,balance,currentStage,ownerLabel} from '@/lib/ledger';
+import {active,warehouse,balance,currentStage,normalizeOwnerLabel,ownerLabel} from '@/lib/ledger';
 import {departmentColumns} from '@/lib/departments';
 import {operationGet,operationPost} from '@/lib/operations';
 import {syncFollowColumns} from '@/lib/ledger-edit';
@@ -247,8 +247,10 @@ function visibleWorkspaceAudit(s:State,m:Member,record:Entity,orderIds:Set<strin
  if(!quote||!canReadCustomerQuote(s,m,quote as CustomerQuote))return false;
  return parts.every(v=>v.kind==='customer_quote'?canReadCustomerQuote(s,m,v as CustomerQuote):v.kind==='customer_quote_revision'?!!v.snapshot&&canReadCustomerQuote(s,m,v.snapshot):false);
 }
-function filterOrders(orders:Order[],reports:Report[],m:Member,f:Record<string,string>){return orders.filter(o=>{
- const q=clean(f.q).toLowerCase();return o.lifecycle!=='archived'&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,productTypeOf(o)].some(v=>v.toLowerCase().includes(q)))&&(!f.customer||o.customer===f.customer)&&(!f.owner||o.ownerUsername===f.owner||ownerLabel(o)===f.owner)&&(!f.mine||!!m.username&&o.ownerUsername===m.username)&&(!f.status|| (f.status==='unfinished'?(balance(o,reports)??o.quantity)>0:f.status==='packed'?(balance(o,reports)??o.quantity)<=0: f.status==='late'?!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0:true));});}
+function filterOrders(orders:Order[],reports:Report[],m:Member,f:Record<string,string>){
+ const q=clean(f.q).toLowerCase(),owner=normalizeOwnerLabel(f.owner||'');
+ return orders.filter(o=>active(o)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,productTypeOf(o),ownerLabel(o)].some(v=>v.toLowerCase().includes(q)))&&(!f.customer||o.customer===f.customer)&&(!owner||ownerLabel(o)===owner)&&(!f.mine||!!m.username&&o.ownerUsername===m.username)&&(!f.status|| (f.status==='unfinished'?(balance(o,reports)??o.quantity)>0:f.status==='packed'?(balance(o,reports)??o.quantity)<=0: f.status==='late'?!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0:true)));
+}
 function validatePatch(input:unknown){if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('字段内容无效。');const patch:Record<string,any>={};for(const [k,v] of Object.entries(input)){if(!fields.some(([key])=>key===k))throw new AppError('不支持的修改字段。');try{patch[k]=normalizeField(k,v);}catch(e){throw new AppError(`${fieldLabels[k]}：${(e as Error).message}`);}}return patch;}
 function fileResponse(bytes:BodyInit,name:string,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
 function workspaceContext(s:State,m:Member){

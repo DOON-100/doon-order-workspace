@@ -5,12 +5,62 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  for(let row=4;row<=6;row++)for(const [col,value] of Object.entries({B:'CANDY',C:'测试客户甲',I:'PMC-TEST',J:'DN-PMC',L:row===6?'C2':'C1',H:'白片',M:100,T:row<6?'2026-10-01':'',U:'2026-09-20',V:'26-10',W:row<6?'钛架':'',AB:'原备注',AC:'2026-09-18',AD:row===4?'-':row===5?'2026-09-19':'',BF:row===5?100:0,...(row<6?{AF:'2026-09-17',AG:50,BD:100}:{})}))sheet[col+row]={t:typeof value==='number'?'n':'s',v:value};
  sheet.AP4={t:'s',v:'2026-09-21'};
  sheet.BB4={t:'s',v:'2026-09-22'};
- sheet['!ref']='A1:BF6';const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'动态表');const job=await original(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),'active','PMC核对测试.xlsx');await ok('ledger-commit',{id:job.id,offset:0});
+ const tinaVariants=['TINA','Tina','tina',' tInA '];
+ const ownerNames=[...tinaVariants,'原跟单员','Tina','Tina-2'];
+ for(const [index,name] of ownerNames.entries()){
+  const values={B:name,C:'跟单测试客户',I:'PMC-OWNERS',J:'DN-OWNERS',L:'O'+index,M:10};
+  for(const [col,v] of Object.entries(values))sheet[col+(7+index)]={t:typeof v==='number'?'n':'s',v};
+ }
+ sheet['!ref']='A1:BF'+(6+ownerNames.length);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'动态表');const job=await original(XLSX.write(book,{type:'buffer',bookType:'xlsx'}),'active','PMC核对测试.xlsx');await ok('ledger-commit',{id:job.id,offset:0});
  const getRows=async()=>(await state()).orders.filter(o=>o.orderNo==='PMC-TEST').sort((a,b)=>a.ledger.sourceRow-b.ledger.sourceRow);
  let [a,b,c]=await getRows();const initialA=a;
- async function exportedIds(filters={},user=admin){const response=await call('ledger-export?'+new URLSearchParams({mode:'active',production:'internal',q:'PMC-TEST',...filters}),undefined,user);assert.equal(response.status,200);const workbook=XLSX.read(await response.arrayBuffer());return XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]).map(row=>row['_明细编号']);}
+ async function exportedRows(filters={},user=admin){
+  const response=await call('ledger-export?'+new URLSearchParams({mode:'active',production:'internal',q:'PMC-TEST',...filters}),undefined,user);
+  assert.equal(response.status,200);
+  const workbook=XLSX.read(await response.arrayBuffer());
+  return XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+ }
+ const exportedIds=async(filters,user)=>(await exportedRows(filters,user)).map(row=>row['_明细编号']);
  const byColumns=columns=>({pmcColumns:JSON.stringify(columns)});
+ const tina={userId:'test_tina',username:'tina',email:'tina@test.invalid',displayName:'合成跟单员'};
+ await ok('member',{name:tina.displayName,email:tina.email,role:'pmc',customers:[],active:true});
+ await ok('enroll',{},tina);
+ const ownerRows=(await state()).orders.filter(o=>o.orderNo==='PMC-OWNERS').sort((x,y)=>x.ledger.sourceRow-y.ledger.sourceRow);
+ assert.deepEqual(ownerRows.map(o=>o.ledger.columns.B),ownerNames.map(name=>name.trim()));
+ const [boundToTina,reassigned,similarName]=ownerRows.slice(tinaVariants.length);
+ for(const [order,ownerUsername] of [[boundToTina,tina.username],[reassigned,clerk.username]]){
+  await ok('edit-order',{id:order.id,version:order.version,patch:{ownerUsername}});
+ }
  const beforeExport=await state();
+ const ownerScope={q:'PMC-OWNERS'};
+ const tinaIds=[...ownerRows.slice(0,tinaVariants.length),boundToTina].map(o=>o.id);
+ assert.deepEqual((await exportedRows(ownerScope)).map(row=>row['跟单员']),[...tinaIds.map(()=>'TINA'),clerk.username,'Tina-2']);
+ for(const filters of [{owner:'TINA'},{owner:'tina'},byColumns({owner:'Tina'}),{owner:'Tina',...byColumns({owner:' tina '})}]){
+  const rows=await exportedRows({...ownerScope,...filters});
+  assert.deepEqual(rows.map(row=>row['_明细编号']),tinaIds);
+  assert(rows.every(row=>row['跟单员']==='TINA'));
+ }
+ assert.deepEqual(await exportedIds({...ownerScope,owner:'mine'},tina),[boundToTina.id]);
+ assert.deepEqual(await exportedIds({...ownerScope,owner:'TINA'},sales),[]);
+ assert.deepEqual(await exportedIds({...ownerScope,owner:'Tina-2'}),[similarName.id]);
+ pass('PMC导出按绑定优先归并 TINA 的不同拼写，兼容旧筛选值，保留账号归属和授权范围');
+ const revision=String(beforeExport.revision);
+ const metricResponse=await call('metric-export?'+new URLSearchParams({revision,metric:'orders',owner:'tina',orderNo:'PMC-OWNERS'}));
+ assert.equal(metricResponse.status,200);
+ const metricBook=XLSX.read(await metricResponse.arrayBuffer());
+ const summary=XLSX.utils.sheet_to_json(metricBook.Sheets['订单汇总']);
+ assert.equal(summary.length,1);
+ assert.equal(summary[0]['跟单员'],'TINA');
+ assert.equal(summary[0]['明细条数'],tinaIds.length);
+ assert.equal(summary[0]['订单数量'],10*tinaIds.length);
+ const deliveryFilters={revision,asOf:beforeExport.asOf,owner:'Tina',customer:'跟单测试客户',columns:JSON.stringify({4:['tina']})};
+ const deliveryResponse=await call('delivery-dashboard-export?'+new URLSearchParams(deliveryFilters));
+ assert.equal(deliveryResponse.status,200);
+ const deliveryRows=XLSX.utils.sheet_to_json(XLSX.read(await deliveryResponse.arrayBuffer()).Sheets['交期明细']);
+ assert.deepEqual(deliveryRows.map(row=>row['明细编号']).sort(),[...tinaIds].sort());
+ assert(deliveryRows.every(row=>row['跟单员']==='TINA'));
+ assert.equal((await state()).revision,beforeExport.revision);
+ pass('订单汇总与交期看板按 TINA 统一计数和数量，旧跟单员选项与列筛选相交不漏行、不重复且不写回');
  assert.deepEqual(await exportedIds({currentStage:'包装入仓'}),[a.id]);
  assert.deepEqual(await exportedIds({currentStage:'入仓足量 · 待结单'}),[b.id]);
  assert.deepEqual(await exportedIds({currentStage:'待齐料 / 核对'}),[c.id]);
@@ -39,6 +89,18 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  const afterExport=await state();assert.equal(afterExport.revision,beforeExport.revision);assert.deepEqual(afterExport.orders,beforeExport.orders);
  pass('PMC导出按显示的当前工序精确筛选，保留原工序在制量口径，组合跟单员、搜索及生产范围且不改数据');
  pass('PMC全部19列表头筛选按显示值精确取交集，区分空白、零和不适用，保持原行序并拒绝无效筛选');
+ const workingResponse=await call('export',{type:'working',filters:{q:'tina',owner:'Tina',customer:'跟单测试客户'}});
+ assert.equal(workingResponse.status,200);
+ const workingBook=XLSX.read(await workingResponse.arrayBuffer());
+ const workingRows=XLSX.utils.sheet_to_json(workingBook.Sheets[workingBook.SheetNames[0]]);
+ assert.deepEqual(workingRows.map(row=>row['_明细编号']).sort(),[...tinaIds].sort());
+ assert.equal(workingRows.find(row=>row['_明细编号']===boundToTina.id)['负责人登录名'],'tina');
+ const archiveLine=ownerRows[1];
+ await ok('ledger-lifecycle',{id:archiveLine.id,version:archiveLine.version,mode:'archived',reason:'合成归档验证',closedDate:'2026-09-17'});
+ const archiveRows=await exportedRows({...ownerScope,mode:'archived',owner:'tina'});
+ assert.deepEqual(archiveRows.map(row=>[row['_明细编号'],row['跟单员']]),[[archiveLine.id,'TINA']]);
+ assert.deepEqual(await exportedIds({...ownerScope,owner:'TINA'}),tinaIds.filter(id=>id!==archiveLine.id));
+ pass('动态订单按统一名称查询，回传工作表保留真实登录名，已归档明细只在归档范围统计');
  const save=(o,col,value)=>({changes:[{id:o.id,version:o.version,col,value}]});
  assert.equal((await call('pmc-save',save(a,'U','2026-09-22'),clerk)).status,403);assert.equal((await call('pmc-data',undefined,sales)).status,403);assert.equal((await call('pmc-save',{changes:[{id:a.id,version:a.version,col:'BF',value:'999'}]})).status,400);
  assert.equal((await call('pmc-save',save(a,'U','2026-02-30'))).status,400);pass('PMC总表服务端拦截越权、非PMC工序与非法日期');

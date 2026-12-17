@@ -1,5 +1,5 @@
 import {canRead,productTypeOf,readsAllOrders,type Order,type Report,type Entity,type Member,type State} from './domain';
-import {active,reportBalances,warehouse,issues,currentStage,ownerLabel,dateValue,colLabels} from './ledger';
+import {active,reportBalances,warehouse,issues,currentStage,normalizeOwnerLabel,ownerLabel,dateValue,colLabels} from './ledger';
 import {factoryName} from './manufacturing';
 
 export const metricDefinitions={
@@ -59,7 +59,7 @@ export function metricRows(kind:MetricKey,source:MetricSource):MetricRow[]{
  for(const c of corrections){const o=allOrders.get(c.lineId)!;const row=orderRow(o,'MES 更正待办',c.id);Object.assign(row.values,{'核对原因':c.reason||'更正尚未完成回读核验','处理状态':c.status||'待处理','更正前数量':c.before??'','建议更正数量':c.proposed??'','更正申请人':c.actor||'','更正申请时间':c.createdAt||'','更正审核意见':c.reviewNote||'','报工记录编号':c.reportId||''});rows.push(row);}
  return rows;
 }
-export function filterMetricRows(rows:MetricRow[],f:MetricFilters){const q=(f.q||'').trim().toLowerCase();return rows.filter(({values:v})=>(!q||Object.values(v).some(x=>text(x).toLowerCase().includes(q)))&&(!f.customer||v['客户']===f.customer)&&(!f.owner||v['跟单员']===f.owner)&&(!f.stage||v['当前工序']===f.stage)&&(!f.issue||v['事项类型']===f.issue)&&(!f.orderNo||v['订单号']===f.orderNo));}
+export function filterMetricRows(rows:MetricRow[],f:MetricFilters){const q=(f.q||'').trim().toLowerCase(),owner=normalizeOwnerLabel(f.owner||'');return rows.filter(({values:v})=>(!q||Object.values(v).some(x=>text(x).toLowerCase().includes(q)))&&(!f.customer||v['客户']===f.customer)&&(!owner||v['跟单员']===owner)&&(!f.stage||v['当前工序']===f.stage)&&(!f.issue||v['事项类型']===f.issue)&&(!f.orderNo||v['订单号']===f.orderNo));}
 export function sortMetricRows(rows:MetricRow[],key:string,descending=false){return rows.slice().sort((a,b)=>{const x=a.values[key],y=b.values[key],n=typeof x==='number'&&typeof y==='number'?x-y:text(x).localeCompare(text(y),'zh-CN',{numeric:true});return (descending?-n:n)||a.id.localeCompare(b.id);});}
 export function metricValue(kind:MetricKey,rows:MetricRow[]){return kind==='orders'?new Set(rows.map(r=>r.values['订单号'])).size:kind==='warehouse'?rows.reduce((n,r)=>n+(Number(r.values['包装入仓数量 BF'])||0),0):rows.length;}
 export function metricSummary(rows:MetricRow[]):MetricRow[]{

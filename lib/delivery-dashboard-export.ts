@@ -5,6 +5,7 @@ import {all,canRead,type Member,type Order,type State} from './domain';
 import {readDeliveryDateEvidence} from './delivery-date-evidence';
 import {deliveryBusinessDate,deliveryDashboardColumns,deliveryDashboardColumnValues,deliveryDashboardLabels,deliveryDashboardRows,filterDeliveryDashboardOrders,filterDeliveryDashboardRows,type DeliveryDashboardBucket} from './delivery-dashboard';
 import {excelConditionError,matchesExcelFilters,type ExcelFilters} from './excel-filters';
+import {normalizeOwnerLabel} from './ledger';
 import {AppError} from './store';
 
 const operand=z.string().max(3000);
@@ -30,6 +31,7 @@ function parseColumns(raw:string|null):ExcelFilters{
  if(!result.success)throw invalid();
  for(const [key,filter] of Object.entries(result.data)){
   if(!/^\d{1,2}$/.test(key)||Number(key)>=deliveryDashboardColumns.length||(!Array.isArray(filter)&&excelConditionError(filter)))throw invalid();
+  if(deliveryDashboardColumns[Number(key)]==='跟单员'&&Array.isArray(filter))result.data[key]=filter.map(normalizeOwnerLabel);
  }
  return result.data;
 }

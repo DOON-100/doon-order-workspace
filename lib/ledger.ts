@@ -20,7 +20,22 @@ export function reportBalances(reports: Report[]) {
  const remaining=(o:Order)=>o.ledger?outstanding(o):o.quantity-(reportTotals.get(o.id)??0);
  return {reportTotals,remaining};
 }
-export const ownerLabel=(o:Order)=>{const name=o.ownerUsername||o.ledger?.ownerName||'待分配';return name.trim().toLowerCase()==='candy'?'CANDY':name;};
+// 只统一业务表中的跟单员名称。账号鉴权和原表绑定仍使用各自的原值。
+export function normalizeOwnerLabel(name:string){
+ const key=name.trim().toLowerCase();
+ return key==='tina'||key==='candy'?key.toUpperCase():name;
+}
+export function ownerLabel(o:Order){
+ return normalizeOwnerLabel(o.ownerUsername||o.ledger?.ownerName||o.extra?.['B · 跟单员']||o.extra?.['跟单员']||'待分配');
+}
+export function orderOwnerDisplay(o:Order,memberName?:string){
+ const label=ownerLabel(o);
+ return o.ownerUsername&&memberName&&label!=='TINA'?memberName:label;
+}
+export function matchesPmcOwner(o:Order,owner:string,username?:string){
+ if(owner==='mine')return !!username&&o.ownerUsername===username;
+ return !owner||ownerLabel(o)===owner;
+}
 export const active=(o:Order)=>o.lifecycle!=='archived'&&o.sourceStatus!=='已取消';
 export const promisedDue=(o:Order)=>o.plannedDate||o.requestedDate;
 export const overdue=(o:Order)=>active(o)&&(outstanding(o)??o.quantity)>0&&!!promisedDue(o)&&promisedDue(o)<today();
