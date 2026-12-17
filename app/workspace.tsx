@@ -30,7 +30,7 @@ import {DropdownMenu,DropdownMenuContent,DropdownMenuCheckboxItem,DropdownMenuTr
 import {Progress} from '@/components/ui/progress';
 import {Input,Choice,Empty,request,type Act} from './ui';
 const ReceivingPanel=lazy(()=>import('./supplier-panel').then(module=>({default:module.SupplierPanel})));
-import {active,warehouse,currentStage,normalizeOwnerLabel,orderOwnerDisplay,ownerLabel,balance} from '@/lib/ledger';
+import {active,warehouse,currentStage,matchesOrderSearch,normalizeOwnerLabel,orderOwnerDisplay,ownerLabel,balance} from '@/lib/ledger';
 const FinishedSupplierPanel=lazy(()=>import('./finished-supplier-panel').then(module=>({default:module.FinishedSupplierPanel})));
 const CollaborationPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CollaborationPanel})));
 const CustomerMasterPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CustomerMasterPanel})));
@@ -206,7 +206,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  useEffect(()=>{window.scrollTo({top:0,behavior:'instant'});document.querySelector(`[data-nav-id="${view}"]`)?.scrollIntoView({block:'nearest'});},[view,me?.id]);
  const action=useCallback<Act>(async(name,body)=>{setBusy(true);try{const result=await request(name,body);await cache.invalidateQueries({queryKey:['workspace']});setNotice({text:name==='commit-import'?`已合并 ${result.count||0} 条记录。`:name==='preview'?'差异预览已生成，请核对后提交。':'已保存。',error:false});return result;}catch(e){setNotice({text:(e as Error).message,error:true});throw e;}finally{setBusy(false);}},[cache]);
  const filters={q,customer,owner,status,mine:view==='mine'?'1':''};
- const baseOrders=useMemo(()=>['orders','mine','reports'].includes(view)?orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&(!q||[o.orderNo,o.customer,o.customerPO,o.drawing,o.color,o.lens,ownerLabel(o)].some(v=>v.toLowerCase().includes(q.toLowerCase())))&&(!customer||o.customer===customer)&&(!owner||ownerLabel(o)===owner)&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))):[],[orders,reports,me,view,q,customer,owner,status]);
+ const baseOrders=useMemo(()=>['orders','mine','reports'].includes(view)?orders.filter(o=>(view!=='mine'||!!me?.username&&o.ownerUsername===me.username)&&matchesOrderSearch(o,q)&&(!customer||o.customer===customer)&&(!owner||ownerLabel(o)===owner)&&(!status||(status==='unfinished'?(balance(o,reports)??o.quantity)>0:status==='packed'?(balance(o,reports)??o.quantity)<=0:!!o.requestedDate&&o.requestedDate<new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'})&&(balance(o,reports)??o.quantity)>0))):[],[orders,reports,me,view,q,customer,owner,status]);
  const displayOwner=(o:Order)=>orderOwnerDisplay(o,o.ownerUsername&&data?.members.find(m=>m.username===o.ownerUsername)?.name);
  const extraValue=(o:Order,key:string)=>{
   const value=o.extra[key]||'';

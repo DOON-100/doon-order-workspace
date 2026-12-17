@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx';
 export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  const sheet={I3:{t:'s',v:'订单号'},M3:{t:'s',v:'订单数量'},BF3:{t:'s',v:'包装入仓数量'}};
  for(let row=4;row<=6;row++)for(const [col,value] of Object.entries({B:'CANDY',C:'测试客户甲',I:'PMC-TEST',J:'DN-PMC',L:row===6?'C2':'C1',H:'白片',M:100,T:row<6?'2026-10-01':'',U:'2026-09-20',V:'26-10',W:row<6?'钛架':'',AB:'原备注',AC:'2026-09-18',AD:row===4?'-':row===5?'2026-09-19':'',BF:row===5?100:0,...(row<6?{AF:'2026-09-17',AG:50,BD:100}:{})}))sheet[col+row]={t:typeof value==='number'?'n':'s',v:value};
+ sheet.B5={t:'s',v:'李湘'};
+ sheet.B6={t:'s',v:'Candy'};
  sheet.AP4={t:'s',v:'2026-09-21'};
  sheet.BB4={t:'s',v:'2026-09-22'};
  const tinaVariants=['TINA','Tina','tina',' tInA '];
@@ -105,6 +107,23 @@ export async function testPmc({ok,call,state,original,admin,clerk,sales,pass}){
  assert.equal((await call('pmc-save',save(a,'U','2026-09-22'),clerk)).status,403);assert.equal((await call('pmc-data',undefined,sales)).status,403);assert.equal((await call('pmc-save',{changes:[{id:a.id,version:a.version,col:'BF',value:'999'}]})).status,400);
  assert.equal((await call('pmc-save',save(a,'U','2026-02-30'))).status,400);pass('PMC总表服务端拦截越权、非PMC工序与非法日期');
  const candy={userId:'test_candy',username:'candy',email:'unrelated-login-email@test.invalid',displayName:'李湘',fullName:'李湘'};await ok('member',{name:'李湘',email:candy.email,role:'pmc',customers:[],active:true});await ok('enroll',{},candy);
+ const candyIds=[a.id,b.id,c.id];
+ assert.deepEqual((await getRows()).map(o=>o.ledger.ownerName),['CANDY','李湘','Candy']);
+ assert.deepEqual(await exportedIds({owner:'李湘',...byColumns({owner:'Candy'})}),candyIds);
+ assert.deepEqual(await exportedIds({owner:'mine'},candy),[]);
+ const candyMetric=await call('metric-export?'+new URLSearchParams({
+  revision:String((await state()).revision),metric:'orders',orderNo:'PMC-TEST',q:'李湘',owner:'CANDY',
+ }));
+ assert.equal(candyMetric.status,200);
+ const candyBook=XLSX.read(await candyMetric.arrayBuffer());
+ assert.deepEqual(XLSX.utils.sheet_to_json(candyBook.Sheets['订单汇总']).map(row=>[row['跟单员'],row['明细条数'],row['订单数量']]),[['CANDY',3,300]]);
+ const candyOrders=await call('export',{type:'working',filters:{q:'李湘',owner:'candy'}});
+ assert.equal(candyOrders.status,200);
+ const ordersBook=XLSX.read(await candyOrders.arrayBuffer());
+ const matches=XLSX.utils.sheet_to_json(ordersBook.Sheets[ordersBook.SheetNames[0]]).filter(row=>row['订单号']==='PMC-TEST');
+ assert.deepEqual(matches.map(row=>row['_明细编号']).sort(),candyIds.sort());
+ assert(matches.every(row=>!row['负责人登录名']));
+ pass('李湘与 CANDY 在动态订单查询、跟单筛选和汇总中合并，不改变原表姓名或自动绑定账号');
  assert.equal((await call('pmc-save',save(a,'V','27-1'))).status,403);assert.equal((await call('pmc-save',save(a,'V','2027/1'),candy)).status,400);
  const beforeMonth=a;
  assert.equal(beforeMonth.ledger.columns.AP,'2026-09-21');
