@@ -81,6 +81,7 @@ body .sales-order-entry table.excel-table.soe-output {
     border-color:var(--border-strong);
   }
   td[data-untranslated=true] {background:#fff1a1}
+  td[data-field][tabindex]:hover:not(:focus-within) {text-decoration:underline dotted var(--brand);text-underline-offset:3px}
   td[data-field] :is(input,textarea) {
     display:block;
     width:100%;

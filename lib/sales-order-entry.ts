@@ -163,6 +163,13 @@ export function lensTypeFor(line:SalesLine,columns:string[]) {
 export const inactiveLensColor = (field:string,lensType:string) =>
   field==='P38' && lensType==='sun' || field==='P39' && lensType==='optical'
 
+// 预览、导出和人工译文都以本行实际使用的镜片名称为准。
+export function lensPartFor(lensType:string,fields:SalesLine['pFields']) {
+  if (lensType!=='optical'&&lensType!=='sun') return
+  const code=lensType==='optical'?'P38':'P39',value=fields[code]?.trim()
+  return {code,value:value&&!/^[-—–/]+$/.test(value)?value:lensType==='optical'?'Demo Lens':'Sun Lens'}
+}
+
 export function validSalesDate(value:string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value<'1900-01-01') return false
   const date = new Date(value+'T00:00:00Z')
@@ -228,11 +235,11 @@ export function analyze(draft:SalesDraft) {
     }
     if (!line.drawing.trim()) issue('请填写图纸号以生成金蝶编码','drawing',index)
     if (!materials.some(m=>m.value===line.material)) issue('请选择有效的基材','material',index)
-    if (!lensTypes.some(([type])=>type===lensType)) issue('请选择镜片类型','lensType',index)
+    const lens = lensPartFor(lensType,pFields)
+    if (!lens) issue('请选择镜片类型','lensType',index)
     else {
-      const code = lensType==='optical'?'P38':'P39'
-      selected.add(code)
-      if (!pFields[code] || /^[-—–/]+$/.test(pFields[code])) pFields[code] = lensType==='optical'?'Demo Lens':'Sun Lens'
+      selected.add(lens.code)
+      pFields[lens.code] = lens.value
     }
     if (!line.color.trim()) issue('请填写度昂色号以生成金蝶编码','color',index)
     if (!unitTypes.includes(line.unit)) issue('请选择有效的订单单位','unit',index)

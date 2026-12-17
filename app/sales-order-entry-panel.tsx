@@ -22,7 +22,7 @@ import {confirmAction} from './ui-feedback'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {OrderHeader,HeaderPicker,choices} from './sales-order-entry-header'
 import {SalesOrderEntryGrid} from './sales-order-entry-grid'
-import {changeSalesLines} from './sales-order-entry-lines'
+import {changeSalesLines,translationSources} from './sales-order-entry-lines'
 import {SalesEntryImage,salesEntryImage,saveFile} from './sales-order-entry-image'
 import {downloads,ledgerNames,OrderPreview,PreviewTabs,previewChecks,ReviewChecks,usd,type Dictionary,type TranslateDirection} from './sales-order-entry-preview'
 import {EntryDialog,SalesFacts,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,type HistoryAction} from './sales-order-entry-history'
@@ -98,7 +98,8 @@ function syncOverrides(draft:SalesDraft,before:Dictionary,next:Dictionary){
   if(before===next)return draft
   function retain(values:Dictionary={},english=false){
     return Object.fromEntries(Object.entries(values).filter(([id,value])=>{
-      const [row,code]=id.split(':'),source=draft.lines[Number(row)]?.pFields[code]
+      const [row,code]=id.split(':'),line=draft.lines[Number(row)]
+      const source=line&&translationSources(line,draft.pColumns)[code]
       if(!source)return false
       const key=glossaryKey(english?value:source)
       return before[key]===next[key]||(english?!next[key]||next[key]===source.trim().replace(/\s+/g,' '):next[key]===value)
@@ -572,7 +573,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         <Card className="soe-section gap-0 border-border py-0">
           <header><h3>单据预览与导出 <Badge variant="secondary">{approved?'已审核':'一键审核后可下载'}</Badge></h3><span>一次录入（中文或英文均可），双向互译生成 PMC 中文生产单、客户英文确认单与金蝶模板。</span><div className="row-actions min-w-0"><PreviewTabs kind={kind} setKind={setKind}/></div></header>
           {(kind==='pmc'||kind==='customer')&&<div className="soe-tip row-actions min-w-0">
-            <span>点击颜色或工艺译文可手动改译，回车或移开焦点保存，Esc 取消。{unknown.length?'标黄的 '+unknown.length+' 处待核对。':''}
+            <span>所有颜色和工艺格都可点击修改，黄色仅提醒核对。回车或移开焦点保存，Esc 取消。{unknown.length?'还有 '+unknown.length+' 处待核对。':''}
               {!db.aiAvailable&&'当前环境未启用 AI 补翻。'}</span>
             <label className="row-actions"><input type="checkbox" checked={shareTerm} disabled={busy} onChange={e=>setShareTerm(e.target.checked)}/>手动改译时同步公司词库</label>
             <Button variant="outline" size="sm" disabled={busy||!unknown.length||!db.aiAvailable}

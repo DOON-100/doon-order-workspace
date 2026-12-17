@@ -64,6 +64,20 @@ for (const suffix of ['YB-006-01','006-01','007A','样板 / 补件','A-0'])
   assert.deepEqual(expanded.zhOverrides,restored.zhOverrides)
   assert.deepEqual(expanded.enOverrides,restored.enOverrides)
 }
+{
+  const optical={...newLine(),lensType:'optical'},sun={...newLine(),lensType:'sun'}
+  const draft={lines:[optical,sun],pColumns:['P38','P39'],zhOverrides:{'0:P38':'透明白片','1:P39':'有色太阳片'}}
+  const edited=sales.changeSalesLines(draft,[{...optical,quantity:'24'},sun])
+  assert.deepEqual(edited.zhOverrides,draft.zhOverrides)
+  const switched=sales.changeSalesLines(edited,[{...edited.lines[0],lensType:'sun',pFields:{P39:'浅啡'}},sun])
+  const switchedBack=sales.changeSalesLines(switched,[{...switched.lines[0],lensType:'optical'},sun])
+  assert.deepEqual(switchedBack.zhOverrides,draft.zhOverrides)
+  assert.deepEqual(switchedBack.lines[0].pFields,{P39:'浅啡'})
+  assert.deepEqual(sales.changeSalesLines(edited,[sun]).zhOverrides,{'0:P39':'有色太阳片'})
+  const replaced=sales.changeSalesLines(edited,[{...optical,pFields:{P38:'Blue'}},sun])
+  assert.deepEqual(replaced.zhOverrides,{'1:P39':'有色太阳片'})
+  assert.deepEqual(sales.changeSalesLines(replaced,edited.lines,edited).zhOverrides,draft.zhOverrides)
+}
 assert.equal(Object.keys(baseGlossary).length,147)
 assert.deepEqual(Object.keys(baseGlossary).filter(key=>baseGlossary[key]==='待复'),['tbc'])
 assert.equal(translate('TBD').value,'待复')

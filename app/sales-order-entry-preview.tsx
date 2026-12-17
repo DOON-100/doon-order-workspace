@@ -31,6 +31,7 @@ export const ledgerNames=[
 function translationState(source:string,id:string,english:boolean,draft:SalesDraft,glossary:Dictionary) {
   if(isTbc(source)||!(english?hasChinese:hasTranslatableEnglish)(source))return null
   const override=(english?draft.enOverrides:draft.zhOverrides)?.[id]
+  if(!english&&!override&&hasChinese(source)&&!hasTranslatableEnglish(source.replace(/\bPVD\b/gi,' ')))return null
   const missing=override?!(english?validEnTranslation:validZhTranslation)(source,override):
     (english?translateToEnglish:translate)(source,glossary).unknown
   return missing?'missing':'valid'
@@ -89,8 +90,8 @@ export function OrderPreview(props:PreviewProps) {
   </div>
 }
 
-function EditablePreviewCell({field,label,text,source,part,missing,save,children}:{
-  field:string;label:string;text:string;source?:string;part:boolean;missing:boolean
+function EditablePreviewCell({field,label,text,source,part,missing,switchLens,save,children}:{
+  field:string;label:string;text:string;source?:string;part:boolean;missing:boolean;switchLens:boolean
   save:(value:string)=>string|void;children:ReactNode
 }) {
   const [editing,setEditing]=useState(false)
@@ -112,8 +113,8 @@ function EditablePreviewCell({field,label,text,source,part,missing,save,children
     setEditing(false)
     return true
   }
-  return <td data-field={field} data-untranslated={missing} tabIndex={0} className="cursor-text"
-    title={source?'点击修改译文，原文 '+source:undefined}
+  const hint=switchLens?'填写后需确认切换镜片类型':source?'点击修改译文，原文 '+source:part?'点击修改明细原文':'点击修改'
+  return <td data-field={field} data-untranslated={missing} tabIndex={0} className="cursor-text" title={hint}
     onMouseDown={e=>{
       // 等点击落到目标格后再转移焦点，避免上一格收起原文时目标行移出鼠标。
       if(!editing&&e.button===0&&!e.ctrlKey&&!e.metaKey&&document.activeElement?.matches('.soe-output td textarea'))e.preventDefault()
@@ -134,6 +135,7 @@ function EditablePreviewCell({field,label,text,source,part,missing,save,children
         }}
         onBlur={e=>finish(e.currentTarget.value,'blur')}/>
       {source&&<small data-excel-ui="" className="mt-1 block text-muted-foreground">原文 {source}</small>}
+      {switchLens&&<small data-excel-ui="" className="mt-1 block text-muted-foreground">{hint}</small>}
     </>:children}
     {error&&<small data-excel-ui="" role="alert" className="mt-1 block text-(--danger-fg)">未保存，{error.message}</small>}
   </td>
@@ -158,9 +160,10 @@ function PreviewSheet({draft,glossary,report,kind,row,onEdit,onCell,disabled,acc
           const state=source?translationState(source,id,english,draft,glossary):null
           const field=account==='moni'&&key==='qty'?'quantity':account==='moni'&&key==='price'?'sourcePrice':key
           const display=['sourceAmount','sourcePrice'].includes(key)&&typeof value==='number'?'US$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}):value
-          if(onCell&&!disabled&&(code?!inactiveLensColor(code,line.lensType):detailFields.has(field))){
+          if(onCell&&!disabled&&(code||detailFields.has(field))){
             const translationSource=state&&onEdit?source:undefined
             return <EditablePreviewCell key={translationSource?key+':'+translationSource:key} field={key} part={!!code} missing={state==='missing'}
+              switchLens={inactiveLensColor(key,line.lensType)}
               label={'第 '+(sourceRow+1)+' 行 '+(code||label)+(translationSource?english?' 英文译文':' 中文译文':'')}
               text={String(code&&!source?'':value??'')} source={translationSource}
               save={next=>translationSource&&onEdit?onEdit(id,translationSource,next,english?'zh-to-en':'en-to-zh'):onCell(sourceRow,field,next)}>

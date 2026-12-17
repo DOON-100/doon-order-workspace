@@ -22,6 +22,7 @@ import {usd} from './sales-order-entry-preview'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {changeSalesLines, type GridSnapshot} from './sales-order-entry-lines'
 import {Field} from './ui'
+import {confirmAction} from './ui-feedback'
 import './styles/sales-order-entry-grid.css'
 
 type Point = {row:number;col:number}
@@ -268,6 +269,22 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     if (!disabled && lines[row]) commitLines(lines.map((item,i)=>i===row ? {...item,...patch} : item),key)
   }
   useImperativeHandle(ref,()=> (row,field,value)=>{
+    if (field==='P38'||field==='P39') {
+      const item=lines[row]
+      const pFields={...item.pFields,[field]:value}
+      if (!inactiveLensColor(field,lensTypeFor(item,pColumns))) return replaceLine(row,{pFields})
+      if (!value||/^[-—–/]+$/.test(value)) return
+      const optical=field==='P38',name=optical?'白片':'太阳片'
+      void confirmAction({
+        title:'第 '+(row+1)+' 行切换为'+name+'？',
+        description:'填写 '+field+' 将同步更改本行的镜片类型。原镜片颜色会保留在明细中，预览和导出只显示新类型的颜色。',
+        confirmLabel:'切换并填写'
+      }).then(confirmed=>{
+        if (confirmed&&root.current&&latest.current.lines===lines)
+          latest.current.replaceLine(row,{pFields,lensType:optical?'optical':'sun'})
+      })
+      return
+    }
     if (field==='requestedDelivery') {
       const date = value.replace(/^(?:加急|URGENT)\s*/i,'')
       const requestedDelivery = isTbc(date) ? 'TBC' : normalizedPickerDate(date) ?? date

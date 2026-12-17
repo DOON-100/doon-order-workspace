@@ -1,7 +1,17 @@
-import type {SalesDraft, SalesLine} from '@/lib/sales-order-entry'
+import {lensPartFor,lensTypes,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
 import {zhKey} from '@/lib/sales-order-translate'
 
 export type GridSnapshot = Pick<SalesDraft,'lines'|'pColumns'|'autoLensColumns'|'zhOverrides'|'enOverrides'>
+
+export function translationSources(line:SalesLine,columns:string[]) {
+  // 两种镜片的译文各自保留，切换后再选回原类型仍可恢复默认镜片的手工改译。
+  const fields={...line.pFields}
+  for (const [type] of lensTypes) {
+    const lens=lensPartFor(type,line.pFields)
+    if (lens&&(line.lensType===type||columns.includes(lens.code))) fields[lens.code]=lens.value
+  }
+  return fields
+}
 
 export function changeSalesLines(before:GridSnapshot,lines:SalesLine[],restore?:GridSnapshot):GridSnapshot {
   let {pColumns,autoLensColumns} = restore ?? before
@@ -19,9 +29,12 @@ export function changeSalesLines(before:GridSnapshot,lines:SalesLine[],restore?:
     const retained = new Set(lines)
     lines.forEach((line,row) => {
       const oldRow = indices.get(line) ?? (retained.has(before.lines[row]) ? -1 : row)
-      for (const [code,value] of Object.entries(line.pFields)) {
+      const oldLine=before.lines[oldRow]
+      const fields=translationSources(line,pColumns)
+      const oldFields=oldLine===line&&pColumns===before.pColumns?fields:oldLine&&translationSources(oldLine,before.pColumns)
+      for (const [code,value] of Object.entries(fields)) {
         if (!value) continue
-        const unchanged = before.lines[oldRow]?.pFields[code] === value
+        const unchanged = oldFields?.[code] === value
         const source = unchanged ? before : restore
         if (!source) continue
         const from = zhKey(unchanged ? oldRow : row,code), to = zhKey(row,code)
