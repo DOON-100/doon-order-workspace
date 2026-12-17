@@ -14,7 +14,7 @@ import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
 import {analyze,isUrgentDelivery,manualCustomerId,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesEntryCustomer,salesPoIssue,salesPoPrefix,syncUrgentNote,transactionTypes,type Issue,type SalesDraft,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
-import {glossaryKey,hasChinese,hasTranslatableEnglish,validEnTranslation,validZhTranslation} from '@/lib/sales-order-translate'
+import {glossaryKey,hasChinese,preservesCodes,validEnTranslation,validZhTranslation} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
 import {useBusinessTeamScope} from './business-team-context'
 import {dateTime,Empty,Input,request} from './ui'
@@ -174,14 +174,12 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     setCurrent(c=>{
       const updates=typeof patch==='function'?patch(c.draft):patch
       const edited={...c.draft,...updates,order:{...(updates.order||c.draft.order),reviewedAt:undefined}}
-      return {...c,...changes,dirty:true,approved:undefined,
-        draft:c.approved&&data?syncOverrides(edited,c.approved.glossary,data.glossary):edited}
+      return {...c,...changes,dirty:true,approved:undefined,draft:edited}
     })
   }
   function updateGlossary({glossary,glossaryVersion}:SalesEntryGlossary){
     if(!data||glossaryVersion<=data.glossaryVersion)return
     setData(d=>d&&glossaryVersion>d.glossaryVersion?{...d,glossary,glossaryVersion}:d)
-    setCurrent(c=>c.approved?c:{...c,draft:syncOverrides(c.draft,data.glossary,glossary)})
     token.current=''
     if(modal==='review'){
       close()
@@ -372,13 +370,18 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   }
   function manual(key:string,source:string,value:string,direction:TranslateDirection){
     const english=direction==='zh-to-en',language=english?'英文':'中文'
-    if(!(english?hasChinese:hasTranslatableEnglish)(source)||!(english?validEnTranslation:validZhTranslation)(source,value)){
-      setError(language+'译文须为'+(english?'不含中文的英文':'不含未译英文的中文')+'，且必须保留原文的料号和编码。')
-      return
+    if(!(english?validEnTranslation:validZhTranslation)(source,value)){
+      if(!value)return '请填写'+language+'译文。'
+      if(!preservesCodes(source,value))return '请保留原文中的料号和编码。'
+      return english?'请填写英文，不要夹带中文。':'请填写中文，英文词须来自原文。'
     }
     const field=english?'enOverrides':'zhOverrides'
-    edit({[field]:{...draft[field],[key]:value}})
+    edit(current=>({[field]:{...current[field],[key]:value}}))
     if(!shareTerm)return
+    if(!english&&hasChinese(source)){
+      setNote('译文已用于本单。原文含中文，无法作为英文词条同步到公司词库。')
+      return
+    }
     void run(async signal=>{
       const [en,zh]=translatedPair(source,value,direction)
       await saveGlossary({...db.glossary,[en]:zh},signal)
@@ -569,7 +572,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         <Card className="soe-section gap-0 border-border py-0">
           <header><h3>单据预览与导出 <Badge variant="secondary">{approved?'已审核':'一键审核后可下载'}</Badge></h3><span>一次录入（中文或英文均可），双向互译生成 PMC 中文生产单、客户英文确认单与金蝶模板。</span><div className="row-actions min-w-0"><PreviewTabs kind={kind} setKind={setKind}/></div></header>
           {(kind==='pmc'||kind==='customer')&&<div className="soe-tip row-actions min-w-0">
-            <span>点击明细格修改，回车或移开焦点保存，Esc 取消。{unknown.length?'还有 '+unknown.length+' 处标黄'+(kind==='pmc'?'英文':'中文')+'待核对。':''}
+            <span>点击颜色或工艺译文可手动改译，回车或移开焦点保存，Esc 取消。{unknown.length?'标黄的 '+unknown.length+' 处待核对。':''}
               {!db.aiAvailable&&'当前环境未启用 AI 补翻。'}</span>
             <label className="row-actions"><input type="checkbox" checked={shareTerm} disabled={busy} onChange={e=>setShareTerm(e.target.checked)}/>手动改译时同步公司词库</label>
             <Button variant="outline" size="sm" disabled={busy||!unknown.length||!db.aiAvailable}

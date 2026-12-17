@@ -91,8 +91,15 @@ const terms = (value:string) => (value.match(protectedTerms) || []).sort().join(
 export const preservesCodes = (source:string, translated:string) => terms(source) === terms(translated)
 export const hasChinese = (value:string) => /[\u3400-\u9fff]/.test(value)
 export const hasTranslatableEnglish = (value:string) => /[a-zA-Z]{2,}/.test(value.replace(protectedTerms,' '))
-export const validZhTranslation = (source:string,value:string) =>
-  hasChinese(value) && !hasTranslatableEnglish(value) && preservesCodes(source,value)
+export function validZhTranslation(source:string,value:string) {
+  if (!hasChinese(value) || !preservesCodes(source,value)) return false
+  // 人工确认的中文可以沿用原文里的工艺词（如 PVD），自动翻译仍将未命中项标黄。
+  const words = (text:string) => text.replace(protectedTerms,' ').toLowerCase().match(/[a-z]{2,}/g) ?? []
+  const kept = words(value)
+  if (!kept.length) return true
+  const original = new Set(words(source))
+  return kept.every(word=>original.has(word))
+}
 export const validEnTranslation = (source:string,value:string) =>
   /[a-zA-Z]/.test(value) && !hasChinese(value) && preservesCodes(source,value)
 

@@ -2,7 +2,7 @@ import {Badge} from '@/components/ui/badge'
 import {Card} from '@/components/ui/card'
 import {Input} from '@/components/ui/input'
 import {Textarea} from '@/components/ui/textarea'
-import {useMemo,useState} from 'react'
+import {useMemo,useRef,useState,type ReactNode} from 'react'
 import {CheckCircle2, CircleAlert} from 'lucide-react'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {analyze, inactiveLensColor, salesDate, type SalesDraft} from '@/lib/sales-order-entry'
@@ -21,7 +21,7 @@ export type TranslateDirection='en-to-zh'|'zh-to-en'
 type Analysis=ReturnType<typeof analyze>
 type PreviewProps={draft:SalesDraft; glossary:Dictionary; report:Analysis; kind:SheetKind; row?:SalesEntryRow
   disabled?:boolean;onCell?:(row:number,field:string,value:string)=>void
-  onEdit?:(key:string,source:string,value:string,direction:TranslateDirection)=>void}
+  onEdit?:(key:string,source:string,value:string,direction:TranslateDirection)=>string|undefined}
 
 export const ledgerNames=[
   ['doon','度昂账套','人民币 · 汇率 1 · 税率 13% · 单价 = 美元原价 × 7 × 0.89 · 订单数量 = 生产数量（含损耗）'],
@@ -54,8 +54,8 @@ export function ReviewChecks({report,draft,glossary}:Pick<PreviewProps,'report'|
   const list=(items:string[])=>items.slice(0,4).join('、')+(items.length>4?' 等':'')
   return <div className="divide-y divide-border">
     {[
-      ['PMC 中文转译',missingZh.length?missingZh.length+' 处未命中词库，仍保留英文。'+list(missingZh.map(m=>m.cell)):'颜色与工艺已完成中文转译。'],
-      ['客户英文转译',missingEn.length?missingEn.length+' 处未命中词库，仍保留中文。'+list(missingEn.map(m=>m.cell)):'颜色与工艺已完成英文转译。'],
+      ['PMC 中文转译',missingZh.length?missingZh.length+' 处中文译文待核对。'+list(missingZh.map(m=>m.cell)):'颜色与工艺已完成中文转译。'],
+      ['客户英文转译',missingEn.length?missingEn.length+' 处英文译文待核对。'+list(missingEn.map(m=>m.cell)):'颜色与工艺已完成英文转译。'],
       ['金蝶商品编码',empty?empty+' 行编码未就绪。':kd.rows.length+' 行已按七段规则生成编码。'],
       ['交期完整性',late?late+' 行未填交期，金蝶模板将使用单据日期后 105 天。':'交期已填写，待复项保留 TBC。']
     ].map(([label,text],i)=>{
@@ -89,10 +89,59 @@ export function OrderPreview(props:PreviewProps) {
   </div>
 }
 
+function EditablePreviewCell({field,label,text,source,part,missing,save,children}:{
+  field:string;label:string;text:string;source?:string;part:boolean;missing:boolean
+  save:(value:string)=>string|void;children:ReactNode
+}) {
+  const [editing,setEditing]=useState(false)
+  const [error,setError]=useState<{value:string;message:string}>()
+  const finished=useRef(false),remark=field==='remark'
+  const InputCell=remark||part?Textarea:Input
+  function start(){
+    finished.current=false
+    setEditing(true)
+  }
+  function finish(value:string,action:'Enter'|'Escape'|'blur'){
+    if(finished.current)return
+    const next=remark?value:value.trim()
+    const changed=next!==text||(action==='Enter'&&missing)
+    const message=action!=='Escape'&&changed?save(next):undefined
+    setError(message?{value,message}:undefined)
+    if(message&&action==='Enter')return
+    finished.current=true
+    setEditing(false)
+    return true
+  }
+  return <td data-field={field} data-untranslated={missing} tabIndex={0} className="cursor-text"
+    title={source?'点击修改译文，原文 '+source:undefined}
+    onMouseDown={e=>{
+      // 等点击落到目标格后再转移焦点，避免上一格收起原文时目标行移出鼠标。
+      if(!editing&&e.button===0&&!e.ctrlKey&&!e.metaKey&&document.activeElement?.matches('.soe-output td textarea'))e.preventDefault()
+    }}
+    onClick={e=>{if(!editing&&!e.ctrlKey&&!e.metaKey)start()}}
+    onKeyDown={e=>{
+      if(e.target!==e.currentTarget||!(e.key==='Enter'||e.key==='F2'))return
+      e.preventDefault()
+      start()
+    }}>
+    {editing?<><InputCell aria-label={label} autoFocus defaultValue={error?.value??text}
+        maxLength={part?1000:remark?4000:256} aria-invalid={!!error||undefined}
+        onFocus={e=>e.currentTarget.select()} onChange={error?()=>setError(undefined):undefined}
+        onKeyDown={e=>{
+          if(e.nativeEvent.isComposing||!(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey)))return
+          e.preventDefault()
+          if(finish(e.currentTarget.value,e.key))e.currentTarget.closest('td')?.focus({preventScroll:true})
+        }}
+        onBlur={e=>finish(e.currentTarget.value,'blur')}/>
+      {source&&<small data-excel-ui="" className="mt-1 block text-muted-foreground">原文 {source}</small>}
+    </>:children}
+    {error&&<small data-excel-ui="" role="alert" className="mt-1 block text-(--danger-fg)">未保存，{error.message}</small>}
+  </td>
+}
+
 const detailFields=new Set(['drawing','model','color','material','unit','quantity','sourcePrice','requestedDelivery','remark'])
 function PreviewSheet({draft,glossary,report,kind,row,onEdit,onCell,disabled,account,title=sheets[kind]}:PreviewProps & {account?:KingdeeAccount;title?:string}) {
   const {order,note}=draft, english=kind==='customer',kd=kind==='kingdee'
-  const [editing,setEditing]=useState('')
   const {columns,rows}=useMemo(()=>buildSalesOrderPreview(draft,kind,glossary,report,account),[draft,kind,glossary,report,account])
   const records=useMemo(()=>rows.map((cells,i)=>({cells,line:report.resolved[i]})),[rows,report])
   const filters=useSortedExcelColumnFilters(records,({cells})=>cells.map((v,i)=>kd?String(v??''):columns[i].key==='image'?(v?'有图':'无图'):v))
@@ -108,35 +157,18 @@ function PreviewSheet({draft,glossary,report,kind,row,onEdit,onCell,disabled,acc
           const source=code&&line.pFields[code]
           const state=source?translationState(source,id,english,draft,glossary):null
           const field=account==='moni'&&key==='qty'?'quantity':account==='moni'&&key==='price'?'sourcePrice':key
-          const editable=onCell&&!disabled&&(code?!inactiveLensColor(code,line.lensType):detailFields.has(field))
-          const translated=state&&onEdit
           const display=['sourceAmount','sourcePrice'].includes(key)&&typeof value==='number'?'US$'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:6}):value
-          const InputCell=key==='remark'?Textarea:Input
-          const text=String(code&&!source?'':value??'')
-          return <td key={key} data-field={key} data-untranslated={state==='missing'} title={key==='productionQty'?line.lossRule:undefined}
-            tabIndex={editable&&!translated?0:undefined} className={editable?'cursor-text':undefined}
-            onClick={editable?e=>{
-              if(e.ctrlKey||e.metaKey)return
-              if(translated)e.currentTarget.querySelector('input')?.focus()
-              else setEditing(id)
-            }:undefined}
-            onKeyDown={editable&&!translated?e=>{if(e.key==='Enter'&&e.target===e.currentTarget)setEditing(id)}:undefined}>
-            {key==='image'&&value?<SalesEntryImage src={String(value)} row={sourceRow}/>:
-              translated||editing===id?<InputCell key={text} aria-label={'第 '+(sourceRow+1)+' 行 '+(code||label)+(translated?english?' 英文译文':' 中文译文':'')}
-                autoFocus={!translated} disabled={disabled} title={source} defaultValue={text} maxLength={code?1000:key==='remark'?4000:256}
-                onFocus={e=>e.target.select()} onKeyDown={e=>{
-                  if(e.nativeEvent.isComposing)return
-                  if(e.key==='Escape')e.currentTarget.value=text
-                  if(e.key==='Escape'||(e.key==='Enter'&&!e.shiftKey)){e.preventDefault();e.currentTarget.blur()}
-                }}
-                onBlur={e=>{
-                  setEditing('')
-                  const next=key==='remark'?e.target.value:e.target.value.trim()
-                  if(next===text)return
-                  if(!translated)return onCell?.(sourceRow,field,next)
-                  e.target.value=text
-                  if(next)onEdit(id,source!,next,english?'zh-to-en':'en-to-zh')
-                }}/>:display}
+          if(onCell&&!disabled&&(code?!inactiveLensColor(code,line.lensType):detailFields.has(field))){
+            const translationSource=state&&onEdit?source:undefined
+            return <EditablePreviewCell key={translationSource?key+':'+translationSource:key} field={key} part={!!code} missing={state==='missing'}
+              label={'第 '+(sourceRow+1)+' 行 '+(code||label)+(translationSource?english?' 英文译文':' 中文译文':'')}
+              text={String(code&&!source?'':value??'')} source={translationSource}
+              save={next=>translationSource&&onEdit?onEdit(id,translationSource,next,english?'zh-to-en':'en-to-zh'):onCell(sourceRow,field,next)}>
+              {display}
+            </EditablePreviewCell>
+          }
+          return <td key={key} data-field={key} data-untranslated={state==='missing'} title={key==='productionQty'?line.lossRule:undefined}>
+            {key==='image'&&value?<SalesEntryImage src={String(value)} row={sourceRow}/>:display}
           </td>
         })}</tr>)}</tbody>
       </ExcelTable>

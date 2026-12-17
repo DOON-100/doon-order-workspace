@@ -43,8 +43,6 @@
   .soe-paper>div {display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;overflow-wrap:anywhere}
   .soe-paper>div:not(:nth-child(3n)) b {min-width:68px;border-bottom:3px double;text-align:center}
   .soe-paper mark {display:block;background:#ff0}
-  .soe-output td input {min-width:50px;width:100%;padding:4px;border-radius:var(--r-sm);text-align:center;background:transparent}
-  .soe-output td input:is(:hover,:focus) {outline:1px solid var(--brand)}
   .soe-note-body textarea {max-height:14lh;resize:vertical;font-size:13px}
   .soe-note-body .soe-product-image img {width:88px;height:60px}
   .soe-preview-note .soe-product-image {max-width:min(320px,100%);justify-content:flex-start}
@@ -83,5 +81,22 @@ body .sales-order-entry table.excel-table.soe-output {
     border-color:var(--border-strong);
   }
   td[data-untranslated=true] {background:#fff1a1}
+  td[data-field] :is(input,textarea) {
+    display:block;
+    width:100%;
+    min-width:0;
+    min-height:1lh;
+    height:auto;
+    padding:0;
+    border:0;
+    border-radius:0;
+    box-shadow:none;
+    background:transparent;
+    font:inherit;
+    text-align:inherit;
+    color:inherit;
+    resize:none;
+    overflow-wrap:anywhere;
+  }
 }
 body .sales-order-entry .soe-proof[data-kind=pmc] table.soe-output tr>:last-child {background:var(--brand-50);border-left:2px solid var(--text)}
