@@ -68,6 +68,7 @@ try{
  const denied=await request('workspace/quote-request-detail?id='+encodeURIComponent(record.id),undefined,sessions.other);assert.equal(denied.status,403);
  const engineer=await loginPage('rfq_engineer');
  const todo=engineer.getByRole('region',{name:'报价需求待办'});await todo.getByText(record.title,{exact:true}).waitFor();
+ await todo.getByText('1 行 · 1 个附件',{exact:true}).waitFor();
  await engineer.screenshot({path:path.join(root,'02-ie-personal-todo.png'),fullPage:true});
  pass('工程师真实登录后落在我的待办并看见需求；无关工程账号没有任务和详情权限。');
  await todo.getByRole('button',{name:'查看需求',exact:true}).click();
@@ -78,6 +79,13 @@ try{
  const detail=(await api('workspace/ie-quote?id='+encodeURIComponent(record.ieQuoteId),undefined,sessions.engineer)).quote;assert.equal(detail.customerAccountId,account.id);assert.equal(detail.lines[0].model,'SYN-RFQ-FRAME');assert.equal(detail.lines[0].quantityMin,300);
  await engineer.screenshot({path:path.join(root,'03-engineering-quote.png'),fullPage:true});
  pass('工程师从待办查看需求和附件原件，开始报价后进入带出客户、款号、数量的工程报价草稿。');
+ await engineer.goto(origin+'/personal-tasks');
+ await todo.getByRole('button',{name:'继续报价',exact:true}).waitFor();
+ const draftCard=engineer.getByRole('region',{name:'IE 工程报价待办'}).getByRole('button',{name:/SYN-RFQ-FRAME/});
+ await draftCard.click();
+ await engineer.waitForURL(url=>url.pathname==='/ie-quotes'&&url.searchParams.get('recordId')===record.ieQuoteId);
+ await engineer.locator('.ieq-product-tabs').getByRole('button').filter({hasText:'SYN-RFQ-FRAME'}).waitFor();
+ pass('报价需求待办显示行数和附件数，开始后可继续报价，IE 待办卡片定位到同一份草稿。');
  const repeated=await api('workspace/quote-request-start',{id:record.id,version:record.version,token:crypto.randomUUID()},sessions.engineer);assert.equal(repeated.request.ieQuoteId,record.ieQuoteId);
  const quotes=(await api('workspace/ie-quotes',undefined,sessions.engineer)).quotes;assert.equal(quotes.length,1);
  const finalRecord=(await api('workspace/quote-request-detail?id='+encodeURIComponent(record.id),undefined,sessions.sales)).request;assert.equal(finalRecord.ieQuoteId,record.ieQuoteId);assert.equal(finalRecord.requirementText,sourceText);assert.equal(finalRecord.attachments.length,1);

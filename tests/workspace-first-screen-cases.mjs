@@ -75,6 +75,20 @@ export async function testWorkspaceFirstScreen({api,db,identity,pass}){
   assert.deepEqual(navigation.orders,[]);
   assert.equal((await call('data?scope=navigation',otherGroup.id)).status,403);
 
+  for(const [path,allowed] of [
+   ['drawing-todos',['member']],
+   ['ie-quotes?scope=tasks',['member','customer_account','customer_quote_access','ie_quote_policy']],
+   ['quote-request-data?mine=1&summary=1',['member','ie_quote_policy','ar_access_grant']],
+  ]){
+   kindReads.length=0;
+   const start=sqlReads.length;
+   await read(path,'',manager);
+   assert.equal(kindReads.length,1,path);
+   assert(kindReads[0].every(kind=>allowed.includes(kind)),path);
+   assert(!sqlReads.slice(start).some(sql=>/SELECT data FROM records (?:WHERE kind!='audit' )?ORDER BY rowid/.test(sql)),path);
+  }
+  pass('个人画图、IE 报价与报价需求待办仅读取授权所需目录，跳过完整工作区快照');
+
   const importPath='data?includeAudit=0&scope=imports';
   const full=await read('data?includeAudit=0','',pmc);
   kindReads.length=0;

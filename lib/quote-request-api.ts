@@ -1,13 +1,13 @@
 import {z} from 'zod';
-import {recordOfKind,all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
-import {actor,AppError,audit,bucket,commit,json,snapshot} from './store';
+import {recordOfKind,all,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {actor,AppError,audit,bucket,commit,database,json,snapshot} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
 import {canReadIeQuote,iePolicyMember,ieQuotePolicy} from './ie-quote-access';
 import {latestIeMaterialNameCatalog,materialPartChecklist} from './ie-material-names';
 import {buildIeQuotePersistenceRecords} from './ie-quote-api';
 import {calculateIeQuote,currentIeQuote,ieQuoteInput,type IeQuote} from './ie-quotes';
 import {IE_ATTACHMENT_MAX_BYTES,ieAttachmentHash,validateIeAttachment} from './ie-quote-attachments';
-import {assignedQuoteEngineer,availableQuoteEngineer,canCreateQuoteRequestFor,canEditQuoteRequest,canReadQuoteRequest,canStartQuoteRequest,publicQuoteRequest,quoteRequestId,quoteRequestSaveSchema,quoteRequestToken,requestAccount,type QuoteRequest,type QuoteRequestAttachment,type QuoteRequestRevision} from './quote-requests';
+import {assignedQuoteEngineer,availableQuoteEngineer,canCreateQuoteRequestFor,canEditQuoteRequest,canReadQuoteRequest,canStartQuoteRequest,publicQuoteRequest,quoteRequestId,quoteRequestProgress,quoteRequestSaveSchema,quoteRequestToken,requestAccount,type QuoteRequest,type QuoteRequestAttachment,type QuoteRequestRevision,type QuoteRequestTask} from './quote-requests';
 
 const change=z.object({id:quoteRequestId,version:z.number().int().positive(),token:quoteRequestToken}).strict();
 const parse=<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>=>{const parsed=schema.safeParse(input);if(!parsed.success)throw new AppError(parsed.error.issues.slice(0,4).map(i=>`${i.path.join('.')}：${i.message}`).join('；'));return parsed.data;};
@@ -28,6 +28,47 @@ async function persist(s:State,m:Member,r:QuoteRequest,before:QuoteRequest|null,
  const rows=[r,revision,audit(m,r,before,action,'报价需求表',r),...extra];await commit(s.revision,rows);return json({ok:true,request:publicQuoteRequest(merge(s,rows),m,r),ieQuoteId:r.ieQuoteId});
 }
 function teamForList(req:Request,s:State,m:Member){const team=(req.headers.get(businessTeamHeader)||'').trim();if(team.length>160||team&&team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team))throw new AppError('业务工作组不存在或不在授权范围。',403);return team;}
+
+type TaskRecord=Omit<QuoteRequestTask,keyof ReturnType<typeof quoteRequestProgress>>
+ & Pick<QuoteRequest,'status'|'assigneeId'|'requestedById'>
+ & {accountActive:number;quoteCustomerId:string|null;quoteStatus:IeQuote['status']|null};
+
+export async function quoteRequestTasks(s:State,m:Member){
+ internal(m);
+ if(iePolicyMember(s,'engineer')?.id!==m.id)return json({requests:[]});
+ // 本人待办跨工作组。CROSS JOIN 让 SQLite 从单据引用的附件 ID 出发查主键，避免逐单扫描所有附件。
+ const {results}=await database().prepare(`
+  SELECT r.id, json_extract(r.data,'$.version') version, json_extract(r.data,'$.requestNo') requestNo,
+   json_extract(r.data,'$.title') title, c.id customerAccountId, json_extract(c.data,'$.active') accountActive,
+   json_extract(r.data,'$.customerCode') customerCode, json_extract(r.data,'$.customerName') customerName,
+   json_extract(r.data,'$.dueDate') dueDate, json_extract(r.data,'$.requestedBy') requestedBy,
+   json_extract(r.data,'$.requestedById') requestedById, json_extract(r.data,'$.assigneeId') assigneeId,
+   json_extract(r.data,'$.status') status, json_extract(r.data,'$.ieQuoteId') ieQuoteId,
+   json_extract(q.data,'$.customerAccountId') quoteCustomerId, json_extract(q.data,'$.status') quoteStatus,
+   json_array_length(r.data,'$.lines') lineCount,
+   (SELECT count(DISTINCT a.id) FROM json_each(r.data,'$.attachmentIds') ref CROSS JOIN records a
+    WHERE a.id=ref.value AND a.kind='quote_request_attachment'
+     AND json_extract(a.data,'$.requestId')=r.id AND json_extract(a.data,'$.customerAccountId')=c.id) attachmentCount
+  FROM records r
+  JOIN records c ON c.id=json_extract(r.data,'$.customerAccountId') AND c.kind='customer_account'
+  LEFT JOIN records q ON q.id=json_extract(r.data,'$.ieQuoteId') AND q.kind='ie_quote'
+  WHERE r.kind='quote_request' AND json_extract(r.data,'$.assigneeId')=?
+   AND json_extract(r.data,'$.status')<>'draft' AND json_extract(q.data,'$.status') IS NOT 'released'
+  ORDER BY json_extract(r.data,'$.updatedAt') DESC,r.rowid
+ `).bind(m.id).all<TaskRecord>();
+ const accounts=results.map(r=>({kind:'customer_account',id:r.customerAccountId,active:r.accountActive===1}));
+ const access=indexReadState({revision:s.revision,records:[...s.records,...accounts]});
+ const requests:QuoteRequestTask[]=[];
+ for(const r of results){
+  if(!assignedQuoteEngineer(access,m,r)||!canReadQuoteRequest(access,m,r))continue;
+  const {accountActive,assigneeId,requestedById,quoteCustomerId,quoteStatus,...card}=r;
+  const quote=quoteCustomerId&&quoteStatus?{customerAccountId:quoteCustomerId,status:quoteStatus}:undefined;
+  const progress=quoteRequestProgress(access,m,r,quote);
+  requests.push({...card,...progress,ieQuoteId:progress.canOpenQuote?r.ieQuoteId:''});
+ }
+ return json({requests});
+}
+
 export async function quoteRequestGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['quote-request-data','quote-request-detail','quote-request-file'].includes(action))return null;internal(m);const params=new URL(req.url).searchParams;
  if(action==='quote-request-data'){

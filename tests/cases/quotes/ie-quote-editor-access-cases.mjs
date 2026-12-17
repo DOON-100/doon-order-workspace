@@ -11,19 +11,38 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  const fresh=name=>{const input=fields(source);delete input.id;delete input.version;input.quoteNo=name;return input;};
  const decision=(q,kind='approve')=>({id:q.id,version:q.version,decision:kind,reason:'合成独立审核验证'});
  const revisionSnapshot=q=>JSON.stringify(rawRecords().find(s=>s.kind==='ie_quote_revision'&&s.quoteId===q.id&&s.version===q.version));
+ const taskPath='ie-quotes?scope=tasks';
+ const task=async(q,actor)=>(await ok(taskPath,undefined,actor)).quotes.find(item=>item.id===q.id);
+ const card=({id,version,revision,status,customerAccountId,customerCode,customerName,quoteNo,canReview,canEdit,lines})=>
+  ({id,version,revision,status,customerAccountId,customerCode,customerName,quoteNo,canReview,canEdit,lines:lines.map(({model})=>({model}))});
+ assert.equal((await call(taskPath,undefined,null)).status,401);
+ assert.equal((await call(taskPath,undefined,user(member('same-name')))).status,403);
+ const salesAccount=rawRecords().find(row=>row.id==='ie_test_sales_customer');
+ if(salesAccount){
+  const sales=rawRecords().find(row=>row.id===salesAccount.quoteMemberIds[0]);
+  assert.deepEqual(await ok(taskPath,undefined,user(sales)),{canUse:true,quotes:[]},'只读客户报价权限不能产生工程待办');
+ }
 
  let adminQuote=(await ok('ie-quote-save',fresh('IE-ADMIN-EDITOR'))).quote;
  const adminId=adminQuote.createdById;
  assert(adminQuote.canEdit&&adminQuote.canSubmit);assert.deepEqual(adminQuote.preparedByIds,[adminId]);
- assert.equal(adminQuote.updatedById,adminId);assert.equal((await ok('ie-quotes')).capabilities.canCreate,true);
+ const full=await ok('ie-quotes');
+ assert.equal(adminQuote.updatedById,adminId);assert.equal(full.capabilities.canCreate,true);
+ const expected=full.quotes.filter(q=>!q.offlineConfirmation&&(q.canReview||q.canEdit&&q.status!=='released')).map(card);
+ assert(expected.some(q=>q.id===adminQuote.id&&q.canEdit));
+ assert.deepEqual(await ok(taskPath),{canUse:true,quotes:expected});
  const v1=revisionSnapshot(adminQuote);
  adminQuote=(await ok('ie-quote-save',{...fields(adminQuote),notes:'管理员实际保存留痕'})).quote;
  assert.equal((await call('ie-quote-save',{...fields(adminQuote),version:adminQuote.version-1})).status,409);
  adminQuote=(await ok('ie-quote-submit',{id:adminQuote.id,version:adminQuote.version})).quote;
  assert.equal(adminQuote.requiredReviewMemberId,reviewer.id);
+ assert.equal(await task(adminQuote),undefined);
+ assert.equal(await task(adminQuote,g),undefined);
+ assert.deepEqual(await task(adminQuote,r),{...card(adminQuote),canReview:true,canEdit:false});
  assert.equal((await call('ie-quote-review',decision(adminQuote))).status,403);
  adminQuote=(await ok('ie-quote-review',decision(adminQuote),r)).quote;
  assert.equal(adminQuote.canReview,false);
+ assert.equal(await task(adminQuote,r),undefined);
  const released=revisionSnapshot(adminQuote),releasedVersion=adminQuote.version;
  adminQuote=(await ok('ie-quote-revise',{id:adminQuote.id,version:adminQuote.version})).quote;
  assert(adminQuote.canEdit&&adminQuote.preparedByIds.includes(adminId));
@@ -34,9 +53,13 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  let returned=(await ok('ie-quote-save',fresh('IE-RETURNED-REVIEW-ROUTING'),e)).quote;
  returned=(await ok('ie-quote-submit',{id:returned.id,version:returned.version},e)).quote;
  returned=(await ok('ie-quote-review',decision(returned,'return'),r)).quote;
+ assert.deepEqual(await task(returned,e),{...card(returned),canEdit:true,canReview:false});
  assert.equal(returned.requiredReviewMemberId,reviewer.id);assert.equal(returned.nextReviewMemberId,manager.id);
  returned=(await ok('ie-quote-submit',{id:returned.id,version:returned.version},r)).quote;
  assert.equal(returned.requiredReviewMemberId,manager.id);assert.equal(returned.nextReviewMemberId,'');
+ assert.equal(await task(returned,r),undefined);
+ assert.equal((await task(returned,g)).canReview,true);
+ pass('IE 待办与完整报价的授权顺序一致，仅返回卡片字段，退回后可补充，提交后仅指定独立复核人可见，释放后移除');
  pass('退回报价按实际提交人显示下一复核人，已提交快照仍保留原指定审核字段');
 
  let gm=(await ok('ie-quote-save',fresh('IE-MANAGER-EDITOR'),g)).quote;
@@ -68,6 +91,10 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  assert.equal((await ok('ie-quote?id='+fallback.id,undefined,e)).quote.nextReviewMemberId,manager.id);
  fallback=(await ok('ie-quote-submit',{id:fallback.id,version:fallback.version},e)).quote;
  assert(fallback.preparedByIds.includes(reviewer.id));assert.equal(fallback.requiredReviewMemberId,manager.id);
+ const submitted=rawRecords().find(q=>q.id===fallback.id);
+ rawUpdate({...submitted,requiredReviewMemberId:reviewer.id,preparedByIds:[engineer.id]});
+ try{assert.equal(await task(fallback,r),undefined,'旧版本参与过填报的人不能收到同笔报价的复核待办');}
+ finally{rawUpdate(submitted);}
  assert.equal((await call('ie-quote-review',decision(fallback),r)).status,403);
  fallback=(await ok('ie-quote-review',decision(fallback),g)).quote;
  pass('提交人计入填报参与者；旧修订曾重置人员时仍从历史快照恢复，不能借修订规避独立审核');
@@ -80,6 +107,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  rawUpdate(manager);
  revoke=(await ok('ie-quote-submit',{id:revoke.id,version:revoke.version},g)).quote;
  rawUpdate({...reviewer,active:false});
+ assert.equal((await call(taskPath,undefined,r)).status,403);
  assert.equal((await call('ie-quote-review',decision(revoke),r)).status,403);
  rawUpdate(reviewer);
  revoke=(await ok('ie-quote-review',decision(revoke),r)).quote;
@@ -101,6 +129,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  assert(drawings.preparedByIds.includes(adminId));
  drawings=(await ok('ie-quote-attachment-upload',form(drawings),g)).quote;
  assert(drawings.preparedByIds.includes(manager.id));
+ assert.deepEqual(await task(drawings,g),card(drawings));
  drawings=(await ok('ie-quote-submit',{id:drawings.id,version:drawings.version},e)).quote;
  assert.equal(drawings.requiredReviewMemberId,reviewer.id);
  drawings=(await ok('ie-quote-review',decision(drawings),r)).quote;

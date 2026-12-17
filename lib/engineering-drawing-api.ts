@@ -1,7 +1,9 @@
 import {z} from 'zod';
 import {getChatGPTUser} from '@/app/chatgpt-auth';
-import {recordOfKind,all,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain';
-import {AppError,audit,commit,json} from './store';
+import {recordOfKind,all,indexReadState,newId,now,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {AppError,audit,commit,database,json} from './store';
+import {businessTeamHeader,filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
+import {canReadDrawingTodos,type DrawingTodo,type DrawingTodoFeed} from './engineering-drawing-todos';
 import {sha} from './workbooks';
 import {isDrawingChangeType,planSopObligation} from './engineering-sop';
 import {drawingRequesters,validateDrawingRequester} from './drawing-requesters';
@@ -75,6 +77,57 @@ function adoptedSopApplication(s:State,m:Member,before:EngineeringDrawing,r:Engi
  return null;
 }
 async function persist(s:State,m:Member,r:EngineeringDrawing,before:EngineeringDrawing|null,action:string,extra:Entity[]=[]){await commit(s.revision,[r,drawingRevision(r,m,action),audit(m,r,before,action,'工程画图工作台'),...extra]);return json({ok:true,record:publicDrawing(s,m,r,await isDrawingOwnerAccount(m)),item:publicDrawing(s,m,r,await isDrawingOwnerAccount(m))});}
+
+function drawingAssignedTo(r:EngineeringDrawing,m:Member){
+ if(r.assigneeId===m.id)return true;
+ const name=m.name?.trim();
+ if(r.assignees?.length)return r.assignees.some(p=>p.id===m.id||!!name&&p.name.trim()===name);
+ return !!name&&!!r.assignee&&r.assignee.split('、').some(part=>part.trim()===name);
+}
+
+export async function drawingTodos(req:Request,s:State,m:Member){
+ if(!canReadDrawingTodos(m))throw new AppError('没有画图待办读取权限。',403);
+ const team=requireBusinessTeamScope(req,s,m);
+ const owner=await isDrawingOwnerAccount(m),canReview=canApproveDrawings(m)&&owner;
+ const name=m.name?.trim()||null;
+ const {results}=await database().prepare(`
+  SELECT data FROM records WHERE kind='engineering_drawing'
+   AND json_extract(data,'$.approval') IS NOT '通过'
+   AND coalesce(json_extract(data,'$.status'),'') NOT IN ('已完成','已交接','已取消')
+   AND CASE WHEN json_extract(data,'$.status')='待审核' THEN ?=1
+    ELSE json_extract(data,'$.assigneeId')=? OR instr(json_extract(data,'$.assignee'),?)>0
+     OR EXISTS (SELECT 1 FROM json_each(data,'$.assignees') person
+       WHERE json_extract(person.value,'$.id')=? OR instr(json_extract(person.value,'$.name'),?)>0)
+   END
+  ORDER BY rowid
+ `).bind(canReview?1:0,m.id,name,m.id,name).all<{data:string}>();
+ const candidates:EngineeringDrawing[]=[];
+ for(const row of results){
+  const record:EngineeringDrawing=JSON.parse(row.data);
+  if(record.status==='待审核'?canReview:drawingAssignedTo(record,m))candidates.push(record);
+ }
+ // 选组时上下文已有客户目录。其余仅在读取权限依赖客户时核对候选客户。
+ let access=s;
+ if(!team&&!owner&&!canManageDrawings(m)&&candidates.length){
+  const ids=[...new Set(candidates.map(r=>r.customerId).filter(Boolean))];
+  const accounts=await database().prepare(
+   "SELECT data FROM records WHERE kind='customer_account' AND id IN (SELECT value FROM json_each(?))"
+  ).bind(JSON.stringify(ids)).all<{data:string}>();
+  access=indexReadState({revision:s.revision,records:accounts.results.map(row=>JSON.parse(row.data))});
+ }
+ const readable=owner?candidates:candidates.filter(r=>canReadDrawing(access,m,r));
+ const rows=filterBusinessTeamRows(s,readable,team).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+ const reviews:DrawingTodo[]=[],assigned:DrawingTodo[]=[];
+ for(const {id,status,customerCode,drawingType,modelNo,assignee,deadline,completedDate,submittedBy,submittedAt} of rows){
+  const record={id,customerCode,drawingType,modelNo,assignee,deadline,completedDate,submittedBy,submittedAt};
+  if(status==='待审核')reviews.push({kind:'review',record});
+  else assigned.push({kind:'assigned',record});
+ }
+ const feed:DrawingTodoFeed={memberId:m.id,revision:s.revision,todos:[...reviews,...assigned]};
+ const response=json(feed);
+ response.headers.set('Vary',businessTeamHeader);
+ return response;
+}
 
 export async function engineeringDrawingGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
  if(!['drawing-data','drawing-history'].includes(action))return null;

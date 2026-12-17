@@ -5,7 +5,7 @@ import {workspaceToolsGet,workspaceToolsPost} from '@/lib/workspace-tools-api';
 import {businessFollowupGet,businessFollowupPost} from '@/lib/business-followup-api';
 import {arCliGet,arCliPost} from '@/lib/ar-cli-api';
 import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-api';
-import {quoteRequestGet,quoteRequestPost} from '@/lib/quote-request-api';
+import {quoteRequestGet,quoteRequestPost,quoteRequestTasks} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
 import {mesAdminPost,mesDashboardGet,mesDashboardPost,mesReadKinds} from '@/lib/mes-dashboard-api';
 import {readDeliveryDateEvidence} from '@/lib/delivery-date-evidence';
@@ -15,7 +15,7 @@ import {purchaseChangeGet,purchaseChangePost} from '@/lib/purchase-change-api';
 import {assertHandoffProductionGate,requiresProductionGate} from '@/lib/handoff-production-gate';
 import {commitImport} from '@/lib/import-commit';
 import {drawingCorrectionPost} from '@/lib/drawing-correction-api';
-import {engineeringDrawingGet,engineeringDrawingPost} from '@/lib/engineering-drawing-api';
+import {drawingTodos,engineeringDrawingGet,engineeringDrawingPost} from '@/lib/engineering-drawing-api';
 import {engineeringSopGet,engineeringSopPost} from '@/lib/engineering-sop-api';
 import {finishedSupplierGet,finishedSupplierPost,assertLegacyFinishedMutation} from '@/lib/finished-supplier-api';
 import {active,warehouse,balance,currentStage,matchesOrderSearch,normalizeOwnerLabel,ownerLabel} from '@/lib/ledger';
@@ -31,7 +31,7 @@ import {all,countPreviewRows,indexReadState,recordById,allowedFields,broad,reads
 import {makeWorkbook,openWorkbook,previewOrders,previewReports,sha,sheetRows,suggestMapping,isOriginalLedger,detectHeader} from '@/lib/workbooks';
 import {canSeeSupplierPrice} from '@/lib/suppliers';
 import {customerQuoteGet,customerQuotePost} from '@/lib/customer-quote-api';
-import {ieQuoteGet,ieQuotePost} from '@/lib/ie-quote-api';
+import {ieQuoteGet,ieQuotePost,ieQuoteTasks} from '@/lib/ie-quote-api';
 import {ieMaterialNamesGet,ieMaterialNamesPost} from '@/lib/ie-material-names-api';
 import {acetateMaterialsGet,acetateMaterialsPost} from '@/lib/acetate-materials-api';
 import {acetateBomGet,acetateBomPost} from '@/lib/acetate-bom-api';
@@ -342,6 +342,9 @@ export async function GET(req:Request,ctx:Context){try{
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
  if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
+ if(action==='drawing-todos'){
+  return await readAtWorkspaceRevision(()=>snapshot(team?teamDirectoryReadKinds:['member']),(s,m)=>drawingTodos(req,s,m));
+ }
  if(action==='order-detail'){
   const id=orderReadId(req);
   return await readAtWorkspaceRevision(()=>snapshot(team?teamDirectoryReadKinds:['member']),(s,m)=>orderDetail(req,s,m,id));
@@ -366,6 +369,12 @@ export async function GET(req:Request,ctx:Context){try{
   }
  }
  const params=new URL(req.url).searchParams;
+ if(action==='ie-quotes'&&params.get('scope')==='tasks'){
+  return await readAtWorkspaceRevision(()=>snapshot(['member','customer_account','customer_quote_access','ie_quote_policy']),ieQuoteTasks);
+ }
+ if(action==='quote-request-data'&&params.get('mine')==='1'&&params.get('summary')==='1'){
+  return await readAtWorkspaceRevision(()=>snapshot(['member','ie_quote_policy','ar_access_grant']),quoteRequestTasks);
+ }
  const readAction=scopedReadAction(action,params,team);
  if(readAction==='data'&&(params.get('includeAudit')!=='0'||params.get('deliveryDashboard')==='1'))return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>workspaceRead(req,ctx,action,s,m));
  const s=indexReadState(readAction==='data'||currentReadActions.has(readAction)?await workspaceDataSnapshot():await snapshot(scopedReadKinds[readAction])),m=await actor(s);requireArAction(s,m,action);

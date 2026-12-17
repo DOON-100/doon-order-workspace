@@ -207,4 +207,46 @@ export async function testEngineeringDrawings({ok,call,state,pass,rawRecords,raw
  const results=await Promise.all([remove(raceTarget),call('drawing-save',{id:raceTarget.id,version:raceTarget.version,drawingNotes:'并发修改'},users.engineer)]);
  assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
  pass('删除逐行校验权限和版本，保留原记录及历史审计、重试幂等；仅两指定登录账号可删除所有状态且关联SOP仍可读，导入及旧写入不能复活，删除与修改不能并发覆盖');
+ await checkDrawingTodos({ok,denied,pass,users,members,rawInsert,rawRecords,base:rawRecords().find(row=>row.id===record.id)});
+}
+
+async function checkDrawingTodos({ok,denied,pass,users,members,rawInsert,rawRecords,base}){
+ const prefix='synthetic_drawing_todo_',reviewer=members.reviewer;
+ const put=(key,day,fields={})=>{
+  const row={...base,id:prefix+key,status:'画图中',approval:'待审核',assigneeId:reviewer.id,assignee:reviewer.name,assignees:[],
+   modelNo:'SYN-'+key,submittedBy:'合成工程人员',submittedAt:'2026-11-01T00:00:00Z',updatedAt:'2026-11-0'+day+'T00:00:00Z',...fields};
+  rawInsert(row);
+  return row;
+ };
+ const oldReview=put('review_1',1,{status:'待审核'});
+ const legacy=put('legacy',3,{assigneeId:'',assignee:'其他人员、 '+reviewer.name+' '});
+ const newReview=put('review_2',2,{status:'待审核'});
+ const shared=put('shared',5,{assigneeId:'',assignee:'其他人员、历史名称',assignees:[{id:'other',name:'其他人员'},{id:reviewer.id,name:'历史名称'}]});
+ const assigned=put('assigned',4);
+ const detached=put('detached',6,{customerId:''});
+ const other=put('other',7,{assigneeId:members.engineer.id,assignee:members.engineer.name});
+ put('approved',8,{approval:'通过'});
+ for(const status of ['已完成','已交接','已取消'])put(status,9,{status});
+ const inactive={...users.engineer,userId:prefix+'inactive'};
+ rawInsert({...members.engineer,id:prefix+'inactive',userId:inactive.userId,active:false});
+ const before=rawRecords(),revision=(await ok('read-version')).revision;
+ await denied('drawing-todos',undefined,null,401);
+ for(const user of [inactive,users.upstream,users.pmc,users.viewer])await denied('drawing-todos',undefined,user);
+ const read=async(user,member)=>{
+  const result=await ok('drawing-todos',undefined,user);
+  assert.deepEqual(Object.keys(result).sort(),['memberId','revision','todos']);
+  assert.equal(result.memberId,member.id);
+  assert.equal(result.revision,revision);
+  return result.todos.filter(todo=>todo.record.id.startsWith(prefix));
+ };
+ const card=(kind,{id,customerCode,drawingType,modelNo,deadline,assignee,completedDate,submittedBy,submittedAt})=>
+  ({kind,record:{id,customerCode,drawingType,modelNo,deadline,assignee,completedDate,submittedBy,submittedAt}});
+ const assignedCards=[shared,assigned,legacy].map(row=>card('assigned',row));
+ assert.deepEqual(await read(users.reviewer,reviewer),[
+  card('review',newReview),card('review',oldReview),card('assigned',detached),...assignedCards,
+ ]);
+ assert.deepEqual(await read({...users.reviewer,username:'other_reviewer'},reviewer),assignedCards);
+ assert.deepEqual(await read(users.engineer,members.engineer),[card('assigned',other)]);
+ assert.deepEqual(rawRecords(),before);
+ pass('画图待办仅返回授权卡片，审批核对登录身份并优先显示，各类按更新时间倒序，兼容旧姓名和多人指派，终态及已通过任务不重入');
 }

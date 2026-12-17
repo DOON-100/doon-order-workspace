@@ -32,6 +32,18 @@ export async function runBusinessTeamScopeCases({api,identity,admin,rawInsert,ra
  assert(!(await read('data','__ungrouped')).orders.some(row=>row.id===oa.id));assert((await read('data','__ungrouped')).orders.some(row=>row.id===ou.id));
  assert.equal((await call('data',id('missing_team'))).status,403);
  assert.equal((await call('data',t1.id,null)).status,401);
+ const manager=rawRecords().find(row=>row.kind==='member'&&row.userId===admin.userId);
+ const drawing=(name,c,status='画图中')=>({id:id('drawing_'+name),kind:'engineering_drawing',customerId:c.id,customerCode:c.customerCode,
+  drawingType:'改图',modelNo:'SYN-'+name,assigneeId:manager.id,assignee:manager.name,status,approval:'待审核',deadline:'',completedDate:'',updatedAt:at});
+ for(const row of [drawing('A',a),drawing('B',b),drawing('Loose',loose),drawing('Review',a,'待审核')])rawInsert(row);
+ for(const [teamId,name] of [[t1.id,'A'],[t2.id,'B'],['__ungrouped','Loose']]){
+  const {memberId,todos}=await read('drawing-todos',teamId);
+  assert.equal(memberId,manager.id);
+  assert.deepEqual(todos.filter(t=>t.record.id.startsWith(id('drawing_'))).map(t=>[t.kind,t.record.id]),[['assigned',id('drawing_'+name)]]);
+ }
+ assert.equal((await call('drawing-todos',id('missing_team'))).status,403);
+ pass('画图待办按当前工作组或未分组隔离，管理员未获审批身份时仅见本人指派，伪造组拒绝');
+ assert.deepEqual(await read('ie-quotes?scope=tasks',t1.id),await read('ie-quotes?scope=tasks'),'IE 报价待办沿用跨组授权');
  const readerCatalog=await (await call('business-team-data','',readerUser)).json();assert.deepEqual(readerCatalog.teams.find(row=>row.id===t1.id).customerIds,[a.id]);assert(!readerCatalog.teams.some(row=>row.id===t2.id));
  assert.equal((await call('service-data',t2.id,readerUser)).status,403);
  const readerService=await (await call('service-data',t1.id,readerUser)).json();assert(readerService.records.some(row=>row.id===sa.id));assert(!readerService.records.some(row=>row.id===sb.id));

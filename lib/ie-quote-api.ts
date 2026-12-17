@@ -1,7 +1,7 @@
 import {adminPolicyInput,adminPolicyReplay,adminPolicyReceipt} from './admin-policy-write';
 import {z} from 'zod';
-import {recordOfKind,all,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
-import {AppError,audit,bucket,commit,json} from './store';
+import {recordOfKind,all,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {AppError,audit,bucket,commit,database,json} from './store';
 import {sha} from './workbooks';
 import {readIeWorkbookArchive} from './ie-quote-workbook';
 import {activeIeOfflineConfirmation,canRegisterIeOfflineConfirmation,ieOfflineContentSnapshot,ieOfflineSourceAttachments,type IeOfflineConfirmation} from './ie-quote-offline-confirmation';
@@ -20,6 +20,61 @@ import {calculateIeQuote,canReviewIeQuote,currentIeQuote,ieQuoteInput,ieQuoteIss
 const id=z.string().trim().min(1).max(120),version=z.number().int().positive(),change=z.object({id,version}).strict();
 function parse<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>{const result=schema.safeParse(input);if(!result.success)throw new AppError(result.error.issues.slice(0,6).map(i=>`${i.path.join('.')}: ${i.message}`).join('；'));return result.data;}
 function allowed(s:State,m:Member){if(!canUseIeQuotes(s,m))throw new AppError('没有 IE 工程报价权限，请联系管理员核对角色绑定和客户责任。',403);}
+export async function ieQuoteTasks(s:State,m:Member){
+ allowed(s,m);
+ const canFill=canFillIeQuote(s,m),approver=isIeApprover(s,m);
+ if(!canFill&&!approver)return json({canUse:true,quotes:[]});
+ const db=database();
+ const pending=await db.prepare(`
+  SELECT data FROM records WHERE kind='ie_quote' AND (
+   (json_extract(data,'$.status') IN ('draft','returned') AND ?=1)
+   OR (json_extract(data,'$.status')='submitted' AND json_extract(data,'$.requiredReviewMemberId')=?)
+  ) ORDER BY rowid
+ `).bind(canFill?1:0,approver?m.id:null).all<{data:string}>();
+ const candidates=pending.results.map(({data}):IeQuote=>JSON.parse(data)).filter(q=>canReadIeQuote(s,m,q));
+ const submitted=candidates.filter(q=>q.status==='submitted').map(q=>q.id);
+ const drafts=candidates.filter(q=>q.status!=='submitted').map(q=>q.id);
+ const related:Entity[]=[];
+ // 独立复核只需核对历史填报人，不载入历史报价明细。
+ if(submitted.length){
+  const history=await db.prepare(`
+   SELECT id,kind,json_extract(data,'$.quoteId') AS quoteId,json_extract(data,'$.version') AS version,
+    json_extract(data,'$.snapshot.id') AS snapshotId,json_extract(data,'$.snapshot.createdById') AS createdById,
+    json_extract(data,'$.snapshot.preparedByIds') AS preparedByIds
+   FROM records WHERE kind='ie_quote_revision' AND json_extract(data,'$.quoteId') IN (SELECT value FROM json_each(?))
+  `).bind(JSON.stringify(submitted)).all<{id:string;kind:string;quoteId:string;version:number;snapshotId:string;createdById:string;preparedByIds:string|null}>();
+  for(const {id,kind,quoteId,version,snapshotId,createdById,preparedByIds} of history.results){
+   related.push({id,kind,quoteId,version,snapshot:{id:snapshotId,createdById,preparedByIds:preparedByIds?JSON.parse(preparedByIds):[]}});
+  }
+ }
+ const confirmed=new Set<string>();
+ if(drafts.length){
+  const confirmations=await db.prepare(`
+   SELECT data FROM records WHERE kind='ie_quote_offline_confirmation' AND json_extract(data,'$.quoteId') IN (SELECT value FROM json_each(?))
+  `).bind(JSON.stringify(drafts)).all<{data:string}>();
+  for(const {data} of confirmations.results){
+   const row:IeOfflineConfirmation=JSON.parse(data);
+   confirmed.add(row.quoteId);
+   related.push(row);
+  }
+  if(confirmed.size){
+   const evidence=await db.prepare(`
+    SELECT data FROM records WHERE kind IN ('business_followup','business_followup_attachment')
+     AND json_extract(data,'$.module')='ie-quotes' AND json_extract(data,'$.recordId') IN (SELECT value FROM json_each(?))
+   `).bind(JSON.stringify([...confirmed])).all<{data:string}>();
+   for(const {data} of evidence.results)related.push(JSON.parse(data));
+  }
+ }
+ const access=indexReadState({revision:s.revision,records:[...s.records,...related]});
+ const quotes=candidates.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).flatMap(q=>{
+  const canReview=canReviewIeQuote(access,m,q),canEdit=canFill&&(q.status==='draft'||q.status==='returned');
+  if(!canReview&&!canEdit||confirmed.has(q.id)&&activeIeOfflineConfirmation(access,q))return [];
+  const {id,version,revision,status,customerAccountId,customerCode,customerName,quoteNo,lines}=q;
+  return [{id,version,revision,status,customerAccountId,customerCode,customerName,quoteNo,canReview,canEdit,lines:lines.map(({model})=>({model}))}];
+ });
+ return json({canUse:true,quotes});
+}
+
 function engineering(s:State,m:Member){if(!canFillIeQuote(s,m))throw new AppError('仅管理员及绑定的工程主管、生产副总、总经理可以填写工程报价。',403);}
 function current(q:{version:number},expected:number){if(q.version!==expected)throw new AppError('该记录已更新，你的输入未覆盖新版本；请刷新核对。',409);}
 function quote(s:State,m:Member,id:string){const q=currentIeQuote(s,id);if(!q||!canReadIeQuote(s,m,q))throw new AppError('工程报价不存在或没有此客户的访问权限。',403);return q;}

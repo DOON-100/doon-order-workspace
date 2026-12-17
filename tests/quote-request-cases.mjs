@@ -14,6 +14,11 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
  const asUser=m=>m?.kind==='member'?{userId:m.userId,email:m.email,displayName:m.name,fullName:m.name}:m;
  const request=(action,body,who=sales,teamId='')=>identity.run(asUser(who),()=>api[body===undefined?'GET':'POST'](new Request('https://orders.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{...(body instanceof FormData?{}:{'Content-Type':'application/json'}),...(teamId?{'X-Workspace-Team':teamId}:{})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));
  const ok=async(...args)=>{const res=await request(...args),body=await res.json();assert.equal(res.status,200,JSON.stringify(body));return body;};
+ const taskPath='quote-request-data?mine=1&summary=1';
+ const tasks=(who=engineer)=>ok(taskPath,undefined,who,'invalid-other-team');
+ const taskCard=({id,version,requestNo,title,customerAccountId,customerCode,customerName,dueDate,requestedBy,ieQuoteId,status,quoteStatus,canOpenQuote,canStart,lines,attachments})=>({
+  id,version,requestNo,title,customerAccountId,customerCode,customerName,dueDate,requestedBy,ieQuoteId,status,quoteStatus,canOpenQuote,canStart,lineCount:lines.length,attachmentCount:attachments.length,
+ });
  const deny=async(action,body,status,who=sales,scope='')=>{const before=structuredClone(rawRecords()),res=await request(action,body,who,scope);assert.equal(res.status,status,`${action}: ${await res.text()}`);assert.deepEqual(rawRecords(),before,'Denied requests must not change any record');};
  const token=()=>crypto.randomUUID(),change=r=>({id:r.id,version:r.version,token:token()}),line={id:id('line'),model:'SYNTHETIC-A',customerModel:'CLIENT-A',color:'C1',quantity:240,material:'Synthetic acetate',requirements:'Synthetic packing requirement',drawingNo:'SYNTHETIC-DRAWING',drawingRevision:'R1'};
  const draft={customerAccountId:account.id,title:'Synthetic quotation request',dueDate:'2026-11-10',requirementText:'Synthetic customer requirement\nsecond line',lines:[line],token:token()};
@@ -41,9 +46,23 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
   const submitted=change(r);r=(await ok('quote-request-submit',submitted)).request;assert.equal(r.assigneeId,engineer.id);assert.equal(r.status,'submitted');assert(!r.canEdit);
   assert.equal((await ok('quote-request-submit',submitted)).request.id,r.id);await deny('quote-request-save',{...draft,id:r.id,version:r.version,token:token()},403);await deny('quote-request-upload',upload(r),403);
   const mine=(await ok('quote-request-data?mine=1',undefined,engineer,'invalid-other-team')).requests;assert(mine.some(x=>x.id===r.id&&x.canStart));assert.equal((await ok('quote-request-data?mine=1',undefined,sameName)).requests.length,0);
+  await deny(taskPath,undefined,401,null);
+  for(const who of [sameName,sales,admin])assert.deepEqual(await tasks(who),{requests:[]});
+  assert.deepEqual(await tasks(),{requests:mine.map(taskCard)});
+  assert((await ok('quote-request-data?summary=1')).requests.some(x=>x.id===r.id&&x.requirementText===draft.requirementText));
+  const original=rawRecords().find(x=>x.id===r.id);
+  rawUpdate({...original,attachmentIds:[...original.attachmentIds,...original.attachmentIds,id('missing_attachment')]});
+  assert.deepEqual(await tasks(),{requests:mine.map(taskCard)});
+  rawUpdate({...original,customerAccountId:accountB.id});
+  assert.equal((await tasks()).requests.find(x=>x.id===r.id).attachmentCount,0);
+  rawUpdate({...original,customerAccountId:id('missing_account')});assert.deepEqual(await tasks(),{requests:[]});rawUpdate(original);
+  rawUpdate({...account,active:false});assert.equal((await tasks()).requests.find(x=>x.id===r.id).canStart,false);rawUpdate(account);
+  rawUpdate({...policy,engineerMemberId:sameName.id});assert.deepEqual(await tasks(),{requests:[]});assert.deepEqual(await tasks(sameName),{requests:[]});rawUpdate(policy);
+  pass('报价待办只返回本人跨组卡片，与完整需求的进度、有效附件数、客户和主填权限一致');
   await deny('quote-request-start',change(r),403,sameName);await deny('quote-request-start',change(r),403,sales);
   assert.equal((await request('quote-request-file?id='+r.id+'&attachmentId='+r.attachments[0].id,undefined,engineer)).status,200);
-  const start=change(r),started=await ok('quote-request-start',start,engineer);r=started.request;assert.equal(r.status,'quoting');assert(r.ieQuoteId);assert.equal((await ok('quote-request-start',start,engineer)).ieQuoteId,r.ieQuoteId);
+  const start=change((await tasks()).requests.find(x=>x.id===r.id)),started=await ok('quote-request-start',start,engineer);r=started.request;assert.equal(r.status,'quoting');assert(r.ieQuoteId);assert.equal((await ok('quote-request-start',start,engineer)).ieQuoteId,r.ieQuoteId);
+  assert.deepEqual((await tasks()).requests.find(x=>x.id===r.id),taskCard(r));
   assert.equal((await ok('quote-request-start',change(r),engineer)).ieQuoteId,r.ieQuoteId);assert.equal(rawRecords().filter(x=>x.kind==='ie_quote'&&x.id===r.ieQuoteId).length,1);
   let q=(await ok('ie-quote?id='+r.ieQuoteId,undefined,engineer)).quote;assert.equal(q.lines[0].model,line.model);assert.equal(q.lines[0].quantityMin,240);assert(q.lines[0].materials.every(x=>x.basePrice===null&&x.nameReference));assert(q.lines[0].materials.length<=200);assert.equal(q.exchangeRateCnyPerUsd,null);assert(q.notes.includes(draft.requirementText));
   assert.equal((await ok('quote-request-detail?quoteId='+q.id,undefined,engineer)).request.id,r.id);await deny('quote-request-detail?quoteId='+q.id,undefined,403,sameName);
@@ -56,6 +75,7 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
   q=(await ok('ie-quote-submit',{id:q.id,version:q.version},engineer)).quote;await deny('ie-quote-review',{id:q.id,version:q.version,decision:'approve',reason:'Self review'},403,engineer);
   q=(await ok('ie-quote-review',{id:q.id,version:q.version,decision:'approve',reason:'Synthetic independent review'},reviewer)).quote;assert.equal(q.status,'released');
   assert.equal((await ok('quote-request-detail?id='+r.id)).request.status,'quoted');assert(!(await ok('quote-request-data?mine=1',undefined,engineer)).requests.some(x=>x.id===r.id));
+  assert(!(await tasks()).requests.some(x=>x.id===r.id));
   const mutable=rawRecords().find(x=>x.id===account.id);rawUpdate({...mutable,quoteMemberIds:[]});await deny('quote-request-detail?id='+r.id,undefined,403,sales);rawUpdate(mutable);
   const auditFeed=await ok('data',undefined,engineer);assert(!(auditFeed.audits||[]).some(a=>a.targetId===r.id));
   assert.deepEqual(rawRecords().filter(x=>preservedIds.has(x.id)),preserved,'All earlier records and attachments remain unchanged');
