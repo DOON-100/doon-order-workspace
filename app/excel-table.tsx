@@ -101,6 +101,21 @@ type RowGroup={rows:HTMLTableRowElement[];values:string[][]};
 type Snapshot={headers:Header[];groups:RowGroup[];columns:number};
 const emptySnapshot:Snapshot={headers:[],groups:[],columns:1};
 
+function indexRowMarks(groups:RowGroup[]){
+  const byRow=new Map<HTMLTableRowElement,{key:string;values:string[]}>();
+  const byKey=new Map<string,HTMLTableRowElement[]>();
+  for(const group of groups){
+    group.rows.forEach((row,index)=>{
+      const values=group.values[index]||group.values[0]||[];
+      const key=makeRowMarkKey(values,byRow.size);
+      byRow.set(row,{key,values});
+      const matches=byKey.get(key);
+      if(matches)matches.push(row);else byKey.set(key,[row]);
+    });
+  }
+  return {byRow,byKey};
+}
+
 function cellText(node:Node):string {
   if(node.nodeType===Node.TEXT_NODE)return node.textContent||'';
   if(!(node instanceof Element))return '';
@@ -552,7 +567,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     }
   },[snapshot,sort,canDomSort]);
 
-  const appliedDomPrefs=useRef(false);
+  const appliedDomPrefs=useRef({cells:false,widths:false});
 
   useLayoutEffect(()=>{
     const element=table.current;
@@ -562,8 +577,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hasFrozen=prefs.frozenCount>0;
     const hasWidths=Object.keys(prefs.widths).length>0;
     const hasColOrder=prefs.colOrder.length>0;
-    const hasRowHighlights=prefs.condRules.length>0||Object.keys(prefs.rowMarks).length>0;
-    const hasAnyCellOrRowPrefs=hasAligns||hasHidden||hasFrozen||hasRowHighlights;
+    const hasCellPrefs=hasAligns||hasHidden||hasFrozen;
+    const syncCells=hasCellPrefs||appliedDomPrefs.current.cells;
+    const syncWidths=hasWidths||appliedDomPrefs.current.widths;
+    appliedDomPrefs.current={cells:hasCellPrefs,widths:hasWidths};
 
     const canReorder=isSimpleReorderableTable(element);
     const headRow=canReorder?element.tHead!.rows[0]:null;
@@ -615,13 +632,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const cols=Array.from(element.querySelectorAll(':scope > colgroup > col')) as HTMLTableColElement[];
     for(const h of snapshot.headers){
       headerControl(h.cell,'resizer');
-      if(hasWidths||appliedDomPrefs.current)applyColumnWidth(h.cell,findColElement(cols,h.column),prefs.widths[h.column]);
+      if(syncWidths)applyColumnWidth(h.cell,findColElement(cols,h.column),prefs.widths[h.column]);
     }
 
-    if(!hasAnyCellOrRowPrefs&&!appliedDomPrefs.current){
-      return;
-    }
-    appliedDomPrefs.current=hasAnyCellOrRowPrefs||hasWidths;
+    if(!syncCells&&!syncWidths)return;
 
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
@@ -659,7 +673,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
     }
 
-    if(hasAligns||hasHidden||hasFrozen||!hasAnyCellOrRowPrefs){
+    if(syncCells){
       const applyCellPrefs=(cell:HTMLTableCellElement,gridCol:number)=>{
         const column=cell.colSpan===1&&cell.rowSpan===1?origColOf(cell,gridCol):gridCol;
         const align=cell.colSpan===1?prefs.aligns[column]:undefined;
@@ -705,19 +719,51 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       });
     }
 
-    if(hasRowHighlights||!hasAnyCellOrRowPrefs){
-      let rowCounter=0;
-      for(const group of snapshot.groups){
-        group.rows.forEach((row,idx)=>{
-          const values=group.values[idx]||group.values[0]||[];
-          const rowKey=makeRowMarkKey(values,rowCounter++);
-          const match=prefs.condRules.find(rule=>matchExcelCondRule(values[rule.column]??'',rule));
-          setExcelAttribute(row,'data-excel-mark',prefs.rowMarks[rowKey]);
-          setExcelAttribute(row,'data-excel-cond',match?.color);
-        });
+  },[snapshot,enhance,prefs.aligns,prefs.hidden,prefs.frozenCount,prefs.widths,prefs.colOrder,prefs.style,prefs.density,prefs.wrap]);
+
+  // 仅在首次右键或需要恢复标记时建立索引，换页、换数据后按新快照重建。
+  const getMarkIndex=useMemo(()=>{
+    let index:ReturnType<typeof indexRowMarks>|undefined;
+    return ()=>index??=indexRowMarks(snapshot.groups);
+  },[snapshot]);
+  const appliedMarks=useRef(new Map<HTMLTableRowElement,ExcelMarkColor>());
+  useLayoutEffect(()=>{
+    const previous=appliedMarks.current;
+    const next=new Map<HTMLTableRowElement,ExcelMarkColor>();
+    if(enhance){
+      for(const [key,color] of Object.entries(prefs.rowMarks)){
+        for(const row of getMarkIndex().byKey.get(key)??[]){
+          next.set(row,color);
+          if(previous.get(row)!==color)setExcelAttribute(row,'data-excel-mark',color);
+        }
       }
     }
-  },[snapshot,prefs,enhance]);
+    for(const row of previous.keys())if(!next.has(row))row.removeAttribute('data-excel-mark');
+    appliedMarks.current=next;
+  },[getMarkIndex,enhance,prefs.rowMarks]);
+
+  const appliedConditions=useRef(new Set<HTMLTableRowElement>());
+  useLayoutEffect(()=>{
+    const previous=appliedConditions.current;
+    if(!enhance||!prefs.condRules.length){
+      for(const row of previous)row.removeAttribute('data-excel-cond');
+      previous.clear();
+      return;
+    }
+    const next=new Set<HTMLTableRowElement>();
+    for(const group of snapshot.groups){
+      group.rows.forEach((row,idx)=>{
+        const values=group.values[idx]||group.values[0]||[];
+        const match=prefs.condRules.find(rule=>matchExcelCondRule(values[rule.column]??'',rule));
+        if(match){
+          next.add(row);
+          setExcelAttribute(row,'data-excel-cond',match.color);
+        }
+      });
+    }
+    for(const row of previous)if(!next.has(row))row.removeAttribute('data-excel-cond');
+    appliedConditions.current=next;
+  },[snapshot,enhance,prefs.condRules]);
 
   useEffect(()=>{
     setSelectedCells(prev=>{
@@ -806,19 +852,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       const tr=td?.closest('tr');
       if(!td||!tr)return;
 
-      let rowValues:string[]=[];
-      let rowKey='';
-      let counter=0;
-      for(const group of snapshot.groups){
-        const index=group.rows.indexOf(tr);
-        if(index>=0){
-          rowValues=group.values[index]||group.values[0];
-          rowKey=makeRowMarkKey(rowValues,counter+index);
-          break;
-        }
-        counter+=group.rows.length;
-      }
-      if(!rowKey)return;
+      const entry=getMarkIndex().byRow.get(tr);
+      if(!entry)return;
       const colIndex=origColOf(td,Array.from(tr.cells).indexOf(td));
       const headerMatch=snapshot.headers.find(h=>h.column===colIndex);
       event.preventDefault();
@@ -828,10 +863,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       setContextMenu({
         x,
         y,
-        rowKey,
-        currentMark:prefs.rowMarks[rowKey],
+        rowKey:entry.key,
+        currentMark:appliedMarks.current.get(tr),
         cellValue:normalizeExcelValue(cellText(td)),
-        rowValues,
+        rowValues:entry.values,
         column:colIndex,
         columnLabel:headerMatch?.label||`第 ${colIndex+1} 列`,
       });
@@ -1015,7 +1050,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       element.removeEventListener('dragend',onDragEnd);
       element.removeEventListener('doon-excel-col-action',onExternalColAction);
     };
-  },[enhance,snapshot,prefs.rowMarks,updatePrefs,toggleHiddenCol,setColumnAlign,toggleFreeze]);
+  },[enhance,snapshot,getMarkIndex,updatePrefs,toggleHiddenCol,setColumnAlign,toggleFreeze]);
 
   useEffect(()=>{
     if(!contextMenu&&!selectedCells.length)return;
@@ -1038,8 +1073,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     };
   },[contextMenu,selectedCells.length,clearSelectedCells]);
 
-  const total=filterModel?.total??snapshot.groups.reduce((sum,group)=>sum+group.values.length,0);
-  const visible=filterModel?.rows.length??(hiddenGroups?total-[...hiddenGroups].reduce((sum,group)=>sum+group.values.length,0):total);
+  const total=useMemo(()=>filterModel?.total??snapshot.groups.reduce((sum,group)=>sum+group.values.length,0),[filterModel?.total,snapshot]);
+  const visible=useMemo(()=>filterModel?.rows.length??(hiddenGroups?total-[...hiddenGroups].reduce((sum,group)=>sum+group.values.length,0):total),[filterModel?.rows.length,hiddenGroups,total]);
   const hasCustomPrefs=!isDefaultExcelPrefs(prefs);
   const showViewBar=enhance&&snapshot.headers.length>=2;
   const hiddenCount=prefs.hidden.filter(col=>snapshot.headers.some(h=>h.column===col)).length;

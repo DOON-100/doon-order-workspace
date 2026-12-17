@@ -25,6 +25,49 @@ const reader={id:'reader',active:true,role:'sales',username:'reader',customers:[
 const state={revision:1,records:[reader,...accounts,...orders,{kind:'mes_dashboard_snapshot',id:'mes_dashboard_snapshot_current',binding:'',workorders}]};
 const settings={DOON_MES_MEMBER_SCOPES:JSON.stringify({reader:range(110,i=>' C'+i+' ')})};
 const original=digest(state);
+async function checkRowMarks(page){
+ const click=name=>page.getByRole('button',{name,exact:true}).click();
+ const row=page.locator('#visible tr').first();
+ const cell=row.locator('td').first();
+ const mark=async title=>{
+  await cell.click({button:'right'});
+  await page.getByRole('menu').getByTitle(title,{exact:true}).click();
+ };
+ await click('筛选状态');
+ await click('隐藏');
+ await mark('浅红 · 紧急');
+ assert.equal(await row.getAttribute('data-excel-mark'),'red');
+ await mark('无底色');
+ assert.equal(await row.getAttribute('data-excel-mark'),null);
+ assert(await row.locator('td').nth(1).isHidden());
+ await click('底色规则');
+ await page.getByLabel('规则字段').selectOption({label:'单号'});
+ await page.getByLabel('规则条件').selectOption('equals');
+ await page.getByPlaceholder(/输入关键词或数值/).fill('SYN-0');
+ await click('添加');
+ await page.keyboard.press('Escape');
+ assert.equal(await row.getAttribute('data-excel-cond'),'yellow');
+ await mark('浅蓝 · 沟通中');
+ await mark('无底色');
+ assert.equal(await row.getAttribute('data-excel-mark'),null);
+ assert.equal(await row.getAttribute('data-excel-cond'),'yellow');
+ await click('底色规则 (1)');
+ await click('清空规则');
+ await page.keyboard.press('Escape');
+ assert.equal(await row.getAttribute('data-excel-cond'),null);
+ assert(await row.locator('td').nth(1).isHidden());
+ await click('重置视图');
+ await click('筛选单号');
+ await click('冻结至此列');
+ await mark('浅绿 · 已核对');
+ await click('筛选单号');
+ await click('取消冻结');
+ assert.equal(await cell.getAttribute('data-excel-sticky'),null);
+ assert.equal(await row.getAttribute('data-excel-mark'),'green');
+ await mark('无底色');
+ assert.equal(await row.getAttribute('data-excel-mark'),null);
+ console.log('PASS 行标色与隐藏、冻结可独立取消，清除手工标色保留生效的条件底色');
+}
 const browser=await chromium.launch({headless:true,executablePath:process.env.DOON_CHROMIUM_PATH||undefined});
 try{
  for(const variant of variants){
@@ -117,6 +160,7 @@ try{
   await click('清除全部筛选');
   assert.equal(await page.locator('#visible tr:visible').count(),50);
  }
+ await checkRowMarks(results.current.page);
  const summary={};
  for(const [name,values] of times){
   values.sort((a,b)=>a-b);

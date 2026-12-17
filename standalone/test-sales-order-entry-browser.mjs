@@ -1021,7 +1021,10 @@ try {
   await sampleRow.getByRole('cell',{name:'B',exact:true}).waitFor()
   for(const width of [1920,1280,1024,412,1536]){
     await page.setViewportSize({width,height:1024})
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
+    await page.evaluate(async()=>{
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
+      await Promise.allSettled(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished))
+    })
     const layout=await history.evaluate(region=>{
       const {left,right}=region.getBoundingClientRect()
       return {left,right,viewport:innerWidth,page:document.documentElement.scrollWidth,overflow:region.scrollWidth-region.clientWidth}
