@@ -3,7 +3,9 @@ import {useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import type {CustomerAccount} from '@/lib/domain';
-import {customerDirectoryGrades,customerDirectorySourceCode} from '@/lib/customer-directory';
+import {customerDirectoryGrades} from '@/lib/customer-directory';
+import {defaultFilters,groups,matchesCustomerFilters,owner,sourceCode} from '@/lib/customer-directory-page';
+export {bucket,grade,sourceCode,owner,isPending,isPriorityCustomer} from '@/lib/customer-directory-page';
 import {Field,Input,request} from './ui';
 import './styles/customer-directory.css';
 import type {CustomerWorkflowState} from '@/lib/customer-workflow';
@@ -19,28 +21,6 @@ export type CustomerWorkflowSummary=Pick<CustomerWorkflowFeed,'profile'|'reminde
  id:string;
  workflow:CustomerWorkflowState|null;
 };
-
-export const bucket=(a:CustomerAccount)=>a.directory?.bucket||'待核查';
-export const grade=(a:CustomerAccount)=>a.directory?.grade||'待核查';
-export const sourceCode=(a:CustomerAccount)=>customerDirectorySourceCode(a.notes);
-export const owner=(a:CustomerAccount)=>a.salesName||'待分配';
-export const isPending=(a:CustomerAccount)=>!!a.notes?.includes('待核查');
-export const isPriorityCustomer=(a:CustomerAccount)=>a.directory?.focus===true||['AAA','AA'].includes(grade(a));
-
-function customerMatchesSearch(a:CustomerAccount,search:string){
- const term=search.trim().toLocaleLowerCase();
- return !term||[a.customer,a.customerCode,a.salesName,a.serviceName,a.pmcName,a.notes,a.directory?.country].join(' ').toLocaleLowerCase().includes(term);
-}
-
-const groups=[
-  {id:'all',label:'全部客户',test:()=>true},
-  {id:'potential',label:'潜力／在谈',test:(a:CustomerAccount)=>bucket(a)==='潜力／在谈'},
-  {id:'existing',label:'现有客户',test:(a:CustomerAccount)=>bucket(a)==='现有合作'},
-  {id:'owner-pending',label:'现有客户归属待核实',test:(a:CustomerAccount)=>bucket(a)==='现有合作'&&!a.salesName?.trim()},
-  {id:'pool',label:'搁置与公海',test:(a:CustomerAccount)=>bucket(a)==='搁置与公海'},
-  {id:'focus',label:'重点客户',test:isPriorityCustomer},
-  {id:'pending',label:'待核查',test:isPending},
-];
 
 export function CustomerCode({customer}:{customer:CustomerAccount}){
  const original=sourceCode(customer);
@@ -71,13 +51,10 @@ export function useCustomerSources(data:Data,enabled=true){
  return {workflows,service};
 }
 
-const defaultFilters={search:'',group:'all',level:'',manager:''};
-export function useCustomerFilters(accounts:CustomerAccount[]){
+export function useCustomerFilters(accounts?:CustomerAccount[]){
  const [filters,setFilters]=useState(defaultFilters);
- const managers=useMemo(()=>[...new Set(accounts.map(owner))].sort(),[accounts]);
- const group=groups.find(item=>item.id===filters.group);
- const matches=(a:CustomerAccount)=>!!group?.test(a)&&(!filters.level||grade(a)===filters.level)
-  &&(!filters.manager||owner(a)===filters.manager)&&customerMatchesSearch(a,filters.search);
+ const managers=useMemo(()=>accounts?[...new Set(accounts.map(owner))].sort():[],[accounts]);
+ const matches=(a:CustomerAccount)=>matchesCustomerFilters(a,filters);
  const patch=(values:Partial<typeof filters>)=>setFilters(previous=>({...previous,...values}));
  return {filters,groups,managers,matches,patch};
 }

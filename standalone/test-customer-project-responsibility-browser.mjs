@@ -59,8 +59,8 @@ async function reachableColumnHandle(wrapper,header){
  await wrapper.scrollIntoViewIfNeeded();
  await wrapper.locator(':scope > .cp-table-scroll').evaluate(node=>node.scrollTop=0);
  const handle=await columnHandle(wrapper,header);
- if(!await handle.evaluate(node=>getComputedStyle(node.closest('th')).position==='sticky'))await handle.scrollIntoViewIfNeeded();
- assert(await handle.evaluate(node=>{const r=node.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node;}),'Resize handle must remain reachable, including on frozen columns');
+ await handle.scrollIntoViewIfNeeded();
+ assert(await handle.evaluate(node=>{const r=node.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===node;}),'Resize handle must remain reachable');
  return handle;
 }
 async function gridGeometry(wrapper){return wrapper.locator('table').evaluate(table=>{
@@ -152,8 +152,21 @@ try{
  const rail=listWidths.locator('.cp-project-scroll-rail'),viewport=listWidths.locator(':scope > .cp-table-scroll');
  assert(Math.abs(await rail.evaluate(node=>node.scrollLeft)-await viewport.evaluate(node=>node.scrollLeft))<2,'Top and table horizontal offsets must remain synchronized');
  const afterHorizontal=await assertGridAligned(listWidths),horizontalOffset=await viewport.evaluate(node=>node.scrollLeft);assert(horizontalOffset>0);
- for(let i=0;i<afterHorizontal.header.length;i++)for(const section of ['header','cells'])assert(Math.abs(afterHorizontal[section][i].x-beforeHorizontal[section][i].x+(i<2?0:horizontalOffset))<=1,`Horizontal scrolling must freeze customer/project and move column ${i+1}`);
+ for(let i=0;i<afterHorizontal.header.length;i++)for(const section of ['header','cells'])assert(Math.abs(afterHorizontal[section][i].x-beforeHorizontal[section][i].x+horizontalOffset)<=1,`By default column ${i+1} must scroll horizontally`);
+ await viewport.evaluate(node=>node.scrollLeft=0);
+ await board.getByRole('button',{name:'筛选项目',exact:true}).click();
+ await page.getByRole('dialog',{name:'筛选项目',exact:true}).getByRole('button',{name:'冻结至此列',exact:true}).click();
+ const unfreeze=board.getByRole('button',{name:'已冻结 2 列',exact:true});
+ await unfreeze.waitFor();
+ await viewport.evaluate((node,left)=>node.scrollLeft=left,horizontalOffset);
+ const frozen=await assertGridAligned(listWidths);
+ for(let i=0;i<frozen.header.length;i++)for(const section of ['header','cells'])assert(Math.abs(frozen[section][i].x-beforeHorizontal[section][i].x+(i<2?0:horizontalOffset))<=1,`Manual freeze must keep only customer/project in place, column ${i+1}`);
  await page.screenshot({path:path.join(dir,'project-frozen-columns.png'),fullPage:true});
+ await unfreeze.click();
+ await board.getByRole('button',{name:'冻结首列',exact:true}).waitFor();
+ assert.equal(await listWidths.locator('[data-excel-sticky]').count(),0);
+ const restored=await assertGridAligned(listWidths);
+ for(const i of [0,1])for(const section of ['header','cells'])assert(Math.abs(restored[section][i].x-afterHorizontal[section][i].x)<=1,'Cancelling the freeze must restore ordinary scrolling');
  await singleRow.getByRole('button',{name:'记录进展',exact:true}).click();
  const progressForm=page.getByRole('dialog',{name:'记录项目进展',exact:true});
  await assertBoardRemains(board);
@@ -281,7 +294,7 @@ try{
  await restoreColumn(related,'跟进事项 / 下一步',relatedColumn.before);
  await history.getByRole('button',{name:'关闭项目窗口',exact:true}).click();await history.waitFor({state:'hidden'});
  await restoreColumn(listWidths,'项目',listColumn.before);
- pass('三表表头内容框线对齐，可独立拖宽、记忆和恢复；清单横滚冻结客户与项目，末列可达，筛选后宽度保持');
+ pass('三表表头与内容对齐，可独立拖宽、记忆和恢复。清单默认无冻结，手动冻结客户与项目后可取消，末列可达，筛选后宽度保持');
  pass('项目历史仅在弹窗展示；进展表左右留白，历史沟通入口保留原双审事项且无重复待办');
 
  await page.goto(origin+'/customer-projects?projectId='+single.id+'&customerId='+customer.id+'&tab=progress');await history.waitFor();

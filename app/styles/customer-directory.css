@@ -29,7 +29,6 @@
 .directory-table {overflow:auto;max-height:65vh;isolation:isolate}
 .directory-table table {width:100%;font-size:13px}
 .directory-table :is(th,td) {min-width:110px;vertical-align:middle;overflow-wrap:anywhere}
-.directory-table th {position:sticky;top:0;z-index:3;white-space:nowrap}
 .directory-table :is(th,td):first-child:not([colspan]) {width:138px;min-width:138px}
 .directory-table :is(th,td):nth-child(2) {width:240px;min-width:240px}
 .directory-table small {display:block;margin-top:4px;font-size:12px}
@@ -81,11 +80,6 @@
 .directory-sheet .directory-form :is(select,textarea) {color:var(--text)}
 @media(max-width:900px) {
  .directory-sheet[data-slot="dialog-content"] {width:100%}
-}
-@media(min-width:900px) {
- .directory-table :is(th,td):first-child:not([colspan]),.directory-table :is(th,td):nth-child(2) {position:sticky;left:0;z-index:2}
- .directory-table :is(th,td):nth-child(2) {left:138px}
- .directory-table th:is(:first-child,:nth-child(2)) {z-index:4}
 }
 @media(max-width:800px) {
  .directory-imports {grid-template-columns:minmax(0,1fr)}

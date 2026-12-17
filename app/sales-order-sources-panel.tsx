@@ -150,9 +150,15 @@ function SalesOrderSourcesWorkspace({revision,onKingdeeOrder}:{revision:number;o
  const detailLine=order?.lines.find(line=>line.id===detailId);
  const selectOrder=(id:string)=>{setSelectedId(id);setQuery('');setDetailId('');scroller.current?.scrollTo({left:0,top:0});};
  const jumpTo=(section:'basic'|'colors'|'quantity')=>{
-  const frozenWidth=window.matchMedia('(max-width:650px)').matches?60:295;
-  const left=section==='basic'?0:basicWidth+(section==='quantity'?colors.length*colorWidth:0)-frozenWidth;
-  scroller.current?.scrollTo({left,behavior:'smooth'});
+  const view=scroller.current;
+  if(!view)return;
+  if(section==='basic'){view.scrollTo({left:0,behavior:'smooth'});return;}
+  const selector=section==='colors'&&colors.length?'.sales-source-color-header':'.sales-source-quantity-header';
+  const target=view.querySelector(selector+':not([data-excel-hidden])');
+  if(!target||target.hasAttribute('data-excel-sticky'))return;
+  const edge=view.querySelector('.sales-source-column-header [data-excel-sticky-edge]');
+  const start=edge?.getBoundingClientRect().right??(view.getBoundingClientRect().left+view.clientLeft);
+  view.scrollTo({left:view.scrollLeft+target.getBoundingClientRect().left-start,behavior:'smooth'});
  };
  const exportOrder=async()=>{
   if(!selected||!order||exportRequest.current)return;
@@ -195,18 +201,18 @@ function SalesOrderSourcesWorkspace({revision,onKingdeeOrder}:{revision:number;o
     <div className="sales-source-table sales-source-lines-table" ref={scroller} tabIndex={0} aria-label="已导入销售原单明细表"><ExcelTable style={{width:totalWidth,minWidth:totalWidth}}>
      <colgroup>{basicColumns.map(column=><col key={column.key} style={{width:column.width}}/>)}{colors.map(column=><col key={column.key} style={{width:colorWidth}}/>)}{quantityColumns.map(column=><col key={column.key} style={{width:column.width}}/>)}<col style={{width:100}}/></colgroup>
      <thead><tr className="sales-source-group-header"><th colSpan={basicColumns.length} scope="colgroup" className="sales-source-basic-group">基本信息 <span>Basic information</span></th>{colors.length>0&&<th colSpan={colors.length} scope="colgroup" className="sales-source-color-group">颜色信息 <span>Colors · {colors.length} 列</span></th>}<th colSpan={quantityColumns.length} scope="colgroup" className="sales-source-quantity-group">数量 / 价格 <span>Quantity &amp; price</span></th><th scope="colgroup">原始资料</th></tr>
-      <tr className="sales-source-column-header">{basicColumns.map((column,index)=><th key={column.key} scope="col" data-field-key={column.key} title={fieldLabel(column.key,labels).notes} className={index<3?`sales-source-freeze-${index+1}`:''}>{column.key==='sourceRow'?<><strong>原表行</strong><small>Row</small></>:<LabelText label={fieldLabel(column.key,labels)}/>}</th>)}
+      <tr className="sales-source-column-header">{basicColumns.map(column=><th key={column.key} scope="col" data-field-key={column.key} title={fieldLabel(column.key,labels).notes}>{column.key==='sourceRow'?<><strong>原表行</strong><small>Row</small></>:<LabelText label={fieldLabel(column.key,labels)}/>}</th>)}
        {colors.map(column=>{const field=column.field,label=colorLabel(field,labels);return <th key={column.key} scope="col" className={'sales-source-color-header '+field.status} data-color-column={field.sourceColumn} data-color-key={column.key} title={[`原字段：${field.sourceLabel}`,field.qualifier,field.candidates.length?'候选：'+field.candidates.join(' / '):'',label.kingdee?'金蝶模板：'+label.kingdee.column+' '+label.kingdee.label:''].filter(Boolean).join('\n')}><span className="sales-source-column-origin">{field.sourceColumn} 列{field.status!=='adopted'&&<em>{mappingLabels[field.status]}</em>}</span><LabelText label={label}/>{field.qualifier&&<span className="sales-source-column-qualifier">{field.qualifier}</span>}{showOriginalHeaders&&<span className="sales-source-column-original">原：{field.sourceLabel}</span>}</th>;})}
        {quantityColumns.map(column=><th key={column.key} scope="col" data-field-key={column.key} title={fieldLabel(column.key,labels).notes} className="sales-source-quantity-header"><LabelText label={fieldLabel(column.key,labels)}/></th>)}<th scope="col"><strong>来源核对</strong><small>Source</small></th>
       </tr></thead>
      <tbody>{lines.map(line=>{const entries=new Map(colorEntries(line).map(entry=>[entry.key,entry.field]));return <tr key={line.id} className="sales-source-line" data-source-line-id={line.id}>
-      <td className="sales-source-freeze-1 sales-source-row-number">{line.sourceRow}</td><td className="sales-source-freeze-2"><strong>{line.drawing}</strong></td><td className="sales-source-freeze-3">{line.color}</td><td>{order.orderNo}</td><td>{order.customer}</td><td><OriginalValue value={order.customerPO} compact/></td><td><OriginalValue value={line.model} compact/></td><td><OriginalValue value={line.sku} compact/></td><td className="sales-source-delivery">{line.deliveryText?<OriginalValue value={line.deliveryText} compact/>:<span className="sales-source-empty-value">有效交期待确认</span>}</td>
+      <td className="sales-source-row-number">{line.sourceRow}</td><td data-field-key="drawing"><strong>{line.drawing}</strong></td><td data-field-key="color">{line.color}</td><td>{order.orderNo}</td><td>{order.customer}</td><td><OriginalValue value={order.customerPO} compact/></td><td><OriginalValue value={line.model} compact/></td><td><OriginalValue value={line.sku} compact/></td><td className="sales-source-delivery">{line.deliveryText?<OriginalValue value={line.deliveryText} compact/>:<span className="sales-source-empty-value">有效交期待确认</span>}</td>
       {colors.map(column=>{const field=entries.get(column.key);return <td key={column.key} className={'sales-source-color-cell '+(field?.status||'missing')} data-color-column={column.field.sourceColumn} data-color-key={column.key} title={field?`${field.sourceCell} · ${field.sourceLabel}${field.value===null||field.value===''?'\n空白（源表未填写）':field.value==='/'?'\n原文斜杠，保持原样':''}`:'本行没有此来源栏目'}>{field?<OriginalValue value={field.value} compact/>:<span className="sales-source-empty-value">本行无此栏目</span>}</td>;})}
       <td className="sales-source-number" data-field-key="quantity">{numberText(line.quantity)}</td><td data-field-key="unit">{line.unit||<span className="sales-source-empty-value">单位未填写</span>}</td><td className="sales-source-number" data-field-key="sampleQuantity">{line.sampleQuantity===null?<span className="sales-source-empty-value">未填写</span>:numberText(line.sampleQuantity)}</td><td className="sales-source-number" data-field-key="unitPrice"><OriginalValue value={line.unitPrice} compact/></td><td className="sales-source-number" data-field-key="sourceAmount"><SourceAmount line={line}/></td><td><Button type="button" size="sm" variant="outline" aria-label={`查看原单第 ${line.sourceRow} 行来源`} onClick={()=>setDetailId(line.id)}>来源</Button></td>
      </tr>;})}{!lines.length&&<tr><td colSpan={basicColumns.length+colors.length+quantityColumns.length+1} className="sales-source-empty">没有匹配的明细，请调整搜索词。</td></tr>}</tbody>
     </ExcelTable></div>
     <div className="sales-source-sheet-footer"><span>本单 {order.lines.length} 条 · 当前显示 {lines.length} 条 · {colors.length} 个颜色栏目</span><span>数量 {quantitySummary(order.lines,'quantity')} · 样办 {quantitySummary(order.lines,'sampleQuantity')}（单独保留）</span></div>
-    <p className="sales-source-help sales-source-sheet-legend">横向滚动查看全部列；原表行、图纸编号及色号固定在左侧。— 表示源表空白，“/”保留原文；同名颜色按来源列和部位分别展示。</p>
+    <p className="sales-source-help sales-source-sheet-legend">横向滚动查看全部列，也可在表头菜单中选择“冻结至此列”。— 表示源表空白，“/”保留原文；同名颜色按来源列和部位分别展示。</p>
     {detailLine&&<SourceDetailsDialog line={detailLine} order={order} labels={labels} onClose={()=>setDetailId('')}/>}
    </div>}
   </>}

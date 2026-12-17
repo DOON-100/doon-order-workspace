@@ -1,5 +1,8 @@
 'use client';
 import {ExcelTable} from './excel-table';
+import {Pager} from './ledger-panels';
+import {customerDirectoryPageSize} from '@/lib/customer-directory-page';
+import {readCustomerPage,useCustomerDirectoryPage} from './use-customer-directory-page';
 import {downloadBusinessTeamFile,getBusinessTeamScope} from './business-team-client';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
@@ -13,7 +16,7 @@ import type {Data} from './workspace';
 import type {PaymentTermsFeed} from '@/lib/payment-terms';
 import {Input,type Act} from './ui';
 import {CustomerTeamFields,customerTeamPayload,type CustomerTeamDraft} from './customer-team-fields';
-import {bucket,grade,sourceAllowed,sourceCode,isPending,owner,CustomerCode,CustomerFilters,useCustomerFilters,useCustomerSources,type ServiceFeed} from './customer-directory-shared';
+import {bucket,grade,sourceCode,isPending,owner,CustomerCode,CustomerFilters} from './customer-directory-shared';
 import {CustomerDossierPanel} from './customer-dossier-panel';
 import {CustomerWorkflowCreateFields,CustomerTransfersPanel,focusCustomerEditor,type CustomerWorkflowFeed,workflowRequest,unconfirmedWrite} from './customer-workflow-panel';
 import {customerContactFields,workflowToday,type CustomerProfileData} from '@/lib/customer-workflow';
@@ -25,12 +28,6 @@ type MasterRights={create:boolean;master:boolean;directory:boolean;responsibilit
 type MasterFeed=MasterRights&{customers:(MasterRights&{id:string})[]};
 const known=(v:unknown,fallback='待核查')=>typeof v==='string'&&v.trim()?v:fallback;
 const date=(v:unknown)=>typeof v==='string'&&v?v.slice(0,10):'待安排';
-function contactValue(account:CustomerAccount,source:ServiceFeed|undefined,context:Data){
- if(!sourceAllowed(account,source,context))return '需客户资料权限';
- const profiles=source!.records.filter(r=>r.customerId===account.id&&r.type==='customer_profile');
- return profiles.map(profile=>[profile.details?.contactPerson,profile.details?.email,profile.details?.phone].filter(Boolean).join(' · ')).filter(Boolean).join('；')||'待补充';
-}
-const workspaceKey=['workspace','full'] as const;
 const showFeedback=(element:HTMLElement|null)=>element?.scrollIntoView({block:'center',behavior:'instant'});
 const directoryKeys=['country','grade','gradeStatus','qualityGrade','productDifficulty','bucket','focus','registeredOn','handoffOn','defaultPaymentTermId'] as const;
 function payloadFor(edit:CustomerTeamDraft,baseline:CustomerTeamDraft,admin:boolean,workflow?:{profile:CustomerProfileData}){
@@ -38,16 +35,19 @@ function payloadFor(edit:CustomerTeamDraft,baseline:CustomerTeamDraft,admin:bool
  return {id:edit.id,expectedVersion:edit.version,createOnly:!edit.id,customer:edit.customer||'',customerCode:edit.customerCode||'',salesName:edit.salesName||'',serviceName:edit.serviceName||'',pmcName:edit.pmcName||'',notes:edit.notes||'',active:edit.active!==false,directory:Object.fromEntries(directoryKeys.filter(key=>Object.prototype.hasOwnProperty.call(edit.directory||{},key)).map(key=>[key,edit.directory![key]])),...teams,...(workflow?{workflow}:{})};
 }
 export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initialContext}:Props){
- const cache=useQueryClient(),workingRef=useRef(false),accounts=data.customerAccounts||[];
+ const cache=useQueryClient(),workingRef=useRef(false);
  const kingdeeCan=data.me.active&&['admin','pmc'].includes(data.me.role);
  const [handoffs,setHandoffs]=useState(false),[panel,setPanel]=useState<CustomerPanel|null>(null);
  const opener=useRef<HTMLElement|null>(null);
  const [panelDirty,setPanelDirty]=useState(false),[poolDirty,setPoolDirty]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[working,setWorking]=useState(false);
  const [file,setFile]=useState<File|null>(null),[template,setTemplate]=useState<File|null>(null);
- const model=useCustomerFilters(accounts);
+ const selectedId=panel?.mode==='view'?panel.id:panel?.baseline.id;
+ const directory=useCustomerDirectoryPage(data.me.id,data.revision,selectedId);
+ const {model,rows,result,columnModel,account}=directory;
+ const tableRegion=useRef<HTMLElement>(null);
+ useEffect(()=>{if(tableRegion.current)tableRegion.current.scrollTop=0;},[result?.page,model.filters,columnModel.filters,columnModel.sort?.value]);
  const {group,search}=model.filters;
- const archiveCustomers=useMemo(()=>new Set(data.customerQuoteAccess&&data.me.active?data.quoteAuthorizedCustomerIds:[]),[data.customerQuoteAccess,data.me.active,data.quoteAuthorizedCustomerIds]);
  const paymentTerms=useQuery<PaymentTermsFeed>({queryKey:['payment-terms',data.me.id,data.revision],queryFn:({signal})=>workflowRequest('payment-terms-data',undefined,signal),retry:false});
  const paymentTermLabel=(id?:string)=>{if(!id)return '待完善';const t=paymentTerms.data?.terms.find(t=>t.id===id);return t?t.name+' · V'+t.termVersion+(t.status==='active'?'':' · 已停用'):paymentTerms.isPending?'正在读取':paymentTerms.isError?'条件读取失败':'条件待核对';};
  const readOnly=paymentTerms.data?.capabilities.readOnly===true;
@@ -57,14 +57,11 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
  const canEdit=(id:string)=>{const rights=rightsFor(id);return !!(rights?.master||rights?.directory);};
  const canCreate=!readOnly&&!master.isError&&!!master.data?.create;
  const baseline=panel?.mode==='edit'?panel.baseline:undefined;
- const account=panel?.mode==='view'?accounts.find(row=>row.id===panel.id):undefined;
  const editRights=baseline?.id?rightsFor(baseline.id):master.data;
  const canSave=baseline?.id?canEdit(baseline.id):canCreate;
  const teamId=getBusinessTeamScope();
  const specificTeam=!!teamId&&teamId!=='__ungrouped';
  const [contactCard,setContactCard]=useState('');
- const {workflows,service}=useCustomerSources(data);
- const profiles=useMemo(()=>new Map(workflows.isError?[]:workflows.data?.customers.map(row=>[row.id,row.profile.fields])),[workflows.isError,workflows.data]);
  const contextApplied=useRef('');
  useEffect(()=>{
   const key=JSON.stringify(initialContext||{});
@@ -76,17 +73,12 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
   }
   setHandoffs(false);
   if(!initialContext?.customerId)return;
-  if(!accounts.some(row=>row.id===initialContext.customerId)){
-   setError('指定客户不在当前工作组的可见清单内，未打开详情。');
-   return;
-  }
   setPanel({mode:'view',id:initialContext.customerId});
- },[initialContext,accounts,panelDirty,working]);
+ },[initialContext,panelDirty,working]);
  const dirty=panelDirty||poolDirty;
  useDirtyChange(dirty||working,onDirtyChange);
  useEffect(()=>{const warn=(e:BeforeUnloadEvent)=>{if(dirty||working){e.preventDefault();e.returnValue='';}};addEventListener('beforeunload',warn);return()=>removeEventListener('beforeunload',warn);},[dirty,working]);
- const rows=accounts.filter(model.matches);
- function contact(a:CustomerAccount){const profile=profiles.get(a.id);if(profile){const values=customerContactFields.map(({key})=>profile[key]).filter(Boolean);if(values.length)return values.join(' · ');}if(service.isError)return '联系方式读取失败';if(!service.data)return '正在读取';return contactValue(a,service.data,data);}
+ const contact=(a:CustomerAccount)=>result?.contacts[a.id]?.label||'待补充';
  function openPanel(next:CustomerPanel){
   if(!panel)opener.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
   setPanel(next);setContactCard('');setError('');setNotice('');
@@ -114,12 +106,6 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
    setNotice('客户已新增，尚未分配工作组。请切换到“全部授权组”查看。');
    return;
   }
-  cache.setQueryData<Data>(workspaceKey,previous=>{
-   if(!previous||previous.me.id!==data.me.id)return previous;
-   const rows=previous.customerAccounts||[],current=rows.find(a=>a.id===item.id);
-   if((!current&&baseline?.id)||(current&&current.version>item.version))return previous;
-   return {...previous,customerAccounts:current?rows.map(a=>a.id===item.id?item:a):[...rows,item]};
-  });
   if(baseline?.id&&search){
    const term=search.trim().toLocaleLowerCase();
    if(term===baseline.customer?.toLocaleLowerCase())model.patch({search:item.customer});
@@ -129,11 +115,10 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
  }
  async function upload(action:string,source:File|null){if(!source||workingRef.current||(action==='kingdee-template'?!kingdeeCan:!master.data||!(master.data.create||master.data.directory)))return;workingRef.current=true;setWorking(true);setError('');try{const payload=new FormData();payload.set('file',source);await workflowRequest(action,payload);if(action==='customer-import')setFile(null);else setTemplate(null);setNotice(action==='customer-import'?'客户责任清单已按原导入规则保存。':'金蝶模板已保存。');await refresh();}catch(e){setError((e as Error).message+(unconfirmedWrite(e)?'请先核对清单或模板，再决定是否重新上传。':''));}finally{workingRef.current=false;setWorking(false);}}
  async function exportRows(){
-  if(workingRef.current)return;const selectedIds=new Set(rows.map(a=>a.id));workingRef.current=true;setWorking(true);setError('');
+  if(workingRef.current)return;workingRef.current=true;setWorking(true);setError('');
   try{
-   const xlsx=await import('xlsx'),fresh:Data=await workflowRequest('data'),source:ServiceFeed=await workflowRequest('service-data'),termsExport:PaymentTermsFeed=await workflowRequest('payment-terms-data');
-   if(fresh.me.id!==data.me.id||!fresh.me.active||!Array.isArray(fresh.customerAccounts)||!Array.isArray(source.customers)||!Array.isArray(source.records))throw new Error('当前身份或资料范围未完成核实，请重新读取后导出。');
-   const values=fresh.customerAccounts.filter(a=>selectedIds.has(a.id)).map(a=>[a.customerCode||'待核查',sourceCode(a),a.customer,known(a.directory?.country),grade(a),known(a.directory?.qualityGrade),known(a.directory?.productDifficulty),contactValue(a,source,fresh),a.salesName||'待分配',a.serviceName||'待分配',a.pmcName||'待分配',a.directory?.registeredOn||'待核查',a.directory?.handoffOn||'待核查',bucket(a),a.directory?.focus===true?'重点':a.directory?.focus===false?'常规':'待核查',a.notes||'',a.directory?.defaultPaymentTermId?(()=>{const t=termsExport.terms.find(t=>t.id===a.directory?.defaultPaymentTermId);return t?t.name+' V'+t.termVersion+(t.status==='active'?'':'（已停用）'):'条件待核对';})():'待完善']);
+   const [xlsx,all,termsExport]=await Promise.all([import('xlsx'),directory.exportPages(),workflowRequest('payment-terms-data') as Promise<PaymentTermsFeed>]);
+   const values=all.map(({customer:a,contact})=>[a.customerCode||'待核查',sourceCode(a),a.customer,known(a.directory?.country),grade(a),known(a.directory?.qualityGrade),known(a.directory?.productDifficulty),contact,a.salesName||'待分配',a.serviceName||'待分配',a.pmcName||'待分配',a.directory?.registeredOn||'待核查',a.directory?.handoffOn||'待核查',bucket(a),a.directory?.focus===true?'重点':a.directory?.focus===false?'常规':'待核查',a.notes||'',a.directory?.defaultPaymentTermId?(()=>{const t=termsExport.terms.find(t=>t.id===a.directory?.defaultPaymentTermId);return t?t.name+' V'+t.termVersion+(t.status==='active'?'':'（已停用）'):'条件待核对';})():'待完善']);
    if(!values.length)throw new Error('当前筛选内没有仍可读取的客户记录。');
    const sheet=xlsx.utils.aoa_to_sheet([['正式客户编号','来源编号（待核查）','客户名称','国家','客户等级','品质等级','产品难度','联系方式（当前权限可见）','客户经理','客服','PMC','原始建档日期','移交日期','所在清单','重点标记','备注','默认付款条件'],...values]);const book=xlsx.utils.book_new();xlsx.utils.book_append_sheet(book,sheet,'客户资料');xlsx.writeFile(book,'客户清单_当前筛选.xlsx');
   }catch(e){setError((e as Error).message);}finally{workingRef.current=false;setWorking(false);}
@@ -143,7 +128,7 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
   try{await downloadBusinessTeamFile('/api/workspace/'+action,filename);setNotice('已按当前工作组范围生成文件并发起下载。');}
   catch(e){setError((e as Error).message);}finally{workingRef.current=false;setWorking(false);}
  }
- const cardAccount=accounts.find(a=>a.id===contactCard),cardFields=profiles.get(contactCard);
+ const cardAccount=rows.find(a=>a.id===contactCard),cardFields=result?.contacts[contactCard]?.fields;
  const feedback=<>
   {error&&<p ref={panel?undefined:showFeedback} className={panel?"directory-sheet-error":"error"} role="alert">{error}</p>}
   {notice&&<p ref={panel?undefined:showFeedback} className={panel?"directory-sheet-success":"success"} role="status">{notice}</p>}
@@ -172,37 +157,26 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
    </div>
   </header>
   {!panel&&feedback}{poolDirty&&draftHint}
-  <CustomerFilters model={model} searchLabel="筛选当前客户列表" disabled={poolDirty}/>
+  <CustomerFilters model={model} searchLabel="筛选当前客户列表" disabled={poolDirty} onReset={columnModel.clearFilters}/>
   {group==='pool'&&<CustomerTransfersPanel key={data.me.id} data={data} onDirtyChange={setPoolDirty}/>}
-  {(service.isError||workflows.isError||paymentTerms.isError)&&<div role="alert" className="directory-warning">
-   {[service.isError&&'客服资料',workflows.isError&&'客户资料',paymentTerms.isError&&'付款条件'].filter(Boolean).join('、')}读取失败
-   <Button variant="outline" size="sm" onClick={()=>{for(const query of [service,workflows,paymentTerms])if(query.isError)void query.refetch();}}>重试读取</Button>
+  {paymentTerms.isError&&<div role="alert" className="directory-warning">付款条件读取失败
+   <Button variant="outline" size="sm" onClick={()=>void paymentTerms.refetch()}>重试读取</Button>
   </div>}
-  <p className="directory-note" role="status">{rows.length} 位客户</p>
-  <section className="directory-table directory-master" aria-label="客户总表">
-   <ExcelTable>
+  {directory.error?<div role="alert" className="directory-warning">{directory.error.message}
+   <Button variant="outline" size="sm" onClick={()=>void directory.retry()}>重试读取客户</Button>
+  </div>:<p className="directory-note" role="status">{result?result.filtered+' 位客户':'正在读取客户清单…'}</p>}
+  <section ref={tableRegion} className="directory-table directory-master" aria-label="客户总表" aria-busy={directory.loading}>
+   <ExcelTable filterModel={columnModel} filterDisabled={!result}>
     <thead><tr>
-     <th>客户编号</th><th>客户名称</th><th data-excel-no-filter="">操作</th>
+     <th>客户编号</th><th>客户名称</th>
      {['国家','客户等级','品质等级','产品难度','联系方式','客户经理','客服','PMC','建档日期','移交日期','付款条件'].map(label=><th key={label}>{label}</th>)}
+     <th data-excel-no-filter="">操作</th>
     </tr></thead>
     <tbody>{rows.map(a=><tr key={a.id}>
      <td><CustomerCode customer={a}/></td>
      <td>
       <Button type="button" variant="link" className="h-auto max-w-full whitespace-normal p-0 text-left break-all" disabled={poolDirty} onClick={()=>openPanel({mode:'view',id:a.id})}>{a.customer}</Button>
       <small>{bucket(a)}{a.directory?.focus===true?' · 重点关注':''}{isPending(a)?' · 待核查':''}</small>
-     </td>
-     <td>
-      <div className="directory-row-actions" data-excel-ui="">
-       <Button variant="ghost" size="sm" disabled={poolDirty} onClick={()=>openPanel({mode:'view',id:a.id})}>查看</Button>
-       {canEdit(a.id)&&<Button variant="outline" size="sm" disabled={blocked} onClick={()=>begin(a)}><Pencil/>编辑</Button>}
-       {archiveCustomers.has(a.id)&&<Button variant="link" className="p-0" size="xs" asChild>
-        <a href={'/customer-price-archive?customerId='+encodeURIComponent(a.id)} onClick={event=>{
-         if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-         event.preventDefault();
-         onNavigate('customer-price-archive',{customerId:a.id});
-        }}>报价档案</a>
-       </Button>}
-      </div>
      </td>
      <td>{known(a.directory?.country)}</td>
      <td><span className="directory-grade">{grade(a)}</span><small>{a.directory?.gradeStatus||'待确认'}</small></td>
@@ -214,10 +188,17 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
      <td>{owner(a)}</td><td>{a.serviceName||'待分配'}</td><td>{a.pmcName||'待分配'}</td>
      <td title={a.directory?.registeredOn?'原始建档日期':'系统建档时间 '+date(a.createdAt)}>{a.directory?.registeredOn||'待核查'}</td>
      <td>{a.directory?.handoffOn||'待核查'}</td><td>{paymentTermLabel(a.directory?.defaultPaymentTermId)}</td>
+     <td>
+      <div className="directory-row-actions" data-excel-ui="">
+       <Button variant="ghost" size="sm" disabled={poolDirty} onClick={()=>openPanel({mode:'view',id:a.id})}>查看</Button>
+       {canEdit(a.id)&&<Button variant="outline" size="sm" disabled={blocked} onClick={()=>begin(a)}><Pencil/>编辑</Button>}
+      </div>
+     </td>
     </tr>)}
-    {!rows.length&&<tr><td colSpan={14} className="directory-empty">没有符合条件的客户</td></tr>}</tbody>
+    {result&&!rows.length&&<tr><td colSpan={14} className="directory-empty">没有符合条件的客户</td></tr>}</tbody>
    </ExcelTable>
   </section>
+  {result&&<Pager count={result.filtered} page={result.page} size={customerDirectoryPageSize} setPage={directory.changePage}/>}
   <Dialog open={!!panel} onOpenChange={open=>{if(!open)closePanel();}}>
    <DialogContent className="directory-sheet translate-x-0 translate-y-0" aria-describedby={undefined} showCloseButton={false}
     onOpenAutoFocus={event=>{if(baseline)event.preventDefault();}}
@@ -234,14 +215,15 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
      <DialogClose asChild><Button variant="ghost" size="icon" disabled={working} aria-label="关闭"><X/></Button></DialogClose>
     </header>
     {feedback}{permissionStatus}{!baseline&&!error&&draftHint}
-    {baseline?<CustomerEditor data={data} baseline={baseline} busy={busy} working={working} setWorking={setWorking}
+    {baseline?<CustomerEditor data={data} liveEdit={account} baseline={baseline} busy={busy} working={working} setWorking={setWorking}
      setError={setError} onDirtyChange={setPanelDirty} editRights={editRights} canSave={canSave}
      permissionLoading={!!permissionStatus} paymentTerms={paymentTerms.isError?undefined:paymentTerms.data}
      specificTeam={specificTeam} refresh={refresh} onSaved={savedItem}
      onDiscard={pending=>{closePanel(true);if(pending)setNotice('上次请求可能已保存，请先核对现有记录。');}}/>
      :panel&&<div className="directory-sheet-body">
       {account&&!canEdit(account.id)&&!permissionStatus&&<p className="directory-note">当前账号无权修改此客户的名称和编号。</p>}
-      {account&&data.me.active?<CustomerDossierPanel key={account.id} data={data} customer={account}
+      {directory.loadingDetail?<p role="status">正在读取客户详情…</p>:directory.detailError?<div role="alert">{directory.detailError.message}
+       <Button onClick={()=>void directory.retryDetail()}>重试读取客户</Button></div>:account&&data.me.active?<CustomerDossierPanel key={account.id} data={data} customer={account}
        paymentTerm={paymentTermLabel(account.directory?.defaultPaymentTermId)}
        onNavigate={onNavigate} onDirtyChange={setPanelDirty}/>:<p role="alert">当前客户不在可见清单内。</p>}
      </div>}
@@ -250,7 +232,7 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
   <Dialog open={!!cardAccount} onOpenChange={open=>{if(!open)setContactCard('');}}>
    <DialogContent aria-describedby={undefined} className="max-h-[85vh] overflow-auto">
     <DialogTitle>{cardAccount?.customer} · 联系方式</DialogTitle>
-    {workflows.isPending?<p>正在读取…</p>:!cardFields?<p>{cardAccount&&contact(cardAccount)}</p>:<dl className="cw-summary">
+    {!cardFields?<p>{cardAccount&&contact(cardAccount)}</p>:<dl className="cw-summary">
      {customerContactFields.map(({key,label})=><div key={key}><dt>{label}</dt><dd>{cardFields[key]||'待补充'}</dd></div>)}
     </dl>}
    </DialogContent>
@@ -282,6 +264,7 @@ export function CustomerDirectoryPanel({data,busy,onNavigate,onDirtyChange,initi
 
 type CustomerEditorProps={
  data:Data;
+ liveEdit?:CustomerAccount;
  baseline:CustomerTeamDraft;
  busy:boolean;
  working:boolean;
@@ -298,11 +281,10 @@ type CustomerEditorProps={
  onDiscard:(pending:boolean)=>void;
 };
 
-function CustomerEditor({data,baseline,busy,working,setWorking,setError,onDirtyChange,editRights,canSave,permissionLoading,paymentTerms,specificTeam,refresh,onSaved,onDiscard}:CustomerEditorProps){
- const cache=useQueryClient(),workingRef=useRef(false);
+function CustomerEditor({data,liveEdit,baseline,busy,working,setWorking,setError,onDirtyChange,editRights,canSave,permissionLoading,paymentTerms,specificTeam,refresh,onSaved,onDiscard}:CustomerEditorProps){
+ const workingRef=useRef(false);
  const [edit,setEdit]=useState(baseline),[newProfile,setNewProfile]=useState<CustomerProfileData>({});
  const [pendingSave,setPendingSave]=useState<ReturnType<typeof payloadFor>|null>(null);
- const liveEdit=edit.id?data.customerAccounts?.find(a=>a.id===edit.id):undefined;
  const stale=!!edit.id&&(!liveEdit||liveEdit.version!==edit.version);
  const disabled=busy||working||!!pendingSave||!canSave;
  const dirty=!!pendingSave||JSON.stringify(edit)!==JSON.stringify(baseline)||(!edit.id&&Object.keys(newProfile).length>0);
@@ -332,9 +314,8 @@ function CustomerEditor({data,baseline,busy,working,setWorking,setError,onDirtyC
  async function verifySave(){
   if(!pendingSave||workingRef.current)return;workingRef.current=true;setWorking(true);setError('');
   try{
-   const fresh:Data=await workflowRequest('data');if(fresh.me.id!==data.me.id||!fresh.me.active)throw new Error('登录身份已变化，请先核对当前账号。');
-   cache.setQueryData<Data>(workspaceKey,previous=>previous&&previous.me.id===fresh.me.id&&previous.revision>fresh.revision?previous:fresh);
-   const item=fresh.customerAccounts?.find(a=>pendingSave.id?a.id===pendingSave.id:a.customer.normalize('NFKC').trim().toLowerCase()===pendingSave.customer.normalize('NFKC').trim().toLowerCase());
+   const fresh=await readCustomerPage(pendingSave.id?{id:pendingSave.id}:{exactName:pendingSave.customer},data.me.id);
+   const item=fresh.filtered===1?fresh.customerAccounts[0]:undefined;
    const matches=!!item&&Object.entries(pendingSave).every(([key,value])=>{
     if(['id','expectedVersion','createOnly','workflow'].includes(key))return true;
     if(key==='directory')return Object.entries(value||{}).every(([k,v])=>JSON.stringify(item.directory?.[k as keyof CustomerDirectory])===JSON.stringify(typeof v==='string'?v.trim():v));

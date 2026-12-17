@@ -76,6 +76,9 @@ try{
  const signed=await signIn(origin,'admin');assert.match(signed.cookie,/^doon_review_session=/);const cookie=signed.cookie;
  assert.equal((await (await request(origin,'/api/auth/session',undefined,cookie)).json()).user.username,'admin');
  assert.equal((await request(origin,'/api/workspace/data',undefined,cookie)).status,200);
+ const directory=await request(origin,'/api/workspace/customer-directory-page',{page:0},cookie);
+ assert.equal(directory.status,200);
+ assert((await directory.json()).customerAccounts.length<=30);
  assert.equal((await request(origin,'/api/auth/maintenance',undefined,cookie)).status,200);
  assert.equal((await request(origin,'/api/auth/accounts',undefined,cookie)).status,200);pass('existing login, session, authorized workspace reads and account maintenance reads work');
  const enrolled=await request(origin,'/api/workspace/enroll',{},cookie);assert.equal(enrolled.status,200);assert.deepEqual(await enrolled.json(),{ok:true,readOnly:true});pass('recognized enrollment returns success without calling the workspace enroll API');

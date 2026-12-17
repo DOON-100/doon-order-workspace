@@ -96,12 +96,34 @@ try{
  assert.equal(await tableRows.nth(0).locator('[data-color-column="M"]').innerText(),'甲 / 乙组合原文');assert.equal(await tableRows.nth(0).locator('[data-color-column="N"]').innerText(),'本行无此栏目');
  assert.deepEqual(await tableRows.locator('[data-field-key="sourceAmount"]').allInnerTexts().then(values=>values.slice(0,6)),['12.50','0','—','公式缓存未提供','多个金额栏待核对','原表未提供']);
  assert.equal(await panel.getByTestId('sales-order-source-line-details').count(),0);assert.equal(await sheet.locator('tbody tr').count(),21);
- const beforeScroll=await tableRows.first().locator('.sales-source-freeze-2').boundingBox();
- await panel.getByRole('button',{name:'颜色信息（5 列）',exact:true}).click();await page.waitForFunction(()=>document.querySelector('.sales-source-lines-table').scrollLeft>500);
- const afterScroll=await tableRows.first().locator('.sales-source-freeze-2').boundingBox();assert(Math.abs(beforeScroll.x-afterScroll.x)<1,'Drawing column remains frozen during horizontal scrolling');
+ const rowNumber=tableRows.first().locator('.sales-source-row-number');
+ const drawing=tableRows.first().locator('[data-field-key="drawing"]');
+ const jumpToColors=async()=>{
+  await panel.getByRole('button',{name:'颜色信息（5 列）',exact:true}).click();
+  await page.waitForFunction(()=>{
+   const view=document.querySelector('.sales-source-lines-table');
+   const edge=view.querySelector('.sales-source-column-header [data-excel-sticky-edge]');
+   const left=edge?.getBoundingClientRect().right??(view.getBoundingClientRect().left+view.clientLeft);
+   return view.scrollLeft>500&&Math.abs(view.querySelector('.sales-source-color-header').getBoundingClientRect().left-left)<2;
+  });
+ };
+ const rowStart=await rowNumber.boundingBox(),drawingStart=await drawing.boundingBox();
+ await jumpToColors();
+ const distance=await sheet.evaluate(node=>node.scrollLeft);
+ assert(Math.abs(rowStart.x-(await rowNumber.boundingBox()).x-distance)<2);
+ assert(Math.abs(drawingStart.x-(await drawing.boundingBox()).x-distance)<2);
  await sheet.evaluate(element=>{element.scrollTop=250;});
- const headerBox=await headers.locator('[data-field-key="drawing"]').boundingBox(),sheetBox=await sheet.boundingBox();assert(Math.abs(headerBox.y-sheetBox.y-35)<3,'Column headers remain below the frozen group header');
- await sheet.evaluate(element=>{element.scrollTop=0;});
+ const group=await sheet.locator('.sales-source-group-header').boundingBox(),sheetBox=await sheet.boundingBox();
+ const headerBox=await headers.locator('[data-field-key="drawing"]').boundingBox();
+ assert(Math.abs(group.y-sheetBox.y)<3&&Math.abs(headerBox.y-group.y-group.height)<2,'The two header rows stay together above the scrolling data');
+ await sheet.evaluate(element=>element.scrollTo(0,0));
+ await sheet.getByRole('button',{name:'冻结首列',exact:true}).click();
+ await jumpToColors();
+ assert(Math.abs((await rowNumber.boundingBox()).x-rowStart.x)<2);
+ assert(Math.abs((await headers.locator('[data-field-key="sourceRow"]').boundingBox()).x-rowStart.x)<2);
+ assert((await drawing.boundingBox()).x<drawingStart.x-500);
+ await sheet.getByRole('button',{name:'已冻结 1 列',exact:true}).click();
+ assert.equal(await sheet.locator('[data-excel-sticky]').count(),0);
  await panel.getByRole('checkbox',{name:'显示原字段标题'}).check();assert.match(await headers.locator('[data-color-column="J"]').innerText(),/原：合成前部原栏/);
  await panel.getByRole('button',{name:'专注表格',exact:true}).click();assert.match(await panel.getAttribute('class'),/sales-source-focus/);assert.equal(await tableRows.count(),21);assert.equal(await panel.getAttribute('role'),'dialog');assert.equal(await panel.getAttribute('aria-modal'),'true');
  await panel.getByRole('button',{name:'退出专注',exact:true}).focus();await page.keyboard.press('Shift+Tab');assert(await panel.evaluate(element=>element.contains(document.activeElement)),'Focus remains in the focused sheet');
@@ -137,6 +159,6 @@ try{
  await page.screenshot({path:path.join(dir,'sales-order-sources-mobile.png'),fullPage:true});
  assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);assert(reads>=3);
  assert.deepEqual(await api('workspace/data').then(({asOf,...rest})=>rest),(({asOf,...rest})=>rest)(before));
- console.log('PASS 全部行连续表格、颜色平铺不合并、双语最新字段名、冻结列/表头、专注/Esc、金额缓存/零/空白/歧义、搜索、前导零、颜色候选/组合、来源侧栏、整单Excel下载不受搜索影响、下载权限/错误类型拒绝和换单重试、切换无残留、手机布局、空/错误/重试、零业务写入');
+ console.log('PASS 全部行连续表格、颜色平铺不合并、双语最新字段名、双层表头吸顶、默认横滚和手动冻结、专注/Esc、金额缓存/零/空白/歧义、搜索、前导零、颜色候选/组合、来源侧栏、整单Excel下载不受搜索影响、下载权限/错误类型拒绝和换单重试、切换无残留、手机布局、空/错误/重试、零业务写入');
  console.log('Synthetic screenshots: '+dir);
 }finally{await browser?.close();server.kill();}

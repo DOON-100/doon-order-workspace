@@ -22,10 +22,10 @@ const projects=Array.from({length:95},(_,i)=>({id:'project-'+i,title:'合成项�
 function ProjectFixture(){const [scope,setScope]=useState('all');return <main className="cp-workspace cp-simple-workspace"><button onClick={()=>setScope(value=>value==='all'?'b':'all')}>切换合成客户范围</button><SimpleCustomerProjects projects={scope==='all'?projects:projects.filter(project=>project.customerId==='b')} communications={[]} tasks={[]} teams={[{id:'synthetic-team',name:'合成组'}]} customerName={id=>({a:'合成客户甲',b:'合成客户乙',last:'末批客户'}[id]||id)} memberName={id=>({service:'合成客服','owner-a':'业务甲','owner-b':'业务乙'}[id]||id)} statusFor={()=>'开发中'} onOpen={()=>{}} onAssign={()=>{}} onEdit={()=>{}} onProgress={()=>{}} onTasks={()=>{}} preferenceKey="synthetic-progressive" busy={false}/></main>}
 function Fixture(){const [version,setVersion]=useState(0);return <main className="cp-workspace">
  <button onClick={()=>setVersion(v=>v+1)}>重新渲染 {version}</button>
- <section className="scp-board"><CustomerProjectTableScroll storageKey="synthetic-frozen" label="项目清单" defaultWidths={widths} frozenColumns={2}><CPTable headers={headers} rows={rows} recordTargets={targets}/></CustomerProjectTableScroll></section>
+ <section className="scp-board"><CustomerProjectTableScroll storageKey="synthetic-list" label="项目清单" defaultWidths={widths}><CPTable headers={headers} rows={rows} recordTargets={targets}/></CustomerProjectTableScroll></section>
  <section className="cp-section"><CustomerProjectTableScroll storageKey="synthetic-plain" label="项目进展记录" defaultWidths={widths}><CPTable headers={headers} rows={rows}/></CustomerProjectTableScroll></section>
  <section className="cp-section"><CustomerProjectTableScroll storageKey="synthetic-small" label="关联客户跟进" defaultWidths={[220,220]}><CPTable headers={headers.slice(0,2)} rows={rows.slice(0,2).map(row=>row.slice(0,2))}/></CustomerProjectTableScroll></section>
- <section className="scp-board"><CustomerProjectTableScroll storageKey="synthetic-empty" label="空清单" defaultWidths={widths} frozenColumns={2}><CPTable headers={headers} rows={[]} empty="合成空清单"/></CustomerProjectTableScroll></section>
+ <section className="scp-board"><CustomerProjectTableScroll storageKey="synthetic-empty" label="空清单" defaultWidths={widths}><CPTable headers={headers} rows={[]} empty="合成空清单"/></CustomerProjectTableScroll></section>
 </main>}
 createRoot(document.getElementById('root')).render(<StrictMode>{location.search.includes('projects')?<ProjectFixture/>:<Fixture/>}</StrictMode>);`,loader:'tsx',resolveDir:process.cwd()},bundle:true,platform:'browser',format:'esm',write:false,outdir:'test-output/project-scroll-fixture',alias:{'@':process.cwd()},plugins:[{name:'synthetic-followup',setup(b){b.onResolve({filter:/business-followup-panel$/},()=>({path:'slot',namespace:'synthetic'}));b.onLoad({filter:/.*/,namespace:'synthetic'},()=>({contents:'export function BusinessFollowupSlot(){return "合成附件关联行";}'}));}}]});
 const js=built.outputFiles.find(file=>file.path.endsWith('.js')).text,css=built.outputFiles.find(file=>file.path.endsWith('.css')).text;
@@ -94,6 +94,18 @@ async function filterColumn(page,wrapper,label,value,condition='equals'){
  await popup.getByRole('button',{name:'确定',exact:true}).click();
 }
 const filterCustomer=(page,wrapper,value)=>filterColumn(page,wrapper,'客户',value);
+async function freezeToProject(page,wrapper){
+ await revealHeader(wrapper);await scrollTo(wrapper,0);
+ await wrapper.getByRole('button',{name:'筛选项目',exact:true}).click();
+ await page.getByRole('dialog',{name:'筛选项目',exact:true}).getByRole('button',{name:'冻结至此列',exact:true}).click();
+ await wrapper.getByRole('button',{name:'已冻结 2 列',exact:true}).waitFor();
+ assert.equal(await wrapper.locator('thead th[data-excel-sticky="1"]').count(),2);
+}
+async function unfreezeProject(wrapper){
+ await wrapper.getByRole('button',{name:'已冻结 2 列',exact:true}).click();
+ await wrapper.getByRole('button',{name:'冻结首列',exact:true}).waitFor();
+ assert.equal(await wrapper.locator('[data-excel-sticky]').count(),0);
+}
 let browser,page,artifacts;
 try{
  browser=await chromium.launch({headless:true,...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:process.env.DOON_BROWSER_CHANNEL||'msedge'})});
@@ -103,7 +115,9 @@ try{
  await wrapper.getByRole('separator').first().waitFor();
  assert.equal(await width(wrapper,0),defaults[0]);assert.equal(await width(small,0),220);
  assert.equal(await small.locator('.cp-project-scroll-tools').isVisible(),false,'No overflow hides the scrollbar controls');
- for(const [current,frozen] of [[wrapper,2],[plain,0]]){
+ for(const [current,frozen] of [[wrapper,0],[plain,0],[wrapper,2]]){
+  if(frozen)await freezeToProject(page,current);
+  else assert.equal(await current.locator('[data-excel-sticky]').count(),0,'No column may be frozen by default');
   await current.scrollIntoViewIfNeeded();await scrollTo(current,0);const before=await assertAligned(current);
   await current.getByRole('button',{name:/向右移动/}).click();
   await eventually(async()=>assert((await viewport(current).evaluate(node=>node.scrollLeft))>0));
@@ -119,7 +133,7 @@ try{
   near(last.right,last.viewRight,'Last column right border is fully reachable');assert(last.left>=last.frozenRight-1,'Last column is not covered by frozen columns');
   await assertAligned(current);await scrollTo(current,0);
  }
- console.log('PASS different-length headers and content share actual column boundaries; frozenColumns=0/2 and final-column reachability');
+ console.log('PASS aligned headers and content; normal scrolling by default, manual two-column freeze and final-column reachability');
 
  await wrapper.scrollIntoViewIfNeeded();await scrollTo(wrapper,260);
  const frozenBefore=await geometry(wrapper),first=await drag(page,wrapper,0,75),afterFirst=await geometry(wrapper);
@@ -138,7 +152,7 @@ try{
  assert(await viewport(wrapper).evaluate(node=>node.clientHeight>innerHeight),'Long table expands beyond the browser height');
  const companions=await wrapper.locator('.business-followup-record-row td').evaluateAll(cells=>cells.map(cell=>({span:cell.colSpan,position:getComputedStyle(cell).position})));
  assert.deepEqual(companions,[{span:headers.length,position:'static'}],'Associated full-width rows must not be frozen');
- await empty.scrollIntoViewIfNeeded();await scrollTo(empty,250);
+ await freezeToProject(page,empty);await scrollTo(empty,250);
  assert.equal(await empty.locator('tbody td[colspan]').evaluate(cell=>getComputedStyle(cell).position),'static','Initial empty table spanning cell must not be frozen');
  console.log('PASS dragging frozen columns updates offsets; expanded tables have no inner vertical scrolling; spanning rows are not frozen');
 
@@ -168,6 +182,15 @@ try{
  await page.setViewportSize({width:900,height:950});await revealHeader(wrapper);await scrollTo(wrapper,420,180);await assertLayers(wrapper);
  await fs.mkdir('test-output',{recursive:true});artifacts=await fs.mkdtemp(path.resolve('test-output/customer-project-scroll-'));
  await page.screenshot({path:path.join(artifacts,'frozen-columns.png'),fullPage:false});
+ const narrowed=await drag(page,wrapper,0,-30);
+ await unfreezeProject(wrapper);
+ await scrollTo(wrapper,0);const unfrozen=await assertAligned(wrapper);
+ near(unfrozen.header[0].width,narrowed,'Unfreezing must preserve the narrower column and table width');
+ await scrollTo(wrapper,240);const moved=await assertAligned(wrapper);
+ for(const index of [0,1]){
+  near(moved.header[index].x,unfrozen.header[index].x-240,'Unfreezing restores header movement');
+  near(moved.rows[0][index].x,unfrozen.rows[0][index].x-240,'Unfreezing restores body movement');
+ }
  console.log('PASS Excel filtering and zero results, per-table saved widths, keyboard/default reset and responsive containment');
 
  await page.goto('http://127.0.0.1:'+port+'/?projects');
@@ -175,6 +198,8 @@ try{
  await eventually(async()=>assert.equal(await projectRows.count(),30,'First render has one batch'));
  assert.match(await sentinel.textContent(),/已显示 30 \/ 95 个项目/);
  assert(await viewport(wrapper).evaluate(node=>node.scrollHeight<=node.clientHeight+1&&node.clientHeight>innerHeight),'Real project table expands to fit the current batch');
+ assert.equal(await wrapper.locator('[data-excel-sticky]').count(),0,'Project list must not preselect frozen columns');
+ await freezeToProject(page,wrapper);
  const progressiveFirst=await drag(page,wrapper,0,40);
  await scrollTo(wrapper,260);
  const beforeAppend=await geometry(wrapper),firstNames=await projectRows.allTextContents();
@@ -184,6 +209,14 @@ try{
  const toolPosition=await wrapper.locator('.cp-project-scroll-tools').evaluate(node=>{const r=node.getBoundingClientRect();return {top:r.top,bottom:r.bottom};});
  near(toolPosition.top,0,'Horizontal controls remain at the viewport top in the middle of the page');
  assert(toolPosition.bottom<950,'Horizontal controls remain in view');
+ await eventually(async()=>{
+  const header=await wrapper.locator('thead').boundingBox();
+  near(header.y,toolPosition.bottom,'Shared header follows the horizontal controls during outer scrolling');
+  assert(await wrapper.locator('thead th').nth(1).evaluate(cell=>{
+   const box=cell.getBoundingClientRect();
+   return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('th')===cell;
+  }),'Project header stays above the rows and remains reachable');
+ });
  const oldLeft=await viewport(wrapper).evaluate(node=>node.scrollLeft);
  await wrapper.getByRole('button',{name:'项目清单向右移动',exact:true}).click();
  await eventually(async()=>assert(await viewport(wrapper).evaluate(node=>node.scrollLeft)>oldLeft,'Sticky controls still scroll horizontally in the middle of the page'));
@@ -202,7 +235,8 @@ try{
  for(let index=0;index<2;index++)near(afterAppend.header[index].x,beforeAppend.header[index].x,'Frozen columns keep their offsets after append');
  await assertLayers(wrapper);
  await page.screenshot({path:path.join(artifacts,'progressive-project-list.png'),fullPage:false});
- console.log('PASS real project list appends 30/60/90/95 records on page scroll; sticky horizontal tools, widths and frozen columns survive');
+ await unfreezeProject(wrapper);
+ console.log('PASS real project list appends 30/60/90/95 records on page scroll; sticky tools, shared header, widths and manually frozen columns survive');
 
  await page.reload();await eventually(async()=>assert.equal(await projectRows.count(),30));
  await wrapper.getByRole('button',{name:'筛选客户',exact:true}).click();

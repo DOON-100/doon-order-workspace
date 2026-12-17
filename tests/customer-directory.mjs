@@ -31,9 +31,9 @@ await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile,bundle:
 const api=await import(pathToFileURL(outfile).href);
 const user=role=>({userId:'directory_'+role,email:'directory_'+role+'@test.invalid',displayName:'合成'+role,fullName:'合成'+role});
 const admin=user('admin');
-async function call(action,body,actor=admin){
+async function call(action,body,actor=admin,headers={}){
  const method=body===undefined?'GET':'POST';
- return identity.run(actor,()=>api[method](new Request('https://directory.test/api/workspace/'+action,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action})}));
+ return identity.run(actor,()=>api[method](new Request('https://directory.test/api/workspace/'+action,{method,headers:{'Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));
 }
 async function ok(action,body,actor=admin){const response=await call(action,body,actor),result=await response.json();assert.equal(response.status,200,JSON.stringify(result));return result;}
 const raw=()=>db.prepare('SELECT id,kind,data FROM records ORDER BY id').all();
@@ -118,6 +118,85 @@ assert.equal(customerDirectorySourceCode('合成备注 [20261231交接核查:SYN
 assert.equal(customerDirectorySourceCode('[20000101交接核查:C000]'),'C000');
 for(const value of ['SYN-A_10','[2026123交接核查:SYN-A_10]','[20261231交接核查:../secret]','[20261231交接核查:bad name]','[20261231交接核查:'+('A'.repeat(41))+']','[20261231交接核查:<script>]'])assert.equal(customerDirectorySourceCode(value),'');
 pass('来源编号只读取通用八位日期显式备注标记，安全编码字符且长度受限，不含任何真实客户特例或名称推断');
+
+const pageIds=Array.from({length:65},(_,i)=>'directory_page_'+String(i+1).padStart(3,'0'));
+for(const [index,id] of pageIds.entries()){
+ insert({...base,id,customer:'分页样本A'+index,customerCode:'PAGE-'+String(index+1).padStart(3,'0'),
+  directory:{country:index===64?'末页地区':'测试地区',grade:index===64?'AAA':'B',bucket:'现有合作',defaultPaymentTermId:'directory_term'}});
+}
+const lastId=pageIds.at(-1),team='directory_team';
+insert({id:team,kind:'customer_project_team',name:'分页验收组',active:true,customerIds:pageIds.slice(31),salesMemberIds:[sales.id]});
+insert({id:'directory_term',kind:'payment_term',name:'合成付款条件',termVersion:2,status:'active'});
+insert({id:'directory_profile',kind:'customer_workflow_profile',customerId:lastId,fields:{contactPerson:'末页联系人',bankPaymentInfo:'合成银行字段禁止返回'}});
+insert({id:'directory_legacy_contact',kind:'service_record',type:'customer_profile',customerId:lastId,details:{phone:'合成电话'},updatedAt:stamp});
+const otherTeam='directory_other_team';
+insert({id:otherTeam,kind:'customer_project_team',name:'另一组',active:true,customerIds:[lastId],salesMemberIds:[sales.id]});
+insert({id:'directory_other_contact',kind:'service_record',type:'customer_profile',customerId:lastId,teamId:otherTeam,details:{phone:'仅另一组可见'},updatedAt:stamp});
+const snapshot=raw(),version=revision();
+async function directoryPage(params={},actor=admin,teamId='',status=200){
+ const response=await call('customer-directory-page',{search:'PAGE-',...params},actor,teamId?{'X-Workspace-Team':teamId}:{});
+ const body=await response.json();
+ assert.equal(response.status,status,JSON.stringify(body));
+ return body;
+}
+const shell=await ok('data?scope=customer-directory');
+assert.deepEqual(shell.customerAccounts,[]);
+assert.deepEqual(shell.orders,[]);
+const pages=[];
+for(let page=0;page<3;page++){
+ const part=await directoryPage({page,revision:version,sort:{column:0,dir:'asc'}});
+ assert.deepEqual([part.revision,part.page,part.total,part.filtered,part.customerAccounts.length],[version,page,65,65,page===2?5:30]);
+ assert.deepEqual(Object.keys(part.contacts),part.customerAccounts.map(a=>a.id));
+ pages.push(...part.customerAccounts.map(a=>a.id));
+}
+assert.deepEqual(pages,pageIds);
+await directoryPage({page:1,revision:version-1},admin,'',409);
+pass('客户总表壳不加载主档，按同一版本分批取回 30、30、5 条无重漏，过期版本停止导出');
+
+const byRegion={2:['末页地区'],3:{kind:'text',operator:'startsWith',value:'AAA'}};
+const one=await directoryPage({filters:byRegion,page:2});
+assert.deepEqual([one.page,one.total,one.filtered,one.customerAccounts.map(a=>a.id)],[0,65,1,[lastId]]);
+assert.equal((await directoryPage({sort:{column:0,dir:'desc'}})).customerAccounts[0].id,lastId);
+assert.deepEqual(new Set((await directoryPage({options:2,filters:byRegion})).values),new Set(['末页地区','测试地区']));
+assert.equal((await directoryPage({group:'focus',level:'AAA',manager:sales.name})).total,1);
+assert.deepEqual((await directoryPage({id:lastId,search:'当前列表无此客户'})).customerAccounts.map(a=>a.id),[lastId]);
+assert.deepEqual((await directoryPage({exactName:'  分页样本ａ６４ ',search:'无匹配编号',filters:{2:['测试地区']}})).customerAccounts.map(a=>a.id),[lastId]);
+assert.deepEqual((await directoryPage({exactName:'分页样本'})).customerAccounts,[]);
+assert.deepEqual((await directoryPage({search:'无匹配编号'})).customerAccounts,[]);
+for(const params of [{page:-1},{page:'1'},{options:13},{options:14},{sort:{column:13,dir:'asc'}},{filters:{13:['操作']}},{filters:{6:{kind:'text',operator:'contains',value:''}}},{exactName:' '},{id:lastId,exactName:'分页样本A64'},{filters:'{}'},{teamId:team}]){
+ await directoryPage(params,admin,'',400);
+}
+pass('全量列候选、组合筛选、排序和指定客户可访问末页，缺失客户及非法列不回退到全表');
+
+const manyValues=Array.from({length:500},(_,i)=>'大批量列筛选测试候选内容'+i);
+manyValues.push('PAGE-065');
+assert.ok(Buffer.byteLength(JSON.stringify(manyValues))>16*1024);
+assert.deepEqual((await directoryPage({filters:{0:manyValues}})).customerAccounts.map(a=>a.id),[lastId]);
+pass('使用只读 POST 在请求体传递超过 16 KiB 的列筛选值，支持末页数据筛选');
+
+const scoped=await directoryPage({page:1},user('sales'),team);
+assert.equal(scoped.memberId,sales.id);
+assert.equal(scoped.filtered,34);
+assert.deepEqual(scoped.customerAccounts.map(a=>a.id),pageIds.slice(61));
+assert.deepEqual(scoped.contacts[lastId],{label:'末页联系人 · 合成电话',fields:{contactPerson:'末页联系人',phone:'合成电话'}});
+assert.deepEqual(new Set((await directoryPage({options:6},user('sales'),team)).values),new Set(['待补充','末页联系人 · 合成电话']));
+assert.deepEqual(await directoryPage({options:12},user('sales'),team),{memberId:sales.id,values:['合成付款条件 · V2']});
+const exported=await directoryPage({revision:version,id:lastId},user('sales'),team);
+assert.equal(exported.contacts[lastId].exportLabel,'合成电话');
+assert.equal(exported.contacts[lastId].label,scoped.contacts[lastId].label);
+assert.deepEqual((await directoryPage({id:pageIds[0]},user('sales'),team)).customerAccounts,[]);
+assert.deepEqual((await directoryPage({exactName:'分页样本A0'},user('sales'),team)).customerAccounts,[]);
+assert.equal((await directoryPage({options:0},user('sales'),team)).values.length,34);
+const restricted=await directoryPage({id:lastId},user('pmc'));
+assert.deepEqual(restricted.contacts[lastId],{label:'需客户资料权限'});
+assert.deepEqual(await directoryPage({options:6},user('pmc')),{memberId:restricted.memberId,values:['需客户资料权限']});
+assert.equal((await directoryPage({filters:{6:['末页联系人 · 合成电话']}},user('pmc'))).filtered,0);
+assert.equal((await directoryPage({revision:version,id:lastId},user('pmc'))).contacts[lastId].exportLabel,'需客户资料权限');
+await directoryPage({},user('sales'),'missing-directory-team',403);
+await directoryPage({},null,'',401);
+assert.deepEqual(raw(),snapshot);
+assert.equal(revision(),version);
+pass('工作组和联系资料授权先于分页及候选计算，保留旧联系方式和付款条件，不返回银行字段且不写业务数据');
 
 const report={passed:checks.length,checks,at:new Date().toISOString(),scope:'synthetic in-memory database only; no production access',output,memberRecordsUnchanged:members.length,attachmentsTouched:0};
 await fs.writeFile(path.join(output,'result.json'),JSON.stringify(report,null,2));

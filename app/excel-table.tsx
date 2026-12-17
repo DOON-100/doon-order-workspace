@@ -49,11 +49,13 @@ import {
   type ExcelTablePrefs,
   type ExcelTableStyle,
 } from './excel-table-prefs';
+import {followOuterScroll,positionFrozenColumns} from './excel-table-scroll';
 import './styles/excel-table.css';
 
 export {normalizeExcelValue,matchesExcelFilters} from '@/lib/excel-filters';
 export type {ExcelColumnFilter,ExcelCondition,ExcelFilters} from '@/lib/excel-filters';
 export type ExcelSortState={column:number;dir:'asc'|'desc'}|null;
+type LoadColumnValues=(column:number,signal:AbortSignal)=>Promise<string[]>;
 export type ExcelFilterModel<T=unknown>={
   rows:T[];
   total:number;
@@ -62,6 +64,10 @@ export type ExcelFilterModel<T=unknown>={
   clearFilters:()=>void;
   values:(column:number)=>string[];
   sort?:{value:ExcelSortState;set:(value:ExcelSortState)=>void};
+};
+export type PagedExcelFilterModel<T=unknown>=Omit<ExcelFilterModel<T>,'values'>&{
+  filteredCount:number;
+  loadValues:LoadColumnValues;
 };
 const collator=new Intl.Collator('zh-CN',{numeric:true});
 const unique=(values:string[])=>[...new Set(values)].sort(collator.compare);
@@ -204,7 +210,7 @@ function applyColumnWidth(cell:HTMLTableCellElement,col:HTMLTableColElement|unde
 }
 
 function visualPosition({cell,column}:Header) {
-  return (cell.parentElement?Array.from(cell.parentElement.children).indexOf(cell):column)+1;
+  return (cell.closest('thead')?.rows.length===1?cell.cellIndex:column)+1;
 }
 
 function headerControl(cell:HTMLTableCellElement,kind:'header-host'|'resizer') {
@@ -328,6 +334,7 @@ type ColumnFilterProps={
   label:string;
   column:number;
   getOptions:(column:number)=>string[];
+  loadValues?:LoadColumnValues;
   selected:ExcelColumnFilter|undefined;
   onChange:(values:ExcelColumnFilter|null)=>void;
   disabled:boolean;
@@ -346,6 +353,7 @@ function ColumnFilter({
   label,
   column,
   getOptions,
+  loadValues,
   selected,
   onChange,
   disabled,
@@ -361,7 +369,22 @@ function ColumnFilter({
 }:ColumnFilterProps){
   const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[draft,setDraft]=useState<string[]|null>(null);
   const [mode,setMode]=useState<'values'|'condition'>('values'),[condition,setCondition]=useState<ExcelCondition>(initialCondition('text'));
-  const options=useMemo(()=>open?getOptions(column):[],[open,getOptions,column]);
+  const [remote,setRemote]=useState<{source:LoadColumnValues;values?:string[];error?:string}>();
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    if(!open||disabled||!loadValues||mode!=='values')return;
+    const controller=new AbortController();
+    setRemote(undefined);
+    loadValues(column,controller.signal).then(values=>{
+      if(!controller.signal.aborted)setRemote({source:loadValues,values});
+    },error=>{
+      if(!controller.signal.aborted)setRemote({source:loadValues,error:error.message||'读取筛选值失败'});
+    });
+    return ()=>controller.abort();
+  },[open,disabled,loadValues,column,mode,attempt]);
+  const loaded=remote?.source===loadValues?remote:undefined;
+  const waiting=mode==='values'&&!!loadValues&&!loaded?.values;
+  const options=useMemo(()=>!open?[]:loadValues?loaded?.values??[]:getOptions(column),[open,getOptions,column,loadValues,loaded]);
   const choices=useMemo(()=>open&&Array.isArray(selected)?unique([...options,...selected]):options,[open,options,selected]);
   const checked=useMemo(()=>new Set(draft??options),[draft,options]);
   const query=search.toLocaleLowerCase();
@@ -396,7 +419,9 @@ function ColumnFilter({
         </button>}
       </div>
       <div className="excel-filter-modes" aria-label="筛选方式"><button type="button" aria-pressed={mode==='values'} onClick={()=>setMode('values')}>按值选择</button><button type="button" aria-pressed={mode==='condition'} onClick={()=>setMode('condition')}>按条件筛选</button></div>
-      {mode==='values'?<>
+      {waiting?<div className="excel-filter-options">
+        {loaded?.error?<p role="alert">{loaded.error} <button type="button" onClick={()=>retry(n=>n+1)}>重试</button></p>:<p role="status">正在读取筛选值…</p>}
+      </div>:mode==='values'?<>
       <input type="search" aria-label={'搜索'+label+'筛选值'} placeholder="搜索筛选值" value={search} onChange={event=>setSearch(event.target.value)}/>
       <div className="excel-filter-select-actions"><button type="button" onClick={()=>setDraft(choices)}>全选</button><button type="button" onClick={()=>setDraft(choices.filter(value=>!checked.has(value)))}>反选</button>{search&&<button type="button" onClick={()=>setDraft(shown)}>仅选搜索结果</button>}<button type="button" onClick={()=>setDraft([])}>全不选</button></div>
       <div className="excel-filter-options">{shown.map(value=><label key={value} title={value||'（空白）'}><input type="checkbox" checked={checked.has(value)} onChange={event=>setDraft(event.currentTarget.checked?[...checked,value]:[...checked].filter(item=>item!==value))}/><span>{value||'（空白）'}</span></label>)}{!shown.length&&<p>没有匹配的值</p>}</div>
@@ -411,7 +436,7 @@ function ColumnFilter({
       </div>}
       <small className="excel-filter-hint">同列多选满足任一值；不同列条件同时满足。</small>
       <button type="button" className="excel-filter-clear" disabled={selected===undefined} onClick={()=>{onChange(null);setOpen(false);}}>清除此列筛选</button>
-      <div className="excel-filter-confirm"><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" disabled={!!problem} onClick={()=>{if(disabled||problem)return;onChange(mode==='condition'?condition:options.length>0&&options.every(value=>checked.has(value))?null:[...checked]);setOpen(false);}}>确定</button></div>
+      <div className="excel-filter-confirm"><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" disabled={waiting||!!problem} onClick={()=>{if(disabled||waiting||problem)return;onChange(mode==='condition'?condition:options.length>0&&options.every(value=>checked.has(value))?null:[...checked]);setOpen(false);}}>确定</button></div>
     </PopoverPrimitive.Content></PopoverPrimitive.Portal>
   </Popover>;
 }
@@ -427,7 +452,7 @@ type ContextMenuState={
   columnLabel:string;
 };
 
-export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null};
+export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel|PagedExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null};
 function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|null){if(typeof ref==='function')ref(value);else if(ref)ref.current=value;}
 
 export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
@@ -567,6 +592,10 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     }
   },[snapshot,sort,canDomSort]);
 
+  useLayoutEffect(()=>{
+    if(table.current)return followOuterScroll(table.current);
+  },[]);
+
   const appliedDomPrefs=useRef({cells:false,widths:false});
 
   useLayoutEffect(()=>{
@@ -640,7 +669,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
     const hiddenSet=new Set(prefs.hidden);
     const frozenCount=prefs.frozenCount;
 
-    const stickyLeft=new Map<number,number>();
+    const frozen=new Map<number,{header:HTMLTableCellElement;cells:HTMLTableCellElement[]}>();
     let lastFrozenCol=-1;
     if(frozenCount>0){
       const visualOrder:Array<{col:number;cell:HTMLTableCellElement}>=[];
@@ -661,14 +690,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           if(cell)visualOrder.push({col,cell});
         }
       }
-      let offset=0;
       for(let pos=0;pos<frozenCount&&pos<visualOrder.length;pos++){
         const {col,cell}=visualOrder[pos];
         if(hiddenSet.has(col))continue;
         if(!cell||cell.colSpan>1)break;
-        if(cell.hasAttribute('data-excel-no-freeze'))continue;
-        stickyLeft.set(col,offset);
-        offset+=cell.getBoundingClientRect().width||cell.offsetWidth||0;
+        frozen.set(col,{header:cell,cells:[]});
         lastFrozenCol=col;
       }
     }
@@ -682,11 +708,11 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
         const isHidden=cell.colSpan===1&&hiddenSet.has(column);
         setExcelAttribute(cell,'data-excel-hidden',isHidden?'1':undefined);
 
-        const left=cell.colSpan===1&&!isHidden?stickyLeft.get(column):undefined;
-        if(left!==undefined){
+        const target=cell.colSpan===1?frozen.get(column):undefined;
+        if(target){
           setExcelAttribute(cell,'data-excel-sticky','1');
-          cell.style.left=`${Math.round(left)}px`;
           setExcelAttribute(cell,'data-excel-sticky-edge',column===lastFrozenCol?'1':undefined);
+          target.cells.push(cell);
         }else if(cell.hasAttribute('data-excel-sticky')){
           cell.removeAttribute('data-excel-sticky');
           cell.removeAttribute('data-excel-sticky-edge');
@@ -701,8 +727,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       }
     }
     if(cols.length){
-      if(!element.hasAttribute('data-excel-orig-table-width'))element.setAttribute('data-excel-orig-table-width',element.style.width||'');
       if(hasWidths){
+        if(!element.hasAttribute('data-excel-orig-table-width'))element.setAttribute('data-excel-orig-table-width',element.style.width);
         const totalW=cols.reduce((sum,col,idx)=>{
           const origCol=origColOf(col,idx);
           if(hiddenSet.has(origCol))return sum;
@@ -710,8 +736,9 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
           return sum+(Number.isFinite(parsed)&&parsed>0?parsed:110);
         },0);
         if(totalW>0)element.style.width=`${Math.round(totalW)}px`;
-      }else if(element.getAttribute('data-excel-orig-table-width')){
+      }else if(syncWidths&&element.hasAttribute('data-excel-orig-table-width')){
         element.style.width=element.getAttribute('data-excel-orig-table-width')||'';
+        element.removeAttribute('data-excel-orig-table-width');
       }
       cols.forEach((col,idx)=>{
         const origCol=origColOf(col,idx);
@@ -719,6 +746,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       });
     }
 
+    // 表头、数据行和 colgroup 同步显隐后再量宽，避免刚恢复的列仍按零宽计算。
+    if(frozen.size)return positionFrozenColumns(frozen);
   },[snapshot,enhance,prefs.aligns,prefs.hidden,prefs.frozenCount,prefs.widths,prefs.colOrder,prefs.style,prefs.density,prefs.wrap]);
 
   // 仅在首次右键或需要恢复标记时建立索引，换页、换数据后按新快照重建。
@@ -879,7 +908,7 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       if(!match)return;
       if(detail.action==='align')setColumnAlign(match.column,detail.align);
       else if(detail.action==='hide')toggleHiddenCol(match.column);
-      else if(detail.action==='freeze')toggleFreeze(match.column+1);
+      else if(detail.action==='freeze')toggleFreeze(visualPosition(match));
     };
 
     const resizeTarget=(event:MouseEvent)=>{
@@ -1074,7 +1103,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
   },[contextMenu,selectedCells.length,clearSelectedCells]);
 
   const total=useMemo(()=>filterModel?.total??snapshot.groups.reduce((sum,group)=>sum+group.values.length,0),[filterModel?.total,snapshot]);
-  const visible=useMemo(()=>filterModel?.rows.length??(hiddenGroups?total-[...hiddenGroups].reduce((sum,group)=>sum+group.values.length,0):total),[filterModel?.rows.length,hiddenGroups,total]);
+  const filteredCount=filterModel&&'filteredCount' in filterModel?filterModel.filteredCount:filterModel?.rows.length;
+  const visible=useMemo(()=>filteredCount??(hiddenGroups?total-[...hiddenGroups].reduce((sum,group)=>sum+group.values.length,0):total),[filteredCount,hiddenGroups,total]);
   const hasCustomPrefs=!isDefaultExcelPrefs(prefs);
   const showViewBar=enhance&&snapshot.headers.length>=2;
   const hiddenCount=prefs.hidden.filter(col=>snapshot.headers.some(h=>h.column===col)).length;
@@ -1248,7 +1278,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
       <ColumnFilter
         label={header.label}
         column={header.column}
-        getOptions={filterModel?.values??domOptions}
+        getOptions={filterModel&&'values' in filterModel?filterModel.values:domOptions}
+        loadValues={filterModel&&'loadValues' in filterModel?filterModel.loadValues:undefined}
         selected={activeFilters[header.column]}
         onChange={values=>setFilter(header.column,values)}
         disabled={filterDisabled}

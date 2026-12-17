@@ -20,13 +20,6 @@
   scroll-padding-block-start: 44px;
 }
 
-body .handoff-shell .ar-history-grid-scroll > table.excel-table > thead > tr > th {
-  position: sticky;
-  top: 0;
-  z-index: 8;
-  background-color: var(--tbl-head-bg);
-}
-
 .ar-history-source,
 .ar-history-legend,
 .ar-history-options {

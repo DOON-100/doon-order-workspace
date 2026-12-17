@@ -6,6 +6,7 @@ import {pathToFileURL} from 'node:url';
 import * as XLSX from 'xlsx';
 const {chromium}=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
 const ownersOnly=process.argv.includes('--owners-only');
+const windowRows=45;
 const root=await fs.mkdtemp(path.resolve('test-output/pmc-browser-')),dist=path.resolve(process.env.DOON_TEST_DIST||'test-output/pmc-build'),origin='http://127.0.0.1:18791',env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_KINGDEE_/i.test(name))),DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_DATA_DIR:root,DOON_HOST:'127.0.0.1',DOON_PORT:'18791',DOON_NO_AUTO_BACKUP:'1'};
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe'});
 const initial=(await fs.readFile(path.join(root,'管理员首次登录.txt'),'utf8')).match(/初始密码：([^\n]+)/)[1];
@@ -13,6 +14,32 @@ const server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'p
 let browser,cookie='';const checks=[],errors=[];const pass=s=>{checks.push(s);console.log('PASS '+s);};
 async function api(route,body){const res=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,...(body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(res.headers.get('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];const d=await res.json();assert.equal(res.status,200,JSON.stringify(d));return d;}
 async function eventually(fn){for(let i=0;i<50;i++){if(await fn())return;await new Promise(r=>setTimeout(r,100));}assert.fail('Condition not met');}
+async function checkOrderColumns(page){
+ const scroll=page.locator('.pmc-scroll');
+ const label='筛选订单 / 图纸编号';
+ const trigger=scroll.getByRole('button',{name:label,exact:true});
+ const menu=page.getByRole('dialog',{name:label,exact:true});
+ const shift=()=>scroll.evaluate(view=>{
+  const row=view.querySelector('tr[data-line-id]');
+  const cells=[...view.querySelectorAll('thead th')].slice(0,2).concat(row.cells[0],row.cells[1]);
+  const before=cells.map(cell=>cell.getBoundingClientRect().x);
+  view.scrollLeft=400;
+  const delta=cells.map((cell,i)=>before[i]-cell.getBoundingClientRect().x);
+  view.scrollLeft=0;
+  return delta;
+ });
+ await trigger.waitFor();
+ assert((await shift()).every(dx=>Math.abs(dx-400)<2),'默认横滚时原行号和订单列随表格移动');
+ await trigger.click();
+ await menu.getByRole('button',{name:'冻结至此列',exact:true}).click();
+ await menu.waitFor({state:'hidden'});
+ assert((await shift()).every(dx=>Math.abs(dx)<2),'手动冻结至订单列后表头和内容应保持对齐');
+ await trigger.click();
+ await menu.getByRole('button',{name:'取消冻结',exact:true}).click();
+ await menu.waitFor({state:'hidden'});
+ assert((await shift()).every(dx=>Math.abs(dx-400)<2));
+ pass('原行号与订单默认不固定，可手动冻结至订单列并取消');
+}
 async function checkOwnerGrouping(page){
  const owner=page.getByLabel('PMC跟单员',{exact:true});
  const status=page.locator('.pmc-sheet-status');
@@ -143,7 +170,9 @@ try{
  if(!ownersOnly){
  await page.goto(origin+'/pmc');
  await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();
- const table=page.locator('.pmc-sheet'),row4=table.locator('tr[data-line-id]').first();assert.match(await row4.innerText(),/^4\s/);if(Math.round((await row4.boundingBox()).height)!==76)console.log(await row4.evaluate(el=>[...el.cells].map(c=>({text:c.innerText.slice(0,20),height:c.getBoundingClientRect().height,padding:getComputedStyle(c).padding,child:[...c.children].map(x=>({tag:x.tagName,height:x.getBoundingClientRect().height,line:getComputedStyle(x).lineHeight,margin:getComputedStyle(x).margin}))}))));assert.equal(Math.round((await row4.boundingBox()).height),76);assert((await table.locator('tr[data-line-id]').count())<=28);
+ await checkOrderColumns(page);
+ const table=page.locator('.pmc-sheet'),row4=table.locator('tr[data-line-id]').first();assert.match(await row4.innerText(),/^4\s/);if(Math.round((await row4.boundingBox()).height)!==76)console.log(await row4.evaluate(el=>[...el.cells].map(c=>({text:c.innerText.slice(0,20),height:c.getBoundingClientRect().height,padding:getComputedStyle(c).padding,child:[...c.children].map(x=>({tag:x.tagName,height:x.getBoundingClientRect().height,line:getComputedStyle(x).lineHeight,margin:getComputedStyle(x).margin}))}))));assert.equal(Math.round((await row4.boundingBox()).height),76);
+ assert.equal(await table.locator('tr[data-line-id]').count(),windowRows);
  const stageFilter=page.getByLabel('PMC当前工序',{exact:true});
  await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);
  await stageFilter.selectOption('包装入仓');await eventually(async()=>await table.locator('tr[data-line-id]').count()===1);assert.match(await table.locator('tr[data-line-id]').innerText(),/^6\s/);assert.equal(await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop),0);
@@ -154,6 +183,8 @@ try{
  await page.getByLabel('PMC跟单员',{exact:true}).selectOption('');await stageFilter.selectOption('入仓足量 · 待结单');await eventually(async()=>/^5\s/.test(await table.locator('tr[data-line-id]').innerText()));
  await page.getByRole('button',{name:'清除筛选',exact:true}).click();assert.equal(await stageFilter.inputValue(),'');await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();
  pass('当前工序筛选与展示一致，可组合跟单员和搜索，重置滚动、核对范围及清除筛选正确');
+ const sourceHeader=table.getByRole('columnheader',{name:'原行号',exact:true});
+ assert(await sourceHeader.getByRole('checkbox',{name:'全选当前筛选明细'}).isEnabled());
  const columnLabels=['原行号','订单 / 图纸编号','产品类型','跟单员','交期月','PMC排期','状态备注','色号','镜片','订单数','欠数','客原交期','配件齐日期','板料齐期','配套齐料期','投产日','当前工序','结单','本轮核对'];
  for(const label of columnLabels){
   const trigger=table.getByRole('button',{name:'筛选'+label,exact:true});assert.equal(await trigger.count(),1,label);await trigger.click();
@@ -184,7 +215,7 @@ try{
  await page.getByRole('button',{name:'清除筛选',exact:true}).click();await page.locator('.pmc-sheet-status').getByText('1171',{exact:true}).waitFor();
  await chooseColumn('跟单员','CANDY');await chooseColumn('色号','C1');
  const candyC1=beforeColumnFilters.orders.filter(o=>o.ledger.columns.B==='CANDY'&&o.color==='C1');await page.locator('.pmc-sheet-status').getByText(String(candyC1.length),{exact:true}).waitFor();
- assert.deepEqual(await table.locator('tr[data-line-id]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-line-id'))),candyC1.sort((a,b)=>a.ledger.sourceRow-b.ledger.sourceRow).slice(0,28).map(o=>o.id));
+ assert.deepEqual(await table.locator('tr[data-line-id]').evaluateAll(rows=>rows.map(row=>row.getAttribute('data-line-id'))),candyC1.sort((a,b)=>a.ledger.sourceRow-b.ledger.sourceRow).slice(0,windowRows).map(o=>o.id));
  await page.getByLabel('搜索PMC总表',{exact:true}).fill('2026-TEST-001');await eventually(async()=>await table.locator('tr[data-line-id]').count()===1);
  await chooseColumn('订单 / 图纸编号','2026-TEST-001 · C00 · DN2100 · C1 · 太阳片',page,'DN2100');assert.match(await table.locator('tr[data-line-id]').innerText(),/^4\s/);
  await page.getByRole('button',{name:'清除筛选',exact:true}).click();await chooseColumn('配件齐日期','（空白）');await eventually(async()=>await table.locator('tr[data-line-id]').count()===1);assert.match(await table.locator('tr[data-line-id]').innerText(),/^7\s/);
@@ -198,7 +229,13 @@ try{
  pass('19列表头可下拉搜索筛选，支持多列交集、零欠数、空白与横线日期；导出一致且不改数据、列宽、行高和原行序');
  await page.getByRole('button',{name:'字段顺序',exact:true}).click();await page.getByRole('button',{name:'当前工序向左移动',exact:true}).click();let stageAt=await table.getByRole('columnheader',{name:'当前工序',exact:true}).evaluate(x=>x.cellIndex),startAt=await table.getByRole('columnheader',{name:/AF\s*投产日/}).evaluate(x=>x.cellIndex);assert(stageAt<startAt);await page.reload();stageAt=await table.getByRole('columnheader',{name:'当前工序',exact:true}).evaluate(x=>x.cellIndex);startAt=await table.getByRole('columnheader',{name:/AF\s*投产日/}).evaluate(x=>x.cellIndex);assert(stageAt<startAt);pass('业务字段可向左或向右移动，并按账号浏览器保存字段顺序');
  await page.getByRole('button',{name:/^原表4行 PMC排期/}).click();await page.getByLabel('编辑 4 PMC排期',{exact:true}).fill('2026-09-27');await page.getByRole('button',{name:'保存后结单',exact:true}).first().click();const closeDialog=page.getByRole('dialog',{name:'办理订单结单'});await closeDialog.waitFor();assert.match(await closeDialog.innerText(),/当前欠数/);assert.equal(await page.getByLabel('PMC结单日期').inputValue(),new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Shanghai'}));await page.getByRole('button',{name:'取消结单',exact:true}).click();await closeDialog.waitFor({state:'hidden'});let autoSaved=await api('workspace/data');assert.equal(autoSaved.orders.find(o=>o.ledger.sourceRow===4).plannedDate,'2026-09-27');pass('有待填单元格时结单会先自动保存，再展示日期、依据、入仓数及欠数提醒');
- await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);await page.getByText('1174',{exact:true}).waitFor();assert((await table.locator('tr[data-line-id]').count())<=28);await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=0);await page.getByRole('button',{name:/^原表4行 PMC排期/}).waitFor();pass('连续虚拟滚动保持76像素行高，原表4至1174行全部可达');
+ await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=el.scrollHeight);await page.getByText('1174',{exact:true}).waitFor();
+ assert((await table.locator('tr[data-line-id]').count())<=windowRows);
+ assert(await table.evaluate(el=>{
+  const head=el.tHead.getBoundingClientRect(),view=el.closest('.pmc-scroll').getBoundingClientRect();
+  return Math.abs(head.top-view.top)<3&&el.tHead.contains(document.elementFromPoint(view.left+50,head.top+15));
+ }),'滚动到末行仍能看到表头');
+ await page.locator('.pmc-scroll').evaluate(el=>el.scrollTop=0);await page.getByRole('button',{name:/^原表4行 PMC排期/}).waitFor();pass('连续虚拟滚动保持76像素行高，原表4至1174行全部可达');
  await page.getByRole('button',{name:/^原表4行 PMC排期/}).click();await page.getByLabel('编辑 4 PMC排期',{exact:true}).fill('2026-09-28');await page.getByLabel('编辑 4 PMC排期',{exact:true}).press('Enter');await page.getByLabel('编辑 5 PMC排期',{exact:true}).waitFor();await page.getByLabel('编辑 5 PMC排期',{exact:true}).press('Escape');
  let state=await api('workspace/data'),a=state.orders.find(o=>o.ledger.sourceRow===4);assert.equal(a.plannedDate,'2026-09-28');assert.equal(a.ledger.columns.U,a.plannedDate);pass('单元格回车保存并移动下一行，总表及原表字段同步');
  await page.getByRole('button',{name:'开始核对',exact:true}).click();await page.getByRole('button',{name:'确认开始 1171 条',exact:true}).click();await page.getByRole('button',{name:'核对原表4行',exact:true}).click();await eventually(async()=>/已核对\s*1/.test(await page.locator('.pmc-counts').innerText()));await page.reload();await page.getByText('本轮 1171 条',{exact:false}).waitFor();assert.match(await page.locator('.pmc-counts').innerText(),/已核对\s*1/);pass('开始固定范围核对，逐行标记后刷新仍保留进度');

@@ -35,7 +35,6 @@
     th:last-child .excel-col-resizer {right:0}
     .excel-view-bar {margin-bottom:8px}
     table.excel-table:is(.soe-grid,.soe-output) {width:1px;min-width:100%;table-layout:fixed}
-    :is(.soe-grid,.soe-output) thead {position:sticky;top:0;z-index:8}
   }
   .soe-preview-scroll {scrollbar-width:auto;scrollbar-color:var(--text-3) var(--subtle)}
   .soe-preview-scroll::-webkit-scrollbar-thumb {background-color:var(--text-3)}
@@ -68,7 +67,6 @@
     table.soe-history {
       &,thead,tbody {display:block}
       thead tr,tbody:not([data-excel-ui]) tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
-      thead tr th {position:relative}
       .excel-col-resizer {right:0}
       td[data-label]::before {content:attr(data-label) / "";display:block;color:var(--text-2);font-size:12px}
       tbody:not([data-excel-ui]) tr+tr {border-top:2px solid var(--border-strong)}
@@ -86,10 +84,8 @@
   }
 }
 
-/* 预览和录入复用表格组件，保留原单据表头的配色及滚动定位。 */
+/* 预览和录入保留原单据的表头配色。 */
 body .sales-order-entry table.excel-table:is(.soe-output,.soe-grid)>thead>tr>th {
-  position:relative;
-  top:auto;
   line-height:1.35;
   text-align:center;
   white-space:normal;

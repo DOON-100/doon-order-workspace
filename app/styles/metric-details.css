@@ -21,12 +21,11 @@
 .metric-view-tabs button[aria-pressed=true]{background:var(--surface,#FFFFFF);color:var(--text,#1D1D1F);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .metric-sheet-scroll{flex:1;min-height:120px;overflow:auto;border:0;background:transparent;border-radius:0}
 .metric-sheet{border-collapse:separate;border-spacing:0;min-width:100%;font-size:13px;white-space:nowrap;color:var(--text,#1D1D1F);font-variant-numeric:tabular-nums}
-.metric-sheet th{position:sticky;top:0;z-index:2;background:var(--excel-head,#F5F5F7);text-align:left;border-bottom:1px solid var(--border-strong,#D2D2D7);border-right:1px solid var(--border,#E5E5EA);min-width:115px;padding:0;color:var(--text-2,#515154);height:42px}
+.metric-sheet th{background:var(--excel-head,#F5F5F7);text-align:left;border-bottom:1px solid var(--border-strong,#D2D2D7);border-right:1px solid var(--border,#E5E5EA);min-width:115px;padding:0;color:var(--text-2,#515154);height:42px}
 .metric-sheet th button{display:flex;width:100%;align-items:center;gap:8px;padding:9px 11px;font-weight:600;color:inherit}
 .metric-sheet td{padding:9px 11px;border-right:1px solid var(--border,#E5E5EA);border-bottom:1px solid var(--border,#E5E5EA);max-width:420px;vertical-align:middle}
 .metric-sheet tbody tr:hover td{background:#F7FAFF}
-.metric-sheet .metric-rowno{position:sticky;left:0;min-width:52px;text-align:center;color:var(--text-3,#86868B);background:var(--subtle,#F5F5F7);z-index:3;padding:9px 8px;box-shadow:3px 0 8px -2px rgba(0,0,0,.08)}
-.metric-sheet th.metric-rowno{top:0;z-index:9}
+.metric-sheet .metric-rowno{min-width:52px;text-align:center;color:var(--text-3,#86868B);background:var(--subtle,#F5F5F7);padding:9px 8px}
 .metric-sheet .metric-wrap{white-space:normal;min-width:230px;max-width:360px;line-height:1.6}
 .metric-sheet .metric-empty{text-align:center;height:150px;color:var(--text-3,#86868B)}
 .metric-detail-footer{display:flex;align-items:center;gap:15px;justify-content:space-between;font-size:12px;color:var(--text-2,#515154)}

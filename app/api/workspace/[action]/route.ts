@@ -78,6 +78,7 @@ import {kingdeeSalesGet,kingdeeSalesPost} from '@/lib/kingdee-sales-api';
 import {outsourcingCatalogGet,outsourcingCatalogPost} from '@/lib/outsourcing-catalog-api';
 import {outsourcingWorkbookGet,outsourcingWorkbookPost} from '@/lib/outsourcing-workbook-api';
 import {metalOutsourcingGet,metalOutsourcingPost} from '@/lib/metal-outsourcing-api';
+import {customerDirectoryPage} from '@/lib/customer-directory-page-api';
 export const dynamic='force-dynamic';
 const navigationReadKinds=['member','customer_account','customer_project_team','sales_entry_grant','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
 const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
@@ -89,6 +90,11 @@ const priceArchiveReadKinds=['customer_price_archive','customer_price_selection'
 const scopedReadKinds:Record<string,readonly string[]>={
  'data-navigation':navigationReadKinds,
  'data-navigation-team':teamDirectoryReadKinds,
+ 'customer-directory':[...navigationReadKinds,'collaboration_template'],
+ 'customer-directory-team':[...teamDirectoryReadKinds,'collaboration_template'],
+ 'customer-master-capabilities':['member','customer_account','customer_quote_access','ar_access_grant'],
+ 'customer-directory-page':[...navigationReadKinds,'customer_workflow_profile','payment_term','payment_term_authority'],
+ 'customer-directory-page-team':[...teamDirectoryReadKinds,'customer_workflow_profile','payment_term','payment_term_authority'],
  'data-imports':[...navigationReadKinds,'import','ledger_import'],
  'offboarding-directory':['member','framework_offboarding_plan','framework_offboarding_history'],
  'notification-directory':['member','member_notification_mailbox','ie_quote_notification_mailbox'],
@@ -128,10 +134,12 @@ const currentReadActions=new Set([
  'unified-communication-data','handoff-business-data','framework-channels','service-data',
  'ar-order-pi-data','ar-order-pi-payments-data','ar-pi-statements',
  'kingdee-sales-data','sales-order-sources-data',
- 'purchase-data','customer-master-capabilities','customer-workflow-data','customer-project-followup-data',
+ 'purchase-data','customer-workflow-data','customer-project-followup-data',
 ]);
 
 function scopedReadAction(action:string,params:URLSearchParams,team:boolean){
+ const scope=action==='data'?params.get('scope'):null;
+ if(scope==='customer-directory')return team?scope+'-team':scope;
  if(!team&&action==='framework-offboarding'&&!params.get('memberId'))return 'offboarding-directory';
  if(!team&&action==='member-notification-mailboxes')return 'notification-directory';
  if(action==='data'&&params.get('scope')==='navigation')return team?'data-navigation-team':'data-navigation';
@@ -253,12 +261,12 @@ function filterOrders(orders:Order[],reports:Report[],m:Member,f:Record<string,s
 }
 function validatePatch(input:unknown){if(!input||typeof input!=='object'||Array.isArray(input))throw new AppError('字段内容无效。');const patch:Record<string,any>={};for(const [k,v] of Object.entries(input)){if(!fields.some(([key])=>key===k))throw new AppError('不支持的修改字段。');try{patch[k]=normalizeField(k,v);}catch(e){throw new AppError(`${fieldLabels[k]}：${(e as Error).message}`);}}return patch;}
 function fileResponse(bytes:BodyInit,name:string,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
-function workspaceContext(s:State,m:Member){
+function workspaceContext(s:State,m:Member,includeCustomerAccounts=true){
  return {
   me:m,revision:s.revision,arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),
   canUseSalesEntry:canUseSalesEntry(s,m),
   customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),
-  quoteAuthorizedCustomerIds:readableCustomerQuoteAccounts(s,m).map(a=>a.id),customerAccounts:all(s,'customer_account'),
+  quoteAuthorizedCustomerIds:includeCustomerAccounts?readableCustomerQuoteAccounts(s,m).map(a=>a.id):[],customerAccounts:includeCustomerAccounts?all(s,'customer_account'):[],
   members:all(s,'member').map(u=>m.role==='admin'?u:{id:u.id,name:u.name,email:u.email,username:u.username,active:u.active,role:u.role,personnelType:personnelTypeOf(u)}),
   integration:{mode:'file',mesConnected:false,kingdeeConnected:false},
  };
@@ -277,7 +285,11 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const supplier=await finishedSupplierGet(action,req,s,m);if(supplier)return supplier;
  if(m.role==='supplier')throw new AppError('供应商只能访问获分配的成品外发任务。',403);
  const scope=action==='data'?url.searchParams.get('scope'):null;
- if(scope==='navigation'||scope==='imports')return json({...workspaceContext(s,m),...(scope==='imports'?workspaceImports(s,m):{imports:[],ledgerImports:[]}),collaborationTemplates:[],losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],outsource:[],receipts:[],orders:[],reports:[],comments:[],corrections:[],attachments:[],audits:[],exports:[],asOf:now()});
+ if(scope==='navigation'||scope==='imports'||scope==='customer-directory')return json({
+  ...workspaceContext(s,m,scope!=='customer-directory'),...(scope==='imports'?workspaceImports(s,m):{imports:[],ledgerImports:[]}),
+  collaborationTemplates:scope==='customer-directory'?all(s,'collaboration_template').filter(t=>t.templateType==='kingdee').map(t=>({templateType:t.templateType})):[],
+  losses:[],suppliers:[],supplierQuotes:[],supplierFollowups:[],outsource:[],receipts:[],orders:[],reports:[],comments:[],corrections:[],attachments:[],audits:[],exports:[],asOf:now()
+ });
  const orders=visible(s,m),ids=new Set(orders.map(o=>o.id));
  const kingdeeSales=await kingdeeSalesGet(action,req,s,m);if(kingdeeSales)return kingdeeSales;
  const kingdeeSync=await kingdeeSyncGet(action,req,s,m);if(kingdeeSync)return kingdeeSync;
@@ -388,6 +400,16 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ if(action==='customer-directory-page'){
+  const kinds=scopedReadKinds[req.headers.get(businessTeamHeader)?.trim()?action+'-team':action];
+  const query:unknown=await req.json().catch(()=>{throw new AppError('客户清单查询格式无效。');});
+  return await readAtWorkspaceRevision(()=>snapshot(kinds),async(s,m)=>{
+   const response=json(customerDirectoryPage(req,s,m,query));
+   response.headers.set('Vary',businessTeamHeader);
+   response.headers.set('Cache-Control','no-store');
+   return response;
+  });
+ }
  if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
  if(action==='mes-admin-query')return await mesAdminPost(req);
  if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s));}

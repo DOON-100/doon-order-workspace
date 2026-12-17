@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import * as XLSX from 'xlsx';
 import {testHttpPort} from './test-http-port.mjs';
 import {verifyCustomerPriceBuildEvidence} from '../scripts/customer-price-build-evidence.mjs';
 
@@ -12,6 +13,7 @@ await verifyCustomerPriceBuildEvidence(dist);
 const playwright=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
 const dir=await fs.mkdtemp(path.resolve('test-output/customer-directory-browser-'));
 const port=await testHttpPort(),origin='http://127.0.0.1:'+port;
+const directoryPath='/api/workspace/customer-directory-page';
 const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^DOON_/i.test(name))),
  DOON_DATA_DIR:dir,DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_NO_AUTO_BACKUP:'1',DOON_SYNTHETIC_ONLY:'1',
  DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0',DOON_STUDIO_SCHEDULES_ENABLED:'0',DOON_IE_MAIL_ENABLED:'0'};
@@ -64,7 +66,7 @@ async function customerDirectoryMaintenance(page,customer){
  const row=customerRow(page,customer.customerCode),panel=page.getByRole('dialog');
  const edit=button(row,'编辑'),name=textbox(panel,'客户名称'),search=textbox(page,'筛选当前客户列表');
  const gate=Promise.withResolvers();
- await page.route('**/api/workspace/customer-master-capabilities',async route=>{
+ await page.route(/\/api\/workspace\/customer-master-capabilities(?:\?.*)?$/,async route=>{
   await gate.promise;
   await route.fulfill({status:503,json:{error:'合成权限读取失败'}});
  },{times:1});
@@ -79,14 +81,19 @@ async function customerDirectoryMaintenance(page,customer){
  await expectUnavailable(row,'编辑');
  await retry.click();
  await edit.waitFor();
- assert.match(await edit.evaluate(node=>{
-  const cell=node.closest('td');
-  return cell.closest('table').tHead.rows[0].cells[cell.cellIndex].textContent;
- }),/操作/);
+ const actions=row.locator('.directory-row-actions');
+ assert(await button(actions,'查看').isEnabled());
+ assert(await button(actions,'编辑').isEnabled());
+ assert.equal(await actions.getByText('报价档案',{exact:true}).count(),0);
+ assert.equal(await actions.locator('a[href*="/customer-price-archive"]').count(),0);
+ assert.deepEqual(await edit.evaluate(node=>{
+  const cell=node.closest('td'),head=cell.closest('table').tHead.rows[0];
+  return [cell.cellIndex,cell.parentElement.cells.length,head.cells.length,...Array.from(head.cells,h=>h.innerText.trim())];
+ }),[13,14,14,'客户编号','客户名称','国家','客户等级','品质等级','产品难度','联系方式','客户经理','客服','PMC','建档日期','移交日期','付款条件','操作']);
  await search.fill('SYN-NO-MATCH');
  await page.getByText('没有符合条件的客户').waitFor();
  await search.fill(customer.customerCode);
- pass('编辑权限读取中和失败时保留总表，重试恢复授权入口，筛选空态可返回');
+ pass('编辑权限读取中和失败时保留总表，重试后最右列可查看和编辑，不再显示报价档案，筛选空态可返回');
 
  const expectTable=await trackCustomerTable(page);
  await button(row,'查看联系方式').click();
@@ -96,7 +103,7 @@ async function customerDirectoryMaintenance(page,customer){
  const writes=[];
  const observe=request=>{
   const path=new URL(request.url()).pathname;
-  if(request.method()==='POST'&&path.startsWith('/api/workspace/customer-'))writes.push(path);
+  if(request.method()==='POST'&&path.startsWith('/api/workspace/customer-')&&path!==directoryPath)writes.push(path);
  };
  page.on('request',observe);
  await edit.click();
@@ -286,6 +293,7 @@ async function checkPermissions(page,pmc,customer){
  await page.goto(origin+'/customers');
  await button(page,'新增客户').waitFor();
  const row=customerRow(page,customer.customerCode),panel=page.getByRole('dialog');
+ await button(row,'查看').waitFor();
  await expectUnavailable(row,'编辑');
  await button(row,customer.customer).click();
  await panel.getByText('当前账号无权修改此客户的名称和编号。').waitFor();
@@ -334,16 +342,36 @@ async function narrowCustomerPanel(page,customer){
  const expectTable=await trackCustomerTable(page);
  const edit=button(row,'编辑');
  await edit.waitFor();
- assert(await edit.evaluate(node=>{
-  const rect=node.getBoundingClientRect();
-  return rect.left>=0&&rect.right<=node.closest('.directory-table').getBoundingClientRect().right;
- }),'窄屏下无需左右滚动即可看到编辑');
+ assert(await row.evaluate(tr=>{
+  const table=tr.closest('.directory-table'),bounds=table.getBoundingClientRect();
+  return table.scrollLeft===0&&[tr.cells[0],tr.cells[1]].every(cell=>{
+   const rect=cell.getBoundingClientRect();
+   return rect.left>=bounds.left-1&&rect.right<=Math.min(innerWidth,bounds.right)+1;
+  });
+ }),'窄屏初始位置应能看到客户编号及名称');
  await button(row,customer.customer).click();
  await button(panel,'编辑客户').click();
  await expectFocused(page,textbox(panel,'客户名称'));
  await expectTable('');
  await page.keyboard.press('Escape');
  await panel.waitFor({state:'hidden'});
+ const table=page.getByRole('region',{name:'客户总表'});
+ await table.evaluate(node=>node.scrollLeft=node.scrollWidth);
+ assert(await edit.evaluate(node=>{
+  const table=node.closest('.directory-table'),bounds=table.getBoundingClientRect(),rect=node.getBoundingClientRect();
+  return table.scrollLeft>0&&rect.left>=bounds.left-1&&rect.right<=Math.min(innerWidth,bounds.right)+1;
+ }),'窄屏向右滚动至末列后应能看到编辑按钮');
+ await edit.click();
+ const name=textbox(panel,'客户名称'),updated='合成窄屏编辑客户';
+ await expectFocused(page,name);
+ await name.fill(updated);
+ await button(panel,'保存客户').click();
+ await panel.getByRole('heading',{name:updated,exact:true}).waitFor();
+ await button(panel,'关闭').click();
+ await panel.waitFor({state:'hidden'});
+ await button(row,updated).waitFor();
+ assert.equal(JSON.parse(sourceRecords().find(record=>record.id===customer.id).data).customer,updated);
+ await expectTable('');
  await button(page.locator('.customer-directory > header'),'新增客户').click();
  await expectFocused(page,textbox(panel,'客户名称'));
  assert(await button(panel,'保存客户').evaluate(node=>{
@@ -353,7 +381,148 @@ async function narrowCustomerPanel(page,customer){
  await button(panel,'放弃本次编辑').click();
  await panel.waitFor({state:'hidden'});
  await expectTable('');
- pass('窄屏从总表打开详情、编辑和新建，名称与保存入口在视口内，关闭后原表保留');
+ pass('窄屏首屏展示客户编号和名称，向右滚至操作列可编辑并保存，详情和新建关闭后保留原表');
+}
+
+async function customerDirectoryPages(page){
+ for(let i=1;i<=31;i++){
+  const no=String(i).padStart(2,'0');
+  await api(page,'workspace/customer-save',{customer:'合成翻页客户'+no,customerCode:'SYN-PAGE-'+no,active:true,directory:{country:'合成国家'+no,grade:'AA',qualityGrade:'A'}});
+ }
+ const expected=sourceRecords().map(row=>JSON.parse(row.data)).filter(row=>row.kind==='customer_account').map(row=>row.customerCode).sort();
+ assert(expected.length>30&&expected.length<60);
+ await page.setViewportSize({width:1280,height:800});
+ const directory=page.locator('.customer-directory'),table=page.getByRole('region',{name:'客户总表'});
+ const rows=table.locator('tbody:not([data-excel-ui]) > tr');
+ const codes=()=>rows.locator('td:first-child').allInnerTexts();
+ const next=button(directory,'下一页'),previous=button(directory,'上一页');
+ const reads=[];
+ const observe=request=>{if(new URL(request.url()).pathname===directoryPath)reads.push(request);};
+ page.on('request',observe);
+ async function checkExport(numbers){
+  const [download]=await Promise.all([page.waitForEvent('download'),button(directory,'导出清单').click()]);
+  const book=XLSX.read(await fs.readFile(await download.path()),{type:'buffer'});
+  const records=XLSX.utils.sheet_to_json(book.Sheets['客户资料']);
+  assert.deepEqual(records.map(row=>row['正式客户编号']).sort(),numbers);
+ }
+ async function readPage(index,action){
+  const [response]=await Promise.all([page.waitForResponse(res=>{
+   if(res.request().method()!=='POST'||res.url()!==origin+directoryPath)return false;
+   const body=res.request().postDataJSON();
+   return body.options===undefined&&!body.id&&(body.page??0)===index;
+  }),action()]);
+  assert.equal(response.status(),200);
+  const {customerAccounts,page:current,total,filtered}=await response.json();
+  assert.deepEqual([current,total,filtered],[index,expected.length,expected.length]);
+  assert.equal(customerAccounts.length,index===0?30:expected.length-30);
+  const numbers=customerAccounts.map(a=>a.customerCode);
+  await table.getByText(numbers[0],{exact:true}).waitFor();
+  assert.deepEqual(await codes(),numbers);
+  return numbers;
+ }
+ const first=await readPage(0,()=>page.goto(origin+'/customers'));
+ assert(await previous.isDisabled());
+ await button(table,'冻结首列').waitFor();
+ const layout=await table.evaluate(async node=>{
+  node.scrollIntoView({block:'center'});
+  const [code,name]=node.querySelectorAll('thead th');
+  const [firstCell,secondCell]=node.querySelector('tbody tr').cells;
+  const positions=()=>[code,name,firstCell,secondCell].map(cell=>cell.getBoundingClientRect().left);
+  node.scrollTop=220;
+  await new Promise(requestAnimationFrame);
+  const box=code.getBoundingClientRect(),bounds=node.getBoundingClientRect();
+  const visible=box.top>=bounds.top-1&&box.bottom<=bounds.bottom&&code.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2));
+  const before=positions();
+  node.scrollLeft=260;
+  await new Promise(requestAnimationFrame);
+  const result={visible,top:node.scrollTop,left:node.scrollLeft,shift:positions().map((left,i)=>before[i]-left)};
+  node.scrollLeft=0;node.scrollTop=0;
+  return result;
+ });
+ assert(layout.top>0&&layout.visible,'纵向滚动时客户编号表头仍需可见');
+ assert(layout.left>0&&layout.shift.every(dx=>Math.abs(dx-layout.left)<2),'客户编号与名称的表头和内容应随表格横向移动');
+ await button(table,'冻结首列').click();
+ await table.locator('tbody tr:first-child td:first-child[data-excel-sticky="1"]').waitFor();
+ await button(table,'已冻结 1 列').click();
+ await table.locator('tbody tr:first-child td:first-child[data-excel-sticky="1"]').waitFor({state:'detached'});
+ pass('客户总表默认不固定前两列，纵向滚动保留表头，可手动冻结及取消');
+
+ const second=await readPage(1,()=>next.click());
+ assert(await next.isDisabled());
+ assert.deepEqual([...first,...second].sort(),expected);
+ await checkExport(expected);
+ assert.deepEqual(await codes(),second);
+ const target=second.find(code=>code.startsWith('SYN-PAGE-'));
+ assert(target);
+ await previous.click();
+ await table.getByText(first[0],{exact:true}).waitFor();
+ assert.deepEqual(await codes(),first);
+ const search=textbox(page,'筛选当前客户列表');
+ await search.fill(target);
+ await table.getByText(target,{exact:true}).waitFor();
+ assert.deepEqual(await codes(),[target]);
+ assert(!page.url().includes(target));
+ assert(reads.some(req=>req.postDataJSON().search===target),'搜索词应只通过分页请求正文传递');
+ await search.clear();
+ await table.getByText(first[0],{exact:true}).waitFor();
+ const optionsRead=()=>reads.map(req=>req.postDataJSON().options).filter(value=>value!==undefined);
+ assert.deepEqual(optionsRead(),[],'未打开列筛选时不应加载筛选值');
+ const failOptions=route=>route.request().postDataJSON().options===0
+  ?route.fulfill({status:503,json:{error:'合成筛选值读取失败'}}):route.continue();
+ await page.route(origin+directoryPath,failOptions);
+ await button(table,'筛选客户编号').click();
+ const popover=page.getByRole('dialog',{name:'筛选客户编号',exact:true});
+ await popover.getByRole('alert').filter({hasText:'合成筛选值读取失败'}).waitFor();
+ assert(await button(popover,'确定').isDisabled());
+ assert.deepEqual(await codes(),first);
+ await page.unroute(origin+directoryPath,failOptions);
+ await button(popover,'重试').click();
+ const choice=popover.getByRole('checkbox',{name:target,exact:true});
+ await choice.waitFor();
+ assert.deepEqual(optionsRead(),[0,0]);
+ await button(popover,'全不选').click();
+ await choice.check();
+ await button(popover,'确定').click();
+ await table.getByText(target,{exact:true}).waitFor();
+ assert.deepEqual(await codes(),[target]);
+ await checkExport([target]);
+ await button(table,'清除全部筛选').click();
+ await table.getByText(first[0],{exact:true}).waitFor();
+ assert.deepEqual(await codes(),first);
+ const sample=rows.filter({hasText:/SYN-PAGE-/}).first();
+ const checkCountry=async()=>{
+  const state=await sample.evaluate(async row=>{
+   row.scrollIntoView({block:'center'});
+   const region=row.closest('.directory-master'),head=row.closest('table').tHead.rows[0];
+   region.scrollLeft=223;
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const rect=head.cells[2].getBoundingClientRect(),box=row.cells[2].getBoundingClientRect();
+   const hit=y=>document.elementFromPoint(rect.left+rect.width/2,y)?.closest('td,th')?.innerText.trim();
+   return [hit(rect.top+rect.height/2),hit(box.top+box.height/2),row.cells[0].innerText.slice(-2)];
+  });
+  assert.deepEqual(state.slice(0,2),['国家','合成国家'+state[2]]);
+ };
+ await checkCountry();
+ await button(table,'筛选国家').click();
+ const countries=page.getByRole('dialog',{name:'筛选国家',exact:true});
+ await countries.getByRole('checkbox',{name:'合成国家31',exact:true}).waitFor();
+ await button(countries,'冻结至此列').click();
+ await button(table,'筛选客户名称').click();
+ await button(page.getByRole('dialog',{name:'筛选客户名称',exact:true}),'隐藏').click();
+ await table.getByTitle('显示或隐藏列（仅影响个人视图）').click();
+ await button(page,'全部显示').click();
+ await page.keyboard.press('Escape');
+ await checkCountry();
+ assert(await sample.evaluate(row=>[row,row.closest('table').tHead.rows[0]].every(tr=>{
+  const cells=Array.from(tr.cells).slice(0,3).map(cell=>cell.getBoundingClientRect());
+  return cells.every((c,i)=>i===0||Math.abs(c.left-cells[i-1].right)<1);
+ })),'恢复隐藏列后，冻结的客户编号、名称和国家不能重叠');
+ await button(table,'已冻结 3 列').click();
+ pass('横向滚动后国家表头和单元格对应，冻结三列再隐藏及恢复客户名称后仍对齐');
+ page.off('request',observe);
+ assert(reads.every(req=>req.method()==='POST'&&req.url()===origin+directoryPath),'客户分页及筛选请求不得携带查询串');
+ pass('搜索词通过请求正文传递，筛选值按需读取且失败可重试，末页导出全部客户，列筛选后只导出命中客户');
+ pass('客户总表接口和页面每页最多 30 条，往返无重复遗漏，搜索和列筛选可命中末页客户');
 }
 
 execFileSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});
@@ -384,6 +553,7 @@ try{
  await customerFollowupQueue(admin,customer);
  await customerTablePosition(admin);
  await narrowCustomerPanel(admin,customer);
+ await customerDirectoryPages(admin);
  assert.deepEqual(errors,[]);
 }finally{
  await browser?.close();

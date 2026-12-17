@@ -169,7 +169,7 @@
 :is(.cp-multi, .cp-checkbox) input,
 .cp-scope-editor input[type="checkbox"],
 .handoff-shell .ed-table td > input[type="checkbox"],
-.handoff-shell .pmc-freeze-one input {
+.handoff-shell .pmc-row-number input {
   accent-color: var(--brand);
 }
 .handoff-shell .engineering-drawings,
@@ -394,7 +394,7 @@
   background: var(--brand-50);
 }
 
-.handoff-shell .pmc-workbench .pmc-sheet tr.pmc-current .pmc-freeze-one {
+.handoff-shell .pmc-workbench .pmc-sheet tr.pmc-current .pmc-row-number {
   box-shadow: inset 3px 0 var(--brand);
 }
 

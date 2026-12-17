@@ -15,6 +15,84 @@ let cookie='',browser,logs='';server.stderr.on('data',b=>logs+=b);
 const checks=[],errors=[];
 function pass(name){checks.push(name);console.log('PASS '+name);}
 async function api(route,body){const res=await fetch(origin+'/api/'+route,{method:body===undefined?'GET':'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(res.headers.get('set-cookie'))cookie=res.headers.get('set-cookie').split(';')[0];const value=await res.json();assert.equal(res.status,200,JSON.stringify(value));return value;}
+async function checkDrawingTable(page){
+ const wrap=page.locator('.ed-table-wrap'),businessHeaders=wrap.locator('.ed-table thead th:not(.ed-lead-th)');
+ await wrap.locator('.ed-grid-edit').waitFor();
+ await wrap.scrollIntoViewIfNeeded();
+ assert.equal(await wrap.locator('.ed-lead-th input[aria-label="全选当前页画图记录"]').count(),1);
+ assert.deepEqual(await businessHeaders.allTextContents(),['状态','客户编号','画图类型','需求发出时间','新款数量','改图数量','需求者','款号','画图备注','画图人员','截止日期','完成日期','老郑审批确认']);
+ const tableBox=await page.locator('.ed-table-wrap').boundingBox(),panelBox=await page.locator('.ed-table-wrap').locator('..').boundingBox();assert(tableBox.x-panelBox.x>=12);assert(panelBox.x+panelBox.width-tableBox.x-tableBox.width>=12);
+ const resize=async(label,delta,body=false)=>{
+  const handle=page.getByRole('separator',{name:`调整${label}列宽${body?'（数据行）':''}`,exact:true}).first();
+  await handle.scrollIntoViewIfNeeded();
+  const box=await handle.boundingBox();
+  const target={x:box.x+box.width/2,y:box.y+box.height/2};
+  const hit=await handle.evaluate((node,{x,y})=>document.elementFromPoint(x,y)===node?'handle':document.elementFromPoint(x,y)?.className,target);
+  assert.equal(hit,'handle',label+' 列宽调整手柄被遮挡 '+hit);
+  await page.mouse.move(target.x,target.y);
+  await page.mouse.down();await page.mouse.move(target.x+delta,target.y,{steps:8});await page.mouse.up();
+ };
+ const widths=()=>businessHeaders.evaluateAll(cells=>cells.map(cell=>cell.getBoundingClientRect().width));const originalWidths=await widths();await resize('状态',60);await resize('客户编号',80);await resize('画图类型',-40);const resizedWidths=await widths();assert(Math.abs(resizedWidths[0]-originalWidths[0]-60)<2);assert(Math.abs(resizedWidths[1]-originalWidths[1]-80)<2);assert(Math.abs(resizedWidths[2]-originalWidths[2]+40)<2);assert(Math.abs(resizedWidths[3]-originalWidths[3])<2);assert.equal((await api('workspace/drawing-data')).records.length,0);pass('表格左右留白，拖动独立改变列宽且不写入业务记录');
+ await resize('客户编号',-20,true);assert(Math.abs((await widths())[1]-originalWidths[1]-60)<2,JSON.stringify({originalWidths,resizedWidths,after:await widths()}));assert.equal(await page.locator('.ed-table th:last-child .ed-column-resize,.ed-table td:last-child .ed-column-resize').count(),0);assert.equal(await page.locator('.ed-table th').first().evaluate(el=>getComputedStyle(el).borderRightWidth),'1px');assert.equal(await page.locator('.ed-column-resize').first().evaluate(el=>getComputedStyle(el,'::after').content),'none');pass('数据行分隔处也能拖动，最右侧没有额外调整手柄且保留细线');
+ const checkHorizontalScroll=async frozen=>{
+  const {start,end,delta}=await wrap.evaluate(view=>{
+   const cells=()=>['.ed-table thead th','.ed-table .ed-grid-edit td'].map(selector=>
+    Array.from(view.querySelectorAll(selector),cell=>cell.getBoundingClientRect().left));
+   view.scrollLeft=0;
+   const start=cells();
+   view.scrollLeft=500;
+   const end=cells(),delta=view.scrollLeft;
+   view.scrollLeft=0;
+   return {start,end,delta};
+  });
+  assert(delta>100);
+  assert.deepEqual(start.map(row=>row.length),[14,14]);
+  for(let i=0;i<start[0].length;i++){
+   for(let row=0;row<2;row++)assert(Math.abs(start[row][i]-end[row][i]-(i<frozen?0:delta))<2,'画图表第 '+(i+1)+' 列滚动距离不符');
+   assert(Math.abs(end[0][i]-end[1][i])<2,'画图表第 '+(i+1)+' 列表头与表体错位');
+  }
+ };
+ await checkHorizontalScroll(0);
+ await wrap.getByRole('button',{name:'筛选状态',exact:true}).click();
+ await page.getByRole('button',{name:'冻结至此列',exact:true}).click();
+ await wrap.locator('.ed-grid-edit td:nth-child(2)[data-excel-sticky]').waitFor();
+ await checkHorizontalScroll(2);
+ await wrap.getByRole('button',{name:'已冻结 2 列',exact:true}).click();
+ await wrap.locator('.ed-grid-edit td[data-excel-sticky]').first().waitFor({state:'detached'});
+ await checkHorizontalScroll(0);
+ pass('画图表默认所有列随横向滚动，手动冻结前两列再取消时表头与表体均对齐');
+ await page.getByRole('separator',{name:'调整状态列宽',exact:true}).dblclick();
+ assert(Math.abs((await widths())[0]-originalWidths[0])<2);
+ pass('双击分隔线恢复默认列宽');
+ return {wrap,businessHeaders};
+}
+async function verifyDrawingHeader(page){
+ const wrap=page.locator('.ed-table-wrap');
+ await wrap.locator('.ed-table tbody tr').nth(31).waitFor();
+ await wrap.evaluate(view=>view.scrollIntoView({block:'start',behavior:'instant'}));
+ const geometry=await wrap.evaluate(view=>{
+  const head=view.querySelector('thead'),firstRow=view.querySelector('tbody tr');
+  view.scrollTop=0;
+  const initial=firstRow.getBoundingClientRect().top;
+  view.scrollTop=240;
+  const headerTop=head.getBoundingClientRect().top;
+  const first=head.rows[0].cells[0].getBoundingClientRect();
+  return {
+   sticky:getComputedStyle(head).position,scroll:view.scrollTop,bodyDelta:initial-firstRow.getBoundingClientRect().top,
+   gap:headerTop-view.getBoundingClientRect().top-view.clientTop,
+   aligned:Array.from(head.rows[0].cells).every(cell=>Math.abs(cell.getBoundingClientRect().top-headerTop)<2),
+   visible:head.contains(document.elementFromPoint(first.left+first.width/2,first.top+first.height/2)),
+  };
+ });
+ assert.equal(geometry.sticky,'sticky');
+ assert(geometry.scroll>100&&Math.abs(geometry.bodyDelta-geometry.scroll)<2);
+ assert(Math.abs(geometry.gap)<2&&geometry.aligned&&geometry.visible,JSON.stringify(geometry));
+ await wrap.getByRole('button',{name:'筛选状态',exact:true}).click();
+ await page.getByRole('dialog',{name:'筛选状态',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ assert(Math.abs(await wrap.evaluate(view=>view.scrollTop)-geometry.scroll)<2);
+ pass('纵向滚动时整个表头吸顶，首列可见，筛选菜单可打开且不改变滚动位置');
+}
 try{
  for(let i=0;i<80;i++){try{if((await fetch(origin+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));}
  await api('auth/login',{username:'admin',password});await api('auth/password',{currentPassword:password,password:'Synthetic-Engineering-2026!'});
@@ -28,6 +106,20 @@ try{
  await context.addInitScript(()=>Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true}));
  const split=cookie.indexOf('=');await context.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true,sameSite:'Strict'}]);
  const page=await context.newPage(),dialogs=[];page.on('pageerror',e=>errors.push(e.message));page.on('dialog',d=>{dialogs.push(d.message());return d.accept();});
+ if(process.argv.includes('--table-only')){
+  await page.goto(origin+'/engineering-drawings');
+  await page.getByRole('tab',{name:'画图总览与跟进表',exact:true}).click();
+  await page.getByRole('button',{name:'新增空行',exact:true}).click();
+  await checkDrawingTable(page);
+  for(let i=0;i<32;i++)await api('workspace/drawing-save',{token:crypto.randomUUID(),tableEntry:true,customerCode:'SYN-DRAW',modelNo:'SYN-ROW-'+i});
+  await page.reload();
+  await verifyDrawingHeader(page);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(dialogs,[]);
+  assert.equal((await api('workspace/drawing-data')).records.length,32);
+  await page.screenshot({path:path.join(dir,'engineering-table.png'),animations:'disabled'});
+  console.log('TABLE CHECKS '+checks.length+' '+dir);
+ }else{
  const readCounts={'drawing-data':0,'sop-data':0};let releaseSop;
  const sopGate=new Promise(resolve=>releaseSop=resolve);
  page.on('request',r=>{const action=new URL(r.url()).pathname.split('/').at(-1);if(r.method()==='GET'&&action in readCounts)readCounts[action]++;});
@@ -55,14 +147,8 @@ try{
  assert.equal(await page.locator('.ed-grid-edit input:not([type=date]):not([type=checkbox]),.ed-grid-edit textarea').count(),0);
  await page.getByRole('button',{name:'工程管理看板',exact:true}).click();await page.getByRole('button',{name:'画图跟进表',exact:true}).click();assert.equal((await api('workspace/drawing-data')).records.length,0);assert.equal(await page.locator('.ed-grid-edit').count(),0);pass('空行离开页面不创建记录；没有常驻输入框及保存取消按钮');
  await add();
- assert.deepEqual(await page.locator('.ed-table thead th').allTextContents(),['状态','客户编号','画图类型','需求发出时间','新款数量','改图数量','需求者','款号','画图备注','画图人员','截止日期','完成日期','老郑审批确认']);
- const tableBox=await page.locator('.ed-table-wrap').boundingBox(),panelBox=await page.locator('.ed-table-wrap').locator('..').boundingBox();assert(tableBox.x-panelBox.x>=12);assert(panelBox.x+panelBox.width-tableBox.x-tableBox.width>=12);
- const resize=async(label,delta,body=false)=>{const handle=page.getByRole('separator',{name:`调整${label}列宽${body?'（数据行）':''}`,exact:true}).first(),box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2+delta,box.y+box.height/2,{steps:8});await page.mouse.up();};
- const widths=()=>page.locator('.ed-table thead th').evaluateAll(cells=>cells.map(cell=>cell.getBoundingClientRect().width));const originalWidths=await widths();await resize('状态',60);await resize('客户编号',80);await resize('画图类型',-40);const resizedWidths=await widths();assert(Math.abs(resizedWidths[0]-originalWidths[0]-60)<2);assert(Math.abs(resizedWidths[1]-originalWidths[1]-80)<2);assert(Math.abs(resizedWidths[2]-originalWidths[2]+40)<2);assert(Math.abs(resizedWidths[3]-originalWidths[3])<2);assert.equal((await api('workspace/drawing-data')).records.length,0);pass('表格左右留白，拖动独立改变列宽且不写入业务记录');
- await resize('客户编号',-20,true);assert(Math.abs((await widths())[1]-originalWidths[1]-60)<2);assert.equal(await page.locator('.ed-table th:last-child .ed-column-resize,.ed-table td:last-child .ed-column-resize').count(),0);assert.equal(await page.locator('.ed-table th').first().evaluate(el=>getComputedStyle(el).borderRightWidth),'1px');assert.equal(await page.locator('.ed-column-resize').first().evaluate(el=>getComputedStyle(el,'::after').content),'none');pass('数据行分隔处也能拖动，最右侧没有额外调整手柄且保留细线');
- const wrap=page.locator('.ed-table-wrap'),heads=page.locator('.ed-table thead th'),before=await Promise.all([heads.nth(0).boundingBox(),heads.nth(1).boundingBox(),heads.nth(2).boundingBox()]);await wrap.evaluate(el=>{el.scrollLeft=500;});const after=await Promise.all([heads.nth(0).boundingBox(),heads.nth(1).boundingBox(),heads.nth(2).boundingBox()]);assert(Math.abs(before[0].x-after[0].x)<2&&Math.abs(before[1].x-after[1].x)<2);assert(after[2].x<before[2].x-100);await wrap.evaluate(el=>{el.scrollLeft=0;});
+ const {wrap,businessHeaders}=await checkDrawingTable(page);
  await page.getByRole('combobox',{name:'画图类型',exact:true}).click();assert.deepEqual(await page.getByRole('listbox').getByRole('option').allTextContents(),['—','改图','新款画图','印字资料','配件图','3D图','图纸确认，发图']);await page.screenshot({path:path.join(dir,'engineering-type-menu.png'),fullPage:false,animations:'disabled'});await page.keyboard.press('Escape');assert.equal((await api('workspace/drawing-data')).records.length,0);pass('自定义下拉保留全部画图类型，关闭菜单不保存空行');
- await page.getByRole('separator',{name:'调整状态列宽',exact:true}).dblclick();assert(Math.abs((await widths())[0]-originalWidths[0])<2);pass('调整列宽后首两列仍冻结，双击可恢复默认宽度');
  await page.getByRole('button',{name:'填写客户编号',exact:true}).hover();assert.equal(await page.getByRole('button',{name:'填写客户编号',exact:true}).evaluate(el=>getComputedStyle(el).textDecorationLine),'none');await page.getByRole('button',{name:'填写客户编号',exact:true}).click();assert.deepEqual(await page.getByLabel('客户编号',{exact:true}).evaluate(el=>({focused:document.activeElement===el,border:getComputedStyle(el).borderTopWidth,outline:getComputedStyle(el).outlineStyle,padding:getComputedStyle(el).paddingLeft})),{focused:true,border:'0px',outline:'none',padding:'0px'});await page.getByLabel('客户编号',{exact:true}).fill('SYN-DRAW');await committed(()=>page.getByLabel('客户编号',{exact:true}).press('Enter'));
  assert.deepEqual(readCounts,{'drawing-data':2,'sop-data':2});
  let state=await api('workspace/drawing-data');assert.equal(state.records.length,1);assert.equal(state.records[0].customerCode,'SYN-DRAW');assert.equal(state.records[0].drawingType,'');assert.equal(state.records[0].requester,'');assert.equal(state.records[0].requestedDate,'');assert.equal(state.records[0].tableEntry,true);pass('只填客户编号即自动保存，未填字段保持空白');
@@ -72,7 +158,7 @@ try{
  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'});
  await committed(()=>chooseDate('需求发出时间 SYN-DRAW',today));
  await page.getByRole('button',{name:'点击选择需求者',exact:true}).click();await page.getByLabel('搜索需求者账号',{exact:true}).fill('request');assert.deepEqual(await page.getByRole('listbox',{name:'需求者账号'}).getByRole('option').allTextContents(),['synthetic-requester']);await committed(()=>page.getByRole('option',{name:'synthetic-requester',exact:true}).click());
- await page.locator('.ed-table tbody tr').first().locator('td').nth(4).evaluate(el=>el.click());await page.getByLabel('新款数量 SYN-DRAW',{exact:true}).fill('2');await committed(()=>page.getByLabel('新款数量 SYN-DRAW',{exact:true}).press('Enter'));
+ await page.locator('.ed-table tbody tr').first().locator('td:not(.ed-lead-td)').nth(4).evaluate(el=>el.click());await page.getByLabel('新款数量 SYN-DRAW',{exact:true}).fill('2');await committed(()=>page.getByLabel('新款数量 SYN-DRAW',{exact:true}).press('Enter'));
  await page.getByRole('button',{name:'编辑款号 SYN-DRAW',exact:true}).click();assert.deepEqual(await page.getByLabel('款号 SYN-DRAW',{exact:true}).evaluate(el=>({focused:document.activeElement===el,border:getComputedStyle(el).borderTopWidth,outline:getComputedStyle(el).outlineStyle})),{focused:true,border:'0px',outline:'none'});await page.getByLabel('款号 SYN-DRAW',{exact:true}).fill('SYN-MODEL-A');await committed(()=>page.getByLabel('款号 SYN-DRAW',{exact:true}).press('Enter'));
  await page.getByRole('button',{name:'编辑画图备注 SYN-DRAW',exact:true}).click();await page.getByLabel('画图备注 SYN-DRAW',{exact:true}).fill('合成自动保存备注');await committed(()=>page.getByLabel('画图备注 SYN-DRAW',{exact:true}).press('Tab'));
  await committed(()=>choose('状态 SYN-DRAW','❗❗'));await committed(()=>choose('画图人员 SYN-DRAW','杨林峰'));await committed(()=>chooseDate('截止日期 SYN-DRAW',today));assert.equal((await api('workspace/drawing-data')).records[0].deadline,today);await committed(()=>chooseDate('完成日期 SYN-DRAW',today));assert((await api('workspace/drawing-data')).records[0].deadline>today);
@@ -155,7 +241,7 @@ try{
  await page.getByRole('button',{name:'刷新',exact:true}).click();await wrap.evaluate(el=>{el.scrollLeft=0;});
  const deleteButton=page.getByRole('button',{name:`删除画图记录 SYN-DELETE ${today}`,exact:true});await deleteButton.waitFor();
  await board();await page.locator('.etb-card').filter({hasText:'SYN-DELETE'}).waitFor();await page.getByRole('button',{name:'画图跟进表',exact:true}).click();await deleteButton.waitFor();
- assert.equal(await page.locator('.ed-table thead th').count(),13);
+ assert.equal(await businessHeaders.count(),13);
  await deleteButton.click();const deletion=page.getByRole('alertdialog',{name:'删除这条画图记录？',exact:true});
  await deletion.waitFor();assert.match(await deletion.innerText(),/合成待删除需求/);assert.match(await deletion.innerText(),/SYN-DELETE/);
  await page.screenshot({path:path.join(dir,'engineering-delete-confirmation.png'),fullPage:false,animations:'disabled'});
@@ -177,4 +263,5 @@ try{
  pass('原13列内提供删除入口；确认可辨认记录，取消和失败不丢行，旧版本拒绝，成功后表格与看板移除并保留历史');
  await fs.writeFile('test-output/engineering-browser-result.json',JSON.stringify({checks,passed:checks.length,screenshotDirectory:dir},null,2));console.log('SCREENSHOTS '+dir);
 
+ }
 }finally{await browser?.close();server.kill();await new Promise(resolve=>server.once('exit',resolve));}

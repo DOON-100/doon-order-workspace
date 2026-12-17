@@ -87,16 +87,21 @@ export const workspaceReadQueue=new WorkspaceReadQueue();
 let revision:number|undefined;
 export function setWorkspaceReadRevision(next:number){if(revision!==undefined&&revision!==next)workspaceReadQueue.invalidate();revision=next;}
 
+export function isWorkspaceRead(method:string,url:URL){
+ return method==='GET'||method==='POST'&&url.pathname==='/api/workspace/customer-directory-page';
+}
+
 export function workspaceFetch(input:RequestInfo|URL,init?:RequestInit,options?:{background?:boolean;unscoped?:boolean}):Promise<Response>{
  if(typeof window==='undefined')return fetch(input,init);
  const original=input instanceof Request?input:undefined;
  const method=(init?.method||original?.method||'GET').toUpperCase();
  let url:URL;try{url=new URL(original?.url||String(input),window.location.href);}catch{return fetch(input,init);}
  if(url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/'))return fetch(input,init);
- if(method!=='GET'){workspaceReadQueue.invalidate();return fetch(input,init);}
+ if(!isWorkspaceRead(method,url)){workspaceReadQueue.invalidate();return fetch(input,init);}
  const action=url.pathname.slice('/api/workspace/'.length)+url.search;
  if(/(?:file|download|export|template)(?:\?|$)/.test(action))return fetch(input,init);
  const headers=new Headers(init?.headers??original?.headers),key=(options?.unscoped?'unscoped:':headers.get('X-Workspace-Team')||'')+':'+action;
+ if(method==='POST')return workspaceReadQueue.read('POST:'+key,signal=>fetch(input,{...init,signal}),{signal:init?.signal||original?.signal});
  return workspaceReadQueue.read(key,signal=>fetch(input,{...init,signal}),{signal:init?.signal||original?.signal,background:options?.background,validate:async(saved,signal)=>{
   const expected=saved.headers.get('X-Workspace-Revision');if(!expected)return false;
   const latest=await fetch('/api/workspace/read-version',{signal,credentials:init?.credentials||original?.credentials||'same-origin',cache:'no-store'});

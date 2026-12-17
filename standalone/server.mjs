@@ -103,7 +103,8 @@ async function handle(req,res){
   const url=new URL(req.url,endpoint.origin);if(url.origin!==endpoint.origin)fail('访问地址未获授权。',403);if(!['GET','POST','HEAD'].includes(req.method))fail('不支持的请求方法。',405);
   if(url.pathname.startsWith('/api/')||url.pathname==='/health')auditPath=url.pathname;
   if(req.method==='POST'&&req.headers.origin!==url.origin)fail('不允许跨站提交，请刷新登录页面。',403);
-  if(reviewMode&&req.method==='POST'&&!['/api/auth/login','/api/auth/logout','/api/workspace/enroll'].includes(url.pathname))fail(reviewMessage,403);
+  const workspaceWrite=req.method==='POST'&&url.pathname!=='/api/workspace/customer-directory-page';
+  if(reviewMode&&workspaceWrite&&!['/api/auth/login','/api/auth/logout','/api/workspace/enroll'].includes(url.pathname))fail(reviewMessage,403);
   if(reviewMode&&url.pathname.startsWith('/api/auth/')&&!['/api/auth/session','/api/auth/login','/api/auth/logout','/api/auth/maintenance','/api/auth/accounts','/api/auth/history'].includes(url.pathname))fail(reviewMessage,403);
   if(supplierOnly){
    const authAction=url.pathname.startsWith('/api/auth/')?url.pathname.slice('/api/auth/'.length):null,workspaceAction=url.pathname.startsWith('/api/workspace/')?url.pathname.slice('/api/workspace/'.length):null;
@@ -196,16 +197,15 @@ async function handle(req,res){
     const action=url.pathname.slice('/api/workspace/'.length);if(!/^[a-z-]+$/.test(action))fail('接口不存在。',404);
     if(current.member.role==='supplier'&&!supplierActions.has(action))fail('供应商账号无权访问内部工作台。',403);
     if(action==='member'&&req.method==='POST'){if(current.member.role!=='admin')fail('需要管理员权限。',403);const b=await request.clone().json();if(!b.id)fail('请通过“创建员工账号”新增成员。');}
-    if(reviewMode&&req.method==='POST'){
+    if(reviewMode&&workspaceWrite){
      if(action!=='enroll'||!current.member.active||!current.member.userId||current.member.userId!==current.identity.userId)fail(reviewMessage,403);
      response=reply({ok:true,readOnly:true});
     }else{
-     const write=req.method==='POST';
-     if(write)activeWrites++;
-     try{response=await context.run(current,()=>api[write?'POST':'GET'](request,{params:Promise.resolve({action})}));}
-     finally{if(write)activeWrites--;}
+     if(workspaceWrite)activeWrites++;
+     try{response=await context.run(current,()=>api[req.method==='POST'?'POST':'GET'](request,{params:Promise.resolve({action})}));}
+     finally{if(workspaceWrite)activeWrites--;}
     }
-    if(!reviewMode&&req.method==='POST'&&response.ok&&['admin','pmc'].includes(current.member.role))revokeInactiveSessions();
+    if(!reviewMode&&workspaceWrite&&response.ok&&['admin','pmc'].includes(current.member.role))revokeInactiveSessions();
    }else fail('接口不存在。',404);
   }else{
    let relative=decodeURIComponent(url.pathname).replace(/^\//,'');

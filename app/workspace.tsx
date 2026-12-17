@@ -165,8 +165,9 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  workspaceReadQueue.setPage(readPage);
  const enrolled=useRef(false);
  const navigationOnly=mesView||isHandoffDocumentView(view)||['planning-control','personal-tasks','ar-workspace','payment-terms','business-tools','customer-followup-queue','ie-quotes','customer-quotes','sales-order-entry','customer-price-archive','kingdee-sales','communications','documents','mail','whatsapp','business-rules','engineering-drawings','acetate-materials','customer-projects'].includes(view);
- const dataScope=navigationOnly?'navigation':view==='imports'?'imports':view==='dashboard'?'delivery-dashboard':'full';
+ const dataScope=view==='customers'?'customer-directory':navigationOnly?'navigation':view==='imports'?'imports':view==='dashboard'?'delivery-dashboard':'full';
  const dataPath={
+  'customer-directory':'data?scope=customer-directory',
   navigation:'data?scope=navigation',
   imports:'data?includeAudit=0&scope=imports',
   'delivery-dashboard':'data?includeAudit=0&deliveryDashboard=1',

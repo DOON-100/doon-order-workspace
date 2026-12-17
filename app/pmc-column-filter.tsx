@@ -5,7 +5,7 @@ import {IconAlignCenter,IconAlignLeft,IconAlignRight,IconEyeOff,IconPin,IconPinO
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import type {ExcelAlign} from './excel-table-prefs';
 
-export function PmcColumnFilter({label,value,options,getOptions,onChange,sortDir,onSortChange,allowFreeze=false,children}:{label:string;value:string|undefined;options?:string[];getOptions?:()=>string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;allowFreeze?:boolean;children:ReactNode}){
+export function PmcColumnFilter({label,value,options,getOptions,onChange,sortDir,onSortChange,children}:{label:string;value:string|undefined;options?:string[];getOptions?:()=>string[];onChange:(value:string|undefined)=>void;sortDir?:'asc'|'desc';onSortChange?:(dir:'asc'|'desc'|undefined)=>void;children:ReactNode}){
  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[align,setAlign]=useState<ExcelAlign|undefined>(undefined),[isFrozenEdge,setIsFrozenEdge]=useState(false);
  const triggerRef=useRef<HTMLButtonElement>(null);
  const resolvedOptions=useMemo(()=>open?(options??(getOptions?getOptions():[])):[],[open,options,getOptions]);
@@ -45,9 +45,9 @@ export function PmcColumnFilter({label,value,options,getOptions,onChange,sortDir
      <button type="button" className={align==='center'?'is-active':''} title="居中对齐（表头与内容同步）" aria-label="居中对齐" onClick={()=>toggleAlign('center')}><IconAlignCenter size={13}/></button>
      <button type="button" className={align==='right'?'is-active':''} title="右对齐（表头与内容同步）" aria-label="右对齐" onClick={()=>toggleAlign('right')}><IconAlignRight size={13}/></button>
     </div>
-    {allowFreeze&&<button type="button" className={'excel-col-action'+(isFrozenEdge?' is-active':'')} title={isFrozenEdge?'取消额外冻结列':'冻结至此列（横向滚动固定左侧）'} onClick={()=>{dispatchColAction('freeze');setOpen(false);}}>
+    <button type="button" className={'excel-col-action'+(isFrozenEdge?' is-active':'')} title={isFrozenEdge?'取消冻结列':'冻结至此列（横向滚动固定左侧）'} onClick={()=>{dispatchColAction('freeze');setOpen(false);}}>
      {isFrozenEdge?<IconPinOff size={12}/>:<IconPin size={12}/>}<span>{isFrozenEdge?'取消冻结':'冻结至此列'}</span>
-    </button>}
+    </button>
     <button type="button" className="excel-col-action" title="隐藏此列（可在上方列管理恢复）" onClick={()=>{dispatchColAction('hide');setOpen(false);}}>
      <IconEyeOff size={12}/><span>隐藏</span>
     </button>

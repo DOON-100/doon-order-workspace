@@ -1,5 +1,5 @@
 'use client';
-import {workspaceFetch} from './workspace-read-queue';
+import {isWorkspaceRead,workspaceFetch} from './workspace-read-queue';
 
 let selectedBusinessTeam='';
 
@@ -15,10 +15,10 @@ export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,option
  const teamId=getBusinessTeamScope();
  if(!teamId||typeof window==='undefined')return workspaceFetch(input,init,options);
  const request=input instanceof Request?input:undefined;
- if((init?.method||request?.method||'GET').toUpperCase()!=='GET')return workspaceFetch(input,init,options);
+ const method=(init?.method||request?.method||'GET').toUpperCase();
  let url:URL;
  try{url=new URL(request?.url||String(input),window.location.href);}catch{return fetch(input,init);}
- if(url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/'))return fetch(input,init);
+ if(url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||!isWorkspaceRead(method,url))return workspaceFetch(input,init,options);
  const headers=new Headers(init?.headers??request?.headers);
  headers.set('X-Workspace-Team',teamId);
  return workspaceFetch(input,{...init,headers},options);
