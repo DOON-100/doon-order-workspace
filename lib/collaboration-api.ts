@@ -15,7 +15,7 @@ import {customerDirectorySchema} from './customer-directory';
 import {activePaymentTerm,paymentTermsReadOnly} from './payment-terms';
 import {conflictingCustomerIdentity,customerIdentityChanges} from './customer-identities';
 import {customerWorkflowMasterInputSchema,prepareCustomerWorkflowMasterChanges} from './customer-workflow-api';
-import {customerMasterCapabilities,customerMasterPolicyVersion,scopedMasterResponsibilities} from './customer-master-policy';
+import {customerMasterCapabilities,customerMasterFeed,scopedMasterResponsibilities} from './customer-master-policy';
 import {businessTeamHeader,filterBusinessTeamRows} from './business-team-scope';
 import {requestedExportBusinessTeam} from './business-team-export';
 
@@ -71,8 +71,7 @@ export async function collaborationGet(action:string,req:Request,s:State,m:Membe
   if(!customer||paymentTermsReadOnly(s,m)||!rights||!rights.master&&!rights.directory)throw new AppError('客户不存在或没有主档维护权限。',403);
   return json({customer:masterCustomerDto(customer),capabilities:rights});
  }
- if(action==='customer-master-capabilities'&&paymentTermsReadOnly(s,m))return json({policyVersion:customerMasterPolicyVersion,create:false,master:false,directory:false,responsibility:false,quoteMembers:false,activation:false,customers:[]});
- if(action==='customer-master-capabilities')return json({policyVersion:customerMasterPolicyVersion,...customerMasterCapabilities(s,m),customers:(all(s,'customer_account') as CustomerAccount[]).flatMap(c=>{const rights=customerMasterCapabilities(s,m,c);return rights.master||rights.directory?[{id:c.id,...rights}]:[];})});
+ if(action==='customer-master-capabilities')return json(customerMasterFeed(s,m,all(s,'customer_account') as CustomerAccount[]));
  if(action==='factory-order-table-export'){
   if(!roles(m))throw new AppError('无权导出内部订单。',403);
   const ids=new URL(req.url).searchParams.getAll('lineId');if(!ids.length||ids.length>500||new Set(ids).size!==ids.length)throw new AppError('请选择1至500条明细。');

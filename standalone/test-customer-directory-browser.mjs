@@ -62,9 +62,60 @@ async function expectFocused(page,field){
  },await field.elementHandle(),{timeout:5000});
 }
 
+async function checkDirectoryStart(page,customer){
+ const directory=origin+directoryPath;
+ const shell=origin+'/api/workspace/data?scope=customer-directory';
+ const row=customerRow(page,customer.customerCode);
+ const first=Promise.withResolvers(),second=Promise.withResolvers();
+ let attempts=0;
+ const servePage=async route=>{
+  attempts++;
+  const response=await route.fetch();
+  const data=await response.json();
+  if(attempts===1){
+   data.customerAccounts[0].customerCode='SYN-DISCARDED';
+   await route.fulfill({response,json:data});
+   first.resolve();
+  }else{
+   await second.promise;
+   await route.fulfill({response,json:{...data,customerAccounts:null}});
+  }
+ };
+ await page.route(directory,servePage,{times:2});
+ await page.route(shell,async route=>{
+  await first.promise;
+  await route.fulfill({status:503,json:{error:'合成上下文不可用'}});
+ },{times:1});
+ try{
+  await page.goto(origin+'/customers',{waitUntil:'domcontentloaded'});
+  await button(page,'重新加载').click();
+  await page.getByText('正在读取客户清单…').waitFor();
+  assert.equal(await customerRow(page,'SYN-DISCARDED').count(),0);
+ }finally{first.resolve();second.resolve();}
+ await button(page,'重试读取客户').click();
+ await button(row,'编辑').waitFor();
+ assert.equal(attempts,2);
+ pass('首次进入并行请求上下文和清单，上下文失败不复用旧页，异常清单可在表内重试');
+
+ const picker=page.getByRole('combobox',{name:'统一工作组'});
+ for(const team of ['__ungrouped','']){
+  const [read]=await Promise.all([page.waitForRequest(req=>req.url()===directory),picker.selectOption(team)]);
+  assert.equal(read.headers()['x-workspace-team']??'',team);
+  await button(row,'编辑').waitFor();
+ }
+ pass('切换工作组和切回全部时均按当前范围重新读取客户');
+}
+
 async function customerDirectoryMaintenance(page,customer){
  const row=customerRow(page,customer.customerCode),panel=page.getByRole('dialog');
  const edit=button(row,'编辑'),name=textbox(panel,'客户名称'),search=textbox(page,'筛选当前客户列表');
+ // 模拟旧服务端没有随页返回权限的情况，仍需阻止误编辑并允许重试。
+ await page.route(origin+directoryPath,async route=>{
+  const response=await route.fetch();
+  const {master,paymentTermLabels,...legacy}=await response.json();
+  assert(master&&paymentTermLabels);
+  await route.fulfill({response,json:legacy});
+ },{times:1});
  const gate=Promise.withResolvers();
  await page.route(/\/api\/workspace\/customer-master-capabilities(?:\?.*)?$/,async route=>{
   await gate.promise;
@@ -397,7 +448,12 @@ async function customerDirectoryPages(page){
  const codes=()=>rows.locator('td:first-child').allInnerTexts();
  const next=button(directory,'下一页'),previous=button(directory,'上一页');
  const reads=[];
- const observe=request=>{if(new URL(request.url()).pathname===directoryPath)reads.push(request);};
+ const extraReads=[];
+ const observe=request=>{
+  const path=new URL(request.url()).pathname;
+  if(path===directoryPath)reads.push(request);
+  if(['/api/workspace/customer-master-capabilities','/api/workspace/payment-terms-data'].includes(path))extraReads.push(path);
+ };
  page.on('request',observe);
  async function checkExport(numbers){
   const [download]=await Promise.all([page.waitForEvent('download'),button(directory,'导出清单').click()]);
@@ -422,6 +478,10 @@ async function customerDirectoryPages(page){
  }
  const first=await readPage(0,()=>page.goto(origin+'/customers'));
  assert(await previous.isDisabled());
+ await button(customerRow(page,first[0]),'编辑').waitFor();
+ assert.deepEqual(extraReads,[],'首屏不应请求全量客户权限或付款条件库');
+ assert.equal(reads.length,1,'首屏只请求一次客户分页');
+ pass('首屏一页同时获得客户、权限和付款标签');
  await button(table,'冻结首列').waitFor();
  const layout=await table.evaluate(async node=>{
   node.scrollIntoView({block:'center'});
@@ -450,6 +510,15 @@ async function customerDirectoryPages(page){
  const second=await readPage(1,()=>next.click());
  assert(await next.isDisabled());
  assert.deepEqual([...first,...second].sort(),expected);
+ const editSecond=button(customerRow(page,second[0]),'编辑');
+ await editSecond.waitFor();
+ assert.deepEqual(extraReads,[],'切页不应请求全量权限或付款条件库');
+ await Promise.all([page.waitForResponse(res=>new URL(res.url()).pathname==='/api/workspace/payment-terms-data'),editSecond.click()]);
+ const editor=page.getByRole('dialog');
+ await expectFocused(page,textbox(editor,'客户名称'));
+ await page.keyboard.press('Escape');
+ await editor.waitFor({state:'hidden'});
+ assert.deepEqual(extraReads,['/api/workspace/payment-terms-data'],'打开编辑器后再取付款条件库');
  await checkExport(expected);
  assert.deepEqual(await codes(),second);
  const target=second.find(code=>code.startsWith('SYN-PAGE-'));
@@ -546,6 +615,7 @@ try{
  const pmc=await session(browser,'synthetic_pmc',password);
  const customer=(await api(admin,'workspace/customer-save',{customer:'合成客户甲',customerCode:'SYN-FIRST',active:true})).item;
  const foundations=sourceRecords();
+ await checkDirectoryStart(admin,customer);
  await customerDirectoryMaintenance(admin,customer);
  await checkPermissions(sales,pmc,customer);
  assert.deepEqual(sourceRecords(),foundations);

@@ -9,7 +9,8 @@ import {setBusinessTeamScope} from './business-team-client';
 import {workspaceReadQueue,setWorkspaceReadRevision,workspaceFetch} from './workspace-read-queue';
 import {workspaceQueryPolicy,refreshWorkspaceQueries} from './workspace-query-policy';
 import {panels,prepareWorkspaceView} from './workspace-routes';
-const {Dashboard,ArchivePanel,DepartmentPanel,ImportsPanel,LossPanel,PmcPanel,PmcDashboardPanel,CustomerFollowupQueue,CustomerProjectPanel,ArRedesignPreviewPanel,PaymentTermsPanel,PersonalTasksPanel,CustomerProjectPersonalPanel,KingdeePendingDashboardPanel,SalesOrderEntryPanel,CustomerPriceArchivePanel,MesPanel,MesDashboardPanel,MembersPanel,ReportsPanel,MetricCards,MetricDetails,IeQuotePanel,UnifiedCommunicationPanel,HandoffSettingsPanel}=panels;
+import {customerDirectoryStart} from './customer-directory-start';
+const {Dashboard,ArchivePanel,DepartmentPanel,ImportsPanel,LossPanel,PmcPanel,PmcDashboardPanel,CustomerDirectoryPanel,CustomerFollowupQueue,CustomerProjectPanel,ArRedesignPreviewPanel,PaymentTermsPanel,PersonalTasksPanel,CustomerProjectPersonalPanel,KingdeePendingDashboardPanel,SalesOrderEntryPanel,CustomerPriceArchivePanel,MesPanel,MesDashboardPanel,MembersPanel,ReportsPanel,MetricCards,MetricDetails,IeQuotePanel,UnifiedCommunicationPanel,HandoffSettingsPanel}=panels;
 import type {MetricKey} from '@/lib/metric-details';
 import type {DeliveryDateEvidence} from '@/lib/delivery-date-evidence';
 import {canEditDeliveryMonth,readsAllOrders} from '@/lib/domain';
@@ -33,7 +34,6 @@ const ReceivingPanel=lazy(()=>import('./supplier-panel').then(module=>({default:
 import {active,warehouse,currentStage,matchesOrderSearch,normalizeOwnerLabel,orderOwnerDisplay,ownerLabel,balance} from '@/lib/ledger';
 const FinishedSupplierPanel=lazy(()=>import('./finished-supplier-panel').then(module=>({default:module.FinishedSupplierPanel})));
 const CollaborationPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CollaborationPanel})));
-const CustomerMasterPanel=lazy(()=>import('./collaboration-panel').then(module=>({default:module.CustomerMasterPanel})));
 const ServiceWorkspacePanel=lazy(()=>import('./service-workspace-panel').then(module=>({default:module.ServiceWorkspacePanel})));
 const EngineeringDepartmentPanel=lazy(()=>import('./engineering-department-panel').then(module=>({default:module.EngineeringDepartmentPanel})));
 import {clientId} from '@/lib/client-id';
@@ -147,7 +147,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  const [pmcDirty,setPmcDirty]=useState(false),[supplierDirty,setSupplierDirty]=useState(false),[supplierScheduleDirty,setSupplierScheduleDirty]=useState(false),pageDirty=pmcDirty||supplierDirty||supplierScheduleDirty||evidenceDirty,pmcDirtyRef=useRef(false),landingApplied=useRef(false),currentViewRef=useRef(view);pmcDirtyRef.current=pageDirty;currentViewRef.current=view;
  const personalDirtyChanged=useCallback((value:boolean)=>{pmcDirtyRef.current=value;setPmcDirty(value);},[]);
  useEffect(()=>{if(!pageDirty)setNotice(n=>n?.text.startsWith('当前页面还有')?null:n);},[pageDirty]);
- const setView=(requested:string,requestedContext:WorkspaceNavigationContext={})=>{const {view:v,context}=resolveWorkspaceRoute(requested,requestedContext);if(pmcDirtyRef.current&&(v!==view||JSON.stringify(context)!==JSON.stringify(navigationContextRef.current))){setNotice({text:'当前页面还有未保存内容，请先保存或处理冲突，再离开。',error:true});return;}setProjectAssignmentIntent(null);setNavigationContext(context);changeView(v);const params=new URLSearchParams();for(const [k,value] of Object.entries(context))if(value&&value.length<=160)params.set(k,value);history.pushState({},'',(v==='workbench'?'/':'/'+v)+(params.size?'?'+params.toString():''));};
+ const setView=useCallback((requested:string,requestedContext:WorkspaceNavigationContext={})=>{const {view:v,context}=resolveWorkspaceRoute(requested,requestedContext);if(pmcDirtyRef.current&&(v!==view||JSON.stringify(context)!==JSON.stringify(navigationContextRef.current))){setNotice({text:'当前页面还有未保存内容，请先保存或处理冲突，再离开。',error:true});return;}setProjectAssignmentIntent(null);setNavigationContext(context);changeView(v);const params=new URLSearchParams();for(const [k,value] of Object.entries(context))if(value&&value.length<=160)params.set(k,value);history.pushState({},'',(v==='workbench'?'/':'/'+v)+(params.size?'?'+params.toString():''));},[view,setProjectAssignmentIntent]);
  useEffect(()=>{const pop=()=>{if(pmcDirtyRef.current){const params=new URLSearchParams(navigationContextRef.current as Record<string,string>);history.pushState({},'','/'+currentViewRef.current+(params.size?'?'+params.toString():''));setNotice({text:'当前页面还有未保存内容，请先处理后再离开。',error:true});return;}setProjectAssignmentIntent(null);const route=resolveWorkspaceRoute(location.pathname.slice(1)||'workbench',readWorkspaceContext(location.search));setNavigationContext(route.context);changeView(route.view);};addEventListener('popstate',pop);return()=>removeEventListener('popstate',pop);},[]);
  const changeTeam=(id:string)=>{if(id===teamId)return;if(selected||linkedOrder||metric){setNotice({text:'请先完成或关闭当前详情，再切换工作组。',error:true});return;}if(pmcDirtyRef.current||busy){setNotice({text:'当前页面还有未保存内容或正在处理的操作，请完成后再切换工作组。',error:true});return;}setProjectAssignmentIntent(null);history.replaceState({},'',location.pathname);onTeamChange(id);};
  const openProjectInTeam=(projectId:string,targetTeamId:string,arrangeNext=false)=>{pmcDirtyRef.current=false;setPmcDirty(false);const context:WorkspaceNavigationContext={projectId,tab:'directory'};setProjectAssignmentIntent(arrangeNext?{projectId,key:clientId()}:null);setNavigationContext(context);changeView('customer-projects');history.replaceState({},'','/customer-projects?'+new URLSearchParams(context as Record<string,string>));onTeamChange(targetTeamId);};
@@ -163,7 +163,8 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  const mesView=mesTopic||view==='mes-dashboard';
  const readPage=view+':'+JSON.stringify(navigationContext);
  workspaceReadQueue.setPage(readPage);
- const enrolled=useRef(false);
+ // 原生会话已经关联在职成员。未关联成员的入口仍需先办理加入。
+ const enrolled=useRef(initialRoute.view==='customers'&&!!identity?.role);
  const navigationOnly=mesView||isHandoffDocumentView(view)||['planning-control','personal-tasks','ar-workspace','payment-terms','business-tools','customer-followup-queue','ie-quotes','customer-quotes','sales-order-entry','customer-price-archive','kingdee-sales','communications','documents','mail','whatsapp','business-rules','engineering-drawings','acetate-materials','customer-projects'].includes(view);
  const dataScope=view==='customers'?'customer-directory':navigationOnly?'navigation':view==='imports'?'imports':view==='dashboard'?'delivery-dashboard':'full';
  const dataPath={
@@ -173,7 +174,13 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   'delivery-dashboard':'data?includeAudit=0&deliveryDashboard=1',
   full:'data?includeAudit=0',
  }[dataScope];
- const query=useQuery<Data>({queryKey:['workspace',dataScope],enabled:!!identity,queryFn:async({signal})=>{if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}return request(dataPath,undefined,{signal});}});
+ const directoryStart=useMemo(()=>view==='customers'?customerDirectoryStart():undefined,[view]);
+ const query=useQuery<Data>({queryKey:['workspace',dataScope],enabled:!!identity,queryFn:async({signal})=>{
+  if(!enrolled.current){await request('enroll',{}, {signal});enrolled.current=true;}
+  if(directoryStart&&!cache.getQueryData(['workspace',dataScope]))directoryStart.load(signal);
+  try{return await request(dataPath,undefined,{signal});}
+  catch(error){directoryStart?.clear();throw error;}
+ }});
  const linkedOrderId=linkedOrder?.page===readPage?linkedOrder.id:undefined;
  useEffect(()=>{setLinkedOrder(null);linkedOrderTrigger.current=null;},[readPage]);
  const closeLinkedOrder=()=>{
@@ -190,7 +197,12 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
   queryFn:({signal})=>request('order-detail?id='+encodeURIComponent(linkedOrderId!),undefined,{signal}),gcTime:0,refetchOnMount:'always',
  });
  const needsCatalog=!mesTopic&&!['personal-tasks','completed','losses','department','imports'].includes(view);
- const teamQuery=useQuery<BusinessTeamCatalog>({queryKey:['business-team-catalog',identity?.id],enabled:!!identity&&!query.isPending&&needsCatalog,queryFn:({signal})=>request('business-team-data',undefined,{signal})});
+ const teamSummary=view==='customers';
+ const teamQuery=useQuery<BusinessTeamCatalog>({
+  queryKey:teamSummary?['business-team-catalog',identity?.id,'summary']:['business-team-catalog',identity?.id],
+  enabled:!!identity&&!query.isPending&&needsCatalog,
+  queryFn:({signal})=>request(teamSummary?'business-team-data?scope=summary':'business-team-data',undefined,{signal}),
+ });
  const showsOrders=['orders','mine','reports'].includes(view);
  const data=query.data,orders=useMemo(()=>showsOrders?(data?.orders||[]).filter(active):[],[data?.orders,showsOrders]),reports=data?.reports||[],me=data?.me;
  const mesAllowed=canViewMesDashboard(me);
@@ -323,7 +335,7 @@ function Surface({identity,signInUrl,initialView='workbench',accountControls,Acc
  {view==='acetate-materials'&&<AcetateMaterialsPanel key={data.me.id+':'+data.me.role+':'+data.revision}/>}
  {view==='factory-orders'&&<FactoryOrderPanel data={data} act={action} busy={busy} onOpenOrder={setSelected} onDirtyChange={setPmcDirty} initialContext={navigationContext} onNavigate={setView}/>}
  {view==='kingdee-sales'&&<KingdeeSalesPanel data={data} onDirtyChange={setPmcDirty} initialSourceId={navigationContext.recordId}/>}
- {view==='customers'&&<CustomerMasterPanel data={data} act={action} busy={busy} onNavigate={setView} onDirtyChange={personalDirtyChanged} initialContext={navigationContext}/>}
+ {view==='customers'&&<CustomerDirectoryPanel start={directoryStart} data={data} busy={busy} onNavigate={setView} onDirtyChange={personalDirtyChanged} initialContext={navigationContext}/>}
  {view==='customer-followup-queue'&&<CustomerFollowupQueue data={data} onNavigate={setView} onDirtyChange={personalDirtyChanged} initialContext={navigationContext}/>}
  {view==='pmc-handoff'&&<CollaborationPanel side="pmc" data={data} act={action} busy={busy} openOrder={setSelected}/>}
  {view==='finished-outsourcing'&&<div className="space-y-6"><FinishedSupplierPanel data={data} initialOrderId={navigationContext.orderId} onDirtyChange={setSupplierDirty}/><PmcPanel productionScope="external" data={data} openOrder={setSelected} onDirtyChange={setSupplierScheduleDirty}/></div>}

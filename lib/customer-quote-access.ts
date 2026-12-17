@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,clean,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {all,clean,readStateIndexToken,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {explicitCustomerResponsibility,matchesCustomerResponsibility} from './customer-responsibility';
 
 export type CustomerQuoteAccessPolicy=Entity & {
@@ -17,7 +17,18 @@ const accessPolicySchema=z.object({
   customerMemberIds:z.record(z.array(nonempty).max(1000)).optional(),
 }).passthrough();
 
+const readPolicies=new WeakMap<object,CustomerQuoteAccessPolicy|null>();
 export function customerQuoteAccessPolicy(s:State):CustomerQuoteAccessPolicy|null{
+ const token=readStateIndexToken(s);
+ if(!token)return parseCustomerQuoteAccessPolicy(s);
+ const saved=readPolicies.get(token);
+ if(saved!==undefined)return saved;
+ const policy=parseCustomerQuoteAccessPolicy(s);
+ readPolicies.set(token,policy);
+ return policy;
+}
+
+function parseCustomerQuoteAccessPolicy(s:State):CustomerQuoteAccessPolicy|null{
  const records=all(s,'customer_quote_access');
  if(records.length!==1)return null;
  const result=accessPolicySchema.safeParse(records[0]);

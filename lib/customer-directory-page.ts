@@ -4,6 +4,15 @@ import type {CustomerAccount} from './domain';
 import type {ExcelFilters} from './excel-filters';
 
 export const customerDirectoryPageSize=30;
+export type MasterRights={
+ create:boolean;
+ master:boolean;
+ directory:boolean;
+ responsibility:boolean;
+ quoteMembers:boolean;
+ activation:boolean;
+};
+export type MasterFeed=MasterRights&{policyVersion:string;customers:(MasterRights&{id:string})[]};
 export type CustomerDirectoryQuery={
  search?:string;
  manager?:string;
@@ -27,6 +36,8 @@ export type CustomerDirectoryPage={
  filtered:number;
  managers:string[];
  contacts:Record<string,CustomerDirectoryContact>;
+ master?:MasterFeed;
+ paymentTermLabels?:Record<string,string>;
 };
 
 export const bucket=(a:CustomerAccount)=>a.directory?.bucket||'待核查';

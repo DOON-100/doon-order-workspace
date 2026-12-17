@@ -2,6 +2,8 @@ import {all,clean,type CustomerAccount,type Member,type State} from './domain';
 import {AppError} from './store';
 import {customerQuoteAccessPolicy} from './customer-quote-access';
 import {matchesCustomerResponsibility,type CustomerResponsibilityInput,type CustomerResponsibilityLists} from './customer-responsibility';
+import type {MasterFeed,MasterRights} from './customer-directory-page';
+import {paymentTermsReadOnly} from './payment-terms';
 
 export const customerMasterPolicyVersion='2026-10-13-confirmed-own-customer-master-v1';
 const scoped=(m:Member)=>m.active&&['sales','clerk'].includes(m.role);
@@ -11,9 +13,17 @@ export function ownsCustomerMaster(s:State,m:Member,c:CustomerAccount){
  const aliases=customerQuoteAccessPolicy(s)?.aliasesByMember[m.id]||[];
  return matchesCustomerResponsibility(c,m,'sales',aliases)||matchesCustomerResponsibility(c,m,'service',aliases);
 }
-export function customerMasterCapabilities(s:State,m:Member,c?:CustomerAccount){
+export function customerMasterCapabilities(s:State,m:Member,c?:CustomerAccount):MasterRights{
  const admin=m.active&&m.role==='admin',own=!!c&&ownsCustomerMaster(s,m,c);
  return {create:admin||scoped(m),master:admin||own,directory:m.active&&['admin','pmc'].includes(m.role),responsibility:admin||own,quoteMembers:admin,activation:admin};
+}
+export function customerMasterFeed(s:State,m:Member,accounts:CustomerAccount[]):MasterFeed{
+ if(paymentTermsReadOnly(s,m))return {policyVersion:customerMasterPolicyVersion,create:false,master:false,directory:false,responsibility:false,quoteMembers:false,activation:false,customers:[]};
+ const customers=accounts.flatMap(customer=>{
+  const rights=customerMasterCapabilities(s,m,customer);
+  return rights.master||rights.directory?[{id:customer.id,...rights}]:[];
+ });
+ return {policyVersion:customerMasterPolicyVersion,...customerMasterCapabilities(s,m),customers};
 }
 type Input=Pick<CustomerAccount,'salesName'|'serviceName'|'pmcName'>&CustomerResponsibilityInput&{active?:boolean;expectedVersion?:number;directory?:CustomerAccount['directory']};
 export function scopedMasterResponsibilities(s:State,m:Member,before:CustomerAccount|undefined,input:Input):CustomerResponsibilityLists|null{

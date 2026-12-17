@@ -80,7 +80,8 @@ import {outsourcingWorkbookGet,outsourcingWorkbookPost} from '@/lib/outsourcing-
 import {metalOutsourcingGet,metalOutsourcingPost} from '@/lib/metal-outsourcing-api';
 import {customerDirectoryPage} from '@/lib/customer-directory-page-api';
 export const dynamic='force-dynamic';
-const navigationReadKinds=['member','customer_account','customer_project_team','sales_entry_grant','ar_access_grant','customer_quote_access','ie_quote_policy','service_record','customer_workflow_identity'] as const;
+const directoryContextReadKinds=['member','customer_account','customer_project_team','sales_entry_grant','ar_access_grant','customer_quote_access','ie_quote_policy'] as const;
+const navigationReadKinds=[...directoryContextReadKinds,'service_record','customer_workflow_identity'] as const;
 const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
 const quoteRequestReadKinds=['member','customer_account','customer_quote_access','ar_access_grant','ie_quote_policy','quote_request','quote_request_attachment','ie_quote'] as const;
 const drawingReadKinds=['engineering_drawing','engineering_drawing_event','engineering_drawing_detail','engineering_drawing_person'] as const;
@@ -90,7 +91,7 @@ const priceArchiveReadKinds=['customer_price_archive','customer_price_selection'
 const scopedReadKinds:Record<string,readonly string[]>={
  'data-navigation':navigationReadKinds,
  'data-navigation-team':teamDirectoryReadKinds,
- 'customer-directory':[...navigationReadKinds,'collaboration_template'],
+ 'customer-directory':[...directoryContextReadKinds,'collaboration_template'],
  'customer-directory-team':[...teamDirectoryReadKinds,'collaboration_template'],
  'customer-master-capabilities':['member','customer_account','customer_quote_access','ar_access_grant'],
  'customer-directory-page':[...navigationReadKinds,'customer_workflow_profile','payment_term','payment_term_authority'],
@@ -263,7 +264,7 @@ function validatePatch(input:unknown){if(!input||typeof input!=='object'||Array.
 function fileResponse(bytes:BodyInit,name:string,type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'){return new Response(bytes,{headers:{'Content-Type':type,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});}
 function workspaceContext(s:State,m:Member,includeCustomerAccounts=true){
  return {
-  me:m,revision:s.revision,arModuleAccess:arModuleAccess(s,m),collaborationAssignments:collaborationAssignments(s,m),
+  me:m,revision:s.revision,arModuleAccess:arModuleAccess(s,m),collaborationAssignments:includeCustomerAccounts?collaborationAssignments(s,m):[],
   canUseSalesEntry:canUseSalesEntry(s,m),
   customerQuoteAccess:canReadCustomerQuoteHistory(s,m)||canFinalApproveIeSales(s,m),ieQuoteAccess:canUseIeQuotes(s,m),
   quoteAuthorizedCustomerIds:includeCustomerAccounts?readableCustomerQuoteAccounts(s,m).map(a=>a.id):[],customerAccounts:includeCustomerAccounts?all(s,'customer_account'):[],
@@ -394,7 +395,7 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
  const arProfiles=await arCustomerProfilesGet(action,req,s,m);if(arProfiles)return arProfiles;
  const arMaster=await arMasterLedgerGet(action,req,s,m);if(arMaster)return arMaster;
  const paymentTerms=await paymentTermsGet(action,req,s,m);if(paymentTerms)return paymentTerms;
- if(action==='business-team-data')return json(businessTeamData(s,m));
+ if(action==='business-team-data')return json(businessTeamData(s,m,new URL(req.url).searchParams.get('scope')==='summary'));
  const response=await workspaceGet(req,ctx,s,m);
  return await scopeBusinessTeamResponse(action,req,s,m,response);
 }

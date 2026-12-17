@@ -1,4 +1,4 @@
-import {all,canRead,clean,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
+import {all,canRead,clean,readStateIndexToken,type CustomerAccount,type Entity,type Member,type Order,type State} from './domain';
 import {AppError} from './store';
 import {assignedServiceCustomer,serviceOrderCustomerKeys,serviceTotalsByCurrency,type ServiceRecord} from './service-workspace';
 import {readableCustomerQuoteAccounts} from './customer-quote-access';
@@ -14,7 +14,16 @@ const key=(value:unknown)=>clean(value).toLowerCase();
 type Row=Record<string,any>;
 type Association={customerId:string;teamId:string;invalid?:boolean;linked?:Association[]};
 
+const teamIndexes=new WeakMap<object,ReturnType<typeof buildTeamIndex>>();
 function teamIndex(s:State){
+ const token=readStateIndexToken(s);
+ if(!token)return buildTeamIndex(s);
+ let index=teamIndexes.get(token);
+ if(!index){index=buildTeamIndex(s);teamIndexes.set(token,index);}
+ return index;
+}
+
+function buildTeamIndex(s:State){
  const accounts=all(s,'customer_account') as CustomerAccount[],byId=new Map(s.records.map(row=>[row.id,row]));
  const customerIds=new Set(accounts.map(account=>account.id));
  const ordersByNumber=new Map<string,Entity[]>();for(const order of all(s,'order')){const number=key(order.orderNo);if(number)ordersByNumber.set(number,[...(ordersByNumber.get(number)||[]),order]);}
@@ -81,15 +90,16 @@ export function businessTeamAuditPredicate(s:State,teamId:string){
  return teamId?auditPredicate(teamPredicate(teamIndex(s),teamId)):()=>true;
 }
 
-export function businessTeamData(s:State,m:Member){
+export function businessTeamData(s:State,m:Member,summary=false){
  if(!m.active||m.role==='supplier')throw new AppError('没有业务分组目录访问权限。',403);
+ if(summary&&!all(s,'customer_project_team').length)return {teams:[],customers:[],members:[]};
  const index=teamIndex(s),visibleIds=new Set<string>();
  for(const account of index.accounts)if(assignedServiceCustomer(s,m,account)||canVerifyProjectFinance(s,m,account.id))visibleIds.add(account.id);
  for(const account of [...readableCustomerQuoteAccounts(s,m),...drawingCustomers(s,m)])visibleIds.add(account.id);
  for(const order of all(s,'order') as Order[])if(canRead(m,order)){const customerId=index.association(order).customerId;if(customerId)visibleIds.add(customerId);}
- const customers=index.accounts.filter(account=>visibleIds.has(account.id)).map(account=>({id:account.id,customer:account.customer,customerCode:account.customerCode,active:account.active}));
+ const customers=summary?[]:index.accounts.filter(account=>visibleIds.has(account.id)).map(account=>({id:account.id,customer:account.customer,customerCode:account.customerCode,active:account.active}));
  const teams=index.teams.filter(team=>ids(team.customerIds).some(id=>visibleIds.has(id))).map(team=>({id:team.id,name:String(team.name||''),active:team.active===true,
-  customerIds:ids(team.customerIds).filter(id=>visibleIds.has(id)),leaderIds:ids(team.leaderIds),salesMemberIds:ids(team.salesMemberIds),serviceMemberIds:ids(team.serviceMemberIds)}));
+  customerIds:summary?[]:ids(team.customerIds).filter(id=>visibleIds.has(id)),leaderIds:ids(team.leaderIds),salesMemberIds:ids(team.salesMemberIds),serviceMemberIds:ids(team.serviceMemberIds)}));
  const memberIds=new Set(teams.flatMap(team=>[...team.leaderIds,...team.salesMemberIds,...team.serviceMemberIds]));
  return {teams,customers,members:all(s,'member').filter(member=>memberIds.has(member.id)).map(member=>({id:member.id,name:member.name}))};
 }
@@ -162,7 +172,7 @@ export function scopeBusinessTeamPayload(action:string,payload:Row,s:State,teamI
 export function requireBusinessTeamScope(req:Request,s:State,m:Member){
  const teamId=(req.headers.get(businessTeamHeader)||'').trim();
  if(teamId.length>160)throw new AppError('业务小组筛选编号无效。');
- if(teamId&&teamId!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(team=>team.id===teamId))throw new AppError('业务小组不存在或不在可见客户范围内。',403);
+ if(teamId&&teamId!==ungroupedBusinessTeam&&!businessTeamData(s,m,true).teams.some(team=>team.id===teamId))throw new AppError('业务小组不存在或不在可见客户范围内。',403);
  return teamId;
 }
 

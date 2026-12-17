@@ -6,6 +6,7 @@ import {
  bucket,customerDirectoryPageSize,defaultFilters,grade,groups,isPending,matchesCustomerFilters,owner,sourceCode,
  type CustomerDirectoryContact,type CustomerDirectoryPage,type CustomerDirectoryQuery,
 } from './customer-directory-page';
+import {customerMasterFeed} from './customer-master-policy';
 import {customerContactFields,type CustomerWorkflowProfile} from './customer-workflow';
 import {all,clean,type CustomerAccount,type Member,type State} from './domain';
 import {compileExcelFilters,excelConditionError,normalizeExcelValue,type ExcelFilters} from './excel-filters';
@@ -151,5 +152,7 @@ export function customerDirectoryPage(req:Request,s:State,m:Member,body:unknown)
  return {revision:s.revision,memberId:m.id,customerAccounts,page,total,filtered,
   managers:[...new Set((lookup?base:accounts).map(owner))].sort(),
   contacts:Object.fromEntries(customerAccounts.map(a=>[a.id,contact(a)])),
+  ...(revision===undefined?{master:customerMasterFeed(s,m,customerAccounts)}:{}),
+  paymentTermLabels:Object.fromEntries(customerAccounts.map(a=>[a.id,value(a,12)])),
  };
 }

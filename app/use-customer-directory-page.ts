@@ -6,18 +6,26 @@ import type {ExcelFilters} from '@/lib/excel-filters';
 import type {ExcelSortState,PagedExcelFilterModel} from './excel-table';
 import {getBusinessTeamScope} from './business-team-client';
 import {useCustomerFilters} from './customer-directory-shared';
+import type {CustomerDirectoryStart} from './customer-directory-start';
 import {request} from './ui';
 
 const directory='customer-directory-page';
 export async function readCustomerPage(params:CustomerDirectoryQuery,memberId:string,signal?:AbortSignal){
  const result:CustomerDirectoryPage=await request(directory,params,{signal});
- if(result.memberId!==memberId||!Array.isArray(result.customerAccounts)||result.customerAccounts.length>customerDirectoryPageSize){
+ return validatePage(result,memberId);
+}
+
+function validPage(result:CustomerDirectoryPage,memberId:string){
+ return result?.memberId===memberId&&Number.isSafeInteger(result.revision)&&Array.isArray(result.customerAccounts)&&result.customerAccounts.length<=customerDirectoryPageSize;
+}
+function validatePage(result:CustomerDirectoryPage,memberId:string){
+ if(!validPage(result,memberId)){
   throw new Error('客户清单响应与当前账号或分页不一致，请刷新后重试。');
  }
  return result;
 }
 
-export function useCustomerDirectoryPage(memberId:string,revision:number,selectedId?:string){
+export function useCustomerDirectoryPage(memberId:string,revision:number,selectedId?:string,start?:CustomerDirectoryStart){
  const top=useCustomerFilters();
  const [page,setPage]=useState(0);
  const [filters,setFilters]=useState<ExcelFilters>({});
@@ -33,10 +41,26 @@ export function useCustomerDirectoryPage(memberId:string,revision:number,selecte
  const scope=['workspace','customer-directory-page',memberId,team,revision];
  const {manager,level,group}=top.filters;
  const params:CustomerDirectoryQuery={manager,level,group,search,filters,sort:sort??undefined,page};
+ const firstPage=page===0&&!sort&&!Object.keys(filters).length&&!search&&!manager&&!level&&group==='all'?start:undefined;
  const list=useQuery({
   queryKey:[...scope,params],enabled:!typing,gcTime:0,
-  queryFn:({signal})=>readCustomerPage(params,memberId,signal),
+  initialData:()=>{
+   const ready=firstPage?.peek();
+   return ready&&ready.page===0&&ready.revision===revision&&validPage(ready,memberId)?ready:undefined;
+  },
+  queryFn:async({signal})=>{
+   const first=firstPage?.take(signal);
+   if(first){
+    const initial=validatePage(await first,memberId);
+    if(initial.page!==0)throw new Error('客户清单首页不一致，请重新读取。');
+    if(initial.revision===revision)return initial;
+   }
+   const response=await readCustomerPage(params,memberId,signal);
+   if(response.revision<revision)throw new Error('客户资料版本已过期，请重新读取。');
+   return response;
+  },
  });
+ useEffect(()=>{start?.clear();},[start]);
  const result=!typing&&!list.isError?list.data:undefined;
  const rows=result?.customerAccounts??[];
  const current=selectedId?rows.find(a=>a.id===selectedId):undefined;
@@ -82,6 +106,8 @@ export function useCustomerDirectoryPage(memberId:string,revision:number,selecte
   return all;
  }
  return {model,columnModel,result,rows,changePage:setPage,exportPages,loading:typing||list.isPending,
-  error:typing?null:list.error,retry:list.refetch,account:current??(!detail.isError?detail.data?.customerAccounts[0]:undefined),
+  error:typing?null:list.error,retry:list.refetch,
+  account:current??(result&&!detail.isError?detail.data?.customerAccounts[0]:undefined),
+  detailPage:result&&!current&&!detail.isError?detail.data:undefined,
   loadingDetail:!current&&!!selectedId&&(list.isPending||detail.isFetching),detailError:detail.error,retryDetail:detail.refetch};
 }

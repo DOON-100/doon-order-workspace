@@ -1,6 +1,7 @@
 'use client';
 import {useMemo,useState,useEffect} from 'react';
 import {useExcelColumnFilters} from './excel-table';
+import {Pager} from './pager';
 import {Button} from '@/components/ui/button';
 import {BusinessTeamDownloadButton} from './business-team-download';
 import {Progress} from '@/components/ui/progress';
@@ -66,7 +67,7 @@ export function Dashboard({data,openOrder}:Props){
  <Grid filterModel={columnModel} headers={['订单 / 款号','产品类型','跟单员','有效交期（PMC 优先）','欠数','异常与跟进','操作']} nonFilterableColumns={[6]} rows={bad.slice(safePage*15,safePage*15+15).map(o=>[<div><button type="button" className="text-link" onClick={()=>openOrder(o)}>{o.orderNo}</button><span className="subline">{o.drawing||'缺款号'} · {o.color} · {o.customer}</span></div>,<b>{productTypeOf(o)||'未填写'}</b>,ownerLabel(o),promisedDue(o)||'未排期',fmt(outstanding(o)),<div className="issue-wrap">{displayedIssues(o).map(i=><span className="pill red" key={i}>{i}</span>)}<span className="subline wrap">{o.notes||'暂无跟进备注'}</span></div>,<Button size="sm" variant="outline" onClick={()=>openOrder(o)}>查看详情</Button>])}/><Pager count={bad.length} page={safePage} setPage={setPage} size={15}/></section>
  <details className="panel section-pad"><summary>查看计算口径与原表差异</summary><p className="note mt-3">只汇总在制订单，已归档明细不进入本页。出货欠数沿用原表含义：订单数 M − 包装入仓 BF；尚无入仓记录按 0 计算，不等同于实际发货。原表 P 的缓存值保留供核对。未排期、非法数字和公式错误独立标记。</p><p className="note mt-3">工序欠数 = 订单数量减该工序完成量，最低为 0；WIP = 可确认的上道完成量减本工序完成量。空白上道数视为未知，“-”表示不适用，负 WIP 和非法数字不加入有效 WIP。钛架和胶架为并行路径，工序 WIP 不跨路径相加作为工厂总库存。周转天数为参考负荷，不能直接作为客户交期。</p></details></div>;
 }
-export function Pager({count,page,setPage,size=20}:{count:number;page:number;setPage:(v:number)=>void;size?:number}){return <div className="table-footer"><span>{count} 条 · 第 {page+1} / {Math.max(1,Math.ceil(count/size))} 页</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page===0} onClick={()=>setPage(page-1)}>上一页</Button><Button size="sm" variant="outline" disabled={(page+1)*size>=count} onClick={()=>setPage(page+1)}>下一页</Button></div></div>;}
+export {Pager};
 function archiveFilterValues(o:Order){
  const due=outstanding(o);
  return [[o.orderNo,o.customer].join(' · '),productTypeOf(o)||'未填写',o.drawing+' · '+o.color,ownerLabel(o),fmt(o.quantity)+' / '+fmt(warehouse(o)),o.closedDate||'未填写',(due??0)>0?'余欠 '+fmt(due):'已归档','查验'];
