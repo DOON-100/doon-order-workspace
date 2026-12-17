@@ -47,7 +47,37 @@
   .soe-note-body .soe-product-image img {width:88px;height:60px}
   .soe-preview-note .soe-product-image {max-width:min(320px,100%);justify-content:flex-start}
   .soe-preview-note .soe-product-image img {width:auto;height:auto;max-width:100%;max-height:240px}
-  table.soe-history :is(td,th) {text-align:center}
+  .soe-section table.excel-table.soe-history {
+    :is(td,th) {text-align:center;white-space:normal;overflow-wrap:anywhere}
+    .text-link {max-width:min(100%,14em);text-align:center;white-space:normal}
+    >:is(thead,tbody)>tr>:is(th,td) {padding-inline:clamp(4px,2cqi - 18px,11px)}
+    @container (min-width:850px) {
+      td[data-field=customer] {width:7%}
+      td[data-field=customerPo] {max-width:10em}
+      td[data-field=billDate],strong {white-space:nowrap}
+    }
+    @container (min-width:1080px) {
+      th {white-space:nowrap}
+    }
+  }
+  @container (max-width:1340px) {
+    .soe-history-actions {display:grid;grid-template-columns:repeat(2,max-content);gap:0}
+    .soe-history-actions button {padding-inline:4px}
+  }
+  @container (width < 850px) {
+    table.soe-history {
+      &,thead,tbody {display:block}
+      thead tr,tbody:not([data-excel-ui]) tr {display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+      thead tr th {position:relative}
+      .excel-col-resizer {right:0}
+      td[data-label]::before {content:attr(data-label) / "";display:block;color:var(--text-2);font-size:12px}
+      tbody:not([data-excel-ui]) tr+tr {border-top:2px solid var(--border-strong)}
+    }
+  }
+  @container (max-width:560px) {
+    table.soe-history thead tr {grid-template-columns:repeat(3,minmax(0,1fr))}
+    table.soe-history tbody:not([data-excel-ui]) tr {grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
   .soe-facts {display:flex;gap:12px 22px;flex-wrap:wrap;overflow-wrap:anywhere;background:var(--subtle);border-radius:var(--r-md);padding:14px}
   [data-slot=dialog-footer] {align-items:center;flex-wrap:wrap}
 

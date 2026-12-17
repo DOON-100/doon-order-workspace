@@ -38,9 +38,18 @@ export function EntryDialog({title,description,children,close,wide=false,busy=fa
   </Dialog>
 }
 
-const titles=['下单日期','生产单号','客户','订单类别','类别代码','客户 PO','订单数量','总金额 (US$)','审核人 / 时间','状态','操作']
-const values=(r:SalesEntryRow)=>[r.billDate,r.po,[r.customer,r.customerGrade].filter(Boolean).join(' · '),r.orderType,r.styleCode,r.customerPo,
-  r.totalQuantity,r.total,r.reviewer+' '+dateTime(r.reviewedAt),r.status==='void'?'已作废':'已审核']
+const historyFields=[
+  ['billDate','下单日期'],['po','生产单号'],['customer','客户'],['customerGrade','等级'],
+  ['orderType','订单类别'],['styleCode','类别代码'],['customerPo','客户 PO'],['totalQuantity','订单数量'],
+  ['total','总金额 (US$)'],['reviewer','审核人 / 时间'],['status','状态']
+] as const
+type HistoryField=typeof historyFields[number][0]
+function historyValue(row:SalesEntryRow,field:HistoryField){
+  if(field==='reviewer')return row.reviewer+' '+dateTime(row.reviewedAt)
+  if(field==='status')return row.status==='void'?'已作废':'已审核'
+  return row[field]
+}
+const values=(row:SalesEntryRow)=>historyFields.map(([field])=>historyValue(row,field))
 export type HistoryAction='view'|'copy'|'revise'|'void'|'restore'
 const actionLabels={view:'查看详情',copy:'复制翻单',revise:'修订',void:'作废',restore:'恢复'}
 
@@ -57,6 +66,15 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
   const model=useSortedExcelColumnFilters(matches,values),{rows}=model
   useEffect(()=>setPage(0),[matches,model.sort.value,model.filters])
   const current=Math.min(page,Math.max(0,Math.ceil(rows.length/20)-1))
+  function renderCell(row:SalesEntryRow,field:HistoryField){
+    switch(field){
+      case 'po':return <><button className="text-link" disabled={busy} title="查看详情" onClick={()=>act(row,'view')}>{row.po}</button> <small>v{row.version}</small></>
+      case 'total':return <strong>US${usd(row.total)}</strong>
+      case 'reviewer':return <>{row.reviewer}<br/><small>{dateTime(row.reviewedAt)}</small></>
+      case 'status':return <span className={row.status==='approved'?'pill green':'pill amber'}>{historyValue(row,field)}</span>
+      default:return row[field]===''?'—':row[field]
+    }
+  }
   return <Card className="soe-section gap-0 border-border py-0">
     <header><h3>{trash?'销售订单回收站':'历史销售订单'} <Badge variant="secondary">{orders.length} 单</Badge></h3>
       <span>{trash?'点「恢复」可修改单号，审核通过后回到历史订单。':'审核通过后自动归档，可查看版本、重新下载或复制翻单。'}</span>
@@ -65,17 +83,13 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
       <div className="search w-105 max-w-full"><Search size={15}/><Input className="flex-1" aria-label={'搜索'+title} value={query} placeholder="单号、客户、业务员、图纸号、客款号或审核人" onChange={e=>setQuery(e.target.value)}/></div>
       <SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>
     </div><div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={title+'列表'}>
-    <ExcelTable aria-label={title} className="soe-history w-full min-w-[1250px]" filterModel={model}>
-      <thead><tr>{titles.map(title=><th key={title} data-excel-no-filter={title==='操作'?'':undefined}>{title}</th>)}</tr></thead>
+    <ExcelTable aria-label={title} className="soe-history w-full" filterModel={model}>
+      <thead><tr>{historyFields.map(([field,label])=><th key={field}>{label}</th>)}<th data-excel-no-filter="">操作</th></tr></thead>
       <tbody>{rows.slice(current*20,current*20+20).map(row=>{
-        const cells=values(row),active=row.status==='approved',editable=canReopen(row)
+        const editable=canReopen(row)
         return <tr key={row.id}>
-          <td className="min-w-26">{row.billDate}</td>
-          <td className="min-w-44"><button className="text-link" disabled={busy} title="查看详情" onClick={()=>act(row,'view')}>{row.po}</button> <small>v{row.version}</small></td>
-          {cells.slice(2,7).map((value,i)=><td key={i}>{value||'—'}</td>)}
-          <td><strong>US${usd(row.total)}</strong></td><td className="min-w-34">{row.reviewer}<br/><small>{dateTime(row.reviewedAt)}</small></td>
-          <td className="min-w-20"><span className={active?'pill green':'pill amber'}>{cells[9]}</span></td>
-          <td className="min-w-56"><div className="flex justify-center gap-1">
+          {historyFields.map(([field,label])=><td key={field} data-field={field} data-label={label}>{renderCell(row,field)}</td>)}
+          <td data-label="操作"><div className="soe-history-actions flex justify-center gap-1">
             {actions.filter(action=>editable||action==='view'||action==='void').map(action=>
               <Button key={action} size="xs" variant="link" disabled={busy} onClick={()=>act(row,action)}>
                 {actionLabels[action]}</Button>)}
