@@ -12,7 +12,7 @@ import {active,balance,colLabels,currentStage,matchesPmcOwner,ownerLabel,today,w
 import {broad,canCorrectDrawing,canEditDeliveryMonth,productTypeOf,type Order} from '@/lib/domain';
 import {pmcColumns,pmcOrder,pmcOrderColumnRestriction,pmcValue,reviewLabels,reviewState,type PmcColumn,type PmcReview,type PmcRound} from '@/lib/pmc';
 import {matchesPmcColumnFilters,pmcFilterLabels,pmcFilterValue,type PmcColumnFilters,type PmcFilterColumn} from '@/lib/pmc-column-filters';
-import {consumePmcDashboardHandoff,matchesPmcDashboardPreset,type PmcDashboardPreset,type PmcTimeRange} from '@/lib/pmc-dashboard-handoff';
+import {clearPmcDashboardHandoff,readPmcDashboardHandoff,matchesPmcDashboardPreset,type PmcDashboardPreset,type PmcTimeRange} from '@/lib/pmc-dashboard-handoff';
 import {PmcColumnFilter} from './pmc-column-filter';
 import {clientId} from '@/lib/client-id';
 import {request} from './ui';
@@ -29,7 +29,9 @@ const movableLabels:Record<MovableColumn,string>={productType:'产品类型',own
 const movableWidths:Record<MovableColumn,number>={productType:125,owner:95,V:120,U:130,AB:290,color:110,lens:95,quantity:90,balance:90,requestedDate:120,AC:130,AD:130,AE:130,AF:130,stage:160,close:110};
 export function PmcPanel({data,openOrder,onDirtyChange,productionScope='internal'}:{productionScope?:ProductionScope;data:Data;openOrder:(o:Order)=>void;onDirtyChange:(dirty:boolean)=>void}){
  const external=productionScope==='external',mayEditDeliveryMonth=canEditDeliveryMonth(data.me),editColumns:readonly PmcColumn[]=pmcColumns.filter(c=>(!external||c==='T'||c==='U'||c==='AB')&&(c!=='V'||mayEditDeliveryMonth));
- const [initialHandoff]=useState(()=>consumePmcDashboardHandoff());
+ // 懒加载期间 React 可能重试首轮渲染，挂载成功后再清除本次看板筛选。
+ const [initialHandoff]=useState(readPmcDashboardHandoff);
+ useEffect(()=>{if(initialHandoff)clearPmcDashboardHandoff(initialHandoff);},[initialHandoff]);
  const [factory,setFactory]=useState(''),[stage,setStage]=useState(()=>initialHandoff?.stage||''),[viewBarSlot,setViewBarSlot]=useState<HTMLDivElement|null>(null);
  const [columnFilters,setColumnFilters]=useState<PmcColumnFilters>(()=>initialHandoff?.columnFilters||{});
  const [columnSort,setColumnSort]=useState<{key:PmcFilterColumn;dir:'asc'|'desc'}|null>(null);

@@ -85,6 +85,11 @@ async function checkOwnerGrouping(page){
   await page.waitForURL(url=>url.pathname===route);
   await checkRows(count);
   assert.equal(await owner.inputValue(),'TINA');
+  await status.locator('.dashboard-handoff-chip').waitFor();
+  await page.reload();
+  await waitCount(scope==='厂内自制'?1171:3);
+  assert.equal(await owner.inputValue(),'');
+  assert.equal(await status.locator('.dashboard-handoff-chip').count(),0);
  }
  await page.goto(origin+'/orders');
  const orderOwner=page.getByLabel('负责人筛选',{exact:true});

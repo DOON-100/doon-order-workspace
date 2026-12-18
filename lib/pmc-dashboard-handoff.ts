@@ -32,8 +32,6 @@ const HANDOFF_TTL_MS = 60_000;
 
 let pendingHandoff: PmcDashboardHandoff | null = null;
 
-
-
 export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'createdAt'>): void {
   const payload: PmcDashboardHandoff = {...handoff, createdAt: Date.now()};
   pendingHandoff = payload;
@@ -45,26 +43,36 @@ export function setPmcDashboardHandoff(handoff: Omit<PmcDashboardHandoff, 'creat
   }
 }
 
-export function consumePmcDashboardHandoff(): PmcDashboardHandoff | null {
-  let item = pendingHandoff;
-  pendingHandoff = null;
-  if (typeof window !== 'undefined') {
+function storedHandoff(): PmcDashboardHandoff | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readPmcDashboardHandoff(): PmcDashboardHandoff | null {
+  const item = pendingHandoff ?? storedHandoff();
+  if (!item || typeof item.createdAt !== 'number') return null;
+  if (Date.now() - item.createdAt > HANDOFF_TTL_MS) return null;
+  const result = {...item};
+  if (typeof item.owner === 'string') result.owner = normalizeOwnerLabel(item.owner);
+  if (typeof item.columnFilters?.owner === 'string') {
+    result.columnFilters = {...item.columnFilters, owner: normalizeOwnerLabel(item.columnFilters.owner)};
+  }
+  return result;
+}
+
+export function clearPmcDashboardHandoff(item: PmcDashboardHandoff): void {
+  if (pendingHandoff?.createdAt === item.createdAt) pendingHandoff = null;
+  if (storedHandoff()?.createdAt === item.createdAt) {
     try {
-      const raw = window.sessionStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        window.sessionStorage.removeItem(STORAGE_KEY);
-        if (!item) item = JSON.parse(raw) as PmcDashboardHandoff;
-      }
+      window.sessionStorage.removeItem(STORAGE_KEY);
     } catch {
     }
   }
-  if (!item || typeof item.createdAt !== 'number') return null;
-  if (Date.now() - item.createdAt > HANDOFF_TTL_MS) return null;
-  if (typeof item.owner === 'string') item.owner = normalizeOwnerLabel(item.owner);
-  if (typeof item.columnFilters?.owner === 'string') {
-    item.columnFilters = {...item.columnFilters, owner: normalizeOwnerLabel(item.columnFilters.owner)};
-  }
-  return item;
 }
 
 const pmcTimeCutoffCache = new Map<string, string>();
