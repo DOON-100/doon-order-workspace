@@ -61,10 +61,24 @@ try{
  assert.deepEqual(pagePolicy.get('script-src'),["'self'"]);assert.deepEqual(pagePolicy.get('object-src'),["'none'"]);assert.deepEqual(pagePolicy.get('frame-ancestors'),["'none'"]);assert.equal(document.headers.get('x-frame-options'),'DENY');
  pass('页面允许同源及已鉴权原件blob PDF预览，外部框架、脚本来源和被嵌入限制保持');
  const brand=await request('/brand/doon-eyewear-manufacturing.jpg');assert.match(brand.headers.get('cache-control'),/private.*max-age=3600/);await brand.arrayBuffer();
- const plainAsset=await request(asset,undefined,'',{'Accept-Encoding':'identity'}),plainBytes=Buffer.from(await plainAsset.arrayBuffer());
- const zippedAsset=await request(asset,undefined,'',{'Accept-Encoding':'gzip'}),zippedBytes=Buffer.from(await zippedAsset.arrayBuffer());
- assert.equal(zippedAsset.headers.get('content-encoding'),'gzip');assert.deepEqual(zippedBytes,plainBytes);assert(Number(zippedAsset.headers.get('content-length'))<plainBytes.length*.5);
- assert.match(zippedAsset.headers.get('cache-control'),/public.*immutable/);assert.match(zippedAsset.headers.get('vary'),/Accept-Encoding/);assert.equal(read.res.headers.get('cache-control'),'no-store');
+ // 入口拆包后，逐个校验入口和预加载脚本的完整性，按首屏脚本总量检查压缩率。
+ const scripts=new Set([asset,...Array.from(html.matchAll(/href="(\/assets\/[^"]+\.js)"/g),match=>match[1])]);
+ let plainSize=0,wireSize=0;
+ for(const script of scripts){
+  const plainAsset=await request(script,undefined,'',{'Accept-Encoding':'identity'}),plainBytes=Buffer.from(await plainAsset.arrayBuffer());
+  const zippedAsset=await request(script,undefined,'',{'Accept-Encoding':'gzip'}),zippedBytes=Buffer.from(await zippedAsset.arrayBuffer());
+  assert.equal(plainAsset.status,200);assert.equal(zippedAsset.status,200);
+  assert.deepEqual(zippedBytes,plainBytes);
+  assert.match(zippedAsset.headers.get('cache-control'),/public.*immutable/);
+  const size=Number(zippedAsset.headers.get('content-length'));
+  assert(size>0);plainSize+=plainBytes.length;wireSize+=size;
+  if(plainBytes.length>=1024){
+   assert.equal(zippedAsset.headers.get('content-encoding'),'gzip');
+   assert.match(zippedAsset.headers.get('vary'),/Accept-Encoding/);
+   assert(size<plainBytes.length);
+  }
+ }
+ assert(wireSize<plainSize*.5);assert.equal(read.res.headers.get('cache-control'),'no-store');
  const uncompressed=await request(asset,undefined,'',{'Accept-Encoding':'gzip;q=0'});assert.equal(uncompressed.headers.get('content-encoding'),null);await uncompressed.arrayBuffer();
  pass('页面资源与JSON支持无损gzip，指纹资源可缓存，HTML和业务API仍不缓存');
  if(!modules){

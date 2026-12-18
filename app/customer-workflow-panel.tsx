@@ -1,6 +1,7 @@
 'use client';
 import {clientId} from '@/lib/client-id';
-import {request} from './ui';
+import {workflowRequest,unconfirmedWrite} from './customer-workflow-client';
+export {workflowRequest,unconfirmedWrite} from './customer-workflow-client';
 import {useDirtyChange} from './use-dirty-change';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
@@ -11,13 +12,6 @@ import type {Data} from './workspace';
 import './styles/customer-workflow.css';
 
 export type CustomerWorkflowFeed={customer:{id:string;customer:string;customerCode:string;country:string};profile:{version:number;fields:CustomerProfileData};workflow:Entity|null;primarySalesMemberId:string;salesMemberIds:string[];followups:Entity[];events:Entity[];reminder:string;poolEligibility:{status:string;basis:string;start:string;due:string;eligible:boolean};capabilities:{writeProfile:boolean;readBank:boolean;writeBank:boolean;writeWorkflow:boolean;canAssign:boolean}};
-export function workflowRequest(action:string,body?:unknown,signal?:AbortSignal){
- return request(action,body,{signal});
-}
-export function unconfirmedWrite(error:unknown){
- const status=error instanceof Error&&'status' in error?error.status:undefined;
- return typeof status!=='number'||status<400||status>=500;
-}
 export function CustomerProfileFields({fields,values,onChange,disabled=false,bank=false}:{fields:ProfileField[];values:CustomerProfileData;onChange:(value:CustomerProfileData)=>void;disabled?:boolean;bank?:boolean}){
  return <div className="cw-fields">{fields.filter(field=>!field.sensitive||bank).map(field=><label key={field.key} className={field.type==='textarea'?'cw-wide':''}>{field.label}{field.options?<select disabled={disabled} value={values[field.key]||''} onChange={e=>onChange({...values,[field.key]:e.target.value||undefined})}><option value="">待核查 / 未登记</option>{field.options.map(value=><option key={value}>{value}</option>)}</select>:field.type==='textarea'?<textarea disabled={disabled} rows={3} maxLength={12000} value={values[field.key]||''} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>:<input disabled={disabled} type={field.type||'text'} max={field.type==='date'?workflowToday():undefined} maxLength={300} value={values[field.key]||''} onInput={e=>{if(field.type==='date')onChange({...values,[field.key]:e.currentTarget.value});}} onChange={e=>onChange({...values,[field.key]:e.target.value})}/>}</label>)}</div>;
 }

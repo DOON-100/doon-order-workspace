@@ -3,7 +3,7 @@ import {useMemo,useState,type ReactNode} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Button} from '@/components/ui/button';
 import type {CustomerAccount} from '@/lib/domain';
-import {customerDirectoryGrades} from '@/lib/customer-directory';
+import {customerDirectoryGrades} from '@/lib/customer-directory-fields';
 import {defaultFilters,groups,matchesCustomerFilters,owner,sourceCode} from '@/lib/customer-directory-page';
 export {bucket,grade,sourceCode,owner,isPending,isPriorityCustomer} from '@/lib/customer-directory-page';
 import {Field,Input,request} from './ui';

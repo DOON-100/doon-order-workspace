@@ -26,9 +26,28 @@ function teamIndex(s:State){
 function buildTeamIndex(s:State){
  const accounts=all(s,'customer_account') as CustomerAccount[],byId=new Map(s.records.map(row=>[row.id,row]));
  const customerIds=new Set(accounts.map(account=>account.id));
- const ordersByNumber=new Map<string,Entity[]>();for(const order of all(s,'order')){const number=key(order.orderNo);if(number)ordersByNumber.set(number,[...(ordersByNumber.get(number)||[]),order]);}
- const customerByKey=new Map<string,string>();
- for(const account of accounts)for(const identity of serviceOrderCustomerKeys(s,account))customerByKey.set(key(identity),account.id);
+ // 客户清单按客户 ID 分组，只有经单号或历史名称反查时才需要这两个索引。
+ let ordersByNumber:Map<string,Entity[]>|undefined,customerByKey:Map<string,string>|undefined;
+ function ordersFor(number:string){
+  if(!ordersByNumber){
+   ordersByNumber=new Map();
+   for(const order of all(s,'order')){
+    const id=key(order.orderNo);
+    if(!id)continue;
+    const matches=ordersByNumber.get(id);
+    if(matches)matches.push(order);else ordersByNumber.set(id,[order]);
+   }
+  }
+  return ordersByNumber.get(number)??[];
+ }
+ function customerFor(identity:string){
+  if(!identity)return '';
+  if(!customerByKey){
+   customerByKey=new Map();
+   for(const account of accounts)for(const value of serviceOrderCustomerKeys(s,account))customerByKey.set(key(value),account.id);
+  }
+  return customerByKey.get(identity)||'';
+ }
  const teams=all(s,'customer_project_team'),activeTeams=teams.filter(team=>team.active===true&&Array.isArray(team.customerIds));
  const groupsByCustomer=new Map<string,Set<string>>();
  for(const team of activeTeams)for(const customerId of ids(team.customerIds)){
@@ -53,10 +72,10 @@ function buildTeamIndex(s:State){
    if(next.has(id))continue;const related=byId.get(id);linked.push(related?association(related,next):{customerId:'',teamId:''});
   }
   if(row.kind==='purchase'&&row.customerOrder){
-   const orders=ordersByNumber.get(key(row.customerOrder))||[];
+   const orders=ordersFor(key(row.customerOrder));
    linked.push(...(orders.length?orders.map(order=>association(order,next)):[{customerId:'',teamId:''}]));
   }
-  if(!customerId&&!explicit)customerId=customerByKey.get(key(row.customer||row.customerCode||row.customerName))||'';
+  if(!customerId&&!explicit)customerId=customerFor(key(row.customer||row.customerCode||row.customerName));
   return {customerId,teamId,...(linked.length?{linked}:{})};
  };
  return {accounts,byId,teams,groupsByCustomer,association};
@@ -95,10 +114,16 @@ export function businessTeamData(s:State,m:Member,summary=false){
  if(summary&&!all(s,'customer_project_team').length)return {teams:[],customers:[],members:[]};
  const index=teamIndex(s),visibleIds=new Set<string>();
  for(const account of index.accounts)if(assignedServiceCustomer(s,m,account)||canVerifyProjectFinance(s,m,account.id))visibleIds.add(account.id);
- for(const account of [...readableCustomerQuoteAccounts(s,m),...drawingCustomers(s,m)])visibleIds.add(account.id);
- for(const order of all(s,'order') as Order[])if(canRead(m,order)){const customerId=index.association(order).customerId;if(customerId)visibleIds.add(customerId);}
+ // 摘要只需要确认每组至少有一个可见客户。其余组继续按原有权限查找。
+ const visibleTeam=(team:Entity)=>ids(team.customerIds).some(id=>visibleIds.has(id));
+ if(!summary||!index.teams.every(visibleTeam)){
+  for(const account of [...readableCustomerQuoteAccounts(s,m),...drawingCustomers(s,m)])visibleIds.add(account.id);
+  if(!summary||!index.teams.every(visibleTeam)){
+   for(const order of all(s,'order') as Order[])if(canRead(m,order)){const customerId=index.association(order).customerId;if(customerId)visibleIds.add(customerId);}
+  }
+ }
  const customers=summary?[]:index.accounts.filter(account=>visibleIds.has(account.id)).map(account=>({id:account.id,customer:account.customer,customerCode:account.customerCode,active:account.active}));
- const teams=index.teams.filter(team=>ids(team.customerIds).some(id=>visibleIds.has(id))).map(team=>({id:team.id,name:String(team.name||''),active:team.active===true,
+ const teams=index.teams.filter(visibleTeam).map(team=>({id:team.id,name:String(team.name||''),active:team.active===true,
   customerIds:summary?[]:ids(team.customerIds).filter(id=>visibleIds.has(id)),leaderIds:ids(team.leaderIds),salesMemberIds:ids(team.salesMemberIds),serviceMemberIds:ids(team.serviceMemberIds)}));
  const memberIds=new Set(teams.flatMap(team=>[...team.leaderIds,...team.salesMemberIds,...team.serviceMemberIds]));
  return {teams,customers,members:all(s,'member').filter(member=>memberIds.has(member.id)).map(member=>({id:member.id,name:member.name}))};

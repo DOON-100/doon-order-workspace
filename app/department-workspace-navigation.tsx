@@ -59,7 +59,7 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
    const children=<div id={contentId} className="department-navigation-children" hidden={!isExpanded}>
     <SidebarMenu>{group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;return <SidebarMenuItem className="nav-child" key={item.id}>
      <SidebarMenuButton className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab} onClick={()=>onNavigate(item.view,departmentWorkspaceNavigationContext(item,context))}>
-      <ChildIcon size={15} aria-hidden="true"/><span>{item.label}</span>
+      {isExpanded&&<ChildIcon size={15} aria-hidden="true"/>}<span>{item.label}</span>
      </SidebarMenuButton>
     </SidebarMenuItem>;})}</SidebarMenu>
    </div>;

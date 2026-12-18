@@ -1,6 +1,6 @@
 'use client';
 import {today} from '@/lib/business-date';
-import {useCallback,useEffect,useId,useMemo,useRef,useState,type ReactNode,type ComponentProps} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode,type ComponentProps} from 'react';
 import {ArrowRight,Check,ClipboardList,Download,Plus,RefreshCw,Save,ShieldCheck} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {clientId} from '@/lib/client-id';
@@ -196,26 +196,4 @@ export function IeQuotePanel({data,onDirtyChange,initialContext={},onNavigate}:{
    </>}</div>
   </div></div>}
  </div>;
-}
-
-type IeTaskQuote=Pick<Quote,'id'|'version'|'revision'|'status'|'customerAccountId'|'customerCode'|'customerName'|'quoteNo'|'canReview'|'canEdit'|'offlineConfirmation'>&{lines:Pick<Line,'model'>[]};
-export function IeQuoteTasksPanel({data,onNavigate}:{data:Data;onNavigate?:WorkspaceNavigate}){
- const skipForSystemAdmin=(data.me.username||'').trim().toLowerCase()==='it_admin';
- const [quotes,setQuotes]=useState<IeTaskQuote[]>([]),[available,setAvailable]=useState(false),[failed,setFailed]=useState(false),headingId=useId();
- useEffect(()=>{
-  setQuotes([]);setAvailable(false);setFailed(false);
-  if(skipForSystemAdmin)return;
-  const controller=new AbortController();
-  ieRequest('ie-quotes?scope=tasks',undefined,controller.signal).then((result:{canUse:boolean;quotes:IeTaskQuote[]})=>{
-   if(controller.signal.aborted||!result.canUse)return;
-   setAvailable(true);
-   // 旧服务会忽略 scope 并返回完整清单。
-   setQuotes(result.quotes.filter(q=>!isIeOfflineConfirmed(q)&&(q.canReview||q.canEdit&&q.status!=='released')));
-  }).catch(cause=>{
-   if(!controller.signal.aborted)setFailed(!(cause instanceof IeRequestError&&[401,403].includes(cause.status)));
-  });
-  return ()=>controller.abort();
- },[data.me.id,data.revision,skipForSystemAdmin]);
- if(skipForSystemAdmin||(!failed&&(!available||!quotes.length)))return null;
- return <section className="ieq-tasks" aria-labelledby={headingId}><div className="ieq-section-title"><h2 id={headingId}>IE 工程报价待办</h2>{available&&onNavigate&&<Button size="sm" variant="outline" onClick={()=>onNavigate('ie-quotes')}>进入报价工作空间 <ArrowRight size={14}/></Button>}</div>{failed?<p>IE 报价待办暂未读取成功，请进入工作空间重新核对。</p>:<div className="ieq-task-grid">{quotes.map(q=><button key={q.id} disabled={!onNavigate} onClick={()=>onNavigate?.('ie-quotes',{recordId:q.id,customerId:q.customerAccountId})}><span className={'ieq-pill '+(q.canReview?'warning':'neutral')}>{q.canReview?'待我复核':ieQuoteDisplayStatus(q)}</span><strong>{q.quoteNo||'未设单号'}</strong><span>{q.customerCode||q.customerName||'客户待确认'} · {q.lines.map(l=>l.model||'款号待确认').join(' / ')}</span><small>修订 {q.revision||1} · v{q.version}</small></button>)}</div>}</section>;
 }

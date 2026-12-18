@@ -66,6 +66,18 @@ async function checkDirectoryStart(page,customer){
  const directory=origin+directoryPath;
  const shell=origin+'/api/workspace/data?scope=customer-directory';
  const row=customerRow(page,customer.customerCode);
+ await page.route(shell,async route=>{
+  const response=await route.fetch(),data=await response.json();
+  await route.fulfill({response,json:{...data,me:{...data.me,userId:'different-synthetic-user'}}});
+ },{times:2});
+ await page.goto(origin+'/customers',{waitUntil:'domcontentloaded'});
+ const rejected=page.getByText(/当前登录身份已变化/);
+ await rejected.waitFor();
+ await Promise.all([page.waitForResponse(shell),button(page,'重新加载').click()]);
+ await rejected.waitFor();
+ assert.equal(await row.count(),0);
+ pass('会话与客户上下文身份不一致时，首次加载和重试均不展示客户');
+
  const first=Promise.withResolvers(),second=Promise.withResolvers();
  let attempts=0;
  const servePage=async route=>{
@@ -572,7 +584,17 @@ async function customerDirectoryPages(page){
   assert.deepEqual(state.slice(0,2),['国家','合成国家'+state[2]]);
  };
  await checkCountry();
- await button(table,'筛选国家').click();
+ const countryFilter=button(table,'筛选国家');
+ await countryFilter.focus();
+ await page.keyboard.press('Enter');
+ await page.getByRole('dialog',{name:'筛选国家',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await countryFilter.and(page.locator(':focus')).waitFor();
+ assert(await countryFilter.evaluate(button=>{
+  const rect=button.getBoundingClientRect();
+  return button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+ }),'退出筛选后，键盘焦点应回到可操作的国家筛选按钮');
+ await countryFilter.click();
  const countries=page.getByRole('dialog',{name:'筛选国家',exact:true});
  await countries.getByRole('checkbox',{name:'合成国家31',exact:true}).waitFor();
  await button(countries,'冻结至此列').click();

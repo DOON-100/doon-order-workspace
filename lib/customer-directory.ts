@@ -1,6 +1,7 @@
 import {z} from 'zod';
 
-export const customerDirectoryGrades=['待核查','AAA','AA','A','B','C'] as const;
+import {customerDirectoryGrades} from './customer-directory-fields';
+export {customerDirectoryGrades,customerDirectorySourceCode} from './customer-directory-fields';
 export const customerDirectoryBuckets=['待核查','潜力／在谈','现有合作','搁置与公海'] as const;
 const directoryDate=z.string().trim().max(10).refine(value=>{
  if(!value)return true;
@@ -24,5 +25,3 @@ export const customerDirectorySchema=z.object({
 }).strict();
 
 export type CustomerDirectory=z.infer<typeof customerDirectorySchema>;
-
-export function customerDirectorySourceCode(notes?:string){return notes?.match(/\[\d{8}交接核查:([A-Za-z0-9_-]{1,40})\]/)?.[1]||'';}

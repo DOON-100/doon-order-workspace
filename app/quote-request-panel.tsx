@@ -1,48 +1,31 @@
 'use client';
-import {today} from '@/lib/business-date';
 
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
 import {ArrowRight,ClipboardList,FileText,Paperclip,Plus,RefreshCw,Save,Search,Send,Trash2,Upload,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {clientId} from '@/lib/client-id';
-import type {QuoteRequestLine,QuoteRequestTask,publicQuoteRequest} from '@/lib/quote-requests';
+import type {QuoteRequestLine} from '@/lib/quote-requests';
 import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
-import {businessTeamFetch} from './business-team-client';
+import {labels,quoteLabels,overdue,request,RequestError,Status,type RequestRow,type Result} from './quote-request-shared';
 import {useBusinessTeamScope} from './business-team-context';
 import {ExcelTable} from './excel-table';
 import {dateTime} from './ui';
 import type {Data} from './workspace';
 import './styles/quote-requests.css';
 
-type RequestRow=ReturnType<typeof publicQuoteRequest>;
 type Feed={requests:RequestRow[];customers:{id:string;customer:string;customerCode:string}[];engineer:{id:string;name:string}|null;canCreate:boolean};
 type Draft={id?:string;version?:number;customerAccountId:string;title:string;dueDate:string;requirementText:string;lines:QuoteRequestLine[]};
 type Editor={draft:Draft;base:string;scope:string;record?:RequestRow};
-type Result={ok:true;request:RequestRow;ieQuoteId?:string};
 type Detail={request:RequestRow;history:{id:string;version:number;action:string;actor:string;createdAt:string}[]};
 type Props={data:Data;initialContext?:WorkspaceNavigationContext;onDirtyChange?:(dirty:boolean)=>void;onNavigate?:WorkspaceNavigate};
-const labels:Record<string,string>={draft:'草稿',submitted:'待 IE 报价',quoting:'报价中',quoted:'已报价'};
-const quoteLabels:Record<string,string>={draft:'工程报价草稿',submitted:'工程报价待复核',returned:'工程报价待补充',released:'工程报价已发布'};
 const MAX_FILE=12*1024*1024;
 const fileAccept='.pdf,.jpg,.jpeg,.png,.webp,.txt,.csv,.xlsx,.xls,.docx,.doc';
 const line=():QuoteRequestLine=>({id:clientId(),model:'',customerModel:'',color:'',quantity:null,material:'',requirements:'',drawingNo:'',drawingRevision:''});
 const toDraft=(r:RequestRow):Draft=>({id:r.id,version:r.version,customerAccountId:r.customerAccountId,title:r.title,dueDate:r.dueDate,requirementText:r.requirementText,lines:structuredClone(r.lines)});
 
-const overdue=(r:Pick<RequestRow,'status'|'dueDate'>)=>r.status!=='quoted'&&r.status!=='draft'&&!!r.dueDate&&r.dueDate<today();
 const size=(bytes:number)=>bytes>=1024*1024?(bytes/1024/1024).toFixed(1)+' MB':Math.max(1,Math.round(bytes/1024))+' KB';
-class RequestError extends Error{constructor(message:string,public status=0){super(message);}}
-async function request<T>(action:string,body?:unknown,options?:{teamId?:string;unscoped?:boolean;signal?:AbortSignal}):Promise<T>{
- const headers=new Headers();if(options?.teamId)headers.set('X-Workspace-Team',options.teamId);
- const multipart=body instanceof FormData;if(body!==undefined&&!multipart)headers.set('Content-Type','application/json');
- const response=await (options?.unscoped?fetch:businessTeamFetch)('/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:multipart?body:JSON.stringify(body),cache:'no-store',signal:options?.signal});
- const result=await response.json().catch(()=>null) as {error?:string;ok?:boolean;request?:{id?:string}}|null;
- if(!response.ok)throw new RequestError(result?.error||'操作未完成，请重新读取后核对。',response.status);
- if(!result||body!==undefined&&(result.ok!==true||!result.request?.id))throw new RequestError('尚未收到完整保存确认，请保留输入并重试原操作。');
- return result as T;
-}
 function Field({label,children,wide=false}:{label:string;children:ReactNode;wide?:boolean}){return <label className={'qr-field'+(wide?' qr-wide':'')}><span>{label}</span>{children}</label>;}
-function Status({record}:{record:Pick<RequestRow,'status'>}){return <span className={'qr-status qr-'+record.status}>{labels[record.status]||record.status}</span>;}
 
 export function QuoteRequestPanel({data,initialContext,onDirtyChange,onNavigate}:Props){
  const teamId=useBusinessTeamScope()?.teamId||'',scope=data.me.id+':'+teamId,cache=useQueryClient();
@@ -120,15 +103,6 @@ export function QuoteRequestPanel({data,initialContext,onDirtyChange,onNavigate}
    {!rows.length&&<div className="qr-empty"><ClipboardList size={30}/><h4>{query.isPending?'正在读取报价需求…':feed?.requests.length?'没有符合筛选条件的需求':'暂无报价需求'}</h4><p>{feed?.canCreate?'新增需求，填写表格或粘贴客户要求后交给 IE 工程师。':'收到的报价需求将在此显示。'}</p></div>}
   </section>
  </div>;
-}
-
-export function QuoteRequestTasksPanel({data,onNavigate}:{data:Data;onNavigate?:WorkspaceNavigate}){
- const cache=useQueryClient(),[busy,setBusy]=useState(''),[error,setError]=useState(''),pending=useRef(false),tokens=useRef(new Map<string,string>());
- const query=useQuery<{requests:(QuoteRequestTask|RequestRow)[]}>({queryKey:['quote-request-tasks',data.me.id,data.revision],queryFn:({signal})=>request('quote-request-data?mine=1&summary=1',undefined,{unscoped:true,signal}),retry:false});
- const rows=query.isError?[]:query.data?.requests||[];
- async function start(row:Pick<RequestRow,'id'|'version'|'customerAccountId'>){if(pending.current)return;pending.current=true;setBusy(row.id);setError('');try{const key=row.id+':'+row.version;let token=tokens.current.get(key);if(!token){token=clientId();tokens.current.set(key,token);}const result=await request<Result>('quote-request-start',{id:row.id,version:row.version,token},{unscoped:true});void cache.invalidateQueries({queryKey:['quote-request-tasks']});void cache.invalidateQueries({queryKey:['quote-requests']});void cache.invalidateQueries({queryKey:['ie-quotes']});onNavigate?.('ie-quotes',{recordId:result.ieQuoteId||result.request.ieQuoteId,customerId:row.customerAccountId});}catch(problem){setError(problem instanceof Error?problem.message:'开始报价失败，请重新核对。');}finally{pending.current=false;setBusy('');}}
- if(!query.isError&&!rows.length)return null;
- return <section className="quote-request-workspace qr-tasks" aria-label="报价需求待办"><div className="qr-block-heading"><div><span className="qr-eyebrow">业务 → IE 工程</span><h2>报价需求待办 <span>{rows.length}</span></h2><p>查看客户原文、款式明细和附件，再开始工程报价。此处展示本人跨工作组的需求。</p></div><Button variant="outline" disabled={!!busy||query.isFetching} onClick={()=>void query.refetch()}><RefreshCw size={15}/>刷新</Button></div>{error&&<div className="qr-error" role="alert">{error}</div>}{query.isError&&<div className="qr-error" role="alert">报价需求待办读取失败，请重新读取。</div>}<div className="qr-table-scroll"><ExcelTable className="qr-request-list"><thead><tr><th>需求 / 客户</th><th>发起人</th><th>报价截止日</th><th>资料</th><th>状态</th><th data-excel-no-filter>处理</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><strong>{row.title}</strong><small>{row.requestNo} · {row.customerCode} {row.customerName}</small></td><td>{row.requestedBy}</td><td className={overdue(row)?'qr-overdue':''}>{row.dueDate||'未指定'}{overdue(row)&&<small>已逾期</small>}</td><td>{'lines' in row?row.lines.length:row.lineCount} 行 · {'attachments' in row?row.attachments.length:row.attachmentCount} 个附件</td><td><Status record={row}/>{row.quoteStatus&&<small>{quoteLabels[row.quoteStatus]}</small>}</td><td><div className="qr-actions"><Button variant="outline" size="sm" disabled={!!busy} onClick={()=>onNavigate?.('process-workspace',{tab:'rfq',recordId:row.id,customerId:row.customerAccountId})}>查看需求</Button>{row.canStart?<Button size="sm" disabled={!!busy} onClick={()=>void start(row)}>{busy===row.id?'创建中…':'开始报价'}</Button>:row.canOpenQuote&&<Button size="sm" disabled={!!busy} onClick={()=>onNavigate?.('ie-quotes',{recordId:row.ieQuoteId,customerId:row.customerAccountId})}>继续报价</Button>}</div></td></tr>)}</tbody></ExcelTable></div></section>;
 }
 
 export function QuoteRequestSourcePanel({quoteId,onNavigate}:{quoteId:string;onNavigate?:WorkspaceNavigate}){

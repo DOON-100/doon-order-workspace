@@ -68,16 +68,15 @@ try{
   if(mode==='error')return route.fulfill({status:403,json:{error:'合成原单范围读取失败'}});
   return route.fulfill({json:{items:mode==='empty'?[]:items,canImport:true,fieldLabels,fieldLabelsVersion:'synthetic-current-v2'}});
  });
- const startupEnrollment=page.waitForResponse(response=>response.url()===origin+'/api/workspace/enroll'&&response.request().method()==='POST');
  await page.goto(origin+'/factory-orders');
- const enrolled=await startupEnrollment;assert.equal(enrolled.status(),200);await enrolled.finished();
  const panel=page.getByTestId('sales-order-sources-panel');
  await panel.getByRole('heading',{name:'当前范围暂无已导入销售原单'}).waitFor();assert.equal(reads,1);
  assert(await panel.getByRole('button',{name:'导出 Excel',exact:true}).isDisabled());
  assert.equal(await panel.getAttribute('id'),'sales-order-sources');
  await page.goto(origin+'/factory-orders#sales-order-sources');
  await page.waitForFunction(()=>{const panel=document.getElementById('sales-order-sources');return panel&&panel.getBoundingClientRect().top>=-1&&panel.getBoundingClientRect().top<120;});
- assert.deepEqual(writes,[origin+'/api/workspace/enroll']);const before=await api('workspace/data');writes.length=0;
+ assert.deepEqual(writes,[],'已关联成员打开销售原单时不应重复加入工作区或写入数据');
+ const before=await api('workspace/data');
  mode='error';await panel.getByRole('button',{name:'刷新已导入销售原单',exact:true}).click();await panel.getByRole('alert').filter({hasText:'合成原单范围读取失败'}).waitFor();
  mode='ready';await panel.getByRole('button',{name:'重新读取销售原单',exact:true}).click();await panel.getByRole('button',{name:'查看销售原单 DEMO-ORDER-A',exact:true}).waitFor();
  assert.equal(await panel.getByRole('button',{name:'查看销售原单 DEMO-ORDER-A',exact:true}).getAttribute('aria-pressed'),'true');

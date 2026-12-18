@@ -241,6 +241,23 @@ assert.deepEqual(raw(),snapshot);
 assert.equal(revision(),version);
 pass('工作组和联系资料授权先于分页及候选计算，保留旧联系方式和付款条件，不返回银行字段且不写业务数据');
 
+const orderTeam='directory_order_team',orderReader=user('order_reader');
+insert({...orderReader,id:'directory_order_member',kind:'member',role:'sales',name:'合成订单成员',username:'synthetic_order_reader',active:true,customers:[]});
+insert({id:orderTeam,kind:'customer_project_team',name:'合成订单组',active:true,customerIds:[privateId]});
+const orderHeaders={'X-Workspace-Team':orderTeam};
+assert.equal((await call('data?scope=customer-directory',undefined,orderReader,orderHeaders)).status,403);
+assert.equal((await call('customer-directory-page',{page:0},orderReader,orderHeaders)).status,403);
+insert({kind:'order',id:'directory_access_order',orderNo:'SYN-GROUP',ownerUsername:'synthetic_order_reader',customer:current(privateId).customer});
+const visible=await ok('business-team-data?scope=summary',undefined,orderReader);
+assert(visible.teams.some(group=>group.id===orderTeam));
+assert.equal((await call('data?scope=customer-directory',undefined,orderReader,orderHeaders)).status,200);
+const byOrder=await call('customer-directory-page',{page:0},orderReader,orderHeaders);
+assert.equal(byOrder.status,200);
+const scopedPage=await byOrder.json();
+assert.deepEqual(scopedPage.customerAccounts.map(account=>account.id),[privateId]);
+assert.equal(scopedPage.contacts[privateId].label,'需客户资料权限');
+pass('仅由授权订单关联的客户组需完整核对，目录、上下文和分页一致，联系人权限仍独立判断');
+
 const report={passed:checks.length,checks,at:new Date().toISOString(),scope:'synthetic in-memory database only; no production access',output,memberRecordsUnchanged:members.length,attachmentsTouched:0};
 await fs.writeFile(path.join(output,'result.json'),JSON.stringify(report,null,2));
 db.close();console.log(JSON.stringify({passed:checks.length,report:path.join(output,'result.json')}));

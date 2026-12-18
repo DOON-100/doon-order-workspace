@@ -32,7 +32,7 @@ export const customerProfileSchema=z.object({
 }).strict();
 export type CustomerProfileData=z.infer<typeof customerProfileSchema>;
 export type ProfileField={key:keyof CustomerProfileData;label:string;type?:'textarea'|'email'|'date';options?:readonly string[];sensitive?:boolean};
-export const customerContactFields:ProfileField[]=[{key:'contactPerson',label:'联系人'},{key:'whatsapp',label:'WhatsApp'},{key:'wechat',label:'WeChat'},{key:'email',label:'Email',type:'email'},{key:'website',label:'Website'},{key:'phone',label:'电话 / 其他即时通讯'},{key:'contacts',label:'其他联系方式 / 原表记录',type:'textarea'}];
+export {customerContactFields} from './customer-directory-fields';
 export const customerGeneralGroups:{title:string;fields:ProfileField[]}[]=[
  {title:'公司资料与背景',fields:[{key:'legalName',label:'客户公司法定名称'},{key:'shortName',label:'客户简称'},{key:'website',label:'网站'},{key:'brandIntroduction',label:'品牌介绍与定位',type:'textarea'},{key:'backgroundResearch',label:'背景调查',type:'textarea'}]},
  {title:'主要联系人与地址',fields:[{key:'contactPerson',label:'主要联系人'},{key:'contactTitle',label:'职位'},{key:'phone',label:'电话'},{key:'email',label:'邮箱',type:'email'},{key:'whatsapp',label:'WhatsApp'},{key:'wechat',label:'WeChat'},{key:'companyAddress',label:'公司地址',type:'textarea'},{key:'billingAddress',label:'Billing Address',type:'textarea'},{key:'shippingAddress',label:'Shipping Address',type:'textarea'}]},

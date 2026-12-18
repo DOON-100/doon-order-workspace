@@ -29,6 +29,11 @@ async function openNav(id){
 const endpoint=action=>origin+'/api/workspace/'+action;
 const count=action=>events.filter(e=>e.action===action).length;
 const button=(scope,name)=>scope.getByRole('button',{name,exact:true});
+async function whileReadIsPending(action,check){
+ const gate=Promise.withResolvers();
+ await page.route(endpoint(action),async route=>{await gate.promise;await route.continue();},{times:1});
+ try{await check();}finally{gate.resolve();}
+}
 try{
  server=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});server.stdout.on('data',v=>logs+=v);server.stderr.on('data',v=>logs+=v);
  let ready=false;for(let i=0;i<100;i++){try{if((await fetch(origin+'/health')).ok){ready=true;break;}}catch{}await delay(100);}assert(ready);
@@ -43,6 +48,19 @@ try{
  const {record:later}=await api('workspace/drawing-save',{
   token:crypto.randomUUID(),tableEntry:true,customerCode:'SYN-PRIORITY',drawingType:'新款画图',
   modelNo:'SYN-LATER-18',assigneeId:me.id,
+ });
+ const {item:customer}=await api('workspace/customer-save',{
+  customer:'合成待办验收客户',customerCode:'SYN-TASK',salesName:me.name,serviceName:me.name,pmcName:'',
+  salesMemberIds:[me.id],serviceMemberIds:[me.id],quoteMemberIds:[],notes:'Synthetic only',active:true,
+ });
+ const {item:project}=await api('workspace/customer-project-save',{
+  token:crypto.randomUUID(),customerId:customer.id,code:'SYN-TASK-1',title:'合成待办验收项目',
+  salesMemberId:me.id,serviceMemberIds:[me.id],status:'active',
+ });
+ const taskTitle='合成项目协作待办';
+ await api('workspace/project-collaboration-save',{
+  token:crypto.randomUUID(),version:0,projectId:project.id,roundId:'',stepKey:'directory',department:'service',
+  ownerId:me.id,title:taskTitle,description:'Synthetic only',dueDate:'2026-12-21',
  });
  const before=recordHash();
  const {chromium}=await import(process.env.DOON_PLAYWRIGHT_MODULE?pathToFileURL(process.env.DOON_PLAYWRIGHT_MODULE).href:'playwright');
@@ -67,19 +85,21 @@ try{
  const search=tasks.getByRole('searchbox',{name:'搜索待办'});
  const card=tasks.getByRole('article').filter({hasText:record.modelNo});
  const openDrawing=button(card,'前往画图跟进表');
+ const openTask=button(tasks,'查看任务 · '+taskTitle);
  const reload=button(tasks,'重新读取');
  const empty=tasks.getByText('当前筛选没有可见任务。',{exact:true});
  const todos=endpoint('drawing-todos');
- const initialGate=Promise.withResolvers();
- await page.route(todos,async route=>{await initialGate.promise;await route.continue();},{times:1});
- async function loadInitialTasks(){
-  try{
-   await page.goto(origin+'/personal-tasks',{waitUntil:'domcontentloaded'});
-   await search.waitFor();
-   await tasks.getByRole('status').filter({hasText:'正在读取画图待办'}).waitFor();
-   assert.equal(await empty.count(),0,'Pending drawing tasks must not show an empty list');
-  }finally{initialGate.resolve();}
- }
+ const ordinary='project-collaboration-data';
+ const entry=()=>page.goto(origin+'/personal-tasks',{waitUntil:'domcontentloaded'});
+ const loadInitialTasks=()=>whileReadIsPending('data?scope=navigation',async()=>{
+  const [,early]=await Promise.all([
+   page.waitForRequest(endpoint('data?scope=navigation')),page.waitForResponse(endpoint(ordinary)),entry(),
+  ]);
+  assert(early.ok());
+  assert((await early.json()).tasks.some(t=>t.title===taskTitle));
+  assert.equal(await openTask.count(),0,'Early task results must wait for the authorized navigation data');
+  assert.equal(await card.count(),0);
+ });
  const waitForFeed=action=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workspace/'+action);
  const [summary,ie,requests]=await Promise.all([
   page.waitForResponse(todos),waitForFeed('ie-quotes'),waitForFeed('quote-request-data'),loadInitialTasks(),
@@ -95,15 +115,18 @@ try{
  assert.equal(feed.memberId,me.id);
  assert(feed.todos.some(t=>t.kind==='assigned'&&t.record.id===record.id));
  assert(!JSON.stringify(feed).includes(record.drawingNotes));
- await openDrawing.waitFor();
+ await Promise.all([openTask.waitFor(),openDrawing.waitFor()]);
  await page.waitForLoadState('networkidle');
- const allowed=[...taskScopes.keys(),'business-team-data','enroll'];
- assert.deepEqual(events.filter(e=>!allowed.includes(e.action)||!e.scoped||e.method!==(e.action==='enroll'?'POST':'GET')),[],
+ const allowed=[...taskScopes.keys(),'business-team-data'];
+ assert.equal(count('enroll'),0,'An existing native member should not enroll again');
+ assert.equal(count('data'),1);
+ assert.deepEqual(events.filter(e=>!allowed.includes(e.action)||!e.scoped||e.method!=='GET'),[],
   'Unrelated pages or out-of-scope reads must not compete with personal tasks');
  assert.equal(count('quote-request-data'),1);
  assert.equal(count('ie-quotes'),1);
  assert.equal(count('project-collaboration-data'),1);assert.equal(count('drawing-todos'),1);
- const initialReads=events.length,enrollmentCount=count('enroll');
+ pass('An enrolled member loads tasks alongside navigation, with no cards shown before authorization.');
+ const initialReads=events.length;
  await delay(3500);
  assert.deepEqual(events.slice(initialReads),[],'An idle task page must not preload other pages');
  await search.fill('SYN-NO-MATCH');await card.waitFor({state:'hidden'});await empty.waitFor();
@@ -111,15 +134,39 @@ try{
  assert.equal(events.length,initialReads,'Search must use the loaded task data');
  pass('Only authorized task sources load on entry. Search and idle time make no extra requests.');
 
- await page.route(todos,route=>route.fulfill({status:503,json:{error:'合成画图读取失败'}}),{times:1});
- await reload.click();
- const failure=tasks.getByRole('alert').filter({hasText:'画图'});
- await failure.waitFor();
- await card.waitFor({state:'hidden'});
- assert.equal(await empty.count(),0,'Failed drawing tasks must not show an empty list');
- await reload.press('Enter');await openDrawing.waitFor();await failure.waitFor({state:'hidden'});
+ for(const [slow,other,pending,available,loadingText,failureText] of [
+  ['drawing-todos',ordinary,openDrawing,openTask,'正在读取画图待办','画图'],
+  [ordinary,'drawing-todos',openTask,openDrawing,'正在读取当前授权任务','读取任务失败'],
+ ]){
+  await whileReadIsPending(slow,async()=>{
+   await entry();
+   await tasks.getByRole('status').filter({hasText:loadingText}).waitFor();
+   await available.waitFor();
+   assert(await available.isEnabled());
+   assert.equal(await pending.count(),0);
+   await search.fill('SYN-NO-MATCH');await available.waitFor({state:'hidden'});
+   assert.equal(await empty.count(),0,'A pending source must not produce a false empty state');
+   await search.fill('');await available.waitFor();
+  });
+  await pending.waitFor();
+  await page.route(endpoint(slow),route=>route.fulfill({status:503,json:{error:'合成读取失败'}}),{times:1});
+  await reload.click();
+  const failure=tasks.getByRole('alert').filter({hasText:failureText});
+  await failure.waitFor();
+  await page.waitForLoadState('networkidle');
+  await pending.waitFor({state:'hidden'});
+  await available.waitFor();
+  assert(await available.isEnabled());
+  await search.fill('SYN-NO-MATCH');await available.waitFor({state:'hidden'});
+  assert.equal(await empty.count(),0,'A failed source must not produce a false empty state');
+  await search.fill('');await available.waitFor();
+  const successfulReads=count(other),failedReads=count(slow);
+  await reload.press('Enter');await pending.waitFor();await failure.waitFor({state:'hidden'});
+  assert.equal(count(other),successfulReads,'Retry must not reload the source that already succeeded');
+  assert.equal(count(slow),failedReads+1);
+ }
  assert.equal(count('drawing-data'),0);
- pass('Pending and failed reads suppress the empty state. Keyboard retry restores the drawing card.');
+ pass('Drawing and collaboration tasks stay usable independently during stalls and failures. Enter retries only the failed read.');
 
  // 模拟首次进入工程页时尚无第二条指派，后续从待办打开时应补取。
  await page.route(endpoint('drawing-data'),async route=>{
@@ -159,7 +206,7 @@ try{
   assert(projects.ok());
  }finally{gate.resolve();}
  await page.getByRole('heading',{name:'项目清单',exact:true}).waitFor();
- assert.equal(count('enroll'),enrollmentCount,'Navigation must not repeatedly enroll');
+ assert.equal(count('enroll'),0,'Navigation must not repeatedly enroll');
  pass('Changing pages preempts two stalled reads without another enrollment.');
 
  for(const key of ['projectId','customerId']){

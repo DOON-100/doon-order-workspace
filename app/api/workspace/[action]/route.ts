@@ -149,6 +149,19 @@ function scopedReadAction(action:string,params:URLSearchParams,team:boolean){
  if(team&&['drawing-data','sop-data','pmc-data','factory-orders','factory-order-templates','customer-price-archive'].includes(action))return action+'-team';
  return action;
 }
+// 有直接可见的客户就能确认组权限。仅通过历史订单获得权限或旧联系人可能关联订单时，仍用完整范围核对。
+async function directorySnapshot(kinds:readonly string[],req:Request,summary=false){
+ if(!kinds.includes('order'))return snapshot(kinds);
+ const directory=indexReadState(await snapshot(kinds.filter(kind=>kind!=='order')));
+ if(kinds.includes('customer_workflow_profile')&&all(directory,'service_record').some(row=>row.type==='customer_profile')){
+  return snapshot(kinds);
+ }
+ const visible=businessTeamData(directory,await actor(directory),true).teams;
+ if(summary){
+  if(visible.length===all(directory,'customer_project_team').length)return directory;
+ }else if(visible.some(team=>team.id===req.headers.get(businessTeamHeader)?.trim()))return directory;
+ return snapshot(kinds);
+}
 const workspaceDataSnapshot=()=>snapshot(undefined,{excludeAudit:true});
 async function workspaceDataAudits(s:State,m:Member,orderIds:Set<string>,orderId?:string,teamId=''):Promise<Entity[]>{
  const db=database(),result:Entity[]=[];let cursor:string|undefined;
@@ -376,6 +389,10 @@ export async function GET(req:Request,ctx:Context){try{
   return await readAtWorkspaceRevision(()=>snapshot(['member','ie_quote_policy','ar_access_grant']),quoteRequestTasks);
  }
  const readAction=scopedReadAction(action,params,team);
+ const teamSummary=readAction==='business-team-data'&&params.get('scope')==='summary';
+ if(readAction==='customer-directory-team'||teamSummary){
+  return await readAtWorkspaceRevision(()=>directorySnapshot(scopedReadKinds[readAction],req,teamSummary),(s,m)=>workspaceRead(req,ctx,action,s,m));
+ }
  if(readAction==='data'&&(params.get('includeAudit')!=='0'||params.get('deliveryDashboard')==='1'))return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>workspaceRead(req,ctx,action,s,m));
  const s=indexReadState(readAction==='data'||currentReadActions.has(readAction)?await workspaceDataSnapshot():await snapshot(scopedReadKinds[readAction])),m=await actor(s);requireArAction(s,m,action);
  const response=await workspaceRead(req,ctx,action,s,m);
@@ -413,7 +430,7 @@ export async function POST(req:Request,ctx:Context){try{
  if(action==='customer-directory-page'){
   const kinds=scopedReadKinds[req.headers.get(businessTeamHeader)?.trim()?action+'-team':action];
   const query:unknown=await req.json().catch(()=>{throw new AppError('客户清单查询格式无效。');});
-  return await readAtWorkspaceRevision(()=>snapshot(kinds),async(s,m)=>{
+  return await readAtWorkspaceRevision(()=>directorySnapshot(kinds,req),async(s,m)=>{
    const response=json(customerDirectoryPage(req,s,m,query));
    response.headers.set('Vary',businessTeamHeader);
    response.headers.set('Cache-Control','no-store');

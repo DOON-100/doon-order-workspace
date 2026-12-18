@@ -52,3 +52,5 @@ try{
  assert.equal(fullReads,1,'Manual refresh must not download the hidden full ledger');
 }finally{stop();client.clear();}
 console.log('PASS manual refresh updates the active navigation scope once without loading the hidden order scope');
+
+await import('./workspace-start.mjs');

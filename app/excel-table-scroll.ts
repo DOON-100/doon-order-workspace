@@ -30,18 +30,13 @@ export function positionFrozenColumns(frozen:Map<number,FrozenColumn>){
 // 横向滚动容器会成为 sticky 的参照物。仅在外层滚动时补偿其被卷走的高度。
 export function followOuterScroll(table:HTMLTableElement){
  if(typeof IntersectionObserver==='undefined')return;
- const parents:HTMLElement[]=[];
- for(let node=table.parentElement;node&&node!==document.body;node=node.parentElement){
-  if(/^(auto|scroll|hidden|overlay)$/.test(getComputedStyle(node).overflowY))parents.push(node);
- }
- const [viewport,...outer]=parents;
- if(!viewport)return;
- const tools=viewport.previousElementSibling?.matches('[data-excel-header-offset]')?viewport.previousElementSibling:null;
+ // 表格首次可见后再查找滚动容器，避免在表头工具挂载前强制整页计算样式。
+ let viewport:HTMLElement|undefined,outer:HTMLElement[]=[],tools:Element|null=null;
  let frame=0;
  const update=()=>{
   frame=0;
   const head=table.tHead;
-  if(!head)return;
+  if(!head||!viewport)return;
   const start=viewport.getBoundingClientRect().top+viewport.clientTop;
   let top=0;
   for(const parent of outer)top=Math.max(top,parent.getBoundingClientRect().top+parent.clientTop);
@@ -50,7 +45,7 @@ export function followOuterScroll(table:HTMLTableElement){
   if(head.style.top!==offset)head.style.top=offset;
  };
  const schedule=()=>{if(!frame)frame=requestAnimationFrame(update);};
- const targets=[window,...outer];
+ const targets:(Window|HTMLElement)[]=[window];
  const stop=()=>{
   for(const target of targets)target.removeEventListener('scroll',schedule);
   window.removeEventListener('resize',schedule);
@@ -58,6 +53,16 @@ export function followOuterScroll(table:HTMLTableElement){
  };
  const observer=new IntersectionObserver(entries=>{
   if(!entries[entries.length-1].isIntersecting){stop();return;}
+  if(!viewport){
+   const parents:HTMLElement[]=[];
+   for(let node=table.parentElement;node&&node!==document.body;node=node.parentElement){
+    if(/^(auto|scroll|hidden|overlay)$/.test(getComputedStyle(node).overflowY))parents.push(node);
+   }
+   [viewport,...outer]=parents;
+   if(!viewport)return;
+   tools=viewport.previousElementSibling?.matches('[data-excel-header-offset]')?viewport.previousElementSibling:null;
+   targets.push(...outer);
+  }
   for(const target of targets)target.addEventListener('scroll',schedule,{passive:true});
   window.addEventListener('resize',schedule);
   update();

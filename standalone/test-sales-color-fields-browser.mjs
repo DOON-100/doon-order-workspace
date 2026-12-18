@@ -48,14 +48,11 @@ try{
   if(mode==='error')return route.fulfill({status:403,json:{error:'合成范围读取失败'}});
   return route.fulfill({json:{catalog:mode==='empty'?null:catalog,version:mode==='empty'?0:1,canConfigure:true}});
  });
- const startupEnrollment=page.waitForResponse(response=>response.url()===origin+'/api/workspace/enroll'&&response.request().method()==='POST');
  await page.goto(origin+'/factory-orders');
- const enrolled=await startupEnrollment;assert.equal(enrolled.status(),200);await enrolled.finished();
  const panel=page.getByTestId('sales-color-fields-panel'),toggle=panel.locator('.sales-color-fields-toggle');
  await toggle.waitFor();assert.equal(await toggle.getAttribute('aria-expanded'),'false');assert.equal(reads,0);
- assert.deepEqual(writes,[origin+'/api/workspace/enroll']);
+ assert.deepEqual(writes,[],'已关联成员打开销售颜色字段库时不应重复加入工作区或写入数据');
  const before=await api('workspace/data');
- writes.length=0;
  await toggle.click();await panel.getByRole('heading',{name:'尚未配置销售颜色字段库'}).waitFor();
  mode='error';await panel.getByRole('button',{name:'重新读取字段库',exact:true}).click();await panel.getByRole('alert').filter({hasText:'合成范围读取失败'}).waitFor();
  mode='ready';await panel.getByRole('button',{name:'重新读取字段库',exact:true}).click();await panel.getByText('共 22 个字段',{exact:false}).waitFor();

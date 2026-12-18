@@ -1,5 +1,5 @@
 import type {CustomerDirectoryPage} from '@/lib/customer-directory-page';
-import {request} from './ui';
+import {request} from './workspace-request';
 
 // 只在当前这次进入客户管理时，和工作区上下文并行读取第一页。
 export function customerDirectoryStart(){
@@ -22,6 +22,7 @@ export function customerDirectoryStart(){
    // 早于组件挂载的错误由下方 take 交给分页查询，保留列表内的重试入口。
    page.then(result=>{if(!controller.signal.aborted)read.ready=result;},()=>{});
   },
+  pending:()=>current?.page,
   peek:()=>current?.controller.signal.aborted?undefined:current?.ready,
   take(signal:AbortSignal){
    const read=current;

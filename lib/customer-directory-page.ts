@@ -1,4 +1,4 @@
-import {customerDirectorySourceCode} from './customer-directory';
+import {customerDirectorySourceCode} from './customer-directory-fields';
 import type {CustomerProfileData} from './customer-workflow';
 import type {CustomerAccount} from './domain';
 import type {ExcelFilters} from './excel-filters';

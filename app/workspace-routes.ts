@@ -1,13 +1,13 @@
 import {createElement,use,type ComponentType} from 'react';
 import {mesAdminPages} from '@/lib/mes-admin-pages';
 
-const byView=new Map<string,Array<()=>void>>();
+const byView=new Map<string,Array<()=>Promise<void>>>();
 
 export function workspacePanel<P extends object>(load:()=>Promise<ComponentType<P>>,...views:string[]){
  let panel:ComponentType<P>|undefined,pending:Promise<ComponentType<P>>|undefined;
  const prepare=()=>pending??=load().then(component=>panel=component);
  const Panel=(props:P)=>createElement(panel??use(prepare()),props);
- const preload=()=>{if(!pending)void prepare().catch(()=>{pending=undefined;});};
+ const preload=async()=>{try{await prepare();}catch{pending=undefined;}};
  for(const view of views)byView.set(view,[...byView.get(view)??[],preload]);
  return Panel;
 }
@@ -42,5 +42,5 @@ export const panels={
 };
 
 export function prepareWorkspaceView(view:string){
- byView.get(view)?.forEach(preload=>preload());
+ return Promise.all(byView.get(view)?.map(preload=>preload())??[]);
 }

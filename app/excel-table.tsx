@@ -136,6 +136,7 @@ function cellText(node:Node):string {
   if(node instanceof HTMLSelectElement)return Array.from(node.selectedOptions).map(option=>option.text).join(' ');
   if(node instanceof HTMLImageElement)return node.alt;
   if(node instanceof HTMLDetailsElement&&!node.open)return node.querySelector('summary')?.textContent||'';
+  if(node.childNodes.length===1&&node.firstChild?.nodeType===Node.TEXT_NODE)return node.firstChild.textContent||'';
   return Array.from(node.childNodes).map(cellText).filter(Boolean).join(' ');
 }
 
@@ -367,7 +368,7 @@ function ColumnFilter({
   onHideColumn,
   canHide,
 }:ColumnFilterProps){
-  const [open,setOpen]=useState(false),[search,setSearch]=useState(''),[draft,setDraft]=useState<string[]|null>(null);
+  const [open,setOpen]=useState<boolean>(),[search,setSearch]=useState(''),[draft,setDraft]=useState<string[]|null>(null);
   const [mode,setMode]=useState<'values'|'condition'>('values'),[condition,setCondition]=useState<ExcelCondition>(initialCondition('text'));
   const [remote,setRemote]=useState<{source:LoadColumnValues;values?:string[];error?:string}>();
   const [attempt,retry]=useState(0);
@@ -393,9 +394,12 @@ function ColumnFilter({
   const updateBound=(key:'value'|'to',value:string)=>setCondition(previous=>({...previous,[key]:value} as ExcelCondition));
   const begin=(next:boolean)=>{setOpen(next);if(next){setSearch('');setDraft(Array.isArray(selected)?selected:null);setMode(selected&&!Array.isArray(selected)?'condition':'values');setCondition(selected&&!Array.isArray(selected)?{...selected}:initialCondition('text'));}};
   const toggleAlign=(next:ExcelAlign)=>onAlignChange(align===next?undefined:next);
+  // 未打开过的列只挂载按钮。首次点击或键盘激活后保留弹层触发器，关闭时可归还焦点。
+  const trigger=<button type="button" disabled={disabled} aria-haspopup="dialog" aria-expanded={!!open&&!disabled} className={'excel-filter-trigger'+(selected!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={label+(selected===undefined?'：列设置、排序与筛选':'：'+describeExcelFilter(selected))} onClick={event=>{event.stopPropagation();if(open===undefined)begin(true);}}>{selected!==undefined?<Filter size={12} aria-hidden="true"/>:sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button>;
+  if(open===undefined)return trigger;
   return <Popover open={open&&!disabled} onOpenChange={begin}>
-    <PopoverTrigger asChild><button type="button" disabled={disabled} className={'excel-filter-trigger'+(selected!==undefined?' is-filtered':'')+(sortDir?' is-sorted':'')} aria-label={'筛选'+label} title={label+(selected===undefined?'：列设置、排序与筛选':'：'+describeExcelFilter(selected))} onClick={event=>event.stopPropagation()}>{selected!==undefined?<Filter size={12} aria-hidden="true"/>:sortDir==='asc'?<IconSortAsc size={12}/>:sortDir==='desc'?<IconSortDesc size={12}/>:<ChevronDown size={12} aria-hidden="true"/>}</button></PopoverTrigger>
-    <PopoverPrimitive.Portal container={container}><PopoverPrimitive.Content data-excel-ui="" className="excel-filter-popover" align="start" sideOffset={6} collisionPadding={12} aria-label={'筛选'+label} onClick={event=>event.stopPropagation()}>
+    <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+    {open&&!disabled&&<PopoverPrimitive.Portal container={container}><PopoverPrimitive.Content data-excel-ui="" className="excel-filter-popover" align="start" sideOffset={6} collisionPadding={12} aria-label={'筛选'+label} onClick={event=>event.stopPropagation()}>
       <div className="excel-popover-head">
         <strong>{label}</strong>
       </div>
@@ -437,7 +441,7 @@ function ColumnFilter({
       <small className="excel-filter-hint">同列多选满足任一值；不同列条件同时满足。</small>
       <button type="button" className="excel-filter-clear" disabled={selected===undefined} onClick={()=>{onChange(null);setOpen(false);}}>清除此列筛选</button>
       <div className="excel-filter-confirm"><button type="button" onClick={()=>setOpen(false)}>取消</button><button type="button" disabled={waiting||!!problem} onClick={()=>{if(disabled||waiting||problem)return;onChange(mode==='condition'?condition:options.length>0&&options.every(value=>checked.has(value))?null:[...checked]);setOpen(false);}}>确定</button></div>
-    </PopoverPrimitive.Content></PopoverPrimitive.Portal>
+    </PopoverPrimitive.Content></PopoverPrimitive.Portal>}
   </Popover>;
 }
 
@@ -490,7 +494,8 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
 
   useEffect(()=>{
     if(!storageKey)return;
-    setPrefs(loadExcelPrefs(storageKey));
+    const saved=loadExcelPrefs(storageKey);
+    setPrefs(isDefaultExcelPrefs(saved)?DEFAULT_EXCEL_PREFS:saved);
   },[storageKey]);
 
   const updatePrefs=useCallback((updater:(prev:ExcelTablePrefs)=>ExcelTablePrefs)=>{

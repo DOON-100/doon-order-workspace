@@ -5,6 +5,7 @@ import {Button} from '@/components/ui/button';
 import type {CustomerProjectPersonalWork,PersonalProjectAction,PersonalResponsibleProject} from '@/lib/customer-project-personal';
 import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
 import type {Data} from './workspace';
+import type {WorkspaceStart} from './workspace-start';
 import {workspaceFetch} from './workspace-read-queue';
 import './styles/project-collaboration-panel.css';
 
@@ -19,9 +20,9 @@ export function personalProjectActionContext(action:PersonalProjectAction):Works
 }
 export function personalResponsibleProjectContext(project:PersonalResponsibleProject):WorkspaceNavigationContext{return {projectId:project.id,customerId:project.customerId,tab:'directory'};}
 
-export function CustomerProjectPersonalPanel({data,onNavigate,initialContext}:{data:Data;onNavigate:WorkspaceNavigate;initialContext?:WorkspaceNavigationContext}){
+export function CustomerProjectPersonalPanel({data,start,onNavigate,initialContext}:{data:Data;start?:WorkspaceStart;onNavigate:WorkspaceNavigate;initialContext?:WorkspaceNavigationContext}){
  const [search,setSearch]=useState('');
- const query=useQuery<Feed>({queryKey:['project-collaboration',data.me.id,data.revision,''],queryFn:({signal})=>readPersonalProjects(signal),enabled:data.me.active,retry:false,refetchOnMount:'always'});
+ const query=useQuery<Feed>({queryKey:['project-collaboration',data.me.id,data.revision,''],queryFn:({signal})=>start?.takePersonal<Feed>(data.me.id,data.revision,signal)??readPersonalProjects(signal),initialData:()=>start?.readyPersonal<Feed>(data.me.id,data.revision),enabled:data.me.active,retry:false,refetchOnMount:start?false:'always'});
  const feed=data.me.active&&!query.isError&&!query.isPending?query.data?.personalProjectWork:undefined;
  const matches=(row:{customerId:string;projectId?:string;id:string},words:string[])=>
   (!initialContext?.customerId||row.customerId===initialContext.customerId)&&(!initialContext?.projectId||(row.projectId??row.id)===initialContext.projectId)&&(!search.trim()||words.join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));

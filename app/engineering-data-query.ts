@@ -1,3 +1,4 @@
+import type {WorkspaceStart} from './workspace-start';
 import type {DrawingTodoFeed} from '@/lib/engineering-drawing-todos';
 import {request} from './ui';
 
@@ -6,12 +7,13 @@ export function engineeringDataQuery<T>(memberId:string,action:'drawing-data'|'s
  return {queryKey:[...engineeringDataKey(memberId),action],queryFn:({signal}:{signal:AbortSignal})=>request(action,undefined,{signal}) as Promise<T>,staleTime:Infinity,retry:false as const};
 }
 
-export function drawingTodoQuery(memberId:string,revision:number){
+export function drawingTodoQuery(memberId:string,revision:number,start?:WorkspaceStart){
  return {
   queryKey:[...engineeringDataKey(memberId),'drawing-todos',revision],
-  gcTime:0,retry:false as const,refetchOnMount:'always' as const,
+  initialData:()=>start?.readyDrawing(memberId,revision),
+  gcTime:0,retry:false as const,refetchOnMount:start?false:'always' as const,
   queryFn:async({signal}:{signal:AbortSignal})=>{
-   const feed:DrawingTodoFeed=await request('drawing-todos',undefined,{signal});
+   const feed:DrawingTodoFeed=await (start?.takeDrawing(signal)??request('drawing-todos',undefined,{signal}));
    if(feed?.memberId!==memberId||!Number.isSafeInteger(feed.revision)||feed.revision<revision||!Array.isArray(feed.todos)){
     throw new Error('画图待办与当前工作区不一致。');
    }

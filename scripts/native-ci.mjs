@@ -29,7 +29,7 @@ const areas = {
   materials: /^acetate-/,
   projects: /^(simple-customer-projects|customer-project)/,
   engineering: /^(engineering-(drawing|sop)|drawing-deadline)/,
-  quotes: /^(ie-|customer-(quote|price)|quote-request|excel-clipboard$)/,
+  quotes: /^(ie-|customer-(quote|price)|quote-request|quote-tasks-panel$|excel-clipboard$)/,
   suppliers: /^(supplier-(import|operations|workspace)|kingdee-supplier)/,
   service: /^(customer-(workflow|directory|dossier|followup-queue)|unified-communication|service-(followup|workspace|order))/,
   collaboration: /^(business-followup|project-collaboration|handoff-business)/,

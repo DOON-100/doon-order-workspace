@@ -45,6 +45,12 @@ export async function runBusinessTeamScopeCases({api,identity,admin,rawInsert,ra
  pass('画图待办按当前工作组或未分组隔离，管理员未获审批身份时仅见本人指派，伪造组拒绝');
  assert.deepEqual(await read('ie-quotes?scope=tasks',t1.id),await read('ie-quotes?scope=tasks'),'IE 报价待办沿用跨组授权');
  const readerCatalog=await (await call('business-team-data','',readerUser)).json();assert.deepEqual(readerCatalog.teams.find(row=>row.id===t1.id).customerIds,[a.id]);assert(!readerCatalog.teams.some(row=>row.id===t2.id));
+ for(const [user,teamId,full] of [[admin,t1.id,catalog],[readerUser,'',readerCatalog]]){
+  const response=await call('business-team-data?scope=summary',teamId,user);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{teams:full.teams.map(team=>({...team,customerIds:[]})),members:full.members,customers:[]});
+ }
+ pass('管理员与受限成员的工作组摘要仅保留各自可见的组和成员，不返回客户清单与组内客户编号');
  assert.equal((await call('service-data',t2.id,readerUser)).status,403);
  const readerService=await (await call('service-data',t1.id,readerUser)).json();assert(readerService.records.some(row=>row.id===sa.id));assert(!readerService.records.some(row=>row.id===sb.id));
  assert.equal((await call('service-history?id='+sb.id,t1.id)).status,200);
