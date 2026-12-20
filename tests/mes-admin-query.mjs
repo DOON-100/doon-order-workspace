@@ -261,6 +261,42 @@ try{
   await assert.rejects(mesPages(mesConfiguration().config,'procedures',range),{status:502});
  }
  console.log('PASS Overlapping MES day pages require consistent task content and a complete set of unique IDs.');
+ for(const name of ['procedures','schedules']){
+  for(const fault of ['','missing','changed','wrongId','duplicate']){
+   const calls=[];
+   const noon='2026-10-24 12:00:00',six='2026-10-24 06:00:00';
+   const task=wopid=>({wopid,qty:1});
+   globalThis.fetch=async(_,options)=>{
+    const {startTime:a,endTime:b,pageNum,pageSize}=JSON.parse(options.body);
+    calls.push([a,b,pageNum]);
+    assert.equal(pageSize,500);
+    const reply=(data,totalItems=data.length)=>Response.json({success:true,totalItems,data});
+    const batch=(first,count)=>Array.from({length:count},(_,i)=>task(first+i));
+    if(a===range.startTime&&b===range.endTime)return reply(batch(0,500),1100);
+    assert.equal(pageNum,1);
+    if(b===noon&&a===range.startTime)return reply(batch(0,500),700);
+    if(b===six)return reply(batch(0,400));
+    if(a===six)return reply(batch(399,301));
+    assert.equal(a,noon);
+    const tail=batch(699,401);
+    if(fault==='missing')tail.pop();
+    if(fault==='changed')tail[0].qty++;
+    if(fault==='wrongId')tail[0]=task(2000);
+    if(fault==='duplicate')tail[1]=tail[0];
+    return reply(tail);
+   };
+   let checks=0;
+   const run=()=>mesPages(mesConfiguration().config,name,range,async()=>{checks++;});
+   if(fault)await assert.rejects(run(),{status:502});
+   else{
+    const {rows}=await run();
+    assert.deepEqual(rows.map(r=>r.wopid),Array.from({length:1100},(_,i)=>i));
+    assert.equal(calls.length,6);
+    assert.equal(checks,calls.length);
+   }
+  }
+ }
+ console.log('PASS Dense MES windows reconcile boundary seconds, reject gaps and conflicts, and renew the lease on each read.');
  let now=Date.parse('2030-12-15T17:30:00Z'),active=0,peak=0,quantity=3;
  Date.now=()=>now;
  const reads=[];

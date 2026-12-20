@@ -45,41 +45,77 @@ export async function mesQuery(c:MesConfig,collection:MesCollection,body:Record<
  if(!Array.isArray(result.data)||!unpaged&&(!Number.isSafeInteger(result.totalItems)||result.totalItems<0)||result.data.some((row:unknown)=>!row||typeof row!=='object'||Array.isArray(row)))throw new AppError('MES 查询响应不完整或业务校验未通过。',502);
  return {rows:result.data as Record<string,unknown>[],total:(unpaged?result.data.length:result.totalItems) as number,bytes:size};
 }
+type TaskMap=Map<string,Record<string,unknown>>;
+function mergeTasks(target:TaskMap,rows:Iterable<Record<string,unknown>>){
+ for(const row of rows){
+  const id=mesText(row.wopid),previous=target.get(id);
+  if(!id)throw new AppError('MES 工序缺少稳定标识，未替换成功快照。',502);
+  if(previous&&JSON.stringify(previous)!==JSON.stringify(row))throw new AppError('MES 工序分页期间任务内容发生变化。',502);
+  target.set(id,row);
+ }
+}
+// 时间按 MES 的本地钟面切分，不受运行服务器时区影响。相邻窗口可能都返回分界秒。
+const taskTime=(seconds:number)=>new Date(seconds*1000).toISOString().slice(0,19).replace('T',' ');
 export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<string,unknown>,beforePage?:()=>Promise<void>,deadline=Infinity){
  const tasks=collection==='procedures'||collection==='schedules';
- const day=tasks&&Date.parse(String(body.endTime).slice(0,10))-Date.parse(String(body.startTime).slice(0,10))===86400000;
- const dailyTasks=new Map<string,Record<string,unknown>>();
- let pageSize=collection==='reports'?1000:tasks?500:100;
- const rows:Record<string,unknown>[]= [];let total:number|undefined,bytes=0,page=0;
- for(let request=0;request<200;request++){
+ const seconds=(value:unknown)=>Date.parse(String(value).replace(' ','T')+'Z')/1000;
+ const start=seconds(body.startTime),end=seconds(body.endTime);
+ const day=tasks&&end-start===86400;
+ const dailyTasks:TaskMap=new Map();
+ let requests=0,bytes=0;
+ async function read(params:Record<string,unknown>){
+  if(++requests>200)throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
   await beforePage?.();
-  const result=await mesQuery(c,collection,{...body,pageNum:++page,pageSize},deadline);
+  const result=await mesQuery(c,collection,params,deadline);
+  if(result.total>20000)throw new MesRangeError('MES 查询范围过大，请缩小时间范围。',502);
+  bytes+=result.bytes;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
+  if(result.rows.length>result.total||(!result.rows.length&&result.total))throw new AppError('MES 分页未完整返回，保留上次成功数据。',502);
+  return result;
+ }
+ async function split(from:number,to:number,expected:number):Promise<TaskMap>{
+  if(to-from<=1)throw new MesRangeError('MES 单秒工序过多，未替换成功快照。',502);
+  const middle=Math.floor((from+to)/2),merged:TaskMap=new Map();
+  for(const [a,b] of [[from,middle],[middle,to]]){
+   const part=await read({...body,startTime:taskTime(a),endTime:taskTime(b),pageNum:1,pageSize:500});
+   if(part.total>expected)throw new AppError('MES 分时查询期间记录数变化，请重新同步。',502);
+   const unique:TaskMap=new Map();
+   mergeTasks(unique,part.rows);
+   if(part.total>500){
+    const children=await split(a,b,part.total);
+    mergeTasks(unique,children.values());
+   }
+   if(unique.size!==part.total)throw new AppError('MES 分时查询工序不完整，保留上次成功数据。',502);
+   mergeTasks(merged,unique.values());
+  }
+  if(merged.size!==expected)throw new AppError('MES 分时查询与原窗口总数不符，保留上次成功数据。',502);
+  return merged;
+ }
+ let pageSize=collection==='reports'?1000:tasks?500:100;
+ const rows:Record<string,unknown>[]=[];
+ let total:number|undefined,page=0;
+ for(;;){
+  const result=await read({...body,pageNum:++page,pageSize});
   if(total===undefined)total=result.total;
   if(total!==result.total)throw new AppError('MES 分页期间记录数变化，请重新同步。',502);
-  if(total>20000)throw new MesRangeError('MES 查询范围过大，请缩小时间范围。',502);
-  bytes+=result.bytes;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
   rows.push(...result.rows);
-  if(rows.length===total){
-   // 同时排产会导致跨页重叠。只合并总数稳定、同一任务内容完全一致的单日结果。
-   if(day&&page>1&&rows.every(r=>mesText(r.wopid))){
-    for(const row of rows){
-     const id=mesText(row.wopid),previous=dailyTasks.get(id);
-     if(previous&&JSON.stringify(previous)!==JSON.stringify(row))throw new AppError('MES 工序分页期间任务内容发生变化。',502);
-     dailyTasks.set(id,row);
-    }
-    if(dailyTasks.size===total)return {rows:[...dailyTasks.values()]};
-    if(dailyTasks.size>total)throw new AppError('MES 工序分页期间任务标识发生变化。',502);
-    if(pageSize<=400)throw new MesRangeError('MES 工序分页标识重复，未替换成功快照。',502);
+  if(rows.length>total)throw new AppError('MES 分页未完整返回，保留上次成功数据。',502);
+  if(day&&total>500){
+   mergeTasks(dailyTasks,result.rows);
+   if(dailyTasks.size>total)throw new AppError('MES 工序分页期间任务标识发生变化。',502);
+   if(rows.length===total&&dailyTasks.size===total)return {rows:[...dailyTasks.values()]};
+   if((total>1000&&dailyTasks.size<rows.length)||(rows.length===total&&pageSize<=400)){
+    const complete=await split(start,end,total);
+    mergeTasks(complete,dailyTasks.values());
+    if(complete.size!==total)throw new AppError('MES 工序分页期间任务标识发生变化。',502);
+    return {rows:[...complete.values()]};
+   }
+   if(rows.length===total){
     rows.length=0;
     page=0;
     pageSize-=50;
-    continue;
    }
-   return {rows};
-  }
-  if(rows.length>total||!result.rows.length)throw new AppError('MES 分页未完整返回，保留上次成功数据。',502);
+  }else if(rows.length===total)return {rows};
  }
- throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
 }
 const columns=[...mesOrderColumns,...mesProcedureColumns,...mesScheduleColumns,...mesReportColumns,...mesResultColumns];
 const numeric=new Set(['status',...columns.filter(c=>c.type==='number').map(c=>c.key)]);
