@@ -195,7 +195,9 @@ function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workor
       <p className="subtitle break-words">
         {match ? `订单 ${match.orderNo} · 厂内 ${fmt(match.lineCount)} 条明细（含归档）` : '当前工单组未能唯一关联到可查看的 PMC 订单。'}
       </p>
-      {match?.lineConflict && <p className="muted">在制与归档记录的明细身份重复，整单指标待核实。</p>}
+      {match?.lineConflict && <p className="muted">{match.inboundShortage === null
+        ? match.shortageReason || '在制与归档明细重叠，整单待核实。'
+        : '在制与归档明细已按原表分行计算欠数，入仓时效和齐料仍待核实。'}</p>}
       <div className="mes-order-banner">
         <PlanStat label="入仓欠数" value={quantity(match?.inboundShortage, '副')}>
           <span>{match?.shortageReason || (match ? '逐条汇总余欠，已有台账的空白包装入仓量按 0 计' : '请核对客户和订单关联')}</span>

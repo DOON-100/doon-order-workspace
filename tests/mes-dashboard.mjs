@@ -129,9 +129,102 @@ const fakeFetch=async(url,init)=>{
 };
 const realFetch=globalThis.fetch;globalThis.fetch=fakeFetch;Date.now=simulatedNow;
 const results=[];function pass(message){results.push(message);console.log('PASS '+message);}
+async function checkPmcOrderMatching(){
+ const bundle=await build({entryPoints:['lib/mes-pmc-metrics.ts'],bundle:true,platform:'node',format:'esm',write:false});
+ const {buildMesPmcMetrics}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
+ const sourceHash=createHash('sha256').update('Synthetic PMC order sheet').digest('hex');
+ const base='2026-C7-001';
+ const accounts=[{customer:'Synthetic C7',customerCode:'C7'}];
+ const work=(workorderNo,fields={})=>({workorderNo,customerNo:'C7',materialNo:'DN101',...fields});
+ const line=(id,orderNo,fields={},ledger={})=>({
+  id,kind:'order',orderNo,customer:'Synthetic C7',sourceStatus:'正式订单',lifecycle:'active',
+  drawing:'DN101TI',color:'SYN-COLOR',lens:'SYN-LENS',batch:'',quantity:20,unit:'副',
+  ledger:{sourceHash,sheet:'动态表',sourceRow:7,columns:{A:'度昂',C:'C7',BF:'5'},...ledger},...fields,
+ });
+ const lookup=(task,orders,readable=orders.map(o=>o.id))=>buildMesPmcMetrics([task],orders,accounts,new Set(readable),'2026-12-01');
+ function linked(task,orders){
+  const data=lookup(task,orders);
+  assert.equal(data.orders.length,1,task.workorderNo);
+  assert.equal(data.links[task.workorderNo],data.orders[0].key);
+  return data.orders[0];
+ }
+ function unlinked(task,orders,readable){
+  const data=lookup(task,orders,readable);
+  assert.deepEqual(data.orders,[],task.workorderNo);
+  assert.deepEqual(data.links,{},task.workorderNo);
+ }
+ const repeat=work(base+' 复色1-3');
+ const repeatLine=line('repeat',base+'-复色1');
+ const split=work(base+'-01-3');
+ const sample=line('sample',base+'-01销售办');
+ const bulk=line('bulk',base+'-01大货');
+ const combined=work(base+' 销售办单,'+base+'大货单-3');
+ const main=line('main',base);
+ for(const [task,order] of [
+  [repeat,repeatLine],[split,sample],[work(base+'-02-3'),line('bulk-2',base+'-02大货',{drawing:'DN101-TI'})],
+  [combined,main],
+ ]){
+  const match=linked(task,[order]);
+  assert.equal(match.orderNo,order.orderNo);
+  assert.equal(match.inboundShortage,15);
+ }
+ const exact=line('exact',base+'-01',{drawing:'OTHER'});
+ assert.equal(linked(split,[sample,exact]).orderNo,exact.orderNo);
+ unlinked(split,[sample,exact],[sample.id]);
+ assert.equal(lookup(split,[sample,exact],[sample.id]).unmatchedReasons,undefined);
+ assert.equal(lookup(work('TEST',{customerNo:''}),[]).unmatchedReasons.TEST,'MES 工单缺少客户代码');
+ unlinked(split,[sample,bulk]);
+ unlinked(split,[sample,bulk],[sample.id]);
+ unlinked(split,[sample,line('second',sample.orderNo,{color:'OTHER'})],[sample.id]);
+ unlinked({...split,customerNo:'C8'},[sample]);
+ unlinked({...split,materialNo:'DN102'},[sample]);
+ unlinked(repeat,[line('other-repeat',base+'-复色2')]);
+ unlinked(split,[line('other-split',base+'-02销售办')]);
+ unlinked(split,[{...sample,ledger:undefined}]);
+ unlinked(split,[{...sample,sourceStatus:'待正式订单确认'}]);
+ unlinked(work(base+' 销售办单,2026-C7-002大货单-3'),[main]);
+ unlinked(combined,[main,line('other-bulk',base+'大货')]);
+ const onePart=line('one-part',base+' 销售办单');
+ unlinked(combined,[onePart]);
+ unlinked(combined,[main,onePart]);
+ for(const no of ['C7-001-01-3','2026-C8-001-01-3','2026-C7-001-01-X',base+'-01-3尾注']){
+  unlinked(work(no),[sample]);
+ }
+ pass('MES 仅在无精确关联时按完整工单号、同客户及图号补查唯一的正式 PMC 台账，歧义和权限不足均不关联。');
+
+ const task=work(base+'-3');
+ const draft=line('draft',base,{ledger:undefined,sourceStatus:'待正式订单确认',workflowStatus:'业务待提交',stage:'待下达'});
+ for(const orders of [[draft,main],[main,draft]]){
+  const result=linked(task,orders);
+  assert.deepEqual([result.lineCount,result.inboundShortage],[1,15]);
+ }
+ assert.equal(linked(task,[main,{...draft,submittedAt:'2026-11-01T00:00:00Z'}]).inboundShortage,null);
+ const archived=line('archived',base,{lifecycle:'archived',quantity:10},{sourceRow:8,columns:{A:'度昂',C:'C7',BF:'10'}});
+ for(const orders of [[main,archived],[archived,main]]){
+  const result=linked(task,orders);
+  assert.deepEqual([result.lineCount,result.inboundShortage,result.lineConflict,result.inboundTimeliness],[2,15,true,null]);
+  assert.equal(result.shortageReason,undefined);
+ }
+ const change=(row,ledger)=>({...row,ledger:{...row.ledger,...ledger}});
+ const invalidHash='z'.repeat(64);
+ for(const pair of [
+  [main,change(archived,{sourceRow:7})],[main,change(archived,{sourceRow:0})],
+  [main,change(archived,{sheet:'另一工作表'})],[main,change(archived,{sourceHash:'f'.repeat(64)})],
+  [change(main,{sourceHash:invalidHash}),change(archived,{sourceHash:invalidHash})],
+  [main,{...archived,identityHistory:[{orderNo:base,drawing:'OLD-DRAWING'}]}],
+  [main,change(archived,{columns:{...archived.ledger.columns,BF:'9'}})],
+  [{...main,quantity:10},archived],
+ ]){
+  const result=linked(task,pair);
+  assert.equal(result.lineConflict,true);
+  assert.equal(result.inboundShortage,null);
+ }
+ pass('未提交草稿不影响正式台账。同一原件同表的不同有效行、数量不同且归档已足量时可分行计算欠数，时效和齐料仍保留冲突标记。');
+}
 async function call(action,body,user=admin,headers={}){return identity.run(user,()=>api[body===undefined?'GET':'POST'](new Request('https://workspace.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{Origin:'https://workspace.test','Content-Type':'application/json',...headers},body:body===undefined?undefined:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));}
 async function ok(action,body,user=admin,headers){const response=await call(action,body,user,headers),data=await response.json();assert.equal(response.status,200,JSON.stringify(data));return data;}
 try{
+ await checkPmcOrderMatching();
  assert.equal((await call('mes-dashboard-data',undefined,null)).status,401);
  const external={userId:'mes-external'};
  insert({id:external.userId,kind:'member',userId:external.userId,username:'mes-external',name:'Synthetic external',role:'admin',customers:[],active:true,personnelType:'external'});

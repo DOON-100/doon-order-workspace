@@ -23,6 +23,7 @@ const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...dat
     workorder('U'), workorder('D', {status: 9, endTime: '2026-12-06'})];
   const pmc = {
     links: {A1: 'a', A2: 'a', B: 'b', C: 'c', D: 'd'},
+    unmatchedReasons: {U: 'MES 工单缺少客户代码'},
     orders: [['a', 12], ['b', 0], ['c', null], ['d', 4]].map(([key, inboundShortage]) => ({
       key, orderNo: key, customerCode: 'SYN-A', lineCount: 1, inboundShortage,
       shortageReason: key === 'c' ? '缺少 PMC 台账' : undefined,
@@ -38,6 +39,7 @@ const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...dat
   assert.equal(wip.unmatched, 1);
   assert.equal(wip.pending[0].reason, '缺少 PMC 台账');
   assert.equal(wip.pending[1].workorders, 'U');
+  assert.equal(wip.pending[1].reason, 'MES 工单缺少客户代码');
   assert.equal(analyze({workorders: [workorder('B')], pmc}).inboundWip.total, 0);
   assert.equal(analyze({workorders: [workorder('C')], pmc}).inboundWip.total, null);
   assert.equal(analyze({workorders}).inboundWip.total, null);

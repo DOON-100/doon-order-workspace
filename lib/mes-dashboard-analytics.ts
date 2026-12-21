@@ -31,8 +31,9 @@ export function mesInboundSummary(pmc: MesDashboardData['pmc'], workorders: read
     const no = mesText(row.workorderNo);
     const key = pmc && Object.hasOwn(pmc.links, no) ? pmc.links[no] : undefined;
     if (!key || !byKey.has(key)) {
+      const reasons = pmc?.unmatchedReasons;
       unmatched.push({customerCode: mesText(row.customerNo), orderNo: '', workorders: no,
-        reason: '未能唯一关联可查看的 PMC 订单'});
+        reason: reasons && Object.hasOwn(reasons, no) ? reasons[no] : '未能唯一关联可查看的 PMC 订单'});
       continue;
     }
     const numbers = linked.get(key) ?? [];

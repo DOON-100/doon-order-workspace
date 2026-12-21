@@ -144,5 +144,9 @@ export type MesPmcOrderMetrics={
  kitRecordedLines:number;
  lineConflict?:true;
 };
-export type MesPmcData={orders:MesPmcOrderMetrics[];links:Record<string,string>};
+export type MesPmcData={
+ orders:MesPmcOrderMetrics[];
+ links:Record<string,string>;
+ unmatchedReasons?:Record<string,string>;
+};
 export type MesDashboardData={configured:boolean;configurationMessage:string;canRefresh:boolean;syncIntervalSeconds?:number|null;lastSuccessAt:string;lastAttemptAt:string;lastError:string;sourceLabel:string;windowStart:string;windowEnd:string;reportMessage:string;machineMessage:string;sourceStatus:Record<MesOptionalSource,MesSourceStatus>;history?:import('./mes-dashboard-history').MesHistory;orderResults?:MesRow[];procedureResults?:MesRow[];workorders:MesRow[];procedures:MesRow[];schedules:MesRow[];reports:MesRow[];machines:MesRow[];complishReports?:MesRow[];oeeReports?:MesRow[];errorReports?:MesRow[];andonReports?:MesRow[];craftHours?:MesRow[];pmc?:MesPmcData};
