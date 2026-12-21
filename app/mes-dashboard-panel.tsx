@@ -119,6 +119,60 @@ function pmcOrderKey(pmc: MesPmcData | undefined, workorder: MesRow): string | u
   return pmc && Object.hasOwn(pmc.links, number) ? pmc.links[number] : undefined;
 }
 
+type InboundScope = 'inboundWip' | 'inboundPeriod';
+type InboundSummary = ReturnType<typeof buildMesAnalytics>['inboundWip'];
+
+const inboundColumns: MesColumn[] = [
+  {key: 'orderNo', label: 'PMC 订单号'},
+  {key: 'customerCode', label: '客户代码'},
+  {key: 'lines', label: '明细行数', type: 'number'},
+  {key: 'workorders', label: '关联范围内的 MES 工单号'},
+];
+const pendingColumns = [{key: 'reason', label: '待核实原因'}, ...inboundColumns];
+const calculatedColumns = [{key: 'quantity', label: '入仓欠数'}, ...inboundColumns];
+
+function InboundDetails({summary, period, onClose, trigger}: {
+  summary: InboundSummary; period: boolean; onClose: () => void; trigger: HTMLElement | null;
+}) {
+  const [pending, setPending] = useState(summary.pending.length > 0);
+  const [search, setSearch] = useState('');
+  const rows = useMemo(() => {
+    const query = search.trim().toUpperCase();
+    const source = pending ? summary.pending : summary.ready.map(row => ({
+      ...row, quantity: quantity(Number(row.shortage), '副'),
+    }));
+    return source.filter(row => [row.customerCode, row.orderNo, row.workorders].some(value => mesText(value).toUpperCase().includes(query)));
+  }, [pending, search, summary]);
+  return (
+    <Dialog open onOpenChange={open => {if (!open) onClose();}}>
+      <DialogContent className="mes-record-dialog" onCloseAutoFocus={e => {
+        if (trigger?.isConnected) {e.preventDefault(); trigger.focus({preventScroll: true});}
+      }}>
+        <DialogHeader>
+          <DialogTitle>订单入仓欠数明细</DialogTitle>
+          <DialogDescription>
+            {period ? '当前看板范围（含完工订单）' : '当前部门范围内的未完工工单'} · 同一 PMC 订单只计一次。逐行用订单数量减包装入仓量，负数按 0 计。已有台账的空白入仓量按 0 计。
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 overflow-auto space-y-3">
+          <div className="mes-order-banner">
+            <PlanStat label="已计算入仓欠数" value={quantity(summary.total, '副')}><span>{fmt(summary.ready.length)} 个 PMC 订单</span></PlanStat>
+            <PlanStat label="待核实订单" value={fmt(summary.unknownOrders) + ' 单'}><span>整单暂不计入合计</span></PlanStat>
+            <PlanStat label="未关联工单" value={fmt(summary.unmatched) + ' 张'}><span>按 MES 工单列出</span></PlanStat>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant={pending ? 'default' : 'outline'} aria-pressed={pending} onClick={() => setPending(true)}>待核实（{fmt(summary.pending.length)}）</Button>
+            <Button size="sm" variant={pending ? 'outline' : 'default'} aria-pressed={!pending} onClick={() => setPending(false)}>已计算（{fmt(summary.ready.length)}）</Button>
+            <Input className="min-w-0 flex-1 basis-56" type="search" aria-label="搜索入仓欠数明细" placeholder="搜索客户、订单号或工单号" value={search} onChange={event => setSearch(event.target.value)} />
+          </div>
+          <MesTable key={String(pending)} rows={rows} columns={pending ? pendingColumns : calculatedColumns}
+            label={pending ? '待核实订单和工单' : '已计算入仓欠数'} wrapValues />
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function PlanStat({label, value, color, children}: {label: string; value: string; color?: string; children?: ReactNode}) {
   return (
     <div className="mes-plan-stat">
@@ -144,7 +198,7 @@ function PmcOrderMetrics({pmc, workorders}: {pmc: MesPmcData | undefined; workor
       {match?.lineConflict && <p className="muted">在制与归档记录的明细身份重复，整单指标待核实。</p>}
       <div className="mes-order-banner">
         <PlanStat label="入仓欠数" value={quantity(match?.inboundShortage, '副')}>
-          <span>{match?.inboundShortage === null ? '需核对订单数量、BF 包装入仓数量和单位' : '逐条用订单数量减 BF 包装入仓数量，再汇总各条余欠'}</span>
+          <span>{match?.shortageReason || (match ? '逐条汇总余欠，已有台账的空白包装入仓量按 0 计' : '请核对客户和订单关联')}</span>
         </PlanStat>
         <PlanStat label="入仓准时" value={timing === 'on_time' ? '按期入仓' : timing === 'late' ? '逾期入仓' : '待核实'}>
           <span>{match && !timing ? '需核对足量入仓记录、BG 入仓日期和 U 排期' : '全部明细足量入仓后，用 BG 入仓日期与 U 排期逐条比较'}</span>
@@ -642,11 +696,22 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
     setError('');
     return () => detailRead.current?.abort();
   }, [scope]);
+  const [inbound, setInbound] = useState<{scope: string; source: InboundScope; trigger: HTMLElement | null} | null>(null);
+  function showInbound(source: InboundScope) {
+    setInbound({scope, source, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : null});
+  }
+  useEffect(() => {setInbound(null);}, [scope, dept, timeRange, viewMode]);
   const canSync = visible?.canRefresh && !getBusinessTeamScope();
   const analytics = useMemo(
     () => (visible && !topic ? buildMesAnalytics(visible, {dept, timeRange, trendGranularity, planGranularity}) : null),
     [visible, topic, dept, timeRange, trendGranularity, planGranularity],
   );
+  const pmcByKey = useMemo(() => new Map(visible?.pmc?.orders.map(order => [order.key, order])), [visible?.pmc]);
+  const groupShortage = useCallback((group: MesOrderGroup) => {
+    const keys = new Set(group.workorders.map(row => pmcOrderKey(visible?.pmc, row)));
+    const [key] = keys;
+    return keys.size === 1 && key ? pmcByKey.get(key)?.inboundShortage ?? null : null;
+  }, [visible?.pmc, pmcByKey]);
   const departmentLine = analytics?.deptMatrix.find(line => line.departmentKey === dept);
   const departmentLabel = departmentLine ? `${departmentLine.workshop} / ${departmentLine.dept}` : dept;
 
@@ -714,7 +779,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
         overdueBands[overdueBandIndex(o.overdueDays)]?.key === orderWallFilter;
     }).sort((a, b) => {
       const byDelay = b.overdueDays - a.overdueDays;
-      const byShortage = (b.shortageQty ?? -1) - (a.shortageQty ?? -1);
+      const byShortage = (groupShortage(b) ?? -1) - (groupShortage(a) ?? -1);
       switch (orderWallSort) {
         case 'near': return Math.abs(a.daysToDue ?? Infinity) - Math.abs(b.daysToDue ?? Infinity) || byDelay;
         case 'overdue': return byDelay || byShortage;
@@ -724,7 +789,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
       }
     });
     return {total: sorted.length, items: showAllOrders || q ? sorted : sorted.slice(0, ORDER_WALL_LIMIT)};
-  }, [analytics, orderQuery, orderWallFilter, orderWallSort, showAllOrders, viewMode]);
+  }, [analytics, orderQuery, orderWallFilter, orderWallSort, showAllOrders, viewMode, groupShortage]);
 
   const activeDetail = detail?.scope === scope ? detail : null;
   const target = activeDetail?.phase === 'ready' ? activeDetail.target : null;
@@ -859,26 +924,19 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
     const hasAndon = sourceHasRows(sources?.andon);
 
     if (id === 'pmcInbound') {
-      const workorders = analytics.ordersForCharts.flatMap(order => order.workorders);
-      const links = workorders.map(workorder => pmcOrderKey(visible.pmc, workorder));
-      const keys = new Set(links);
-      const orders = visible.pmc?.orders.filter(order => keys.has(order.key)) ?? [];
-      const shortages = orders.flatMap(order => order.inboundShortage === null ? [] : [order.inboundShortage]);
-      const shortageSum = shortages.reduce((sum, value) => sum + value, 0);
-      const shortageTotal = orders.length > 0 && shortages.length === orders.length && Number.isSafeInteger(shortageSum)
-        ? shortageSum : null;
+      const {orders, ready, unknownOrders, unmatched, total} = analytics.inboundPeriod;
       const onTime = orders.filter(order => order.inboundTimeliness === 'on_time').length;
       const late = orders.filter(order => order.inboundTimeliness === 'late').length;
       const kitCount = orders.filter(order => !order.lineConflict && order.kitRecordedLines === order.lineCount).length;
-      const unmatched = links.filter(key => key === undefined).length;
       return (
         <section className="space-y-2" aria-label="PMC 排期总表汇总指标">
           <p className="subtitle">
             来源 · PMC 排期总表 · 已关联 {fmt(orders.length)} 单 · {fmt(unmatched)} 张 MES 工单关联待核实
           </p>
           <div className="mes-order-banner">
-            <PlanStat label="入仓欠数" value={quantity(shortageTotal, '副')}>
-              <span>{fmt(shortages.length)} / {fmt(orders.length)} 单可计算入仓欠数</span>
+            <PlanStat label="入仓欠数" value={quantity(total, '副')}>
+              <span>{fmt(ready.length)} 单可计算 · {fmt(unknownOrders)} 单待核实</span>
+              <button type="button" className="text-link" onClick={() => showInbound('inboundPeriod')}>查看入仓欠数明细</button>
             </PlanStat>
             <PlanStat label="入仓准时" value={onTime + late > 0 ? `${fmt(onTime)} 单按期 · ${fmt(late)} 单逾期` : '待核实'}>
               <span>{fmt(orders.length - onTime - late)} 单待核实</span>
@@ -887,18 +945,14 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
               <span>{fmt(orders.length - kitCount)} 单待核实</span>
             </PlanStat>
           </div>
-          <p className="subtitle">按厂内订单去重，含归档明细。</p>
+          <p className="subtitle">含所选时段的完工订单，按 PMC 厂内订单去重，含归档明细。</p>
         </section>
       );
     }
 
     if (id === 'kpis') {
       const hasSnapshot = Boolean(visible.lastSuccessAt);
-      const primary = hasSnapshot && kpis.wipShortageQty === null ? kpis.wipUnitBreakdown[0] : undefined;
-      const others = primary ? kpis.wipUnitBreakdown.slice(1) : [];
-      const plan = primary
-        ? `主单位计划 ${quantity(primary.planQty, primary.unit)}${others.length ? ` · 另含 ${others.map(u => `${fmt(u.shortageQty)}${u.unit}`).join(' / ')}` : ''}`
-        : `总计划 ${quantity(kpis.wipPlanQty, kpis.wipUnit)}`;
+      const inboundWip = analytics.inboundWip;
       const dailyQty = hasComplish && kpis.avgDailyOutput !== null;
       const dailyTasks = hasComplish && !dailyQty && kpis.avgDailyTasks !== null;
       return (
@@ -921,9 +975,12 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
             hint={overdueRule} summary={orderPeriod}>
             {kpis.missingDueOrderCount > 0 && <span className="pmc-dash-kpi-sub">另有 {fmt(kpis.missingDueOrderCount)} 单缺少工单交期</span>}
           </Kpi>
-          <Kpi label="订单总欠数" tone="warn" onClick={() => jumpToOrdersWall('wip')}
-            value={!hasSnapshot ? '—' : primary ? quantity(primary.shortageQty, primary.unit) : quantity(kpis.wipShortageQty, kpis.wipUnit)}
-            title={primary && '不同单位不混加，主值展示主单位汇总'} summary={hasSnapshot ? plan : undefined} />
+          <Kpi label="订单总欠数" tone="warn" onClick={() => showInbound('inboundWip')}
+            value={hasSnapshot ? quantity(inboundWip.total, '副') : '—'}
+            hint="查看 PMC 订单入仓欠数及待核实明细"
+            summary={hasSnapshot ? `PMC 入仓 · 已计算 ${fmt(inboundWip.ready.length)} 单` : undefined}>
+            {hasSnapshot && <span className="pmc-dash-kpi-sub">待核实 {fmt(inboundWip.unknownOrders)} 单 · 未关联 {fmt(inboundWip.unmatched)} 张工单</span>}
+          </Kpi>
           <Kpi label="订单平均周期" value={fmt(kpis.avgCycleDays)} unit={kpis.avgCycleDays != null ? '天' : undefined}
             onClick={() => jumpToOrdersWall('wip')} summary={`建单至基准日 ${analytics.asOf}`} />
           <Kpi label="车间日均产出" tone="safe" onClick={() => openLedgerTab('complish')}
@@ -989,6 +1046,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
               <div className="mes-order-wall">
                 {visibleOrderGroups.items.map(o => {
                   const timing = orderTiming(o);
+                  const shortage = groupShortage(o);
                   const showPct = o.qtyPct ?? (o.totalSteps > 0 ? o.stepPct : null);
                   const cardCls = [
                     'mes-order-card',
@@ -1024,7 +1082,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                       </div>
 
                       <div className="mes-order-meta">
-                        <span>欠数 <strong className={o.shortageQty == null ? 'muted' : (o.shortageQty > 0 ? 'is-danger' : 'is-safe')}>{quantity(o.shortageQty, o.unit)}</strong></span>
+                        <span>PMC 入仓欠数 <strong className={shortage == null ? 'muted' : (shortage > 0 ? 'is-danger' : 'is-safe')}>{quantity(shortage, '副')}</strong></span>
                         <span>工序 {o.completedSteps}/{o.totalSteps || '—'} · {o.runState === 'done' ? '周期' : '在制'} {fmt(o.cycleDays)}天</span>
                       </div>
 
@@ -1390,7 +1448,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
       return (
         <div className="pmc-dash-kpis">
           <Kpi label="在制计划订单" tone="brand" value={fmt(kpis.wipOrderCount)} unit="单" onClick={() => jumpToOrdersWall('wip')}
-            summary={`总计划 ${quantity(kpis.wipPlanQty, kpis.wipUnit)} · 总欠数 ${quantity(kpis.wipShortageQty, kpis.wipUnit)}`} />
+            summary={`PMC 入仓欠数 ${quantity(analytics.inboundWip.total, '副')} · 已计算 ${fmt(analytics.inboundWip.ready.length)} 单`} />
           <Kpi label="确认投产率" value={rate(confirmed.pct)} onClick={() => jumpToOrdersWall('producing')}
             summary={`已确认 ${fmt(confirmed.ready)} · 待投产 ${fmt(confirmed.missing)}`} />
           <Kpi label="工序排产下发率" value={rate(arranged.pct)} onClick={() => openLedgerTab('schedules')}
@@ -1873,6 +1931,11 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
         </>
       )}
 
+      {inbound?.scope === scope && analytics && (
+        <InboundDetails summary={analytics[inbound.source]} period={inbound.source === 'inboundPeriod'}
+          trigger={inbound.trigger} onClose={() => setInbound(null)} />
+      )}
+
       <Dialog
         open={!!activeDetail}
         onOpenChange={open => {
@@ -1956,7 +2019,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
                   : `${RUN_STATE_LABEL[selectedOrderGroup.runState]} · ${orderTiming(selectedOrderGroup).text}`} />
                 <PlanStat label="子工单投产" value={`${selectedOrderGroup.confirmedWos} / ${selectedOrderGroup.workorderCount} 张`} />
                 <PlanStat label="总计划 / 已完工" value={`${quantity(selectedOrderGroup.planQty, selectedOrderGroup.unit)} / ${quantity(selectedOrderGroup.doneQty, selectedOrderGroup.unit)}`} />
-                <PlanStat label="总欠数" value={quantity(selectedOrderGroup.shortageQty, selectedOrderGroup.unit)} />
+                <PlanStat label="PMC 入仓欠数" value={quantity(groupShortage(selectedOrderGroup), '副')} />
                 <PlanStat label="窗口内工序进度" value={`${selectedOrderGroup.completedSteps} / ${selectedOrderGroup.totalSteps || '—'}`} />
                 <PlanStat label={selectedOrderGroup.runState === 'done' ? '交期 / 完工周期' : '在制交期 / 周期'} value={`${selectedOrderGroup.earliestDueDate || '未填'} · ${fmt(selectedOrderGroup.cycleDays)}天`} />
               </div>

@@ -1,5 +1,5 @@
 import {clean, type CustomerAccount, type Order} from './domain';
-import {countValue, dateValue} from './ledger';
+import {countValue, dateValue, warehouse} from './ledger';
 import {isFinishedOutsource} from './manufacturing';
 import {mesParentWorkorderNo, mesText, type MesPmcData, type MesPmcOrderMetrics, type MesRow} from './mes-dashboard';
 import {orderIdentities, orderIdentityKey} from './order-identity';
@@ -13,7 +13,7 @@ type OrderGroup = {orderNo: string; customerCode: string; rows: Order[]};
 
 function summarize(key: string, group: OrderGroup, asOf: string): MesPmcOrderMetrics {
   let shortage = 0;
-  let shortageKnown = true;
+  const shortageReasons = new Set<string>();
   let timingKnown = true;
   let late = false;
   let kitRecordedLines = 0;
@@ -30,15 +30,19 @@ function summarize(key: string, group: OrderGroup, asOf: string): MesPmcOrderMet
     }
     const columns = order.ledger?.columns;
     const quantity = countValue(order.quantity);
-    const warehouse = countValue(columns?.BF);
-    const validQuantities = quantity !== null && quantity > 0 && warehouse !== null
-      && (!order.unit || order.unit === '副');
-    if (validQuantities) shortage += Math.max(0, quantity - warehouse);
-    else shortageKnown = false;
+    // 与 PMC 排期总表共用入仓口径。只有已有台账的空白 BF 才按零计算。
+    const received = columns ? warehouse(order) : null;
+    const supportedUnit = !order.unit || order.unit === '副';
+    if (!columns) shortageReasons.add('缺少 PMC 台账');
+    else if (received === null) shortageReasons.add('BF 包装入仓数量无效');
+    if (quantity === null || quantity <= 0) shortageReasons.add('订单数量无效');
+    if (!supportedUnit) shortageReasons.add('订单单位不支持按副汇总');
+    const validQuantities = quantity !== null && quantity > 0 && received !== null && supportedUnit;
+    if (validQuantities) shortage += Math.max(0, quantity - received);
 
     const arrivedOn = dateValue(columns?.BG);
     const plannedOn = dateValue(order.plannedDate);
-    if (!validQuantities || warehouse < quantity || !arrivedOn || arrivedOn > asOf || !plannedOn) timingKnown = false;
+    if (!validQuantities || received < quantity || !arrivedOn || arrivedOn > asOf || !plannedOn) timingKnown = false;
     else if (arrivedOn > plannedOn) late = true;
 
     if (columns && [columns.AC, columns.AD, columns.AE].every(value => clean(value) === '-' || dateValue(value))) {
@@ -46,12 +50,15 @@ function summarize(key: string, group: OrderGroup, asOf: string): MesPmcOrderMet
     }
   }
 
+  if (lineConflict) shortageReasons.add('在制与归档明细重复');
+  if (!Number.isSafeInteger(shortage)) shortageReasons.add('入仓欠数超出安全计算范围');
   return {
     key,
     orderNo: group.orderNo,
     customerCode: group.customerCode,
     lineCount: group.rows.length,
-    inboundShortage: !lineConflict && shortageKnown && Number.isSafeInteger(shortage) ? shortage : null,
+    inboundShortage: shortageReasons.size ? null : shortage,
+    ...(shortageReasons.size ? {shortageReason: [...shortageReasons].join('、')} : {}),
     inboundTimeliness: !lineConflict && timingKnown ? (late ? 'late' : 'on_time') : null,
     kitRecordedLines,
     ...(lineConflict ? {lineConflict: true} : {}),

@@ -22,6 +22,43 @@ export type MesTimeCoverage = {
   }>;
 };
 
+// 多个子工单可以指向同一张 PMC 订单，只有关联成功后才能按订单去重。
+export function mesInboundSummary(pmc: MesDashboardData['pmc'], workorders: readonly MesRow[]) {
+  const byKey = new Map(pmc?.orders.map(order => [order.key, order]));
+  const linked = new Map<string, string[]>();
+  const unmatched: MesRow[] = [];
+  for (const row of workorders) {
+    const no = mesText(row.workorderNo);
+    const key = pmc && Object.hasOwn(pmc.links, no) ? pmc.links[no] : undefined;
+    if (!key || !byKey.has(key)) {
+      unmatched.push({customerCode: mesText(row.customerNo), orderNo: '', workorders: no,
+        reason: '未能唯一关联可查看的 PMC 订单'});
+      continue;
+    }
+    const numbers = linked.get(key) ?? [];
+    numbers.push(no);
+    linked.set(key, numbers);
+  }
+  const orders = (pmc?.orders ?? []).filter(order => linked.has(order.key));
+  const ready: MesRow[] = [], pending: MesRow[] = [];
+  let total = 0;
+  for (const order of orders) {
+    const row = {customerCode: order.customerCode, orderNo: order.orderNo,
+      workorders: linked.get(order.key)!.join('、'), lines: order.lineCount};
+    if (order.inboundShortage === null) {
+      pending.push({...row, reason: order.shortageReason || '请核对 PMC 明细和包装入仓量'});
+    } else {
+      total += order.inboundShortage;
+      ready.push({...row, shortage: order.inboundShortage});
+    }
+  }
+  ready.sort((a, b) => Number(b.shortage) - Number(a.shortage));
+  return {
+    orders, ready, pending: [...pending, ...unmatched], unknownOrders: pending.length, unmatched: unmatched.length,
+    total: ready.length && Number.isSafeInteger(total) ? total : null,
+  };
+}
+
 type QuantityTotals = {
   unit: string;
   planQty: number | null;
@@ -1152,6 +1189,8 @@ export function buildMesAnalytics(
     departments,
     allWorkorders,
     workordersScoped,
+    inboundWip: mesInboundSummary(data.pmc, workordersScoped.filter(row => !mesFinished(row))),
+    inboundPeriod: mesInboundSummary(data.pmc, ordersForCharts.flatMap(order => order.workorders)),
     allOrderGroups,
     ordersForCharts,
     producingOrders,

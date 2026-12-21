@@ -160,9 +160,15 @@ function seedPmcOrders(){
  const seed=new DatabaseSync(path.join(root,'workspace.sqlite'));
  try{
   const insert=seed.prepare("INSERT INTO records(id,kind,data) VALUES (?,'order',?)");
-  for(const [index,orderNo,quantity,received,kit] of [[1,'SYN-MES-002',100,100,'2026-12-03'],[2,'SYN-MES-060',120,85,'']]){
+  for(const [index,orderNo,quantity,received,kit] of [
+   [1,'SYN-MES-002',100,100,'2026-12-03'],
+   [2,'SYN-MES-060',120,85,''],
+   [3,'SYN-MES-010',20,'',''],
+   [4,'SYN-MES-012',70,null,''],
+  ]){
    const id=`synthetic-pmc-order-${index}`,plannedDate='2026-12-06';
    const order={id,kind:'order',version:1,createdAt:syncDay+'T00:00:00Z',updatedAt:syncDay+'T00:00:00Z',updatedBy:'Synthetic fixture',source:'synthetic-pmc.xlsx',orderNo,customer:'B',customerPO:'',drawing:'SYN-PMC',color:`SYN-${index}`,lens:'SYN',batch:'',quantity,requestedDate:plannedDate,ownerUsername:'',stage:'生产中',plannedDate,shipDate:'',promisedDate:'',promiseConfirmed:false,customerNote:'',arrangement:'',notes:'',sourceStatus:'正式订单',extra:{},lifecycle:'active',ledger:{columns:{A:'DOON',C:'B',I:orderNo,M:String(quantity),U:plannedDate,AC:'2026-12-01',AD:'-',AE:kit,BF:String(received),BG:'2026-12-05'},sourceRow:index+3,sheet:'动态表',filename:'synthetic-pmc.xlsx',sourceHash:'synthetic-pmc',issues:[],ownerName:'',originalOutstanding:String(quantity-received)}};
+   if(received===null)delete order.ledger;
    insert.run(id,JSON.stringify(order));
   }
  }finally{seed.close();}
@@ -704,7 +710,33 @@ try{
  assert.match(await kpiCards.filter({hasText:'正在生产订单'}).innerText(),/在制 59 单 · 未完工 60 张工单/);
  assert.match(await overdueKpi.innerText(),/另有 1 单缺少工单交期/);
  assert.equal(await kpiCards.filter({hasText:'订单平均周期'}).locator('.pmc-dash-kpi-val').innerText(),'—');
- assert.equal(await kpiCards.filter({hasText:'订单总欠数'}).locator('.pmc-dash-kpi-val').innerText(),'待核实');
+ const shortageKpi=kpiCards.filter({hasText:'订单总欠数'});
+ const shortageValue=shortageKpi.locator('.pmc-dash-kpi-val');
+ assert.match(await shortageValue.innerText(),/^55\s*副$/);
+ await shortageKpi.click();
+ const shortages=page.getByRole('dialog',{name:'订单入仓欠数明细',exact:true});
+ await shortages.waitFor();
+ const pendingShortages=shortages.getByRole('button',{name:/待核实\D*57\b/});
+ const knownShortages=shortages.getByRole('button',{name:/已计算\D*2\b/});
+ await pendingShortages.waitFor();
+ assert.match(await shortages.innerText(),/SYN-MES-012/);
+ assert.doesNotMatch(await shortages.innerText(),/SYN-MES-060|SYN-MES-010/);
+ const shortageSearch=shortages.getByPlaceholder('搜索客户、订单号或工单号');
+ await shortageSearch.fill('SYN-MES-058');
+ await shortages.getByText('SYN-MES-058',{exact:false}).first().waitFor();
+ assert.doesNotMatch(await shortages.innerText(),/SYN-MES-012/);
+ await shortageSearch.clear();
+ await knownShortages.click();
+ const calculated=await shortages.innerText();
+ assert.match(calculated,/SYN-MES-060/);
+ assert.match(calculated,/35\s*副/);
+ assert.match(calculated,/SYN-MES-010/);
+ assert.match(calculated,/20\s*副/);
+ assert.doesNotMatch(calculated,/SYN-MES-002|SYN-MES-012|SYN-MES-058/);
+ await page.keyboard.press('Escape');
+ await shortages.waitFor({state:'hidden'});
+ assert.deepEqual(fingerprint(),beforeDetail);
+ pass('PMC 入仓欠数按未完工工单关联的订单去重，空白入仓量按零计算，缺台账和未关联工单单独列出并可搜索。');
  const ranges=page.getByRole('group',{name:'统计时间范围',exact:true});
  const coverage=page.getByRole('region',{name:'MES 时间范围覆盖',exact:true});
  const requestsBeforeRangeSelection=syntheticHttpRequests;
@@ -714,11 +746,14 @@ try{
  }
  const cycleValues=dashboard.locator('.pmc-dash-hbar-val');
  assert((await cycleValues.allTextContents()).some(value=>value.includes('—')));
- pass('MES headline cards keep unknown shortage, cycle and missing due dates separate from verified overdue orders.');
+ pass('MES headline cards separate PMC shortage, unknown cycle and missing due dates from verified overdue orders.');
  const pmcSummary=dashboard.getByRole('region',{name:'PMC 排期总表汇总指标',exact:true});await pmcSummary.waitFor();
  const summaryText=await pmcSummary.innerText();
- assert.match(summaryText,/来源\s*·\s*PMC 排期总表\s*·\s*已关联 2 单\s*·\s*58 张 MES 工单关联待核实/);
- assert.match(summaryText,/入仓欠数\s*35\s*副/);
+ assert.match(summaryText,/来源\s*·\s*PMC 排期总表\s*·\s*已关联 4 单/);
+ assert.match(summaryText,/56 张 MES 工单/);
+ assert.match(summaryText,/入仓欠数\s*55\s*副/);
+ assert.match(summaryText,/可计算/);
+ assert.match(summaryText,/待核实/);
  assert.match(summaryText,/入仓准时\s*1 单按期/);
  assert.match(summaryText,/齐料进度\s*1 单已登记/);
  await page.getByRole('button',{name:/计划与齐套/}).click();
@@ -776,10 +811,12 @@ try{
  const department=page.getByLabel('按生产部门筛选',{exact:true});
  await department.selectOption('装配车间');
  assert.match(await overdueValue.innerText(),/^1\s*单$/);
+ assert.match(await shortageValue.innerText(),/^35\s*副$/);
  await assertOrders('逾期未完工',['SYN-MES-060']);
  await statusFilters.getByRole('button',{name:'全部在制 (2)',exact:true}).click();
  await assertOrders('全部在制',['SYN-MES-059','SYN-MES-060']);
  await department.selectOption('');
+ assert.match(await shortageValue.innerText(),/^55\s*副$/);
  await ranges.getByRole('button',{name:'近90天',exact:true}).click();
  assert.equal(syntheticHttpRequests,requestsBeforeRangeSelection);
  pass('Verified overdue orders replace OTD. Counts, age groups and order details agree across time and department filters.');

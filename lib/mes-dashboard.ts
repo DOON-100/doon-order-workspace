@@ -139,6 +139,7 @@ export type MesPmcOrderMetrics={
  customerCode:string;
  lineCount:number;
  inboundShortage:number|null;
+ shortageReason?:string;
  inboundTimeliness:'on_time'|'late'|null;
  kitRecordedLines:number;
  lineConflict?:true;

@@ -42,6 +42,15 @@ insertPmc('archive-conflict-1','SYN-MES-008',{BF:'10',BG:'2025-12-05',...pmcKit}
 insertPmc('archive-conflict-2','SYN-MES-008',{BF:'10',BG:'2025-12-05',...pmcKit},{drawing:'SYN-DUPLICATE',lifecycle:'archived'});
 insertPmc('other-customer','SYN-MES-010',{C:'',BF:'10',BG:'2025-12-05',...pmcKit},{customerCode:'B'});
 insertPmc('wrong-customer','SYN-MES-011',{BF:'10'},{customerCode:'B'});
+insertPmc('no-ledger','SYN-MES-012',{}, {ledger:undefined});
+insertPmc('partial','SYN-MES-012',{BF:'5'});
+insertPmc('bad-inbound','SYN-MES-013',{BF:'-'});
+insertPmc('bad-order-qty','SYN-MES-014',{BF:'0'},{quantity:0});
+insertPmc('bad-unit','SYN-MES-015',{BF:'2'},{unit:'付'});
+insertPmc('missing-bf','SYN-MES-016',{},{unit:'副'});
+insertPmc('over-inbound','SYN-MES-016',{BF:'12'},{unit:'副'});
+insertPmc('over-limit','SYN-MES-017',{BF:''},{quantity:Number.MAX_SAFE_INTEGER});
+insertPmc('over-limit-extra','SYN-MES-017',{BF:'0'});
 files.set('synthetic-original',Buffer.from('Synthetic immutable original attachment bytes.'));
 const legacyRaw=JSON.stringify({synthetic:'Historical MES source retained without new archives'});
 files.set('mes-dashboard/legacy.json',legacyRaw);
@@ -213,13 +222,23 @@ try{
  const codedPmc=pmcFor(data,'2026-A-001-01-1');
  assert.deepEqual([codedPmc.lineCount,codedPmc.inboundShortage,codedPmc.inboundTimeliness,codedPmc.kitRecordedLines],[1,0,'on_time',1]);
  const blankPmc=pmcFor(data,'SYN-MES-002');
- assert.deepEqual([blankPmc.inboundShortage,blankPmc.inboundTimeliness,blankPmc.kitRecordedLines],[null,null,0]);
+ assert.deepEqual([blankPmc.inboundShortage,blankPmc.inboundTimeliness,blankPmc.kitRecordedLines],[10,null,0]);
+ assert(!('shortageReason' in blankPmc));
  assert.equal(pmcFor(data,'SYN-MES-003').inboundTimeliness,'late');
  assert.equal(pmcFor(data,'SYN-MES-005'),undefined);
  const poPmc=pmcFor(data,'SYN-MES-007');
  assert.deepEqual([poPmc.orderNo,poPmc.inboundShortage,poPmc.inboundTimeliness],['PMC-SYN-007',0,null]);
  const duplicatePmc=pmcFor(data,'SYN-MES-008');
  assert.deepEqual([duplicatePmc.lineConflict,duplicatePmc.inboundShortage,duplicatePmc.inboundTimeliness],[true,null,null]);
+ assert.match(duplicatePmc.shortageReason,/在制与归档/);
+ const mixedPmc=pmcFor(data,'SYN-MES-016');
+ assert.deepEqual([mixedPmc.lineCount,mixedPmc.inboundShortage,mixedPmc.inboundTimeliness],[2,10,null]);
+ for(const [no,reason] of [['012',/缺少 PMC 台账/],['013',/包装入仓数量无效/],['014',/订单数量无效/],['015',/单位/],['017',/安全计算范围/]]){
+  const pending=pmcFor(data,'SYN-MES-'+no);
+  assert.equal(pending.inboundShortage,null);
+  assert.match(pending.shortageReason,reason);
+ }
+ pass('PMC shortages treat blank BF as zero only on a ledger, clamp each line and explain pending orders.');
  assert.equal(pmcFor(data,'SYN-MES-011'),undefined);
  assert.equal(pmcFor(data,'SYN-MES-010').customerCode,'B');
  const writesBeforePmcRead=persisted.length,mesCallsBeforePmcRead=calls.length;

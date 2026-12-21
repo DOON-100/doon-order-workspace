@@ -19,6 +19,33 @@ const workorder = (workorderNo, fields = {}) => ({
 const analyze = (data, overrides = {}) => buildMesAnalytics({...snapshot, ...data}, {...options, ...overrides});
 
 {
+  const workorders = [workorder('A1'), workorder('A2'), workorder('B'), workorder('C'),
+    workorder('U'), workorder('D', {status: 9, endTime: '2026-12-06'})];
+  const pmc = {
+    links: {A1: 'a', A2: 'a', B: 'b', C: 'c', D: 'd'},
+    orders: [['a', 12], ['b', 0], ['c', null], ['d', 4]].map(([key, inboundShortage]) => ({
+      key, orderNo: key, customerCode: 'SYN-A', lineCount: 1, inboundShortage,
+      shortageReason: key === 'c' ? '缺少 PMC 台账' : undefined,
+    })),
+  };
+  const {inboundWip: wip, inboundPeriod: period} = analyze({workorders, pmc});
+  assert.equal(wip.total, 12);
+  assert.equal(period.total, 16);
+  assert.equal(wip.ready.length, 2);
+  assert.equal(wip.ready[0].workorders, 'A1、A2');
+  assert.equal(wip.ready[1].shortage, 0);
+  assert.equal(wip.unknownOrders, 1);
+  assert.equal(wip.unmatched, 1);
+  assert.equal(wip.pending[0].reason, '缺少 PMC 台账');
+  assert.equal(wip.pending[1].workorders, 'U');
+  assert.equal(analyze({workorders: [workorder('B')], pmc}).inboundWip.total, 0);
+  assert.equal(analyze({workorders: [workorder('C')], pmc}).inboundWip.total, null);
+  assert.equal(analyze({workorders}).inboundWip.total, null);
+  assert.equal(analyze({workorders, pmc}, {timeRange: '1d'}).inboundWip.total, 12);
+  console.log('PASS PMC inbound totals distinguish verified zeroes, partial coverage, unlinked workorders and completed orders.');
+}
+
+{
   const piece = {employeeNo: 'W1', employeeName: '陈敏', employeePosition: '装配工', procedure: '装配',
     productionDate: '2026-12-01', allocatedQty: 2, allocatedHours: 0.5, workorderNo: 'WO1'};
   const rows = [piece, {...piece, allocatedQty: 3}, {...piece, productionDate: '2026-12-07', allocatedQty: 0},
