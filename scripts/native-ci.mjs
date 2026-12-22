@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 import {domainCases} from '../tests/helpers/domain-cases.mjs';
 
 export const suites = {
-  mes: ['mes-dashboard-history', 'mes-dashboard', 'mes-dashboard-analytics', 'mes-admin-query'],
+  mes: ['mes-dashboard-history', 'mes-dashboard', 'mes-dashboard-analytics', 'mes-admin-query', 'pmc-accessories'],
   receivables: ['ar-module-access', 'ar-ledger-foundation', 'ar-workspace-cases', 'ar-record-guards', 'ar-master-ledger', 'ar-invoice-ledger', 'ar-pi-statements', 'ar-order-pi', 'ar-order-pi-payments', 'ar-order-pi-due', 'ar-customer-profiles', 'ar-field-options', 'ar-legacy-pi', 'collection-matching', 'collection-workspace', 'payment-terms'],
   purchasing: ['run-domain purchase', 'purchase-change', 'kingdee-pending-dashboard', 'kingdee-pending-details-ui', 'kingdee-sync'],
   planning: ['run-domain pmc', 'production-planning', 'planning-control', 'process-change', 'production-history-access'],
@@ -66,6 +66,7 @@ export function selectTests(files) {
     const matches = Object.keys(areas).filter(key => areas[key].test(name));
     if (!matches.length) return full('公共代码或尚未登记模块');
     matches.forEach(key => selected.add(key));
+    if (name.startsWith('pmc-accessor')) selected.add('mes');
     if (name === 'mes-pmc-metrics') selected.add('planning');
     if (name === 'customer-followup-queue') selected.add('projects');
     if (name.startsWith('customer-project-finance')) selected.add('receivables');

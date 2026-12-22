@@ -10,11 +10,13 @@ import {mesDate,mesText,mesNumber,mesMachineView,mesSourceLabels,type MesRow,typ
 import {buildMesPmcMetrics} from './mes-pmc-metrics';
 import {mesAdminQuery,mesAutomaticInterval,warmMesAdminQueries} from './mes-admin-query';
 import {today} from './ledger';
+import {accessoryLinks} from './pmc-accessory-api';
+import {accessoryKind,scheduleAccessories} from './pmc-accessory-sync';
 
 const snapshotId='mes_dashboard_snapshot_current',statusId='mes_dashboard_status_current';
 const cacheKinds=['mes_dashboard_snapshot','mes_dashboard_status'];
 const reportIdentity=['wtaid','procedureNo','workorderNo'];
-export const mesReadKinds=['member','customer_account','customer_project_team','customer_quote_access','order',...cacheKinds];
+export const mesReadKinds=['member','customer_account','customer_project_team','customer_quote_access','order',accessoryKind,...cacheKinds];
 
 let refreshing=false;
 async function exclusiveRefresh<T>(run:()=>Promise<T>){
@@ -65,6 +67,7 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  });
  const readablePmcOrders=workorders.length?filterBusinessTeamRows(s,readable,team):[];
  const pmc=topic?undefined:buildMesPmcMetrics(workorders,orders,accounts,new Set(readablePmcOrders.map(order=>order.id)),today());
+ if(pmc)pmc.accessoryLinks=accessoryLinks(s,workorders);
  const combinedReports=new Map<string,MesRow>();
  for(const rows of [saved?.orderResults||[],saved?.procedureResults||[],saved?.reports||[]])for(const row of rows as MesRow[]){
   const key=JSON.stringify(reportIdentity.map(field=>mesText(row[field])));
@@ -183,6 +186,7 @@ export async function mesDashboardPost(req:Request,m:Member){
  if(clean(req.headers.get('X-Workspace-Team')))throw new AppError('请切换到全部业务小组后同步 MES 来源。',409);
  const input=await req.json();if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>k!=='date'))throw new AppError('同步参数无效。');
  await exclusiveRefresh(()=>refreshMesDashboard((input as Record<string,unknown>).date,m));
+ scheduleAccessories();
  const latest=await snapshot(mesReadKinds);
  return json(await data(latest,await actor(latest),req));
 }
@@ -195,6 +199,7 @@ export async function runMesDashboardWorker(input:MesTask,dispatch?:(task:MesTas
   if(!dispatch)return refreshMesDashboard(undefined,undefined,lease);
   try{
    const result=await dispatch({lease});
+   scheduleAccessories();
    void warmMesAdminQueries().catch(()=>{});
    return result;
   }finally{invalidateSnapshotCache();}

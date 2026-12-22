@@ -135,14 +135,15 @@ function InboundDetails({summary, period, onClose, trigger}: {
   summary: InboundSummary; period: boolean; onClose: () => void; trigger: HTMLElement | null;
 }) {
   const [pending, setPending] = useState(summary.pending.length > 0);
+  const [parts,setParts] = useState(false);
   const [search, setSearch] = useState('');
   const rows = useMemo(() => {
     const query = search.trim().toUpperCase();
-    const source = pending ? summary.pending : summary.ready.map(row => ({
+    const source = parts ? summary.accessories : pending ? summary.pending : summary.ready.map(row => ({
       ...row, quantity: quantity(Number(row.shortage), '副'),
     }));
     return source.filter(row => [row.customerCode, row.orderNo, row.workorders].some(value => mesText(value).toUpperCase().includes(query)));
-  }, [pending, search, summary]);
+  }, [parts, pending, search, summary]);
   return (
     <Dialog open onOpenChange={open => {if (!open) onClose();}}>
       <DialogContent className="mes-record-dialog" onCloseAutoFocus={e => {
@@ -161,12 +162,17 @@ function InboundDetails({summary, period, onClose, trigger}: {
             <PlanStat label="未关联工单" value={fmt(summary.unmatched) + ' 张'}><span>按 MES 工单列出</span></PlanStat>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant={pending ? 'default' : 'outline'} aria-pressed={pending} onClick={() => setPending(true)}>待核实（{fmt(summary.pending.length)}）</Button>
-            <Button size="sm" variant={pending ? 'outline' : 'default'} aria-pressed={!pending} onClick={() => setPending(false)}>已计算（{fmt(summary.ready.length)}）</Button>
+            <Button size="sm" variant={!parts && pending ? 'default' : 'outline'} aria-pressed={!parts && pending} onClick={() => {setParts(false);setPending(true);}}>待核实（{fmt(summary.pending.length)}）</Button>
+            <Button size="sm" variant={parts || pending ? 'outline' : 'default'} aria-pressed={!parts && !pending} onClick={() => {setParts(false);setPending(false);}}>已计算（{fmt(summary.ready.length)}）</Button>
+            {!!summary.accessories.length && <Button size="sm" variant={parts?'default':'outline'} aria-pressed={parts} onClick={()=>setParts(true)}>已关联配件（{fmt(summary.accessories.length)}）</Button>}
             <Input className="min-w-0 flex-1 basis-56" type="search" aria-label="搜索入仓欠数明细" placeholder="搜索客户、订单号或工单号" value={search} onChange={event => setSearch(event.target.value)} />
           </div>
+          {parts ? <MesTable rows={rows} columns={[
+            {key:'workorders',label:'MES 工单'},{key:'orderNo',label:'金蝶销售单'},{key:'customerCode',label:'客户代码'},
+            {key:'material',label:'配件'},{key:'planQty',label:'计划数量',type:'number'},{key:'unit',label:'单位'},
+          ]} label="已关联配件工单 · 数量单独核算" wrapValues /> :
           <MesTable key={String(pending)} rows={rows} columns={pending ? pendingColumns : calculatedColumns}
-            label={pending ? '待核实订单和工单' : '已计算入仓欠数'} wrapValues />
+            label={pending ? '待核实订单和工单' : '已计算入仓欠数'} wrapValues />}
         </div>
       </DialogContent>
     </Dialog>
@@ -981,7 +987,7 @@ export function MesDashboardPanel({actorId, initialLedgerTab, topic}: {actorId: 
             value={hasSnapshot ? quantity(inboundWip.total, '副') : '—'}
             hint="查看 PMC 订单入仓欠数及待核实明细"
             summary={hasSnapshot ? `PMC 入仓 · 已计算 ${fmt(inboundWip.ready.length)} 单` : undefined}>
-            {hasSnapshot && <span className="pmc-dash-kpi-sub">待核实 {fmt(inboundWip.unknownOrders)} 单 · 未关联 {fmt(inboundWip.unmatched)} 张工单</span>}
+            {hasSnapshot && <span className="pmc-dash-kpi-sub">待核实 {fmt(inboundWip.unknownOrders)} 单 · 未关联 {fmt(inboundWip.unmatched)} 张工单{inboundWip.accessories.length > 0 && ' · 配件已关联 '+fmt(inboundWip.accessories.length)+' 张'}</span>}
           </Kpi>
           <Kpi label="订单平均周期" value={fmt(kpis.avgCycleDays)} unit={kpis.avgCycleDays != null ? '天' : undefined}
             onClick={() => jumpToOrdersWall('wip')} summary={`建单至基准日 ${analytics.asOf}`} />

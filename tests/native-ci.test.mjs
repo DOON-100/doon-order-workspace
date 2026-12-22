@@ -52,6 +52,7 @@ test('按整个提交区间选择模块，重命名不会漏测旧模块，拒�
 
 test('单一域、交叉依赖、两域并集与测试文件变动', () => {
   assert.deepEqual(selectTests(['app/styles/mes-dashboard.css','lib/mes-dashboard-api.ts','tests/mes-dashboard.mjs']).modules,['mes']);
+  assert.deepEqual(selectTests(['lib/pmc-accessory-sync.ts']).modules,['mes','planning']);
   assert.deepEqual(selectTests(['lib/mes-pmc-metrics.ts']).modules,['mes','planning']);
   assert.deepEqual(selectTests(['app/excel-clipboard.ts']).modules,['quotes','sales']);
   assert.deepEqual(selectTests(['app/customer-followup-queue.tsx','app/customer-directory-shared.tsx']).modules,['projects','service']);

@@ -7,6 +7,7 @@ import {arCliGet,arCliPost} from '@/lib/ar-cli-api';
 import {processWorkspaceGet,processWorkspacePost} from '@/lib/process-workspace-api';
 import {quoteRequestGet,quoteRequestPost,quoteRequestTasks} from '@/lib/quote-request-api';
 import {productionWorkspaceGet,productionWorkspacePost} from '@/lib/production-workspace-api';
+import {accessoryReadKinds,accessoryData,saveAccessoryTracking} from '@/lib/pmc-accessory-api';
 import {mesAdminPost,mesDashboardGet,mesDashboardPost,mesReadKinds} from '@/lib/mes-dashboard-api';
 import {readDeliveryDateEvidence} from '@/lib/delivery-date-evidence';
 import {deliveryDashboardExport} from '@/lib/delivery-dashboard-export';
@@ -120,6 +121,7 @@ const scopedReadKinds:Record<string,readonly string[]>={
  'customer-price-archive':['member','customer_account','customer_quote_access',...priceArchiveReadKinds],
  'customer-price-archive-team':[...teamDirectoryReadKinds,...priceArchiveReadKinds],
  'customer-project-data':[...teamDirectoryReadKinds,'customer_project','customer_project_team','customer_project_assignment_roster','customer_project_item','customer_project_round','customer_project_communication','customer_project_task','customer_project_collaboration_task','customer_project_followup','customer_project_drawing','customer_project_confirmation','customer_project_quote_link','customer_project_sample','customer_project_dispatch','customer_project_feedback','customer_project_handover','customer_project_attachment','customer_quote','customer_quote_revision'],
+ 'pmc-accessories-data':accessoryReadKinds,
  'mes-dashboard-data':mesReadKinds,
  'acetate-materials':['member','acetate_material_catalog'],
  'acetate-material-image':['member','acetate_material_catalog'],
@@ -399,6 +401,7 @@ export async function GET(req:Request,ctx:Context){try{
  response.headers.set('X-Workspace-Revision',String(s.revision));return response;
 }catch(e){return failure(e);}}
 async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Member){
+ if(action==='pmc-accessories-data')return json(await accessoryData(req,s,m));
  const mesDashboard=await mesDashboardGet(action,req,s,m);if(mesDashboard)return mesDashboard;
  const adminManagement=await adminManagementGet(action,req,s,m);if(adminManagement)return adminManagement;
  const tools=await workspaceToolsGet(action,req,s,m);if(tools)return tools;
@@ -437,6 +440,7 @@ export async function POST(req:Request,ctx:Context){try{
    return response;
   });
  }
+ if(action==='pmc-accessory-followup')return await saveAccessoryTracking(req);
  if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
  if(action==='mes-admin-query')return await mesAdminPost(req);
  if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s));}

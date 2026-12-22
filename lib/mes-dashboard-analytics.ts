@@ -26,10 +26,16 @@ export type MesTimeCoverage = {
 export function mesInboundSummary(pmc: MesDashboardData['pmc'], workorders: readonly MesRow[]) {
   const byKey = new Map(pmc?.orders.map(order => [order.key, order]));
   const linked = new Map<string, string[]>();
-  const unmatched: MesRow[] = [];
+  const unmatched: MesRow[] = [], accessories: MesRow[] = [];
   for (const row of workorders) {
     const no = mesText(row.workorderNo);
     const key = pmc && Object.hasOwn(pmc.links, no) ? pmc.links[no] : undefined;
+    if (pmc?.accessoryLinks && Object.hasOwn(pmc.accessoryLinks, no)) {
+      accessories.push({workorders:no,orderNo:pmc.accessoryLinks[no],customerCode:mesText(row.customerNo),
+        material:mesText(row.materialDesc),unit:mesText(row.unit),planQty:mesNumber(row.planQty)});
+      // 混合订单仍保留其原有成品关联。独立配件不进入按副统计的异常队列。
+      if (!key || !byKey.has(key)) continue;
+    }
     if (!key || !byKey.has(key)) {
       const reasons = pmc?.unmatchedReasons;
       unmatched.push({customerCode: mesText(row.customerNo), orderNo: '', workorders: no,
@@ -55,7 +61,7 @@ export function mesInboundSummary(pmc: MesDashboardData['pmc'], workorders: read
   }
   ready.sort((a, b) => Number(b.shortage) - Number(a.shortage));
   return {
-    orders, ready, pending: [...pending, ...unmatched], unknownOrders: pending.length, unmatched: unmatched.length,
+    orders, ready, accessories, pending: [...pending, ...unmatched], unknownOrders: pending.length, unmatched: unmatched.length,
     total: ready.length && Number.isSafeInteger(total) ? total : null,
   };
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import {useCallback,useMemo,useState,type ReactNode} from 'react';
+import {PmcAccessoriesPanel} from './pmc-accessories-panel';
 import {ArrowUpRight} from 'lucide-react';
 import {DashboardGrid, Kpi, MonthChart, fmt,  useDashboardLayout, dashboardWidgets, HealthChart, rankList} from './dashboard-grid';
 import {Button} from '@/components/ui/button';
@@ -55,6 +56,7 @@ type OrderCard = {
 
 const widgets = dashboardWidgets({
   kpis: ['核心健康指标 KPI', 12],
+  accessories: ['配件订单跟进', 12],
   month: ['交期月负荷分布（V 列）', 7],
   health: ['交期健康占比（U 列）', 5],
   stage: ['当前工序瓶颈排行', 6],
@@ -313,6 +315,7 @@ export function PmcDashboardPanel({data, onNavigate}: {data: Data; onNavigate?: 
   const renderRankList = rankList(unit, false);
 
   function renderWidgetBody(id: WidgetId): ReactNode {
+    if (id === 'accessories') return <PmcAccessoriesPanel actorId={data.me.id} onNavigate={onNavigate}/>;
     if (id === 'kpis') {
       return (
         <div className="pmc-dash-kpis">

@@ -42,6 +42,7 @@ for(const role of roles){
   const planningPages=groups.find(group=>group.id==='planning').children.map(item=>item.id);
   assert.equal(planningPages[planningPages.indexOf('pmc')+1],'finished-outsourcing','Finished outsourcing follows the PMC schedule');
   assert(!groups.find(group=>group.id==='production').children.some(item=>item.id==='finished-outsourcing'));
+  assert.equal(planningPages[planningPages.indexOf('finished-outsourcing')+1],'pmc-accessories');
   assert.equal(planningPages[planningPages.indexOf('pmc-dashboard')+1],'dashboard','The delivery dashboard is a direct submenu after the PMC scheduling dashboard');
  assert(!groups.find(group=>group.id==='warehouse').children.some(item=>item.id==='process-packaging'));
  for(const [view,department] of [['supplier-semifinished','semifinished-outsourcing'],['supplier-semifinished-plastic','semifinished-outsourcing'],['supplier-plating','plating-outsourcing'],['supplier-outsourcing','production'],['finished-outsourcing','planning']])assert.equal(nav.departmentWorkspaceBreadcrumb(groups,view).departmentId,department,'Each outsourcing route has its own intended workspace');

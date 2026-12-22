@@ -31,7 +31,7 @@ const departmentRouteOrder:Record<WorkspaceDepartmentId,readonly string[]>={
  sales:['customers','customer-followup-queue','customer-projects','process-rfq','sales','customer-quotes','sales-order-entry','customer-price-archive','mail','whatsapp','communications'],
  service:['service','order-confirmations','factory-orders','kingdee-sales','process-complaint','completed'],
  engineering:['ie-quotes','engineering-materials','engineering-drawings','process-sample','process-engineering-change'],
- planning:['production-planning','pmc-handoff','process-material-kit','pmc','finished-outsourcing','pmc-dashboard','dashboard','planning-control','orders','mine'],
+ planning:['production-planning','pmc-handoff','process-material-kit','pmc','finished-outsourcing','pmc-accessories','pmc-dashboard','dashboard','planning-control','orders','mine'],
  purchasing:['acetate-materials','supplier-workspace','supplier-pending','supplier-pending-dashboard','supplier-directory','supplier-followup','supplier-samples','supplier-kit','supplier-risk'],
  'semifinished-outsourcing':['supplier-semifinished','supplier-semifinished-plastic','process-packaging','outsourcing-catalog','outsourcing-workbooks'],
  'plating-outsourcing':['supplier-plating'],
@@ -50,6 +50,7 @@ const existingNestedRoutes=[
  {id:'service-receivables',label:'订单应收与核销',icon:'finance',parents:['finance-documents','ar-workspace']},
  {id:'project-finance',label:'项目结算',icon:'finance',parents:['finance-documents','ar-workspace']},
  {id:'payment-terms',label:'公司付款条件库',icon:'finance',parents:['customers']},
+ {id:'pmc-accessories',label:'配件订单跟进表',icon:'production',parents:['pmc']},
  {id:'pmc-dashboard',label:'PMC 排期看板',icon:'dashboard',parents:['pmc']},
 ] as const;
 
