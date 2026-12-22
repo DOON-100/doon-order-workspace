@@ -115,7 +115,7 @@ export function PmcAccessoriesPanel({actorId,onNavigate,initialFilter,orderNo}:{
   const scope=actorId+'\0'+getBusinessTeamScope();
   const [filter,setFilter]=useState<AccessoryFilter>(initialFilter&&Object.hasOwn(accessoryFilters,initialFilter)?initialFilter as AccessoryFilter:'open');
   const result=useQuery<AccessoryData>({queryKey:['pmc-accessories-data',scope],
-    queryFn:({signal})=>request('pmc-accessories-data',undefined,{signal}),gcTime:0,refetchInterval:120000});
+    queryFn:({signal})=>request('pmc-accessories-data',undefined,{signal}),gcTime:0});
   const reload=()=>void result.refetch();
   return <section className="pmc-parts" aria-label="配件订单跟进">
     <div className="parts-line"><strong>{onNavigate?'配件交付与生产进度':'金蝶销售明细 · MES 生产工单'}</strong>
