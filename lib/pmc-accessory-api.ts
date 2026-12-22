@@ -6,7 +6,8 @@ import {canonical,joinAccessories,type AccessoryData,type AccessoryLine,type Acc
 import {mesDate,type MesRow} from './mes-dashboard';
 import {mesBinding,mesConfiguration} from './mes-dashboard-client';
 import {canViewMesDashboard} from './mes-admin-pages';
-import {businessTeamData,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
+import {groupByKey} from './mes-dashboard-analytics';
+import {requireBusinessTeamScope,filterBusinessTeamRows} from './business-team-scope';
 import {sha256Json} from './sha256';
 import {today} from './ledger';
 
@@ -32,15 +33,9 @@ export function accessoryLinks(s:State,work:MesRow[]){
 
 function visibleLines(s:State,m:Member,req:Request,lines:AccessoryLine[]){
   if(!canViewMesDashboard(m)||m.role==='supplier')throw new AppError('没有配件跟进表权限。',403);
-  const team=req.headers.get('X-Workspace-Team')?.trim()||'';
-  if(team&&team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team))
-    throw new AppError('业务组不在可见范围。',403);
+  const team=requireBusinessTeamScope(req,s,m);
   if(!team&&readsAllOrders(m))return lines;
-  const byCode=new Map<string,CustomerAccount[]>();
-  for(const c of all(s,'customer_account') as CustomerAccount[]){
-    const key=canonical(c.customerCode),matches=byCode.get(key)??[];
-    matches.push(c);byCode.set(key,matches);
-  }
+  const byCode=groupByKey(all(s,'customer_account') as CustomerAccount[],c=>canonical(c.customerCode));
   const rows=lines.flatMap(line=>{
     const matches=byCode.get(line.customer)??[];
     const customer=matches.length===1?matches[0]:undefined;

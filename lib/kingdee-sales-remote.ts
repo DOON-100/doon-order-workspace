@@ -1,5 +1,5 @@
 import {AppError} from './store';
-import {kingdeeSalesRequest,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
+import {eachSalesOrder,kingdeeSalesRequest,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
 import {finishedSalesCode,salesLineAmounts} from './kingdee-sales-core';
 import type {KingdeeSalesDraft} from './kingdee-sales-types';
 
@@ -8,18 +8,9 @@ const enabled=(value:unknown)=>value===true||value===1||value==='1';
 const on=(value:unknown)=>value===true||value===1||value==='1'||value==='true';
 const off=(value:unknown)=>value===false||value===0||value==='0'||value==='false';
 export async function assertNoRemoteSalesOrder(config:KingdeeConfig,billNo:string,signal:AbortSignal){
- const query={bill_no:billNo,page_size:'100',bill_status:'',bill_close_state:'',io_status:'',real_io_status:''};
- const read=async(page:number)=>{
-  const data=await kingdeeSalesRequest(config,'salesList',{...query,page:String(page)},signal),pages=Number(data.total_page),count=Number(data.count);
-  if(!Array.isArray(data.rows)||!Number.isSafeInteger(pages)||pages<0||pages>30||!Number.isSafeInteger(count)||count<0||count>3000||Number(data.page)!==page)throw new AppError('金蝶已有订单查询分页不完整，不能证明单据不存在。',502);
-  return {rows:data.rows.map(object),pages,count};
- };
- const first=await read(1),ids=new Set<string>();
- const collect=(rows:Json[])=>{for(const row of rows){const id=sourceId(row.id);if(ids.has(id))throw new AppError('金蝶订单分页含重复记录，须重新核查。',502);ids.add(id);if(sourceText(row.bill_no).trim().toLowerCase()===billNo.trim().toLowerCase())throw new AppError('金蝶已存在相同单据编号；系统禁止覆盖或再建，请先核查原订单。',409);}};
- collect(first.rows);
- for(let page=2;page<=first.pages;page++){const next=await read(page);if(next.pages!==first.pages||next.count!==first.count)throw new AppError('金蝶订单列表在核查期间变化，本次未上传。',409);collect(next.rows);}
- if(ids.size!==first.count)throw new AppError('金蝶订单列表数量核对不一致，本次未上传。',409);
- const check=await read(1);if(check.pages!==first.pages||check.count!==first.count||JSON.stringify(check.rows.map(v=>[v.id,v.bill_no]))!==JSON.stringify(first.rows.map(v=>[v.id,v.bill_no])))throw new AppError('金蝶订单列表在核查期间变化，本次未上传。',409);
+ await eachSalesOrder(q=>kingdeeSalesRequest(config,'salesList',q,signal),{bill_no:billNo},row=>{
+  if(sourceText(row.bill_no).trim().toLowerCase()===billNo.trim().toLowerCase())throw new AppError('金蝶已存在相同单据编号；系统禁止覆盖或再建，请先核查原订单。',409);
+ },30);
 }
 async function namedMaster(config:KingdeeConfig,operation:'unit'|'currency'|'employee',name:string,signal:AbortSignal){
  const matches:Json[]=[],seen=new Set<string>();

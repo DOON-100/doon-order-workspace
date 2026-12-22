@@ -1,4 +1,5 @@
-import {mesDate,mesFinished,mesNumber,mesParentWorkorderNo,mesText,type MesRow} from './mes-dashboard';
+import {groupByKey,groupQuantitiesByUnit,sumKnown} from './mes-dashboard-analytics';
+import {mesKey as canonical,mesDate,mesFinished,mesNumber,mesParentWorkorderNo,mesText,type MesRow} from './mes-dashboard';
 
 export type AccessoryLine={
   id:string; orderNo:string; customer:string; material:string; name:string; unit:string;
@@ -14,7 +15,7 @@ export type AccessoryRow=AccessoryLine&{
 export type AccessoryData={
   rows:AccessoryRow[]; editable:boolean; checkedAt:string; message:string; today:string; mesAt:string;
 };
-export const canonical=(x:unknown)=>mesText(x).normalize('NFKC').trim().toUpperCase();
+export {canonical};
 export const accessoryOrder=(w:MesRow)=>canonical(w.salesorderNo)||mesParentWorkorderNo(canonical(w.workorderNo),w.customerNo);
 export function isAccessoryWork(w:MesRow){
   return /^PJ-/.test(canonical(w.materialSpec))||canonical(w.materialDesc).includes('配件');
@@ -28,23 +29,14 @@ function exactMaterial(line:AccessoryLine,w:MesRow){
 }
 const minus=(a:number,b:number)=>Math.max(0,Number((a-b).toFixed(8)));
 export function joinAccessories(lines:AccessoryLine[],workorders:MesRow[],notes:Map<string,AccessoryNote>){
-  const groups=new Map<string,AccessoryLine[]>(),jobs=new Map<string,AccessoryJob[]>();
   const key=(customer:string,order:string,unit:string)=>JSON.stringify([canonical(customer),canonical(order),canonical(unit)]);
-  for(const line of lines){
-    const k=key(line.customer,line.orderNo,line.unit);
-    const group=groups.get(k)??[];
-    group.push(line);
-    groups.set(k,group);
-  }
-  const seen=new Set<string>(),duplicates=new Set<string>();
-  for(const w of workorders){
-    const no=mesText(w.workorderNo);
-    if(seen.has(no))duplicates.add(no);
-    seen.add(no);
-  }
-  for(const w of workorders){
+  const groups=groupByKey(lines,line=>key(line.customer,line.orderNo,line.unit));
+  const jobs=new Map<string,AccessoryJob[]>();
+  for(const batch of groupByKey(workorders,w=>mesText(w.workorderNo)).values()){
+    if(batch.length!==1)continue;
+    const w=batch[0];
     const no=mesText(w.workorderNo),parent=accessoryOrder(w);
-    if(!no||duplicates.has(no)||!parent||!w.customerNo||!w.unit)continue;
+    if(!parent||!w.customerNo||!w.unit)continue;
     const group=groups.get(key(mesText(w.customerNo),parent,mesText(w.unit)));
     const matches=group?.filter(line=>exactMaterial(line,w));
     if(!matches||matches.length!==1)continue;
@@ -55,9 +47,7 @@ export function joinAccessories(lines:AccessoryLine[],workorders:MesRow[],notes:
   }
   return lines.map((line):AccessoryRow=>{
     const matched=jobs.get(line.id)??[];
-    const sum=(field:'planned'|'completed')=>matched.length&&matched.every(j=>j[field]!==null)
-      ?matched.reduce((total,j)=>total+j[field]!,0):null;
-    const planned=sum('planned'),completed=sum('completed');
+    const planned=sumKnown(matched.map(j=>j.planned)),completed=sumKnown(matched.map(j=>j.completed));
     return {...line,jobs:matched,planned,completed,productionDue:planned===null||completed===null?null:
       matched.reduce((total,j)=>total+minus(j.planned!,j.completed!),0),
       tracking:notes.get(line.id)??{version:0,owner:'',expected:'',note:''}};
@@ -85,8 +75,9 @@ export function accessoryMatches(r:AccessoryRow,filter:AccessoryFilter,today:str
 export function accessoryTotals(rows:AccessoryRow[],today:string){
   const pick=(filter:AccessoryFilter)=>rows.filter(r=>accessoryMatches(r,filter,today));
   const orders=(filter:AccessoryFilter)=>new Set(pick(filter).map(r=>JSON.stringify([r.customer,r.orderNo]))).size;
-  const units=new Map<string,number>();
-  for(const r of pick('open'))if(r.remaining!==null)units.set(r.unit,Number(((units.get(r.unit)||0)+r.remaining).toFixed(8)));
+  const units=groupQuantitiesByUnit(pick('open').filter(r=>r.remaining!==null).map(r=>({
+    unit:r.unit,planQty:r.quantity,doneQty:r.shipped,shortageQty:r.remaining,
+  }))).map(r=>[r.unit,r.shortageQty] as const);
   return {orders:orders('open'),jobs:pick('linked').reduce((n,r)=>n+r.jobs.length,0),late:orders('late'),
-    soon:orders('soon'),ready:pick('ready').length,verify:pick('verify').length,units:[...units]};
+    soon:orders('soon'),ready:pick('ready').length,verify:pick('verify').length,units};
 }

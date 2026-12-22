@@ -1,13 +1,8 @@
 import {clean, type CustomerAccount, type Order} from './domain';
 import {countValue, dateValue, warehouse} from './ledger';
 import {isFinishedOutsource} from './manufacturing';
-import {mesParentWorkorderNo, mesText, type MesPmcData, type MesPmcOrderMetrics, type MesRow} from './mes-dashboard';
+import {mesKey as keyOf, mesParentWorkorderNo, mesText, type MesPmcData, type MesPmcOrderMetrics, type MesRow} from './mes-dashboard';
 import {orderIdentities, orderIdentityKey} from './order-identity';
-
-function keyOf(value: unknown) {
-  const key = clean(value).toUpperCase();
-  return key === '-' || key === '—' ? '' : key;
-}
 
 type OrderGroup = {orderNo: string; customerCode: string; rows: Order[]};
 

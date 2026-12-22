@@ -1,6 +1,6 @@
 import {all,now,type Entity,type State} from './domain';
 import {commit,snapshot} from './store';
-import {kingdeeConfig,kingdeeSalesRequest,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
+import {eachSalesOrder,kingdeeConfig,kingdeeSalesRequest,object,sourceId,sourceText,type KingdeeConfig} from './kingdee-client';
 import {mesDate,mesFinished,mesNumber,type MesRow} from './mes-dashboard';
 import {accessoryOrder,canonical,isAccessoryWork,type AccessoryLine} from './pmc-accessories';
 
@@ -43,26 +43,15 @@ export function accessoryLines(bill:Json,entry:Pick<Entry,'id'|'no'|'code'>,chec
 type Read=(operation:'salesList'|'salesDetail',query:Record<string,string>)=>Promise<Json>;
 async function directory(read:Read,previous:Entry[]){
   const old=new Map(previous.map(row=>[row.id,row])),current=new Map<string,Entry>();
-  let pages=1,count=0;
-  for(let page=1;page<=pages;page++){
-    const data=await read('salesList',{page:String(page),page_size:'100',bill_status:'C',bill_close_state:'',io_status:'',real_io_status:''});
-    if(page===1){
-      pages=Number(data.total_page);count=Number(data.count);
-      if(!Number.isSafeInteger(pages)||pages<0||pages>500||!Number.isSafeInteger(count)||count<0||(!count&&previous.length))
-        throw Error('Invalid order count');
-    }
-    if(!Array.isArray(data.rows)||Number(data.page)!==page||Number(data.total_page)!==pages||Number(data.count)!==count)
-      throw Error('Sales pages changed');
-    for(const raw of data.rows){
-      const row=object(raw),id=sourceId(row.id),no=requireText(row.bill_no),code=canonical(row.customer_number);
-      if(current.has(id)||row.bill_status!=='C')throw Error('Unexpected sales row');
-      const stamp=JSON.stringify([row.bill_close_state,row.io_status,row.real_io_status,row.material_qty,row.audit_date]);
-      const prior=old.get(id);
-      current.set(id,prior&&prior.no===no&&prior.code===code&&prior.stamp===stamp
-        ?prior:{id,no,code,stamp,checkedAt:'',lines:[]});
-    }
-  }
-  if(current.size!==count)throw Error('Incomplete order list');
+  await eachSalesOrder(q=>read('salesList',q),{bill_status:'C'},(row,id)=>{
+    const no=requireText(row.bill_no),code=canonical(row.customer_number);
+    if(row.bill_status!=='C')throw Error('Unexpected sales row');
+    const stamp=JSON.stringify([row.bill_close_state,row.io_status,row.real_io_status,row.material_qty,row.audit_date]);
+    const prior=old.get(id);
+    current.set(id,prior&&prior.no===no&&prior.code===code&&prior.stamp===stamp
+      ?prior:{id,no,code,stamp,checkedAt:'',lines:[]});
+  },500);
+  if(!current.size&&previous.length)throw Error('Empty sales directory');
   return [...current.values()];
 }
 

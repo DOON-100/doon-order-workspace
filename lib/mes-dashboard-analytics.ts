@@ -194,7 +194,7 @@ export function groupByKey<T>(rows: T[], keyOf: (row: T) => string) {
   return groups;
 }
 
-function groupQuantitiesByUnit(rows: QuantityTotals[]): UnitQuantitySummary[] {
+export function groupQuantitiesByUnit(rows: QuantityTotals[]): UnitQuantitySummary[] {
   const byUnit = groupByKey(rows, row => row.unit.toUpperCase());
   return [...byUnit.values()].map(group => ({...sumQuantities(group), count: group.length}))
     .sort((a, b) => b.count - a.count || a.unit.localeCompare(b.unit));
@@ -224,7 +224,7 @@ function isoWeekKey(iso: string): string {
   return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
-function sumKnown(values: (number | null)[]): number | null {
+export function sumKnown(values: (number | null)[]): number | null {
   let sum = 0;
   for (const value of values) {
     if (value === null) return null;

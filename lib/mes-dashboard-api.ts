@@ -1,7 +1,8 @@
 import {recordOfKind,all,canRead,clean,now,newId,type State,type Entity,type Member,type CustomerAccount,type Order} from './domain';
 import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} from './store';
 import {canViewMesDashboard,isMesAdminPage} from './mes-admin-pages';
-import {filterBusinessTeamRows,businessTeamData,ungroupedBusinessTeam} from './business-team-scope';
+import {groupByKey} from './mes-dashboard-analytics';
+import {filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
 import {mesHistoryPolicy,mesHistoryBatch,mesTaskRows,mesShiftDay,type MesHistory} from './mes-dashboard-history';
 import {MesRangeError} from './mes-dashboard-client';
 import {mesReportScope} from './mes-dashboard-config';
@@ -36,16 +37,11 @@ async function saveCache(revision:number,records:Entity[],lease?:Lease){
 function checkAccess(m:Member){
  if(!canViewMesDashboard(m))throw new AppError('仅在用的内部员工账号可查看 MES 看板。',403);
 }
-function viewRows(s:State,m:Member,rows:MesRow[],team:string,accounts:CustomerAccount[]):MesRow[]{
+function viewRows(s:State,rows:MesRow[],team:string,accounts:CustomerAccount[]):MesRow[]{
  if(!team)return rows;
- if(team.length>160||team!==ungroupedBusinessTeam&&!businessTeamData(s,m).teams.some(t=>t.id===team))throw new AppError('业务小组不在可见范围内。',403);
  if(!rows.length)return [];
  const key=(v:unknown)=>mesText(v).toUpperCase();
- const byCode=new Map<string,CustomerAccount[]>();
- for(const account of accounts){
-  const code=key(account.customerCode),group=byCode.get(code);
-  if(group)group.push(account);else byCode.set(code,[account]);
- }
+ const byCode=groupByKey(accounts,account=>key(account.customerCode));
  return filterBusinessTeamRows(s,rows.map(row=>{
   const matches=byCode.get(key(row.customerNo));
   return {...row,customerId:matches?.length===1?matches[0].id:''};
@@ -55,11 +51,11 @@ async function data(s:State,m:Member,req:Request):Promise<MesDashboardData>{
  checkAccess(m);
  const {config,message}=mesConfiguration(),binding=config?await mesBinding(config):'',saved=all(s,'mes_dashboard_snapshot').find(r=>r.id===snapshotId&&r.binding===binding),status=all(s,'mes_dashboard_status').find(r=>r.id===statusId&&r.binding===binding);
  const topic=isMesAdminPage(new URL(req.url).searchParams.get('topic')||'');
- const team=topic?'':clean(req.headers.get('X-Workspace-Team')),fullScope=!team;
+ const team=topic?'':requireBusinessTeamScope(req,s,m),fullScope=!team;
  const canRefresh=!topic&&fullScope&&m.role==='admin'&&!!config;
  const accounts=all(s,'customer_account') as CustomerAccount[],orders=!topic&&saved?.workorders?.length?all(s,'order') as Order[]:[];
  const readable=orders.filter(order=>canRead(m,order));
- const workorders=viewRows(s,m,saved?.workorders||[],team,accounts),numbers=new Set(workorders.map(r=>r.workorderNo));
+ const workorders=viewRows(s,saved?.workorders||[],team,accounts),numbers=new Set(workorders.map(r=>r.workorderNo));
  const scoped=(rows:MesRow[])=>rows.filter(r=>numbers.has(r.workorderNo)).map(row=>{
   if(!('_seen' in row||'_from' in row))return row;
   const {_seen,_from,...fields}=row;
