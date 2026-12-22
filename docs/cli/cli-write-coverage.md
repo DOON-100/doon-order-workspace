@@ -36,6 +36,7 @@
 | planning | `pmc-handoff` | 有相关命令 | `sales orders`、`planning orders` | 按命令帮助核对 |
 | planning | `process-material-kit` | 有相关命令 | `warehouse records` | 按命令帮助核对 |
 | planning | `pmc` | 有相关命令 | `planning pmc`、`planning rounds` | 按命令帮助核对 |
+| planning | `finished-outsourcing` | 部分操作受限 | `operations finished` | 只验证员工侧；供应商本人动作留供应商门户，不代行 |
 | planning | `pmc-dashboard` | 页面展示，可查相关数据 | `planning pmc`、`planning orders` | 可查询已授权的 PMC 总表和订单，CLI 不提供看板写入或布局同步 |
 | planning | `dashboard` | 页面展示，可查相关数据 | `planning orders`、`system workspace` | 可查询原授权记录与固定报告；网页统计可视化不是独立CLI图表接口 |
 | planning | `planning-control` | 有相关命令 | `planning control` | 按命令帮助核对 |
@@ -63,7 +64,6 @@
 | warehouse | `shipment-followups` | 有相关命令 | `service shipments` | 按命令帮助核对 |
 | production | `department` | 有相关命令 | `operations ledger` | 按命令帮助核对 |
 | production | `supplier-outsourcing` | 有相关命令 | `purchasing outsource`、`purchasing suppliers`、`purchasing supplier-quotes` | 按命令帮助核对 |
-| production | `finished-outsourcing` | 部分操作受限 | `operations finished` | 只验证员工侧；供应商本人动作留供应商门户，不代行 |
 | production | `mes-dashboard` | 部分操作受限 | 无 | MES 看板未接入 CLI，报工和原件命令不提供看板写入或 MES 同步 |
 | production | `mes-equipment` | 网页只读 | 无 | 全部已登录的内部员工可查看全厂设备信息和三色灯 |
 | production | `mes-piecework` | 网页只读 | 无 | 全部已登录的内部员工可查看全厂生产计件 |

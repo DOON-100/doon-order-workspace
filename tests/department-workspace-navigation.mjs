@@ -40,9 +40,11 @@ for(const role of roles){
  assert.deepEqual(groups.find(group=>group.id==='semifinished-outsourcing').children.map(item=>[item.id,item.label]),[['supplier-semifinished','钛架部'],['supplier-semifinished-plastic','胶架部'],['process-packaging','包装部'],['outsourcing-catalog','外发基础资料'],['outsourcing-workbooks','外发原表与字段查询']]);
  assert.equal(nav.departmentWorkspaceBreadcrumb(groups,'process-workspace',{tab:'packaging'}).departmentId,'semifinished-outsourcing');
   const planningPages=groups.find(group=>group.id==='planning').children.map(item=>item.id);
+  assert.equal(planningPages[planningPages.indexOf('pmc')+1],'finished-outsourcing','Finished outsourcing follows the PMC schedule');
+  assert(!groups.find(group=>group.id==='production').children.some(item=>item.id==='finished-outsourcing'));
   assert.equal(planningPages[planningPages.indexOf('pmc-dashboard')+1],'dashboard','The delivery dashboard is a direct submenu after the PMC scheduling dashboard');
  assert(!groups.find(group=>group.id==='warehouse').children.some(item=>item.id==='process-packaging'));
- for(const [view,department] of [['supplier-semifinished','semifinished-outsourcing'],['supplier-semifinished-plastic','semifinished-outsourcing'],['supplier-plating','plating-outsourcing'],['supplier-outsourcing','production'],['finished-outsourcing','production']])assert.equal(nav.departmentWorkspaceBreadcrumb(groups,view).departmentId,department,'Each outsourcing route has its own intended workspace');
+ for(const [view,department] of [['supplier-semifinished','semifinished-outsourcing'],['supplier-semifinished-plastic','semifinished-outsourcing'],['supplier-plating','plating-outsourcing'],['supplier-outsourcing','production'],['finished-outsourcing','planning']])assert.equal(nav.departmentWorkspaceBreadcrumb(groups,view).departmentId,department,'Each outsourcing route has its own intended workspace');
 }
 pass('All legacy, production-planning and supplier destinations remain reachable exactly once across eight internal roles.');
 

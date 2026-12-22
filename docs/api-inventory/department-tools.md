@@ -198,7 +198,7 @@
 
 订单接收 → 齐套与排程。
 
-导航范围：`production-planning`、`pmc-handoff`、`process-material-kit`、`pmc`、`pmc-dashboard`、`dashboard`、`planning-control`、`orders`、`mine`。
+导航范围：`production-planning`、`pmc-handoff`、`process-material-kit`、`pmc`、`finished-outsourcing`、`pmc-dashboard`、`dashboard`、`planning-control`、`orders`、`mine`。
 
 | 业务对象 | 查询/读取接口 | 保存、变更及专用动作 | 字段与规则来源 |
 | --- | --- | --- | --- |
@@ -378,7 +378,7 @@
 
 工序流转 → 报工与损耗。
 
-导航范围：`department`、`supplier-outsourcing`、`finished-outsourcing`、`mes-dashboard`、`mes-equipment`、`mes-piecework`、`mes-quality`、`mes-organization`、`losses`。
+导航范围：`department`、`supplier-outsourcing`、`mes-dashboard`、`mes-equipment`、`mes-piecework`、`mes-quality`、`mes-organization`、`losses`。
 
 | 业务对象 | 查询/读取接口 | 保存、变更及专用动作 | 字段与规则来源 |
 | --- | --- | --- | --- |

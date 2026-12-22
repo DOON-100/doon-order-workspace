@@ -27,7 +27,7 @@ async function openNav(id){
  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
  const view=await item.getAttribute('data-nav-view'),tab=await item.getAttribute('data-nav-tab');
  await item.click();await page.waitForURL(url=>url.pathname==='/'+view&&(!tab||url.searchParams.get('tab')===tab));
-  await page.locator(view==='process-workspace'?'.process-list':view==='outsourcing-workbooks'?'.owb-panel':'.supplier-workspace').waitFor();
+  await page.locator(view==='process-workspace'?'.process-list':view==='outsourcing-workbooks'?'.owb-panel':view==='finished-outsourcing'?'.pmc-workbench':'.supplier-workspace').waitFor();
 }
 async function displayedReferences(expected){
  const text=await page.locator('.supplier-workspace').innerText();
@@ -65,9 +65,10 @@ try{
  await page.goto(origin+'/supplier-semifinished');await page.getByRole('button',{name:'原工序跟进',exact:true}).click();await page.locator('.supplier-workspace').waitFor();
  const names=[['purchasing','采购'],['semifinished-outsourcing','半成品外发'],['plating-outsourcing','电镀外发']];
  for(const [id,label] of names)assert.equal(await page.locator(`[data-department-id="${id}"] .department-navigation-toggle > span`).innerText(),label);
- assert.equal(await page.locator('[data-department-id]').count(),13);
+ assert.equal(await page.locator('[data-department-id]').count(),12);
  assert.equal(await page.locator('[data-department-id="purchasing"] [data-nav-id="supplier-semifinished"]').count(),0);
- assert.equal(await page.locator('[data-department-id="production"] [data-nav-id="finished-outsourcing"]').count(),1);
+ assert.equal(await page.locator('[data-department-id="planning"] [data-nav-id="finished-outsourcing"]').count(),1);
+ assert.equal(await page.locator('[data-department-id="production"] [data-nav-id="finished-outsourcing"]').count(),0);
  const departmentalItems=page.locator('[data-department-id="semifinished-outsourcing"] [data-nav-id]');
   assert.deepEqual(await departmentalItems.evaluateAll(items=>items.map(item=>({id:item.getAttribute('data-nav-id'),label:item.querySelector('span')?.textContent}))),[{id:'supplier-semifinished',label:'钛架部'},{id:'supplier-semifinished-plastic',label:'胶架部'},{id:'process-packaging',label:'包装部'},{id:'outsourcing-catalog',label:'外发基础资料'},{id:'outsourcing-workbooks',label:'外发原表与字段查询'}]);
  assert.equal(await page.locator('[data-department-id="warehouse"] [data-nav-id="process-packaging"]').count(),0);
@@ -82,10 +83,9 @@ try{
   assert((await page.locator('.production-planning-breadcrumb').innerText()).includes(label));
   assert.equal(await page.locator('.department-workspace-navigation [aria-current="page"]').getAttribute('data-nav-id'),view);
   await displayedReferences([reference]);
-  const [followupResponse]=await Promise.all([page.waitForResponse(response=>['/api/workspace/business-followup-targets','/api/workspace/business-followup-data'].includes(new URL(response.url()).pathname)),page.locator('.supplier-workspace').getByRole('button',{name:'查看记录',exact:true}).first().click()]);
-  assert.equal(followupResponse.status(),200);const followup=await followupResponse.json(),record=before.outsource.find(row=>row.reference===reference);
-  if(followup.targets)assert.deepEqual([...new Set(followup.targets.map(target=>target.recordId))],[record.id]);else assert.equal(followup.target.recordId,record.id);
-  await page.getByRole('button',{name:'关闭附件与沟通',exact:true}).click();
+  // BusinessFollowupSlot 已停用，使用同一登录会话核验各部门的附件与沟通范围。
+  const followup=await api('workspace/business-followup-targets?module='+encodeURIComponent(view)),record=before.outsource.find(row=>row.reference===reference);
+  assert.deepEqual([...new Set(followup.targets.map(target=>target.recordId))],[record.id]);
   const rows=await exportRows();assert.deepEqual(rows.map(row=>row['外发单号']),[reference]);
   await page.locator('.supplier-hero').getByRole('button',{name:'登记外发',exact:true}).click();
   const control=page.getByRole('combobox',{name:'采购外发工序',exact:true});assert.equal(await control.innerText(),defaultName);
@@ -104,7 +104,7 @@ try{
   await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
   await page.screenshot({path:path.join(root,view+'.png'),fullPage:true});
  }
- pass('钛架、胶架和电镀的列表、实际下载、附件沟通、默认工序与创建选项分别限定范围，混合凭证按范围显示且共用原件。');
+ pass('钛架、胶架和电镀的列表、实际下载、附件沟通接口、默认工序与创建选项分别限定范围，混合凭证按范围显示且共用原件。');
  await openNav('process-packaging');
  assert.equal(new URL(page.url()).searchParams.get('tab'),'packaging');
  assert.equal(await page.locator('.department-workspace-navigation [aria-current="page"]').getAttribute('data-nav-id'),'process-packaging');
@@ -120,6 +120,12 @@ try{
  const legacyRows=await exportRows();assert.equal(legacyRows.length,3);
  await page.reload();await page.locator('.supplier-workspace').waitFor();await displayedReferences(['SYNTHETIC-SEMI-OUT','SYNTHETIC-PLASTIC-OUT','SYNTHETIC-PLATE-OUT']);
  pass('旧全工序链接和未传范围的导出继续覆盖原有记录，刷新页面可直接进入。');
+ await openNav('finished-outsourcing');
+ await page.reload();await page.locator('.pmc-workbench').waitFor();
+ assert.equal(new URL(page.url()).pathname,'/finished-outsourcing');
+ assert.equal(await page.locator('[data-department-id="planning"] [aria-current="page"]').getAttribute('data-nav-id'),'finished-outsourcing');
+ assert.equal(await page.locator('.production-planning-breadcrumb span').first().innerText(),'PMC 计划');
+ pass('成品外发跟进总表从 PMC 计划进入，直接刷新后仍高亮原入口，保留原链接。');
  const after=await api('workspace/data');for(const key of ['orders','reports','members','comments','corrections','attachments','imports','exports','ledgerImports','outsource','receipts'])assert.deepEqual(after[key],before[key],key+' is unchanged by navigation and scoped reads');
  assert.deepEqual(errors,[]);pass('浏览与范围导出没有改写原记录、工序数量、账号或附件，无浏览器运行错误。');
  await fs.writeFile(path.join(root,'result.json'),JSON.stringify({checks,errors,scope:'测试环境，不含正式业务数据',at:new Date().toISOString()},null,2));console.log('Browser report: '+root);
