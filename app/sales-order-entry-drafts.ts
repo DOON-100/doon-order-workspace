@@ -71,11 +71,10 @@ function merge(rows:SavedSalesDraft[],local:Pending[],action?:Action):Result {
   const drafts=new Map(rows.map(row=>[row.id,row]))
   for (const {item} of local) {
     const current=drafts.get(item.id)
-    if (!current || draftVersion(current)===item.baseVersion) drafts.set(item.id,item)
-    else if (draftVersion(current)!==draftVersion(item)) {
-      const id=item.version || item.id+'-'+item.savedAt
-      if (!drafts.has(id)) drafts.set(id,{...item,id,baseVersion:undefined,conflictCopy:true})
-    }
+    // 其他页面已更新时，迟到的退出记录不能覆盖它或再建一份草稿。
+    if (!current || draftVersion(current)===item.baseVersion ||
+      item.remote?.synced && item.remote.id===current.remote?.id && current.remote.synced &&
+      item.remote.version>current.remote.version) drafts.set(item.id,item)
   }
   let conflict:string|undefined
   if (action && 'remove' in action) {
@@ -86,7 +85,7 @@ function merge(rows:SavedSalesDraft[],local:Pending[],action?:Action):Result {
     const {save}=action, current=drafts.get(save.id)
     if ((current && draftVersion(current))===save.baseVersion) drafts.set(save.id,save)
     else if (!current || draftVersion(current)!==draftVersion(save))
-      conflict='该草稿已在其他页面更新或删除。已保留当前表单，再次暂存可另存为新草稿。'
+      conflict='该草稿已在其他页面更新或删除，请重新打开草稿核对。'
   }
   const ordered=[...drafts.values()].reverse().sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
   const items=ordered.slice(0,salesDraftLimit)
@@ -162,7 +161,7 @@ export async function salesDrafts(scope:string,action?:Action):Promise<Result> {
 export async function saveOnExit(item:SavedSalesDraft) {
   try {writeLocal(item)} catch {
     const saved=await salesDrafts(item.scopeKey,{save:item})
-    if (saved.conflict) await salesDrafts(item.scopeKey,{save:{...item,id:draftVersion(item),baseVersion:undefined,conflictCopy:true}})
+    if (saved.conflict) throw new Error(saved.conflict)
     return
   }
   await salesDrafts(item.scopeKey)

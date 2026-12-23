@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
 import {crc32} from 'node:zlib'
+import {build} from 'esbuild'
 import {createProcessChangeHarness} from './helpers/process-change-harness.mjs'
 
 const h=await createProcessChangeHarness()
@@ -59,6 +60,121 @@ async function prepare(version,operations) {
   assert.equal(plan.version,version)
   assert.ok(plan.previewHash)
   return {plan,input:{...input,previewHash:plan.previewHash,token:randomUUID()}}
+}
+
+async function testDraftInbox() {
+  const bundle=await build({
+    stdin:{contents:"export {salesDraftInbox} from './app/sales-order-entry-sync'",resolveDir:process.cwd()},
+    bundle:true,platform:'browser',format:'esm',write:false,loader:{'.css':'empty'}
+  })
+  const {salesDraftInbox}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+  const at=day=>'2026-01-0'+day+'T00:00:00.000Z'
+  const row={teamId,customerId,id:randomUUID(),customerPo:order.customerPo,po:order.po,version:2,origin:'cli',savedAt:at(4)}
+  const other={...row,id:randomUUID(),savedAt:at(2)}
+  const link={id:row.id,version:1,synced:true}
+  const backup={teamId,customerId,id:randomUUID(),draft,remote:link,savedAt:at(1)}
+  const local={...backup,id:randomUUID(),remote:undefined,savedAt:at(3)}
+  const conflict={...backup,id:randomUUID(),conflictCopy:true,savedAt:at(5)}
+  const pending={...backup,id:randomUUID(),remote:{...link,synced:false},savedAt:at(6)}
+
+  // 同一客户的同号单据仍然分开，只有明确关联的备份与新内容共用一张卡片。
+  const cards=salesDraftInbox([other,row],[backup,local,conflict])
+  assert.deepEqual(cards.map(card=>card.savedAt),[4,3,2].map(at))
+  assert.deepEqual(cards.map(card=>[card.local?.id,card.remote?.id]),[
+    [backup.id,row.id],[local.id,undefined],[undefined,other.id]
+  ])
+  assert.equal(cards[0].remote.version,2)
+  for(const items of [[backup,pending],[pending,backup]]){
+    const merged=salesDraftInbox([row],items)
+    assert.equal(merged.length,1)
+    assert.equal(merged[0].local.id,pending.id)
+    assert.equal(merged[0].savedAt,pending.savedAt)
+  }
+  for(const changed of [{teamId:otherTeam},{customerId:'SYN-OTHER'}]){
+    assert.equal(salesDraftInbox([row],[{...pending,...changed}]).length,2)
+  }
+  // 仅在成功确认远端已删除后隐藏已保存的备份。离线和未上传的内容仍可恢复。
+  assert.equal(salesDraftInbox([],[backup]).length,1)
+  assert.equal(salesDraftInbox([],[backup],()=>false).length,1)
+  assert.deepEqual(salesDraftInbox([],[backup,pending,conflict,local],()=>true).map(card=>card.local.id),
+    [pending.id,local.id])
+}
+
+async function testDraftReconcile() {
+  const bundle=await build({entryPoints:['app/sales-order-entry-reconcile.ts'],bundle:true,platform:'browser',format:'esm',write:false})
+  const {reconcileSalesDraft:merge}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+  const id=randomUUID(),first=randomUUID(),second=randomUUID(),inserted=randomUUID(),appended=randomUUID()
+  const base={id,teamId,customerId,customer:order.customer,version:4,origin:'web',rowIds:[first,second],
+    draft:{...draft,lines:[draft.lines[0],{...line,drawing:'SYN-SECOND',pFields:{P10:'White'}}]},
+    source:{id:randomUUID(),teamId,customerId,version:2,revision:3,status:'approved'}}
+  const local=structuredClone(base),remote=structuredClone(base)
+  remote.origin='cli'
+  remote.version++
+  local.draft.order.collection='SYN-MANUAL'
+  remote.draft.order.collection='SYN-CLI'
+  remote.draft.order.qualityGrade='SYN-GRADE'
+  local.draft.lines[0].drawing=''
+  local.draft.lines[0].quantity='9'
+  remote.draft.lines[0].quantity='8'
+  remote.draft.lines[0].sourcePrice='2.20'
+  remote.draft.lines[1].image=image
+  remote.draft.note.images.push(image)
+  local.draft.note.text='SYN-USER-NOTE'
+  local.draft.zhOverrides['0:P10']='炭黑'
+  remote.draft.zhOverrides['0:P10']='深黑'
+  const result=merge(base,local,remote)
+  assert.deepEqual(result.rowIds,base.rowIds)
+  assert.equal(result.draft.order.collection,'SYN-MANUAL')
+  assert.equal(result.draft.order.qualityGrade,'SYN-GRADE')
+  assert.equal(result.draft.lines[0].drawing,'')
+  assert.equal(result.draft.lines[0].quantity,'9')
+  assert.equal(result.draft.lines[0].sourcePrice,'2.20')
+  assert.equal(result.draft.lines[1].image,image)
+  assert.equal(result.draft.zhOverrides['0:P10'],'炭黑')
+  assert.deepEqual(result.draft.note,{text:'SYN-USER-NOTE',images:[image,image]})
+  const urgent=structuredClone(remote)
+  Object.assign(urgent.draft.order,{urgent:true,deliveryDate:'2026-02-21'})
+  assert.equal(merge(base,local,urgent).draft.note.text,'SYN-USER-NOTE\n加急订单，要求出货日期：2026-02-21')
+  const removed=structuredClone(local)
+  removed.draft.note.images=[]
+  assert.equal(merge(base,removed,remote),undefined,'人工删图和 CLI 追加可能改变图片序号')
+  const changed=structuredClone(local)
+  changed.draft.lines[0].pFields.P10='Green'
+  delete changed.draft.zhOverrides['0:P10']
+  assert.equal(merge(base,changed,remote).draft.zhOverrides['0:P10'],undefined,'人工改原文后不带入 CLI 给旧原文的翻译')
+
+  local.rowIds.splice(1,0,inserted)
+  local.draft.lines.splice(1,0,{...line,drawing:'SYN-INSERTED'})
+  local.draft.zhOverrides['1:P10']='黑'
+  remote.rowIds.push(appended)
+  remote.draft.pColumns.push('P22')
+  remote.draft.lines.push({...line,image,drawing:'SYN-APPENDED',pFields:{P22:'灰色'}})
+  remote.draft.lines[1].pFields.P22='SYN-PART'
+  remote.draft.zhOverrides['1:P10']='白色'
+  remote.draft.enOverrides={'2:P22':'Grey'}
+  const original=structuredClone([base,local,remote])
+  const combined=merge(base,local,remote)
+  assert.deepEqual(combined.rowIds,[first,inserted,second,appended])
+  assert.deepEqual(combined.draft.lines.map(row=>row.drawing),['','SYN-INSERTED','SYN-SECOND','SYN-APPENDED'])
+  assert.deepEqual(combined.draft.lines.map(row=>row.image),[image,'',image,image])
+  assert.equal(combined.draft.lines[2].pFields.P22,'SYN-PART')
+  assert.deepEqual(combined.draft.pColumns,['P10','P39','P22'])
+  assert.deepEqual(combined.draft.zhOverrides,{'0:P10':'炭黑','1:P10':'黑','2:P10':'白色'})
+  assert.deepEqual(combined.draft.enOverrides,{'3:P22':'Grey'})
+  assert.deepEqual([base,local,remote],original)
+  for(const changes of [{id:randomUUID()},{teamId:otherTeam},{customerId:'SYN-OTHER'},{version:6},{version:4},
+    {origin:'web'},{source:{...remote.source,revision:4}},{source:undefined},{previous:remote.source},
+    {rowIds:[second,first,appended]},{rowIds:[first,second,inserted]},{rowIds:[first,first,appended]}]){
+    assert.equal(merge(base,local,{...remote,...changes}),undefined)
+  }
+  assert.equal(merge(base,{...local,rowIds:[first,inserted]},remote),undefined)
+  assert.equal(merge(base,{...local,rowIds:[first,inserted,randomUUID()]},remote),undefined)
+  assert.equal(merge(base,{...local,choosing:['P10']},remote),undefined)
+  assert.equal(merge(base,{...local,draft:{...local.draft,pColumns:['P39']}},remote),undefined)
+  const replaced=structuredClone(remote)
+  replaced.draft.lines[0].pFields.P10='Red'
+  replaced.draft.zhOverrides['0:P10']='红色'
+  assert.equal(merge(base,local,replaced),undefined,'不能把人工译文移到另一份原文上')
 }
 
 async function testFillByCustomerPo() {
@@ -1128,6 +1244,8 @@ try {
   await expect(409,save,{...staleInput,token:randomUUID(),version:stale.version,previous:next.row})
   assert.deepEqual(await state(),afterRevision)
   assert.deepEqual(await ok('-detail?id='+next.row.id),next)
+  await testDraftInbox()
+  await testDraftReconcile()
   await testFillByCustomerPo()
   await testLiveDrafts()
   await testProductionNumbers()

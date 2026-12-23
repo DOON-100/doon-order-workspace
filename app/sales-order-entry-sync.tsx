@@ -2,14 +2,12 @@
 
 import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Cloud,RefreshCw,Trash2} from 'lucide-react'
-import {Button} from '@/components/ui/button'
 import {clientId} from '@/lib/client-id'
 import type {SalesDraft,SalesLine} from '@/lib/sales-order-entry'
 import type {SalesEntryDraftDetail,SalesEntryDraftLive,SalesEntryDraftLiveRun,SalesEntryDraftSummary} from '@/lib/sales-order-entry-contract'
-import {dateTime,request} from './ui'
+import {request} from './ui'
 import {businessTeamFetch} from './business-team-client'
-import type {DraftOrder,SalesDraftLink} from './sales-order-entry-drafts'
+import type {DraftOrder,SalesDraftLink,SavedSalesDraft} from './sales-order-entry-drafts'
 
 type Content=DraftOrder & {teamId:string;choosing?:string[];ownerId?:string}
 type Options={
@@ -20,7 +18,7 @@ type DraftList={
   teamId:string;drafts:SalesEntryDraftSummary[];listVersion?:string
   missing?:{id:string;version:number}
 }
-const missingMessage='同步草稿已删除或不可用，已保留当前表单，请另存同步副本。'
+const missingMessage='草稿已删除或不可用，当前修改未保存。'
 type Pending=NonNullable<SalesDraftLink['pending']>
 type Images={rows:Map<string,string>;notes:string[]}
 
@@ -70,6 +68,7 @@ async function saveLeavingDraft(input:Content&{id:string;token:string;version:nu
 // 保留行的身份跟随插入、删除、撤回和重做。原位编辑生成新对象时沿用该格所在行的 ID。
 class EditingDraft {
   id?:string
+  confirmed?:SalesEntryDraftDetail
   version:number
   rowIds:string[]
   private identities=new WeakMap<SalesLine,string>()
@@ -143,8 +142,9 @@ class EditingDraft {
     signal?.throwIfAborted()
     if(this.pending!==pending)return
     if(result.id!==id||result.teamId!==value.teamId||result.customerId!==value.customerId||
-      result.version!==version+1&&!(afterToken&&result.version===version+2))throw new Error('同步结果未核实，请刷新同步草稿。')
+      result.version!==version+1&&!(afterToken&&result.version===version+2))throw new Error('保存结果未核实，请在草稿箱核对。')
     this.version=result.version
+    this.confirmed=result
     this.last=value
     this.images=savedImages(value.draft,rowIds)
     this.pending=undefined
@@ -221,7 +221,7 @@ export function useSalesDraftSync({scope,serial,content,initial,enabled,changed,
       if((e as Error).name==='AbortError')throw e
       const {status,message}=e as Error&{status?:number}
       const conflict=status===409||status===404
-      const error=conflict?'其他页面或 CLI 已更新或删除草稿，或来源版本已变更。已保留当前表单，请另存副本或核对最新版本。':message
+      const error=conflict?'草稿已在其他页面更新或删除。当前修改未保存，请重新打开草稿核对。':message
       setProgress({key,error,conflict})
       if(conflict)refresh()
       if(conflict)throw Object.assign(new Error(error),{status})
@@ -252,7 +252,7 @@ export function useSalesDraftSync({scope,serial,content,initial,enabled,changed,
     }
   },[waiting,session,status])
   return {
-    list,refresh,flush,leave,link,enabled,synced:synced(),saving:!!session.saving,
+    list,refresh,flush,leave,link,enabled,confirmed:session.confirmed,synced:synced(),saving:!!session.saving,
     error:missing?missingMessage:status?.error,conflict
   }
 }
@@ -260,7 +260,7 @@ export function useSalesDraftSync({scope,serial,content,initial,enabled,changed,
 type LiveRun=SalesEntryDraftLiveRun & {serial:number}
 type LiveOptions={
   scope:string;serial:number;sync:ReturnType<typeof useSalesDraftSync>
-  canLoad:()=>boolean;load:(item:SalesEntryDraftDetail,row:SalesEntryDraftSummary)=>void;fail:Options['fail']
+  canLoad:(row:SalesEntryDraftSummary)=>boolean;load:(item:SalesEntryDraftDetail,row:SalesEntryDraftSummary)=>void;fail:Options['fail']
 }
 export const draftPath=(row:SalesEntryDraftSummary)=>
   'sales-entry-draft?'+new URLSearchParams({id:row.id,teamId:row.teamId})
@@ -278,15 +278,14 @@ export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOpti
     return result.data
   })
   const select=useEffectEvent((runs:LiveRun[],list:DraftList)=>{
-    if(!canLoad())return
     const active=sync.link()
     const row=list.drafts.find(item=>item.origin==='cli'&&(active
       ?item.id===active.id&&item.version>active.version
       :runs.some(run=>run.serial===serial&&run.id===item.id&&run.version+1===item.version)))
-    if(row)return {row,serial}
+    if(row&&canLoad(row))return {row,serial}
   })
   const accept=useEffectEvent((item:SalesEntryDraftDetail,target:{row:SalesEntryDraftSummary;serial:number})=>{
-    if(serial!==target.serial||!canLoad()||document.hidden)return
+    if(serial!==target.serial||!canLoad(target.row)||document.hidden)return
     const {row}=target
     const link=sync.link()
     if(link&&(link.id!==row.id||link.version>=row.version))return
@@ -353,50 +352,24 @@ export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOpti
   return progress.scope===scope?progress:undefined
 }
 
-type SyncedDraftsProps={
-  sync:ReturnType<typeof useSalesDraftSync>;rows:SalesEntryDraftSummary[]
-  busy:boolean;save:()=>void;copy:()=>void
-  load:(row:SalesEntryDraftSummary)=>void;remove:(row:SalesEntryDraftSummary)=>void
-}
-export function SyncedSalesDrafts({sync,rows,busy,save,copy,load,remove}:SyncedDraftsProps){
-  const {list,refresh,enabled,saving,synced,error,conflict}=sync
-  const link=sync.link()
-  const newer=rows.find(row=>row.id===link?.id&&row.version>link.version)
-  const hint=!enabled?'选择已建档客户后，网页会自动同步未审核草稿。':
-    conflict?'当前表单未同步，已暂停自动保存。':
-    saving?'正在同步草稿…':newer?'有更新的同步版本，请核对后载入。':
-    synced?'当前草稿已同步至 v'+link?.version+'。':'已选客户，修改后将自动同步。'
-  return <section className="soe-section rounded-md border border-border" aria-label="同步草稿">
-    <header>
-      <h3><Cloud size={16}/>同步草稿 ({rows.length})</h3>
-      <span role="status">{hint} 刷新列表不会修改当前表单。</span>
-      <div className="row-actions">
-        {enabled&&conflict&&<Button size="sm" variant="outline" disabled={busy||saving} onClick={copy}>另存同步副本</Button>}
-        {enabled&&!conflict&&<Button size="sm" variant="outline" disabled={busy||saving||synced} onClick={save}>立即同步</Button>}
-        <Button size="sm" variant="outline" disabled={busy||list.isFetching} onClick={refresh}><RefreshCw/>{list.isFetching?'读取中…':'刷新同步草稿'}</Button>
-      </div>
-    </header>
-    {list.error&&<p className="error" role="alert">读取同步草稿失败。{list.error.message}</p>}
-    {enabled&&error&&<p className="error" role="status">{error}</p>}
-    {rows.length>0&&<div className="max-h-44 divide-y divide-border overflow-y-auto px-4.5">
-      {rows.map(row=>{
-        const current=link?.id===row.id&&link.version===row.version
-        const name=row.po||row.customerPo||row.customer
-        return <div key={row.id} className="row-actions justify-between py-2">
-          <div className="min-w-0 wrap-anywhere">
-            <strong>{row.customer} · {row.po||'未填生产单号'}</strong>　{row.orderType||'未选类别'} · {row.lineCount} 行
-            {row.customerPo&&<div>客户单号　{row.customerPo}</div>}
-            <div className="text-xs text-muted-foreground">{row.origin==='cli'?'CLI':'网页'} · v{row.version} · {dateTime(row.savedAt)}</div>
-          </div>
-          <div className="row-actions">
-            <Button size="xs" variant="outline" disabled={busy||saving||current} onClick={()=>load(row)}>
-              {current?'当前版本':link?.id===row.id?'载入新版':'载入草稿'}
-            </Button>
-            <Button size="icon-xs" variant="ghost" aria-label={'删除同步草稿 '+name} disabled={busy||saving}
-              onClick={()=>remove(row)}><Trash2/></Button>
-          </div>
-        </div>
-      })}
-    </div>}
-  </section>
+type InboxItem={savedAt:string;remote?:SalesEntryDraftSummary;local?:SavedSalesDraft}
+
+export function salesDraftInbox(rows:SalesEntryDraftSummary[],items:SavedSalesDraft[],canConfirmMissing?:(item:SavedSalesDraft)=>boolean){
+  const linked=new Map<string,InboxItem>()
+  for(const remote of rows)linked.set(remote.id,{remote,savedAt:remote.savedAt})
+  const separate:InboxItem[]=[]
+  for(const local of items){
+    // 只按同一份草稿的标识关联，同号的不同草稿不能合并。
+    const entry=linked.get(local.remote?.id??local.id)
+    if(!entry&&local.remote?.synced&&canConfirmMissing?.(local))continue
+    if(!entry?.remote||entry.remote.teamId!==local.teamId||entry.remote.customerId!==local.customerId){
+      separate.push({local,savedAt:local.savedAt})
+      continue
+    }
+    if(local.conflictCopy)continue
+    if(entry.local&&!entry.local.remote?.synced&&(local.remote?.synced||entry.local.savedAt>=local.savedAt))continue
+    entry.local=local
+    if(local.savedAt>entry.savedAt)entry.savedAt=local.savedAt
+  }
+  return [...linked.values(),...separate].sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
 }

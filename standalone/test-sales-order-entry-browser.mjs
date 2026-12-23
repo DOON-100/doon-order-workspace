@@ -95,6 +95,33 @@ async function waitForPageState(context,teamId,match) {
   assert.fail('授权开单页面未在限时内同步预期状态')
 }
 
+const draftInbox=tab=>tab.getByRole('region',{name:'草稿箱',exact:true})
+const draftCards=tab=>draftInbox(tab).locator('.soe-draft-card')
+async function assertNoDraftCopy(tab) {
+  assert.equal(await tab.getByRole('button',{name:/另存|副本/}).count(),0)
+  assert.doesNotMatch(await draftInbox(tab).innerText(),/另存|副本/)
+}
+
+async function draftCard(tab,reference,editing=false) {
+  const card=draftCards(tab).filter({hasText:reference})
+  const resume=card.getByRole('button',{name:editing?'正在填写':'继续填写',exact:true})
+  await resume.waitFor()
+  assert.equal(await draftInbox(tab).count(),1)
+  assert.equal(await card.count(),1,'同一份草稿只能显示一次')
+  assert.equal(await tab.getByRole('region',{name:'同步草稿'}).count(),0)
+  assert.equal(await tab.getByRole('button',{name:/^(立即同步|手动同步|载入草稿|载入新版|刷新同步草稿)$/}).count(),0)
+  assert.equal(await card.getByRole('button',{name:'预览',exact:true}).count(),1)
+  assert.equal(await card.getByRole('button',{name:/^删除草稿/}).count(),1)
+  if(editing)assert(await resume.isDisabled())
+  return card
+}
+
+async function continueDraft(tab,reference) {
+  const card=await draftCard(tab,reference)
+  await card.getByRole('button',{name:'继续填写',exact:true}).click()
+  return draftCard(tab,reference,true)
+}
+
 async function checkFirstExit(sales) {
   const context=await browser.newContext({storageState:await sales.storageState()})
   const tab=await context.newPage()
@@ -120,6 +147,7 @@ async function checkFirstExit(sales) {
   const reopened=await context.newPage()
   await reopened.goto(origin+'/sales-order-entry')
   await waitForPageState(sales,teamId,p=>p.drafts.some(d=>d.remoteId===id&&d.version===version&&d.status==='synced'))
+  await draftCard(reopened,customerPo)
   assert.deepEqual((await find()).target,{id,version})
   await context.close()
   await api(sales,'workspace/sales-entry-draft-delete',{teamId,id,version,token:randomUUID()})
@@ -159,9 +187,17 @@ async function checkImmediateExit(sales,scenario) {
     await api(sales,'workspace/sales-entry-draft-save',{id:target.id,teamId,customerId,version:1,token:randomUUID(),rowIds,draft})
   }
   await tab.goto(origin+'/sales-order-entry')
-  const selected=tab.locator('section[aria-label="同步草稿"] div.row-actions').filter({hasText:customerPo})
-  await selected.getByText('载入草稿',{exact:true}).click()
-  await selected.getByText('当前版本',{exact:true}).waitFor()
+  if(scenario==='simple'){
+    const selected=await draftCard(tab,customerPo)
+    await selected.getByRole('button',{name:'预览',exact:true}).click()
+    const preview=tab.getByRole('dialog',{name:/草稿预览/})
+    await preview.getByText('SYN-KEEP',{exact:true}).waitFor()
+    await preview.getByRole('button',{name:'继续填写',exact:true}).waitFor()
+    await tab.keyboard.press('Escape')
+    await preview.waitFor({state:'hidden'})
+    assert.deepEqual((await api(sales,'workspace/sales-entry-draft-find',lookup)).target,{id:target.id,version:1})
+  }
+  await continueDraft(tab,customerPo)
   const cell=field=>tab.locator('.soe-editor [data-soe-row="0"] [data-field="'+field+'"] :is(input,textarea)[aria-label]')
   if(pending){
     // 上一笔已在服务端提交，网页还没拿到回执。让下一笔离页保存走真实网络。
@@ -204,15 +240,14 @@ async function checkImmediateExit(sales,scenario) {
   if(scenario==='simple'){
     const another=await context.newPage()
     await another.goto(origin+'/sales-order-entry')
-    const list=another.locator('section[aria-label="同步草稿"]')
-    await list.locator('div.row-actions').filter({hasText:customerPo}).getByText('载入草稿',{exact:true}).click()
-    await list.getByText('当前版本',{exact:true}).waitFor()
+    await continueDraft(another,customerPo)
     await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:remote.version,token:randomUUID()})
-    await list.getByRole('button',{name:'另存同步副本'}).waitFor({timeout:10000})
+    await another.getByRole('status').filter({hasText:'草稿已删除或不可用'}).waitFor({timeout:10000})
+    await assertNoDraftCopy(another)
     await waitForPageState(sales,teamId,p=>p.current?.remoteId===target.id&&p.current.status==='conflict')
     assert.equal(await another.locator('.soe-editor [data-soe-row="0"] [data-field="drawing"] :is(input,textarea)[aria-label]').inputValue(),line.drawing)
     assert.equal((await api(sales,'workspace/sales-entry-draft-find',lookup)).matches.length,0)
-    console.log('PASS 另一端关闭草稿，活动标签页提示冲突并保留内容，未重建草稿')
+    console.log('PASS 另一端删除草稿，活动标签页提示不可用并保留内容，未重建草稿或提供另存入口')
   }
   await context.close()
   if(scenario!=='simple')await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:remote.version,token:randomUUID()})
@@ -260,6 +295,7 @@ async function checkNewLiveDraft(sales) {
   assert.equal(saved.changed,63)
   assert.equal(saved.skipped,0)
   await checkFillProgress(tab,saved,lines.length)
+  await draftCard(tab,lookup.customerPo,true)
   // 进度显示完成时直接读取整表，不能等待逐格更新。
   const values=await tab.locator('.soe-editor tbody [data-soe-row]').evaluateAll((rows,fields)=>
     rows.map(row=>fields.map(field=>row.querySelector('[data-field="'+field+'"] :is(input,textarea)[aria-label]').value)),
@@ -290,8 +326,9 @@ async function checkNewLiveDraft(sales) {
   assert.equal(result.version,2)
   assert.equal(result.changed,1)
   assert.equal(result.skipped,3)
-  await tab.getByText(/当前草稿已同步至 v2/).waitFor()
+  await waitForPageState(sales,teamId,p=>p.current?.remoteId===target.id&&p.current.version===2&&p.current.status==='synced')
   await checkFillProgress(tab,result,lines.length)
+  await draftCard(tab,lookup.customerPo,true)
   assert.equal(await field('color',1).inputValue(),'SYN-SECOND')
   assert.equal(await field('drawing',1).inputValue(),'SYN-LIVE-1')
   assert(await product.getAttribute('src')===productImage)
@@ -299,9 +336,10 @@ async function checkNewLiveDraft(sales) {
   console.log('PASS 批量填写带产品图和备注图后网页自动显示原图，重复补图跳过已有图片')
   assert.equal((await api(sales,draftPath)).version,2)
   const add={...lookup,id:target.id,version:2,operations:[
-    {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'color',value:'SYN-CLI-COLOR'}
+    {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'color',value:'SYN-CLI-COLOR'},
+    {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'remark',value:'SYN-CLI-REMARK'}
   ]}
-  // 让新版回读晚于人工键入，验证不能用请求发出时的“表单干净”覆盖当前输入。
+  // 暂停网页回读。CLI 已写入颜色和备注，人工随后只修改颜色。
   let release
   const hold=new Promise(resolve=>{release=resolve})
   const reading=new Promise(resolve=>tab.route('**/api/workspace/sales-entry-draft?*',async route=>{
@@ -310,20 +348,35 @@ async function checkNewLiveDraft(sales) {
     await route.continue()
   },{times:1}))
   const plan=await api(sales,'workspace/sales-entry-draft-fill-preview',add)
-  await api(sales,'workspace/sales-entry-draft-fill-apply',{...add,previewHash:plan.previewHash,token:randomUUID()})
+  const third=await api(sales,apply,{...add,previewHash:plan.previewHash,token:randomUUID()})
+  assert.equal(third.version,3)
+  assert.equal(third.changed,2)
   await Promise.race([reading,delay(10000).then(()=>{throw Error('未自动读取 CLI 新版')})])
-  await field('color').fill('SYN-HUMAN-COLOR')
-  await field('color').blur()
-  release()
-  await tab.getByRole('button',{name:'另存同步副本'}).waitFor()
+  try{
+    await field('color').fill('SYN-HUMAN-COLOR')
+    await field('color').blur()
+  }finally{release()}
+  await waitForPageState(sales,teamId,p=>p.current?.remoteId===target.id&&p.current.version===4&&p.current.status==='synced')
+  await draftCard(tab,lookup.customerPo,true)
+  await assertNoDraftCopy(tab)
   assert.equal(await field('color').inputValue(),'SYN-HUMAN-COLOR')
-  const newer=await api(sales,draftPath)
-  assert.equal(newer.draft.lines[0].color,'SYN-CLI-COLOR')
-  assert.equal(newer.version,3)
+  assert.equal(await field('remark').inputValue(),'SYN-CLI-REMARK')
+  const newer=await api(sales,draftPath+'&view=cells')
+  assert.equal(newer.version,4)
+  assert.deepEqual(newer.rowIds,current.rowIds)
+  assert.equal(newer.draft.lines[0].color,'SYN-HUMAN-COLOR')
+  assert.equal(newer.draft.lines[0].remark,'SYN-CLI-REMARK')
+  const key='lines.'+current.rowIds[0]+'.'
+  assert.equal(newer.cellMeta[key+'color'].origin,'web')
+  assert.equal(newer.cellMeta[key+'color'].version,4)
+  assert.equal(newer.cellMeta[key+'remark'].origin,'cli')
+  assert.equal(newer.cellMeta[key+'remark'].version,3)
   assert.deepEqual(errors,[])
   await context.close()
-  await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:3,token:randomUUID()})
-  console.log('PASS CLI 填完网页自动展示整表，逐批显示填写格数、保留格数和总行数，回读期间新增的人工输入保留并提示冲突')
+  const {matches}=await api(sales,'workspace/sales-entry-draft-find',lookup)
+  assert.deepEqual(matches.map(({id,version})=>({id,version})),[{id:target.id,version:4}])
+  await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:newer.version,token:randomUUID()})
+  console.log('PASS CLI 填完网页自动展示整表和进度，回读期间人工改色自动保存到同一份草稿，保留 CLI 备注和各格来源')
 }
 
 async function pasteInPlace(input,text,html) {
@@ -1117,7 +1170,7 @@ try {
   await pick('客户',customerCode)
   await waitForPo(samplePrefix+'040')
   console.log('PASS 切换样板与大货时自动预填随类别变化，手填单号保持不变，切换客户按类别重新预填')
-  // 草稿区：填表到一半直接切走自动存草稿 -> 返回顶部可见可预览可继续编辑 -> 最多保留 3 份 -> 可删除
+  // 同一单据从当前表单、离页备份和 CLI 查看时仍是同一份草稿。
   const draftPo=prefix+'0052'
   await po.fill(draftPo)
   await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
@@ -1147,7 +1200,9 @@ try {
   assert.equal(form.draft.note.text,'退出自动暂存备注')
   assert(form.remoteId&&form.version>0)
   await cell(0,'P10').blur()
-  await panel.getByRole('region',{name:'同步草稿'}).locator('header').screenshot({path:path.join(artifacts,'sync-header.png')})
+  const draftBox=draftInbox(page),cards=draftCards(page)
+  await draftCard(page,draftPo,true)
+  await draftBox.locator('header').screenshot({path:path.join(artifacts,'draft-header.png')})
   // 同一表单从浏览器的往返缓存恢复后再次离开，只占用一个草稿位。
   await page.evaluate(()=>{
     for (const type of ['pagehide','pageshow']) window.dispatchEvent(new PageTransitionEvent(type,{persisted:true}))
@@ -1156,23 +1211,21 @@ try {
   await otherNav.click()
   await page.locator('[data-nav-view="sales-order-entry"][aria-current="page"]').waitFor({state:'detached'})
   await page.locator('[data-nav-view="sales-order-entry"]').first().click()
-  const draftBox=panel.locator('section.soe-drafts')
-  await draftBox.waitFor()
-  assert.equal(await draftBox.locator('.soe-draft-card').count(),1)
   const reopened=await waitForPageState(sales,pageTeam,item=>item.pageId!==activeState.pageId&&
     item.drafts.some(d=>d.po===draftPo&&d.remoteId===form.remoteId))
   const local=reopened.drafts.find(d=>d.po===draftPo)
   const personal=await readPageState(sales,pageTeam,{pageId:reopened.pageId,draftId:local.id})
   assert.deepEqual(personal.form.draft,form.draft)
   console.log('PASS 无需手动同步，网页当前表单、焦点、行号、个人草稿箱和整单备注均可按本人权限回读')
-  assert((await draftBox.textContent()).includes('1 / 3'))
-  await draftBox.getByRole('button',{name:'预览',exact:true}).first().click()
+  const linked=await draftCard(page,draftPo)
+  await linked.getByRole('button',{name:'预览',exact:true}).click()
   const draftPreview=page.getByRole('dialog')
   await draftPreview.getByText(draftPo,{exact:true}).waitFor()
   await draftPreview.getByText('DRAFT-A1',{exact:true}).waitFor()
   await draftPreview.getByText('退出自动暂存备注').waitFor()
-  await draftPreview.getByRole('button',{name:'继续编辑此草稿',exact:true}).click()
+  await draftPreview.getByRole('button',{name:'继续填写',exact:true}).click()
   await draftPreview.waitFor({state:'hidden'})
+  await draftCard(page,draftPo,true)
   await waitForPo(draftPo)
   assert.equal(await panel.getByRole('combobox',{name:'订单类别',exact:true}).inputValue(),'样板单-翻单')
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1')
@@ -1181,7 +1234,7 @@ try {
   const stale=await sales.newPage()
   stale.on('pageerror',error=>errors.push(error.message))
   await stale.goto(origin+'/sales-order-entry')
-  await stale.locator('.soe-draft-card').getByRole('button',{name:'继续编辑',exact:true}).click()
+  await continueDraft(stale,draftPo)
   const staleCell=stale.locator('.soe-editor [data-soe-row="0"] [data-field="drawing"] :is(input,textarea)[aria-label]')
   await staleCell.waitFor()
   assert.equal(await staleCell.inputValue(),'DRAFT-A1')
@@ -1189,9 +1242,9 @@ try {
   await button('暂存草稿').click()
   await editor.waitFor({state:'detached'})
   await stale.reload()
-  await stale.locator('.soe-draft-card').getByRole('button',{name:'继续编辑',exact:true}).click()
+  await continueDraft(stale,draftPo)
   assert.equal(await staleCell.inputValue(),'DRAFT-A1-NEW')
-  await draftBox.getByRole('button',{name:'继续编辑',exact:true}).click()
+  await continueDraft(page,draftPo)
   await cell(0,'drawing').fill('DRAFT-A1-LATEST')
   await button('暂存草稿').click()
   await editor.waitFor({state:'detached'})
@@ -1199,15 +1252,18 @@ try {
   await stale.locator('.sales-order-entry').getByRole('button',{name:'暂存草稿',exact:true}).click()
   await stale.getByRole('alert').filter({hasText:'其他页面'}).waitFor()
   assert.equal(await staleCell.inputValue(),'DRAFT-STALE')
+  await assertNoDraftCopy(stale)
   await stale.close()
-  await draftBox.getByRole('button',{name:'继续编辑',exact:true}).click()
+  await draftCard(page,draftPo)
+  await assertNoDraftCopy(page)
+  await continueDraft(page,draftPo)
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1-LATEST')
   console.log('PASS 未修改草稿退出不覆盖新版本，过期暂存保留当前表单并提示冲突')
   // 网页已收到填写进度，但焦点仍在表内时先保留输入，离开后自动接收已核实的版本。
-  const syncBox=panel.getByRole('region',{name:'同步草稿'})
-  await syncBox.getByText(/当前草稿已同步至 v/).waitFor()
-  const latestDraft=(await api(sales,'workspace/sales-entry-drafts')).drafts.find(row=>row.po===draftPo)
-  assert(latestDraft)
+  await draftBox.getByText('已保存',{exact:true}).waitFor()
+  const matchingDrafts=async()=> (await api(sales,'workspace/sales-entry-drafts')).drafts.filter(row=>row.po===draftPo)
+  const [latestDraft]=await matchingDrafts()
+  assert.equal(latestDraft.id,form.remoteId)
   const target={id:latestDraft.id,teamId:latestDraft.teamId,version:latestDraft.version}
   const cellsPath='workspace/sales-entry-draft?'+new URLSearchParams({id:target.id,teamId:target.teamId,view:'cells'})
   const webDraft=await api(sales,cellsPath)
@@ -1231,31 +1287,59 @@ try {
   assert.equal(await cell(0,'quantity').inputValue(),'10')
   await cell(0,'drawing').blur()
   await checkFillProgress(page,written,1)
-  await panel.getByText(/已自动同步 CLI 草稿 v/).waitFor()
+  await panel.getByText('CLI 填写完成',{exact:true}).waitFor()
+  await draftCard(page,draftPo,true)
   assert.equal(await cell(0,'quantity').inputValue(),'12')
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1-LATEST')
   assert.equal(await editor.locator('[data-soe-row="0"] [data-field="remark"] textarea').inputValue(),'SYN-CLI')
-  await button('刷新同步草稿').click()
   assert.equal((await api(sales,cellsPath)).version,target.version+1)
-  console.log('PASS 同步草稿显示 CLI 填写进度，保留人工内容和输入焦点，离开表格后自动更新')
-  // 手动暂存后自动清空当前表单，无需手动清空即可连续开第 2、3、4 份草稿，最多只保留 3 份
+  await draftBox.scrollIntoViewIfNeeded()
+  await page.screenshot({path:path.join(artifacts,'shared-draft.png'),animations:'disabled'})
+  await cell(0,'model').fill('DM-HUMAN')
+  await cell(0,'model').blur()
+  await waitForPageState(sales,pageTeam,p=>p.current?.remoteId===target.id&&
+    p.current.version>written.version&&p.current.status==='synced')
+  const checked=await api(sales,cellsPath)
+  assert.equal(checked.rowIds[0],firstId)
+  assert.equal(checked.draft.lines[0].model,'DM-HUMAN')
+  assert.equal(checked.draft.lines[0].quantity,'12')
+  assert.equal(checked.draft.lines[0].remark,'SYN-CLI')
+  assert.equal(checked.cellMeta['lines.'+firstId+'.model'].origin,'web')
+  assert.equal(checked.cellMeta['lines.'+firstId+'.remark'].origin,'cli')
+  assert.deepEqual((await matchingDrafts()).map(row=>row.id),[form.remoteId])
+  console.log('PASS 同一份草稿先由人工填写、CLI 补填、人工再修改，保留焦点、原值、行号和各格来源')
+  // 本机只保留三份，较早的在线草稿仍可直接预览、恢复和删除。
   await button('暂存草稿').click()
   await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)
-  for (const tag of ['DRAFT-B2','DRAFT-C3','DRAFT-D4']) {
+  const otherDrafts=['DRAFT-B2','DRAFT-C3','DRAFT-D4']
+  for (const tag of otherDrafts) {
     await pick('客户',customerCode)
     await pick('订单类别','大货单')
+    await panel.getByLabel('客户原 PO',{exact:true}).fill(tag)
     await start.click()
     await editor.waitFor()
     await cell(0,'drawing').fill(tag)
     await button('暂存草稿').click()
     await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)
   }
-  assert.equal(await draftBox.locator('.soe-draft-card').count(),3)
-  assert((await draftBox.textContent()).includes('3 / 3'))
-  // 删除其中一份草稿
-  await draftBox.locator('.soe-draft-card').first().getByRole('button',{name:/^删除草稿/}).click()
-  await page.waitForFunction(()=>document.querySelectorAll('section.soe-drafts .soe-draft-card').length===2)
-  console.log('PASS 草稿箱退出自动保存、顶部预览、继续编辑、最多 3 份上限淘汰及手动删除均正常')
+  await waitForPageState(sales,pageTeam,p=>p.drafts.length===3&&otherDrafts.every(tag=>p.drafts.some(d=>d.customerPo===tag)))
+  for(const tag of otherDrafts)await draftCard(page,tag)
+  const originalCard=await draftCard(page,draftPo)
+  await originalCard.getByRole('button',{name:'预览',exact:true}).click()
+  await draftPreview.getByText('DM-HUMAN',{exact:true}).waitFor()
+  await draftPreview.getByText('DRAFT-A1-LATEST',{exact:true}).waitFor()
+  await draftPreview.getByRole('button',{name:'继续填写',exact:true}).click()
+  await draftPreview.waitFor({state:'hidden'})
+  const active=await draftCard(page,draftPo,true)
+  assert.equal(await cell(0,'remark').inputValue(),'SYN-CLI')
+  await active.getByRole('button',{name:/^删除草稿/}).click()
+  const remove=page.getByRole('alertdialog')
+  await remove.getByRole('button',{name:'删除草稿',exact:true}).click()
+  await editor.waitFor({state:'detached'})
+  await originalCard.waitFor({state:'detached'})
+  assert.deepEqual(await matchingDrafts(),[])
+  for(const tag of otherDrafts)await draftCard(page,tag)
+  console.log('PASS 三份本机备份之外的同一份草稿仍可预览和继续填写，确认删除后表单关闭且 CLI 不再列出')
   await page.addInitScript(()=>{
     const open=IDBFactory.prototype.open
     IDBFactory.prototype.open=function(name,...args){
@@ -1263,40 +1347,67 @@ try {
       return open.call(this,name,...args)
     }
   })
+  // 保持工作台可加载，让草稿写入断网，覆盖仅本机三份的轮换和删除。
+  // 重载时后台补传可能早于页面级网络拦截器。每次启动脚本前就拦下保存，包括退出时的 keepalive。
+  await page.addInitScript(()=>{
+    const send=window.fetch
+    window.fetch=(input,init)=>{
+      const url=new URL(input instanceof Request?input.url:input,location.href)
+      if(sessionStorage.getItem('SYN-offline')&&url.pathname==='/api/workspace/sales-entry-draft-save')
+        return Promise.reject(new TypeError('Failed to fetch'))
+      return send(input,init)
+    }
+  })
+  await page.evaluate(()=>sessionStorage.setItem('SYN-offline','1'))
   await page.reload()
   for(const tag of ['LOCAL-1','LOCAL-2','LOCAL-3','LOCAL-4']){
     await pick('客户',customerCode)
     await pick('订单类别','大货单')
+    await po.fill(prefix+'88'+tag.at(-1))
+    await panel.getByLabel('客户原 PO',{exact:true}).fill(tag)
     await start.click()
     await cell(0,'drawing').fill(tag)
+    if(tag==='LOCAL-1')await draftBox.getByRole('button',{name:'重试',exact:true}).waitFor()
     await button('暂存草稿').click()
     await editor.waitFor({state:'detached'})
   }
   await page.reload()
-  const cards=draftBox.locator('.soe-draft-card')
-  await cards.nth(2).waitFor()
-  assert.equal(await cards.count(),3)
+  const localCards=cards.filter({hasText:'LOCAL-'})
+  await localCards.nth(2).waitFor()
+  assert.equal(await localCards.count(),3)
+  assert.equal(await localCards.filter({hasText:'LOCAL-1'}).count(),0)
+  assert(!(await api(sales,'workspace/sales-entry-drafts')).drafts.some(row=>row.customerPo?.startsWith('LOCAL-')))
   for(const [i,tag] of ['LOCAL-4','LOCAL-3','LOCAL-2'].entries()){
-    await cards.nth(i).getByRole('button',{name:'预览',exact:true}).click()
+    await localCards.nth(i).getByRole('button',{name:'预览',exact:true}).click()
     await draftPreview.getByText(tag,{exact:true}).waitFor()
     await page.keyboard.press('Escape')
     await draftPreview.waitFor({state:'hidden'})
   }
-  await cards.first().getByRole('button',{name:/^删除草稿/}).click()
-  await cards.nth(2).waitFor({state:'detached'})
+  await localCards.first().getByRole('button',{name:/^删除草稿/}).click()
+  await remove.getByRole('button',{name:'删除草稿',exact:true}).click()
+  await localCards.nth(2).waitFor({state:'detached'})
   await page.reload()
-  await cards.nth(1).waitFor()
-  assert.equal(await cards.count(),2)
-  await cards.first().getByRole('button',{name:'继续编辑',exact:true}).click()
+  await localCards.nth(1).waitFor()
+  assert.equal(await localCards.count(),2)
+  await continueDraft(page,'LOCAL-3')
   await editor.waitFor()
-  await cards.first().getByRole('button',{name:/^删除草稿/}).click()
-  await cards.nth(1).waitFor({state:'detached'})
+  await localCards.filter({hasText:'LOCAL-3'}).getByRole('button',{name:/^删除草稿/}).click()
+  await remove.getByRole('button',{name:'删除草稿',exact:true}).click()
+  await localCards.nth(1).waitFor({state:'detached'})
   assert.equal(await cell(0,'drawing').inputValue(),'LOCAL-3')
   assert(await button('清空当前草稿').isEnabled())
   await button('暂存草稿').click()
   await editor.waitFor({state:'detached'})
-  await cards.nth(1).waitFor()
-  console.log('PASS IndexedDB 不可用时仍可轮换暂存三份草稿，刷新后可预览与删除')
+  await localCards.nth(1).waitFor()
+  await page.evaluate(()=>{
+    sessionStorage.removeItem('SYN-offline')
+    window.dispatchEvent(new Event('online'))
+  })
+  await waitForPageState(sales,pageTeam,p=>['LOCAL-2','LOCAL-3'].every(tag=>
+    p.drafts.some(d=>d.customerPo===tag&&d.status==='synced')))
+  for(const tag of ['LOCAL-2','LOCAL-3'])await draftCard(page,tag)
+  assert.equal(await localCards.count(),2)
+  console.log('PASS 写入断网且 IndexedDB 不可用时可轮换三份本机备份，恢复连接后草稿箱不重复')
   await pick('客户',customerCode)
   await pick('订单类别','样板单')
   await pick('客户等级','B')
@@ -1524,11 +1635,11 @@ try {
       .map(key=>JSON.parse(localStorage.getItem(key))).find(item=>item.summary.po===stalePo)
     const {customerId,customer,po}=legacy
     const draft={...saved.draft,order:{...saved.draft.order,customer,po}}
-    const item={...saved,draft,id:'SYN-OLD-DRAFT',customerId,customerName:'',summary:{...saved.summary,customer,po}}
+    const item={...saved,draft,id:'SYN-OLD-DRAFT',remote:undefined,customerId,customerName:'',summary:{...saved.summary,customer,po}}
     localStorage.setItem(prefix+saved.scopeKey,JSON.stringify(item))
   },{stalePo,legacy})
   await page.reload()
-  await cards.filter({hasText:legacy.po}).getByRole('button',{name:'继续编辑',exact:true}).click()
+  await cards.filter({hasText:legacy.po}).getByRole('button',{name:'继续填写',exact:true}).click()
   await panel.getByRole('alert').filter({hasText:'请重新选择客户'}).waitFor()
   assert(await po.isDisabled())
   assert.equal(await customerField.inputValue(),'')
@@ -1542,7 +1653,7 @@ try {
   const updatedCode='SYNUPDATED',updatedPrefix=prefix.replace(customerCode,updatedCode)
   feed.customers=available.customers.map(c=>c.customerCode===customerCode?{...c,customerCode:updatedCode}:c)
   await page.reload()
-  await staleDraft.getByRole('button',{name:'继续编辑',exact:true}).click()
+  await staleDraft.getByRole('button',{name:'继续填写',exact:true}).click()
   await panel.getByRole('alert').filter({hasText:'请重新选择客户'}).waitFor()
   assert(await po.isDisabled())
   assert.equal(await customerField.inputValue(),'')

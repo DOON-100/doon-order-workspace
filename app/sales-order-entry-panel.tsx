@@ -26,15 +26,16 @@ import {changeSalesLines,translationSources} from './sales-order-entry-lines'
 import {SalesEntryImage,salesEntryImage,saveFile} from './sales-order-entry-image'
 import {downloads,ledgerNames,OrderPreview,PreviewTabs,previewChecks,ReviewChecks,usd,type Dictionary,type TranslateDirection} from './sales-order-entry-preview'
 import {EntryDialog,SalesFacts,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,type HistoryAction} from './sales-order-entry-history'
-import {draftVersion,hasSalesDraftContent,salesDrafts,salesDraftLimit,saveOnExit,type DraftOrder,type SavedSalesDraft,type SalesDraftLink} from './sales-order-entry-drafts'
-import {draftPath,SyncedSalesDrafts,useSalesDraftLive,useSalesDraftSync} from './sales-order-entry-sync'
+import {draftVersion,hasSalesDraftContent,salesDrafts,saveOnExit,type DraftOrder,type SavedSalesDraft,type SalesDraftLink} from './sales-order-entry-drafts'
+import {draftPath,salesDraftInbox,useSalesDraftLive,useSalesDraftSync} from './sales-order-entry-sync'
 import {SalesEntryLive} from './sales-order-entry-live'
 import {useSalesEntryPage} from './sales-order-entry-page'
 import {localSyncTarget,usePersonalDraftSync} from './sales-order-entry-personal-sync'
+import {reconcileSalesDraft} from './sales-order-entry-reconcile'
 
 type LocalOrder=DraftOrder & {
   dirty:boolean;saved?:SavedSalesDraft;approved?:SalesEntryDetail
-  initial?:SalesDraftLink;initialChoosing?:string[]
+  initial?:SalesDraftLink;initialChoosing?:string[];baseline?:SalesEntryDraftDetail
 }
 function canOpenDraft(data:SalesEntryData,item:DraftOrder,teamId:string) {
   if(teamId&&data.teamId&&teamId!==data.teamId)return false
@@ -192,7 +193,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     setCurrent(c=>{
       const updates=typeof patch==='function'?patch(c.draft):patch
       const edited={...c.draft,...updates,order:{...(updates.order||c.draft.order),reviewedAt:undefined}}
-      return {...c,...changes,initial:changes.customerId?undefined:c.initial,dirty:true,approved:undefined,draft:edited}
+      return {...c,...changes,initial:changes.customerId?undefined:c.initial,baseline:changes.customerId?undefined:c.baseline,
+        dirty:true,approved:undefined,draft:edited}
     })
   }
   function updateGlossary({glossary,glossaryVersion}:SalesEntryGlossary){
@@ -245,6 +247,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     pause:busy||!!modal||suggest&&number.isPending,fail
   })
   const link=sync.link()
+  const baseline=sync.confirmed??current.baseline
+  const blocked=useRef<{serial:number;version:number}|undefined>(undefined)
   const unsynced=sync.conflict||(hasChanges||pendingLocal||current.initial?.synced===false)&&!sync.synced
   const blank=!link&&!hasChanges&&!saved&&!customerId&&!previous&&!source&&!canSaveDraft
   const inbox=usePersonalDraftSync({scope:pageScope,ownerId,active:saved,items:visibleDrafts,data,sync,
@@ -261,14 +265,32 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   })
   const live=useSalesDraftLive({
     scope:data?.draftLive&&!listing&&!approved?syncScope:'',serial,sync,fail,
-    canLoad:()=>{
-      if(!root.current||busy||pending.current||modal||approved||listing||unsynced||sync.saving||sync.conflict)return false
-      if(!blank&&!(sync.enabled&&link?.synced))return false
+    canLoad:row=>{
+      if(!root.current||busy||pending.current||modal||approved||listing||sync.saving)return false
+      if(!blank&&(!sync.enabled||link?.id!==row.id))return false
+      if(unsynced){
+        if(!baseline||!link||baseline.id!==link.id||link.version!==baseline.version||
+          row.version!==baseline.version+1||row.origin!=='cli'||blocked.current?.serial===serial&&blocked.current.version===row.version)return false
+      }else if(!blank&&!link?.synced)return false
       // 下拉框查询、输入法组合文字和读图中的修改可能尚未传给 edit。
       return !root.current.querySelector('input:focus,textarea:focus,[contenteditable]:focus,[aria-expanded="true"][role="combobox"],[data-image-busy]')&&
         !document.querySelector('[role="dialog"][aria-modal="true"]')
     },
-    load:(item,row)=>openRemote(item,row,true)
+    load:(item,row)=>{
+      if(!unsynced)return openRemote(item,row,true)
+      if(!baseline||!link)return
+      checkRemote(item,row)
+      const merged=reconcileSalesDraft(baseline,{draft,rowIds:link.rowIds,choosing,fixedPoYear},item)
+      if(!merged){
+        blocked.current={serial,version:row.version}
+        setError('表格结构已变化，当前修改未保存，请重新打开草稿核对。')
+        return
+      }
+      changeOrder({draft:merged.draft,customerId,previous,source,saved,dirty:true,baseline:item,
+        initial:{id:item.id,version:item.version,rowIds:merged.rowIds,synced:false},
+        initialChoosing:merged.choosing,fixedPoYear:merged.fixedPoYear},true)
+      setChoosing(merged.choosing)
+    }
   })
   function snapshot(reason:SavedSalesDraft['reason']):SavedSalesDraft{
     const customerName=customer?.customer||''
@@ -281,11 +303,27 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     }
   }
   const shouldSave=hasChanges&&!approved&&canSaveDraft&&!!draftScopeKey
+  // 恢复离线草稿后，首个保存回执也要解除草稿箱对同单 CLI 补填的保护。
+  const pendingConfirmation=useEffectEvent(()=>{
+    if(!saved||saved.remote?.synced||saved.conflictCopy||saved.scopeKey!==draftScopeKey||
+      !link?.synced||!sync.enabled||busy)return
+    return snapshot(saved.reason)
+  })
+  useEffect(()=>{
+    if(!sync.synced||busy||!saved||saved.remote?.synced)return
+    const item=pendingConfirmation()
+    if(!item)return
+    void salesDrafts(item.scopeKey,{save:item}).then(result=>{
+      if(result.conflict)return
+      setSavedDrafts(rows=>rows.map(row=>row.scopeKey===item.scopeKey&&row.id===saved.id&&draftVersion(row)===draftVersion(saved)?item:row))
+      setCurrent(c=>c.saved===saved?{...c,saved:item}:c)
+    }).catch(failRead)
+  },[sync.synced,busy,saved,link?.version])
   const latest=useRef(draft)
   useLayoutEffect(()=>{latest.current=draft},[draft])
   const lastExit=useRef<{serial:number;item:SavedSalesDraft}>(undefined)
   const exit=useEffectEvent((key:string)=>{
-    if(!shouldSave||key!==draftScopeKey||busy&&!sync.saving)return
+    if(!shouldSave||key!==draftScopeKey||busy&&!sync.saving||sync.conflict)return
     const last=lastExit.current
     if(last?.serial===serial&&last.item.scopeKey===key&&last.item.draft===draft&&last.item.choosing===choosing)return
     // 两条路径都要在离开事件内启动。先分配远端 ID 和请求编号，使本机恢复能核对迟到的写入。
@@ -376,20 +414,20 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   function updateRow(row:SalesEntryRow){
     setData(d=>d&&{...d,orders:[row,...d.orders.filter(o=>o.id!==row.id)]})
   }
-  async function persistDraft(reason:SavedSalesDraft['reason'],keepOpen=false){
+  async function persistDraft(reason:SavedSalesDraft['reason']){
     let localOnly=''
     if(reason==='manual'&&sync.enabled){
       if(saved){
         const {items}=await salesDrafts(draftScopeKey)
         if(!items.some(row=>row.id===saved.id&&draftVersion(row)===draftVersion(saved))){
           setSavedDrafts(items)
-          setCurrent(c=>({...c,saved:undefined,dirty:true}))
-          throw new Error('该草稿已在其他页面更新或删除。已保留当前表单，再次暂存可另存本地副本。')
+          sync.refresh()
+          throw new Error('该草稿已在其他页面更新或删除，请重新打开草稿核对。')
         }
       }
       try{await sync.flush()}catch(e){
         const {name,status,message}=e as Error&{status?:number}
-        if(keepOpen||name==='AbortError'||status===401||status===403||status===404||status===409)throw e
+        if(name==='AbortError'||status===401||status===403||status===404||status===409)throw e
         localOnly='仅保存到此浏览器，未确认同步结果。'+message
       }
     }
@@ -397,14 +435,11 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     const {items,conflict,replaced}=await salesDrafts(draftScopeKey,{save:item})
     setSavedDrafts(items)
     if(conflict){
-      setCurrent(c=>({...c,saved:undefined,dirty:true}))
       throw new Error(conflict)
     }
-    if(keepOpen&&latest.current===draft){
-      setCurrent(c=>({...c,saved:item,dirty:false,initialChoosing:choosing}))
-    }else if(reason==='manual'&&latest.current===draft){
+    if(reason==='manual'&&latest.current===draft){
       changeOrder(fresh())
-      setNote(localOnly||'草稿已暂存并清空当前表单。'+(replaced?'已替换最早一份本地草稿。':'可直接开下一张或从草稿箱继续编辑。'))
+      setNote(localOnly||'已暂存，可从草稿箱继续填写。'+(replaced&&!item.remote?.synced?'仅本机保存的草稿最多保留三份。':''))
     }else setCurrent(c=>({...c,saved:item}))
   }
   function resumeDraft(item:SavedSalesDraft){
@@ -421,45 +456,75 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       setNote('已恢复草稿，可继续编辑。')
     })
   }
-  function openRemote(item:SalesEntryDraftDetail,row:SalesEntryDraftSummary,live=false){
+  function checkRemote(item:SalesEntryDraftDetail,row:SalesEntryDraftSummary){
     if(item.id!==row.id||item.version!==row.version||item.customerId!==row.customerId||item.teamId!==row.teamId||
       !canOpenDraft(db,item,item.teamId)||!canResume(item)){
       sync.refresh()
-      throw new Error('同步草稿或授权已变化，请核对最新列表后再载入。')
+      throw new Error('草稿或权限已变化，请从草稿箱重新打开。')
     }
+  }
+  function openRemote(item:SalesEntryDraftDetail,row:SalesEntryDraftSummary,live=false){
+    checkRemote(item,row)
     const {id,version,rowIds,draft,customerId,previous,source,fixedPoYear,choosing}=item
     const saved=visibleDrafts.find(local=>local.remote?.id===id&&local.remote.synced)
-    changeOrder({draft,customerId,previous,source,fixedPoYear,dirty:false,saved,
+    changeOrder({draft,customerId,previous,source,fixedPoYear,dirty:false,saved,baseline:item,
       initial:{id,version,rowIds,synced:true},initialChoosing:choosing},live)
     setChoosing(choosing)
-    setNote((live?'已自动同步 CLI 草稿 v':'已载入同步草稿 v')+version+'，请核对表单后继续。')
+    if(!live)setNote('已打开草稿，可继续填写。')
   }
-  function loadRemote(row:SalesEntryDraftSummary){
+  function previewRemote(row:SalesEntryDraftSummary){
     void run(async signal=>{
-      if(unsynced)throw new Error('当前表单还有未同步的修改，请先暂存草稿或另存同步副本。')
+      const item:SalesEntryDraftDetail=await request(draftPath(row),undefined,{signal})
+      signal.throwIfAborted()
+      checkRemote(item,row)
+      const {id,version,rowIds,customer,po,orderType,lineCount,totalQuantity,total}=item
+      setPreviewDraft({...item,version:undefined,remote:{id,version,rowIds,synced:true},
+        customerName:salesEntryCustomer(db,item.customerId)?.customer??customer,scopeKey:draftScopeKey,
+        reason:'auto',summary:{customer,po,orderType,lineCount,totalQuantity,total}})
+      setModal('draft-preview')
+    })
+  }
+  function resumePreview(item:SavedSalesDraft){
+    close()
+    if(visibleDrafts.includes(item))return resumeDraft(item)
+    const row=remoteDrafts.find(row=>row.id===item.remote?.id&&row.version===item.remote.version)
+    if(row&&item.scopeKey===draftScopeKey)return loadRemote(row)
+    setError('草稿已变化，请从草稿箱重新打开。')
+  }
+  async function loadRemote(row:SalesEntryDraftSummary){
+    const reopen=sync.conflict&&link?.id===row.id
+    if(reopen&&!await confirmAction({title:'重新打开草稿？',description:'当前未保存的输入将丢失。',confirmLabel:'重新打开'}))return
+    void run(async signal=>{
+      if(unsynced&&!reopen)throw new Error('当前表单还有未保存的修改，请先暂存。')
       const item:SalesEntryDraftDetail=await request(draftPath(row),undefined,{signal})
       signal.throwIfAborted()
       openRemote(item,row)
     })
   }
-  async function copyRemote(){
-    if(!await confirmAction({title:'另存为新的同步草稿？',description:'当前表单将单独同步，原草稿及其他人的修改会保留。',confirmLabel:'另存副本'}))return
-    changeOrder({draft,customerId,previous,source,fixedPoYear,dirty:true})
-    setChoosing(choosing)
-  }
   async function removeRemote(row:SalesEntryDraftSummary){
     const active=sync.link()?.id===row.id
-    if(active&&unsynced){setError('当前表单还有未同步的修改，请先暂存草稿或另存同步副本。');return}
-    if(!await confirmAction({title:'删除同步草稿？',danger:true,confirmLabel:'删除同步草稿',
-      description:'将删除 '+(row.po||row.customer)+' 的同步版本 v'+row.version+'。'+(active?'当前表单将关闭。':'')+'本机草稿与已归档订单不受影响。'}))return
+    if(active&&unsynced){setError('当前表单还有未保存的修改，请先暂存。');return}
+    if(!await confirmAction({title:'删除草稿？',danger:true,confirmLabel:'删除草稿',
+      description:'将删除 '+(row.customerPo||row.po||row.customer)+' 的草稿，网页和 CLI 均无法再打开。'+(active?'当前表单将关闭。':'')}))return
     void run(async signal=>{
       const {id,teamId,version}=row
+      const {items}=await salesDrafts(draftScopeKey)
+      const copies=items.filter(item=>localSyncTarget(item)?.id===id)
+      if(copies.some(item=>item.conflictCopy||!item.remote?.synced||item.remote.version>version)){
+        setSavedDrafts(items)
+        throw new Error('该草稿还有待核对的修改，已保留所有内容。')
+      }
       await request('sales-entry-draft-delete',{id,teamId,version,token:clientId()},{signal})
       signal.throwIfAborted()
       if(active)changeOrder(fresh())
       sync.refresh()
-      setNote('已删除同步草稿。')
+      for(const copy of copies)await removeDraft(copy)
+      setNote('已删除草稿。')
     })
+  }
+  async function removeLocal(item:SavedSalesDraft){
+    if(await confirmAction({title:'删除草稿？',danger:true,confirmLabel:'删除草稿',
+      description:'将删除此浏览器中的草稿。'+(editing(item)?'当前表单会保留。':'此操作无法撤销。')}))void run(()=>removeDraft(item))
   }
   async function removeDraft(item:SavedSalesDraft){
     if(item.scopeKey!==draftScopeKey)return
@@ -567,7 +632,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         source?{sourceId:source.id,sourceVersion:source.version}:{}
     }
     void run(async signal=>{
-      if(current.initial&&!sync.enabled)throw new Error('当前服务无法校验同步草稿，请刷新后再审核。')
+      if(current.initial&&!sync.enabled)throw new Error('当前服务无法校验草稿，请刷新后再审核。')
       const link=await sync.flush()
       signal.throwIfAborted()
       if(link){body.draftId=link.id;body.draftVersion=link.version}
@@ -630,7 +695,13 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         fixedPoYear:restore?order.billDate.slice(0,4):undefined,...copy?{source:row}:{previous:row}})
     })
   }
-  const editing=(item:SavedSalesDraft)=>saved?.id===item.id&&!approved
+  const editing=(item:SavedSalesDraft)=>!approved&&(saved?.id===item.id||
+    !!item.remote?.synced&&item.remote.id===link?.id&&item.remote.version===link.version)
+  // 客户改号后旧编号不再出现在列表，需保留已授权的本机内容供重新选择客户。
+  const drafts=salesDraftInbox(remoteDrafts,visibleDrafts,item=>!!syncScope&&sync.list.isSuccess&&
+    salesEntryCustomer(db,item.customerId)?.customerCode===item.draft.order.customer)
+  const newer=link&&remoteDrafts.find(row=>row.id===link.id&&row.version>link.version)
+  const draftStatus=sync.enabled&&!sync.error&&(sync.saving?'保存中…':newer?'有新的填写内容':sync.synced?'已保存':'')
   const previewLines=previewDraft&&analyze(previewDraft.draft).resolved
   const {customer:label,po:draftPo,orderType:draftType,totalQuantity}=previewDraft?.summary??{}
   const modalProps={close,error,busy}
@@ -658,42 +729,53 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
     {(!applied||!ready)&&progress}
     {live?.offline&&<p className="error" role="status">实时同步暂时中断，正在重连。当前表单已保留。</p>}
     {pageState.offline&&<p className="error" role="status">CLI 暂时看不到最新页面，正在自动重连。当前表单已保留。</p>}
-    {!listing&&syncScope&&<SyncedSalesDrafts sync={sync} rows={remoteDrafts} busy={busy}
-      save={()=>run(()=>persistDraft('manual',true))} copy={copyRemote} load={loadRemote} remove={removeRemote}/>}
-    {!listing&&visibleDrafts.length>0&&<section className="panel soe-section soe-drafts" aria-label="草稿箱">
+    {!listing&&!!(syncScope||drafts.length)&&<section className="panel soe-section soe-drafts" aria-label="草稿箱">
       <header>
-        <h3><FileClock size={16}/> 草稿箱 <Badge variant="secondary">{visibleDrafts.length} / {salesDraftLimit}</Badge></h3>
-        <span>本机最多保留 {salesDraftLimit} 份。{pageScope?'已建档客户的草稿自动同步。':'离开页面自动暂存。'}删除本机副本不影响同步草稿。</span>
+        <h3><FileClock size={16}/> 草稿箱 <Badge variant="secondary">{drafts.length}</Badge></h3>
+        {draftStatus&&<span role="status">{draftStatus}</span>}
       </header>
-      <div className="grid grid-cols-1 @[821px]:grid-cols-3 gap-3 px-4.5 py-3.5">
-        {visibleDrafts.map(item=>{
-          const active=editing(item),{customer,po,orderType,lineCount,totalQuantity,total}=item.summary
-          return <Card key={item.id} className="soe-draft-card min-w-0 gap-2 rounded-md border-border bg-muted px-3.5 py-3 shadow-none" data-active={active||undefined}>
+      {sync.list.error&&<p className="error" role="alert">草稿箱暂时无法更新。
+        <Button size="xs" variant="outline" disabled={busy||sync.list.isFetching} onClick={sync.refresh}>重试</Button></p>}
+      {sync.enabled&&sync.error&&<p className="error" role="status">{sync.error}
+        {!sync.conflict&&<Button size="xs" variant="outline" disabled={busy||sync.saving}
+          onClick={()=>run(async()=>{await sync.flush()})}>重试</Button>}</p>}
+      {drafts.length>0&&<div className="grid max-h-96 grid-cols-1 gap-3 overflow-y-auto px-4.5 py-3.5 @[821px]:grid-cols-3">
+        {drafts.map(({local,remote,savedAt})=>{
+          const active=!!(local&&editing(local)||remote&&link?.id===remote.id&&!approved)
+          const useLocal=local&&(!remote||!local.remote?.synced&&!(active&&link?.synced))
+          const item=useLocal?local:remote
+          if(!item)return null
+          const {customer,po,orderType,lineCount,totalQuantity,total}='summary' in item?item.summary:item
+          const customerPo='draft' in item?item.draft.order.customerPo:item.customerPo
+          const current=active&&(!remote||newer?.id!==remote.id||unsynced&&!sync.conflict)
+          const status=useLocal&&!active?inbox[local.id]||'仅本机':''
+          return <Card key={remote?'draft:'+remote.id:'local:'+item.id} className="soe-draft-card min-w-0 gap-2 rounded-md border-border bg-muted px-3.5 py-3 shadow-none" data-active={active||undefined}>
             <div className="flex min-w-0 items-center justify-between gap-2">
               <strong className="truncate text-sm">{customer}</strong>
               <span className="row-actions justify-end">
-                {active&&<Badge>编辑中</Badge>}
-                {[item.conflictCopy&&'冲突副本',item.remote?.synced?'同步 v'+item.remote.version:inbox[item.id],item.previous&&(item.previous.status==='void'?'恢复':'修订'),item.source&&'翻单',item.choosing&&'调整表头']
+                {[status,local?.previous&&(local.previous.status==='void'?'恢复':'修订'),local?.source&&'翻单',local?.choosing&&'调整表头']
                   .map(tag=>tag&&<Badge key={tag} variant="secondary">{tag}</Badge>)}
-                <small className="muted tabular-nums">{!active&&item.reason==='auto'&&'自动暂存 '}{dateTime(item.savedAt)}</small>
+                <small className="muted tabular-nums">{dateTime(savedAt)}</small>
               </span>
             </div>
             <div className="grid gap-1 wrap-anywhere text-xs text-muted-foreground">
               <span>{po||'未填生产单号'}</span>
+              {customerPo&&<span>客户单号　{customerPo}</span>}
               <span>{orderType||'未选类别'}</span>
               <span>{lineCount} 行 · {totalQuantity} 件 · US$ {usd(total)}</span>
             </div>
             <div className="row-actions">
-              {canResume(item)?<Button size="xs" variant={active?'secondary':'default'} disabled={busy||active}
-                onClick={()=>resumeDraft(item)}>{active?'当前编辑中':'继续编辑'}</Button>:<span>原客户编号不可用，仅可预览</span>}
+              {!('draft' in item)||canResume(item)?<Button size="xs" variant={current?'secondary':'default'} disabled={busy||sync.saving||current}
+                onClick={()=>'draft' in item?resumeDraft(item):loadRemote(item)}>{current?'正在填写':'继续填写'}</Button>:<span>原客户编号不可用，仅可预览</span>}
               <Button size="xs" variant="outline" disabled={busy}
-                onClick={()=>{setPreviewDraft(item);setModal('draft-preview')}}><Eye/>预览</Button>
-              <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" disabled={busy}
-                aria-label={'删除草稿 '+customer} onClick={()=>run(()=>removeDraft(item))}><Trash2/></Button>
+                onClick={()=>{if('draft' in item){setPreviewDraft(item);setModal('draft-preview')}else previewRemote(item)}}><Eye/>预览</Button>
+              <Button size="xs" variant="ghost" className="ml-auto text-muted-foreground" disabled={busy||sync.saving}
+                aria-label={'删除草稿 '+(customerPo||po||customer)}
+                onClick={()=>remote?removeRemote(remote):local&&removeLocal(local)}><Trash2/></Button>
             </div>
           </Card>
         })}
-      </div>
+      </div>}
     </section>}
     {listing?<SalesHistory key={view} trash={trash} orders={trash?voidOrders:activeOrders} act={act} busy={busy} onNew={newOrderForm} canReopen={canReopen}/>:<>
       <fieldset className="soe-stack @container grid min-w-0 grid-cols-1 gap-4.5" disabled={busy}>
@@ -755,7 +837,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       {detail?<FrozenOrder data={detail} busy={busy} changeVersion={v=>openDetail(detail.row,v)} download={(k,account)=>download(detail.row,k,true,account)}/>:!error&&<p role="status">正在核对订单快照…</p>}
     </EntryDialog>}
     {previewDraft&&previewLines&&<EntryDialog {...modalProps} wide title={['草稿预览',label,draftPo].filter(Boolean).join(' · ')}
-      description={'暂存于 '+dateTime(previewDraft.savedAt)+(canResume(previewDraft)?'（只读预览，点击「继续编辑」可恢复修改）。':'（原客户编号不可用，仅可预览）。')}>
+      description={'保存于 '+dateTime(previewDraft.savedAt)+(canResume(previewDraft)?'（只读预览）。':'（原客户编号不可用，仅可预览）。')}>
       <SalesFacts items={[
         ['客户',label],['生产单号',draftPo||'未填'],['订单类别',draftType||'未选'],['单据日期',previewDraft.draft.order.billDate],
         ['已填明细',previewLines.length+' 行'],['总数量',totalQuantity],['总金额','US$ '+usd(previewDraft.summary.total)]
@@ -775,8 +857,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       {previewDraft.draft.note?.text&&<p className="note whitespace-pre-wrap wrap-anywhere"><strong>整单备注：</strong>{previewDraft.draft.note.text}</p>}
       <DialogFooter>
         <Button variant="outline" onClick={close}>关闭</Button>
-        {canResume(previewDraft)&&<Button disabled={busy||editing(previewDraft)} onClick={()=>{close();resumeDraft(previewDraft)}}>
-          {editing(previewDraft)?'当前正在编辑':'继续编辑此草稿'}
+        {canResume(previewDraft)&&<Button disabled={busy||editing(previewDraft)} onClick={()=>resumePreview(previewDraft)}>
+          {editing(previewDraft)?'正在填写':'继续填写'}
         </Button>}
       </DialogFooter>
     </EntryDialog>}
