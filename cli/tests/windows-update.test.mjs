@@ -22,7 +22,7 @@ test('Windows updates serialize installs, survive inherited module paths and pre
  const children=new Set();
  t.after(()=>{for(const child of children)child.kill();});
  function run(args){
-  const child=spawn(shell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',...args],{windowsHide:true,stdio:'pipe'});
+  const child=spawn(shell,['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass',...args],{windowsHide:true,stdio:'pipe',env:{...process.env,DOON_CLI_HOME:install}});
   children.add(child);let output='',settled=false;
   const done=new Promise((resolve,reject)=>{
    child.stdout.on('data',bytes=>output+=bytes);child.stderr.on('data',bytes=>output+=bytes);

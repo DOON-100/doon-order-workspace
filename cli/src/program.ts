@@ -20,6 +20,7 @@ import {registerOrderWrites} from './order-write-program.js';
 import {registerSalesEntry} from './sales-entry-program.js';
 import {Command, CommanderError} from 'commander';
 import {CliInvocation, cliInvocation} from './client.js';
+import {canSchedule, schedule} from './auto-update.js';
 import {StateStore} from './state.js';
 import {commands, foundationCommands, salesCommands, salesWriteCommands, orderCommands, engineeringCommands, planningCommands, operationsCommands, financeCommands, modules, outputSchema, version} from './catalog.js';
 import type {Action, Resource} from './sales.js';
@@ -309,6 +310,9 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
     try {
       const store = service ? service.store : new StateStore();
       await store.logOperation(invocation, exitCode, uncertain);
+      const entry = invocation.entry(exitCode, uncertain);
+      if (emitted && !exitCode && !uncertain && canSchedule(entry.command, entry.operations))
+        await schedule(store, entry.command === 'login');
     } catch {}
   }
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {createHmac, randomUUID} from 'node:crypto';
+import {createHash, createHmac, randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {CliInvocation} from './client.js';
@@ -150,7 +150,13 @@ export class StateStore {
   }
 
   async hasSession() { return (await this.read('session.dpapi')) !== null; }
-  async session(config: Config): Promise<SavedSession | null> {
+  async updateIdentity() {
+    const config = await this.read('config.json'), session = await this.read('session.dpapi');
+    if (!config || !session) return null;
+    const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+    return {configHash: digest(config), sessionHash: digest(session)};
+  }
+  async session(config: Config, {clearExpired = true} = {}): Promise<SavedSession | null> {
     const text = await this.read('session.dpapi');
     if (!text) return null;
     let saved: SavedSession;
@@ -158,7 +164,7 @@ export class StateStore {
     catch (error) { if (error instanceof CliError) throw error; throw new CliError('INVALID_SESSION', '本机会话损坏，请清除后重新登录。', 3); }
     if (!saved || typeof saved !== 'object' || saved.origin !== config.origin || typeof saved.cookie !== 'string' ||
       !validSessionCookie(saved.cookie, config) || !Number.isSafeInteger(saved.expiresAt) || Math.abs(saved.expiresAt) > 8.64e15) throw new CliError('INVALID_SESSION', '本机会话与服务器不匹配，请清除后重新登录。', 3);
-    if (saved.expiresAt <= Date.now()) { await this.clearSession(); return null; }
+    if (saved.expiresAt <= Date.now()) { if (clearExpired) await this.clearSession(); return null; }
     if (!saved.username) {
       try {
         const actor = JSON.parse(await this.read(actorFile) || 'null');

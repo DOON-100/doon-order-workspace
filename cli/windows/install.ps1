@@ -1,12 +1,37 @@
-param([string]$InstallRoot = '', [switch]$SkipPathUpdate, [switch]$UpdateOnly)
+param(
+  [string]$InstallRoot = '', [switch]$SkipPathUpdate, [switch]$UpdateOnly,
+  [string]$ExpectedCurrent, [string]$SessionHash, [string]$ConfigHash
+)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = [IO.Path]::Combine($PSHOME, 'Modules')
+$AutoUpdate = $PSBoundParameters.ContainsKey('ExpectedCurrent') -or $PSBoundParameters.ContainsKey('SessionHash') -or $PSBoundParameters.ContainsKey('ConfigHash')
+if ($AutoUpdate -and (-not $UpdateOnly -or $ExpectedCurrent -cnotmatch '\A\d+\.\d+\.\d+-[a-f0-9]{12}\z' -or
+    $SessionHash -cnotmatch '\A[a-f0-9]{64}\z' -or $ConfigHash -cnotmatch '\A[a-f0-9]{64}\z')) {
+  throw 'Invalid automatic update state.'
+}
 
 function Get-Sha256([string]$File) {
   $Stream = [IO.File]::OpenRead($File)
   $Algorithm = [Security.Cryptography.SHA256]::Create()
   try { return [BitConverter]::ToString($Algorithm.ComputeHash($Stream)).Replace('-', '').ToLowerInvariant() }
   finally { $Algorithm.Dispose(); $Stream.Dispose() }
+}
+
+function Get-UpdateSourceHash {
+  $State = if ($env:DOON_CLI_HOME) { $env:DOON_CLI_HOME } else { Join-Path $env:LOCALAPPDATA 'Doon\CLI' }
+  if (-not [IO.Path]::IsPathRooted($State) -or ((Get-Item -LiteralPath $State -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unsafe CLI state directory.' }
+  $Config = Join-Path $State 'config.json'
+  $Session = Join-Path $State 'session.dpapi'
+  foreach ($File in @($Config, $Session)) {
+    $Item = Get-Item -LiteralPath $File -Force
+    if ($Item.PSIsContainer -or $Item.LinkType -or ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $Item.Length -lt 1 -or $Item.Length -gt 65536) { throw 'Invalid CLI state file.' }
+  }
+  if ($AutoUpdate -and (Get-Sha256 $Session) -cne $SessionHash) { throw 'CLI session changed.' }
+  return Get-Sha256 $Config
+}
+
+function Get-ShimContent([string]$Release) {
+  return '@echo off' + "`r`n" + '@call "%~dp0..\programs\' + $Release + '\doon.cmd" %*' + "`r`n"
 }
 
 function Test-Package([string]$Root) {
@@ -61,11 +86,19 @@ foreach ($Folder in @($Programs, $Bin)) {
   if ((Get-Item -LiteralPath $Folder -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Program directories cannot be links.' }
 }
 $ShimPath = Join-Path $Bin 'doon.cmd'
+if ($AutoUpdate -and (-not (Test-Path -LiteralPath $ShimPath -PathType Leaf) -or
+    ((Get-Item -LiteralPath $ShimPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint))) {
+  throw 'Active CLI entry missing or unsafe.'
+}
 if ($UpdateOnly -and (Test-Path -LiteralPath $ShimPath)) {
   $CurrentShim = [IO.File]::ReadAllText($ShimPath)
   $Match = [regex]::Match($CurrentShim, 'programs\\(\d+\.\d+\.\d+-[a-f0-9]{12}(?:-dev)?)\\doon\.cmd')
   if (-not $Match.Success) { throw 'Installed CLI command entry is invalid.' }
   $Current = Test-Package (Join-Path $Programs $Match.Groups[1].Value)
+  if ($AutoUpdate -and ($CurrentShim -cne (Get-ShimContent $ExpectedCurrent) -or
+      $Current.sourceDirty -isnot [bool] -or $Current.sourceDirty -or $Manifest.sourceDirty -isnot [bool] -or $Manifest.sourceDirty -or
+      $Current.commit -cnotmatch '\A[a-f0-9]{40}\z' -or ($Current.version + '-' + $Current.commit.Substring(0, 12)) -cne $ExpectedCurrent -or
+      [version]$Current.version -ge [version]$Version)) { throw 'Active CLI changed or release is not newer.' }
   if ([version]$Current.version -gt [version]$Version) { throw 'A newer CLI was installed by another process. Restart the CLI before updating again.' }
 }
 $Target = Join-Path $Programs $ReleaseId
@@ -93,11 +126,14 @@ if (Test-Path -LiteralPath $Target) {
     }
   }
 }
-$Shim = '@echo off' + "`r`n" + '@call "%~dp0..\programs\' + $ReleaseId + '\doon.cmd" %*' + "`r`n"
+$Shim = Get-ShimContent $ReleaseId
 $NextShim = Join-Path $Bin ('.doon-' + [Guid]::NewGuid().ToString('N') + '.cmd')
 try {
   [IO.File]::WriteAllText($NextShim, $Shim, [Text.Encoding]::ASCII)
-  if (Test-Path -LiteralPath $ShimPath) { [IO.File]::Replace($NextShim, $ShimPath, [NullString]::Value) }
+  if ($AutoUpdate) {
+    if ([IO.File]::ReadAllText($ShimPath) -cne $CurrentShim -or (Get-UpdateSourceHash) -cne $ConfigHash) { throw 'Update source or active CLI changed.' }
+    [IO.File]::Replace($NextShim, $ShimPath, [NullString]::Value)
+  } elseif (Test-Path -LiteralPath $ShimPath) { [IO.File]::Replace($NextShim, $ShimPath, [NullString]::Value) }
   else { [IO.File]::Move($NextShim, $ShimPath) }
 } finally {
   if (Test-Path -LiteralPath $NextShim) { Remove-Item -LiteralPath $NextShim -Force }
@@ -108,6 +144,23 @@ if (-not $SkipPathUpdate) {
   if (-not @($Parts | Where-Object { $_.TrimEnd('\') -ieq $Bin.TrimEnd('\') }).Count) {
     [Environment]::SetEnvironmentVariable('Path', (($Parts + $Bin) -join ';'), 'User')
   }
+}
+if ($UpdateOnly -and -not $AutoUpdate) {
+  # Explicit updates from earlier clients can establish the trusted source for future checks.
+  try {
+    $Hash = Get-UpdateSourceHash
+    $Source = Join-Path $InstallRoot '.update-source'
+    $Next = Join-Path $InstallRoot ('.update-source-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+      [IO.File]::WriteAllText($Next, $Hash, [Text.Encoding]::ASCII)
+      if (Test-Path -LiteralPath $Source) {
+        if ((Get-Item -LiteralPath $Source -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid update source file.' }
+        [IO.File]::Replace($Next, $Source, [NullString]::Value)
+      } else { [IO.File]::Move($Next, $Source) }
+    } finally {
+      if (Test-Path -LiteralPath $Next) { Remove-Item -LiteralPath $Next -Force }
+    }
+  } catch { } # Source binding is optional after the entry has already been switched.
 }
 Write-Output ('Installed Doon CLI ' + $Version + '. Reopen your terminal, then run doon setup --server <company HTTPS origin>.')
 } finally { $InstallLock.Dispose() }
