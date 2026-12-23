@@ -34,6 +34,7 @@ import {QuoteHandoffService} from './quote-handoffs.js';
 import {QuoteFileService} from './quote-files.js';
 import {PriceArchiveService} from './price-archive.js';
 import {SalesService} from './sales.js';
+import {SalesEntryService} from './sales-entry.js';
 import {commands,foundationCommands} from './catalog.js';
 import {OrderService} from './orders.js';
 import {EngineeringService} from './engineering.js';
@@ -62,6 +63,7 @@ export class FoundationService {
   constructor(public store = new StateStore(), private transport: typeof fetch = fetch) {}
   update() { return new UpdateService(this.store, this.transport); }
   sales() { return new SalesService(this.store, this.transport); }
+  salesEntry() { return new SalesEntryService(this.store, this.transport); }
   salesWrite() { return new SalesWriteService(this.store, this.transport); }
   projectEntries() { return new ProjectEntryService(this.store, this.transport); }
   followupActions() { return new FollowupActionService(this.store, this.transport); }

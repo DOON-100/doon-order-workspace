@@ -8,6 +8,7 @@ const loginPaths=new Set(['/api/auth/cli-login','/api/auth/login']);
 function operation(method,path,route){
  if(loginPaths.has(path)||path==='/api/auth/logout'||path==='/api/auth/session')return 'auth';
  if(/(?:-|\/)(preview|inspect|validate)$/.test(path))return 'preview';
+ if(route?.readOnlyPreview)return 'view';
  if(route?.write||method==='POST')return 'change';
  return route?.binary?'download':'view';
 }

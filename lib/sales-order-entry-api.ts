@@ -7,7 +7,7 @@ import {matchesCustomerResponsibility} from './customer-responsibility'
 import {all,clean,newId,now,personnelTypeOf,recordOfKind,type CustomerAccount,type Entity,type Member,type State} from './domain'
 import {analyze,currentSalesFormatVersion,isSalesEntryAccount,isSampleOrder,manualCustomerId,orderNoteImageLimit,orderNoteTextLimit,orderTypes,salesEntryCustomer,salesPoIssue,salesPoPrefix,validSalesCustomerCode,type SalesDraft} from './sales-order-entry'
 import {
-  approveSchema,glossarySchema,statusSchema,translateSchema,type SalesEntryApprove,type SalesEntryCustomer,type SalesEntryData,
+  approveSchema,glossarySchema,isSalesEntryImageOperation,salesEntryPageSchema,statusSchema,translateSchema,type SalesEntryApprove,type SalesEntryCustomer,type SalesEntryData,
   type SalesEntryDetail,type SalesEntryGlossary,type SalesEntryRow,type SalesEntryNumber
 } from './sales-order-entry-contract'
 import {baseGlossary} from './sales-order-glossary'
@@ -16,13 +16,29 @@ import {glossaryKey,hasChinese,preservesCodes,translate,translateToEnglish,zhKey
 import {sha256Hex,sha256Json} from './sha256'
 import {AppError,audit,bucket,commit,database,json} from './store'
 import {publishWithNewObjects} from './workspace-object-publication'
+import {closeApprovedDraft,closedEntryDraft,discardDraftObject,entryDraftKind,entryDraftRequestKind,readEntryDraft,writeEntryDraft} from './sales-entry-draft-api'
+import {readEntryPages,reportEntryPage} from './sales-entry-draft-page'
+import {salesEntryRules} from './sales-entry-draft-rules'
 
 const orderKind='sales_entry_order', versionKind='sales_entry_version', glossaryKind='sales_entry_glossary', receiptKind='sales_entry_request'
-export const salesEntryReads=new Set(['sales-entry','sales-entry-detail','sales-entry-glossary','sales-entry-number'])
-export const salesEntryWrites=new Set(['sales-entry-approve','sales-entry-status','sales-entry-glossary','sales-entry-translate'])
+export const salesEntryReads=new Set(['sales-entry','sales-entry-detail','sales-entry-glossary','sales-entry-number',
+  'sales-entry-customers','sales-entry-rules','sales-entry-drafts','sales-entry-draft','sales-entry-draft-image','sales-entry-draft-live','sales-entry-page-state'])
+export const salesEntryWrites=new Set(['sales-entry-approve','sales-entry-status','sales-entry-glossary','sales-entry-translate',
+  'sales-entry-draft-save','sales-entry-draft-delete','sales-entry-draft-edit-preview','sales-entry-draft-edit-apply',
+  'sales-entry-draft-find','sales-entry-draft-fill-preview','sales-entry-draft-fill-apply','sales-entry-page-state'])
 export function salesEntryKinds(action:string,write=false) {
   if (action==='sales-entry-glossary') return write ? ['member',glossaryKind,receiptKind] : ['member',glossaryKind]
-  const kinds=['member','customer_project_team','customer_account','customer_quote_access','sales_entry_grant',glossaryKind]
+  const kinds=['member','customer_project_team','customer_account','customer_quote_access','sales_entry_grant']
+  if (action==='sales-entry-customers'||action==='sales-entry-rules') return kinds
+  if (action==='sales-entry-page-state') return write?[...kinds,orderKind]:[...kinds,orderKind,entryDraftKind]
+  if (action.startsWith('sales-entry-draft')) {
+    kinds.push(entryDraftKind)
+    if (write) kinds.push(orderKind)
+    if (write && !action.endsWith('-preview') && action!=='sales-entry-draft-find') kinds.push(entryDraftRequestKind)
+    return kinds
+  }
+  kinds.push(glossaryKind)
+  if (action==='sales-entry-approve') kinds.push(entryDraftKind)
   if (salesEntryWrites.has(action) && action!=='sales-entry-translate') kinds.push(receiptKind)
   if (action!=='sales-entry-translate') kinds.push(orderKind)
   if (action==='sales-entry-detail' || action==='sales-entry-approve') kinds.push(versionKind)
@@ -101,9 +117,11 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
       throw new AppError('订单已被修改，请刷新后按最新版本重新核对。',409)
     return item
   }
-  return {teamId,teams,customers,orders,getOrder,getCustomer}
+  const draftClosed=(id:string,team:string,customerId:string)=>closedEntryDraft(s,m,id,team,customerId)
+  return {teamId,teams,customers,orders,getOrder,getCustomer,draftClosed}
 }
-type Scope=ReturnType<typeof scope>
+export type SalesEntryScope=ReturnType<typeof scope>
+type Scope=SalesEntryScope
 
 const versionsOf=(s:State,id:string)=>all(s,versionKind).filter(item=>item.orderId===id).sort((a,b)=>b.version-a.version)
 
@@ -122,7 +140,16 @@ async function detail(s:State,item:OrderRecord,version:number):Promise<SalesEntr
 export async function salesEntryGet(action:string,req:Request,s:State,m:Member) {
   if (action==='sales-entry-glossary') return json(companyGlossary(s,m).dictionary)
   const params=new URL(req.url).searchParams
-  const {teamId,teams,customers,orders,getOrder,getCustomer}=scope(req,s,m,params.get('teamId')?.trim())
+  if (action==='sales-entry-page-state' && !req.headers.get(businessTeamHeader)?.trim())
+    throw new AppError('查看实时开单页面时请明确指定工作组。')
+  if (action==='sales-entry-rules' && !req.headers.get(businessTeamHeader)?.trim())
+    throw new AppError('查看销售开单填写规则时请明确指定工作组。')
+  const access=scope(req,s,m,params.get('teamId')?.trim())
+  if (action==='sales-entry-rules') return json(salesEntryRules(access.teamId))
+  if (action==='sales-entry-page-state') return json(readEntryPages(params,m,access))
+  if (action.startsWith('sales-entry-draft')) return readEntryDraft(action,params,s,m,access)
+  const {teamId,teams,customers,orders,getOrder,getCustomer}=access
+  if (action==='sales-entry-customers') return json({teamId,customers})
   if (action==='sales-entry-number') {
     const customerId=params.get('customerId')?.trim()
     if (!customerId) throw new AppError('请先选择客户。')
@@ -136,7 +163,8 @@ export async function salesEntryGet(action:string,req:Request,s:State,m:Member) 
     const item=getOrder(params.get('id') || '')
     return json(await detail(s,item,params.has('version') ? Number(params.get('version')) : item.row.version))
   }
-  return json({teamId,teams,customers,salesFormatVersion:currentSalesFormatVersion,...companyGlossary(s,m).dictionary,aiAvailable:deepseekAvailable(),
+  return json({teamId,teams,customers,draftSync:true,draftLive:true,draftPage:true,draftImageReuse:true,draftPageOwnerId:m.id,
+    salesFormatVersion:currentSalesFormatVersion,...companyGlossary(s,m).dictionary,aiAvailable:deepseekAvailable(),
     orders:orders.map(o=>o.row).sort((a,b)=>b.reviewedAt.localeCompare(a.reviewedAt))} satisfies SalesEntryData)
 }
 
@@ -206,6 +234,7 @@ function trace(m:Member,record:Entity,before:Entity|undefined,receipt:Entity,act
 }
 
 async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,receipt:Entity,glossary:SalesEntryGlossary['glossary']) {
+  const closed=await closeApprovedDraft(s,m,access,input)
   const {customerId,draft,sourceId,sourceVersion,teamId,restore}=input
   if (!input.id && (input.version || input.revision || restore)) throw new AppError('请先选择需要修订或恢复的原单。')
   const before=input.id ? access.getOrder(input.id,input) : undefined
@@ -260,7 +289,8 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
   const item:OrderRecord={id,kind:orderKind,teamId,version,row,sha256,updatedAt:reviewedAt,updatedById:m.id,
     createdAt:before?.createdAt || reviewedAt,createdById:before?.createdById || m.id}
   await publishWithNewObjects(bucket(),[{key:fileKey,bytes}],()=>commit(s.revision,
-    [...trace(m,item,before,receipt,restore?'恢复销售订单':before?'修订销售订单':'审核销售订单'),entry]))
+    [...trace(m,item,before,receipt,restore?'恢复销售订单':before?'修订销售订单':'审核销售订单'),entry,...closed?[closed.record]:[]]))
+  await discardDraftObject(closed?.key)
   return json({...snapshot,versions:[version,...versionsOf(s,id).map(v=>v.version)]} satisfies SalesEntryDetail)
 }
 
@@ -311,12 +341,36 @@ async function translateUnknown({glossary}:SalesEntryGlossary,{texts,direction='
   }
 }
 
-export async function salesEntryPost(action:string,req:Request,s:State,m:Member) {
+export async function salesEntryPost(action:string,req:Request,s:State,m:Member,revalidateSession?:()=>boolean) {
   if (action!=='sales-entry-glossary' && !canSell(m)) throw new AppError('没有销售开单权限。',403)
   const bytes=await req.arrayBuffer()
-  if (bytes.byteLength>(action==='sales-entry-approve'?32:2)*1024*1024) throw new AppError('本次提交数据过大，请减少图片或词条。',413)
+  const editing=/^sales-entry-draft-(edit|fill)-(preview|apply)$/.test(action)
+  const limit=editing||['sales-entry-approve','sales-entry-draft-save','sales-entry-page-state'].includes(action)?32:2
+  if (bytes.byteLength>limit*1024*1024) throw new AppError('本次提交数据过大，请减少图片或词条。',413)
   let body:unknown
   try {body=JSON.parse(new TextDecoder().decode(bytes))} catch {throw new AppError('开单资料不是有效的 JSON。')}
+  if (editing && bytes.byteLength>8*1024*1024) {
+    // 只为图片正文开放额外空间，纯文字批量写入仍使用原来的上限。
+    const operations=(body as {operations?:unknown}|null)?.operations
+    let textBytes=bytes.byteLength
+    if (Array.isArray(operations)) {
+      for (const op of operations) {
+        if (op && typeof op.field==='string' && typeof op.value==='string' && isSalesEntryImageOperation(op))
+          textBytes-=op.value.length
+      }
+    }
+    if (textBytes>8*1024*1024) throw new AppError('草稿操作中的文字数据不能超过 8 MiB。',413)
+  }
+  if (action==='sales-entry-page-state') {
+    if (req.headers.has('X-Doon-CLI-Command') || /^doon-cli\//i.test(req.headers.get('user-agent')??''))
+      throw new AppError('只有开单网页可以同步当前页面。',403)
+    const input=parse(salesEntryPageSchema,body)
+    if (revalidateSession && !revalidateSession()) throw new AppError('登录状态已变化，请重新登录。',401)
+    return json(reportEntryPage(input,bytes.byteLength,m,scope(req,s,m,input.teamId)))
+  }
+  if (action.startsWith('sales-entry-draft-')) {
+    return writeEntryDraft(action,body,s,m,team=>scope(req,s,m,team),revalidateSession)
+  }
   if (action==='sales-entry-translate') {
     if (!canUseSalesEntry(s,m)) throw new AppError('没有销售开单权限。',403)
     return translateUnknown(companyGlossary(s,m).dictionary,parse(translateSchema,body))

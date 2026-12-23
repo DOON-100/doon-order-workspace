@@ -66,19 +66,353 @@ async function pick(label,text) {
   await input.press('Enter')
 }
 
-async function pasteInPlace(input,text) {
-  return input.evaluate((node,value)=>{
+async function checkFillProgress(tab,{changed,skipped},lineCount) {
+  const progress=tab.locator('[data-soe-live][data-applied="true"]')
+  await progress.waitFor()
+  const text=await progress.innerText()
+  assert(text.includes('已填写 '+changed+' 格'),text)
+  assert(text.includes('保留 '+skipped+' 格'),text)
+  assert.match(text,new RegExp('(?:^|\\D)'+lineCount+' 行'))
+  assert.doesNotMatch(text,/回放|上一格|下一格|快速看完/)
+  assert.equal(await progress.locator('button,input[type=range]').count(),0)
+  assert.equal(await tab.locator('[data-soe-live-cell],[data-soe-live-value]').count(),0)
+}
+
+async function readPageState(context,teamId,query={}) {
+  const response=await context.request.get(origin+'/api/workspace/sales-entry-page-state?'+new URLSearchParams(query),
+    {headers:{Origin:origin,'X-Workspace-Team':teamId}})
+  assert.equal(response.status(),200)
+  return response.json()
+}
+
+async function waitForPageState(context,teamId,match) {
+  for(let i=0;i<80;i++){
+    const {pages}=await readPageState(context,teamId)
+    const state=pages.find(match)
+    if(state)return state
+    await delay(125)
+  }
+  assert.fail('授权开单页面未在限时内同步预期状态')
+}
+
+async function checkFirstExit(sales) {
+  const context=await browser.newContext({storageState:await sales.storageState()})
+  const tab=await context.newPage()
+  tab.setDefaultTimeout(15000)
+  const {customers}=await api(sales,'workspace/sales-entry')
+  const {id:customerId,teamId}=customers.find(row=>row.customerCode===customerCode)
+  const customerPo='SYN-FIRST-EXIT'
+  const find=()=>api(sales,'workspace/sales-entry-draft-find',{teamId,customerId,customerPo})
+  await tab.goto(origin+'/sales-order-entry')
+  const customer=tab.getByRole('combobox',{name:'客户',exact:true})
+  await customer.fill(customerCode)
+  await tab.getByRole('option').filter({hasText:customerCode}).first().click()
+  await tab.getByLabel('客户原 PO',{exact:true}).fill(customerPo)
+  await tab.close()
+  let result
+  for(let i=0;i<50;i++){
+    result=await find()
+    if(result.matches.length)break
+    await delay(100)
+  }
+  assert.equal(result.matches.length,1,'首次保存前关页未同步到服务器')
+  const {id,version}=result.target
+  const reopened=await context.newPage()
+  await reopened.goto(origin+'/sales-order-entry')
+  await waitForPageState(sales,teamId,p=>p.drafts.some(d=>d.remoteId===id&&d.version===version&&d.status==='synced'))
+  assert.deepEqual((await find()).target,{id,version})
+  await context.close()
+  await api(sales,'workspace/sales-entry-draft-delete',{teamId,id,version,token:randomUUID()})
+  console.log('PASS 首次编辑后立即关页也能查到草稿，重开核对后没有另建草稿或重复保存')
+}
+
+async function checkImmediateExit(sales,scenario) {
+  const pending=scenario==='pending',withImage=scenario==='image'
+  const context=await browser.newContext({storageState:await sales.storageState()})
+  const tab=await context.newPage()
+  tab.setDefaultTimeout(15000)
+  const {customers}=await api(sales,'workspace/sales-entry')
+  const {id:customerId,teamId}=customers.find(row=>row.customerCode===customerCode)
+  const customerPo='SYN-CLOSE-'+scenario
+  const lookup={customerId,teamId,customerPo}
+  const {target}=await api(sales,'workspace/sales-entry-draft-find',lookup)
+  const input={...lookup,...target,operations:[
+    {op:'set',sheet:'header',field:'orderType',value:'样板单'},
+    {op:'set',sheet:'lines',rowId:'new:1',field:'color',value:'SYN-KEEP'}
+  ]}
+  const {previewHash}=await api(sales,'workspace/sales-entry-draft-fill-preview',input)
+  await api(sales,'workspace/sales-entry-draft-fill-apply',{...input,previewHash,token:randomUUID()})
+  const path='workspace/sales-entry-draft?'+new URLSearchParams({teamId,id:target.id})
+  const {rowIds,draft}=await api(sales,path)
+  if(withImage){
+    const image=await tab.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=canvas.height=192
+      const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(192,192)
+      for(let i=0;i<pixels.data.length;i++)pixels.data[i]=i%4===3?255:Math.round(Math.random()*255)
+      ctx.putImageData(pixels,0,0)
+      return canvas.toDataURL()
+    })
+    assert(image.length>65536)
+    draft.lines[0].image=image
+    draft.note={text:'SYN-NOTE',images:[image]}
+    await api(sales,'workspace/sales-entry-draft-save',{id:target.id,teamId,customerId,version:1,token:randomUUID(),rowIds,draft})
+  }
+  await tab.goto(origin+'/sales-order-entry')
+  const selected=tab.locator('section[aria-label="同步草稿"] div.row-actions').filter({hasText:customerPo})
+  await selected.getByText('载入草稿',{exact:true}).click()
+  await selected.getByText('当前版本',{exact:true}).waitFor()
+  const cell=field=>tab.locator('.soe-editor [data-soe-row="0"] [data-field="'+field+'"] :is(input,textarea)[aria-label]')
+  if(pending){
+    // 上一笔已在服务端提交，网页还没拿到回执。让下一笔离页保存走真实网络。
+    await tab.evaluate(()=>{
+      const send=window.fetch
+      window.fetch=async (...args)=>{
+        const res=await send(...args)
+        if(res.url.includes('/sales-entry-draft-save')){
+          window.fetch=send
+          return new Promise(()=>{})
+        }
+        return res
+      }
+    })
+    const saved=tab.waitForResponse(r=>r.url().includes('/sales-entry-draft-save')&&r.ok())
+    await cell('model').fill('SYN-PENDING')
+    await saved
+  }
+  await cell('drawing').fill('SYN-LAST-KEY')
+  await tab.close()
+  // 关页后不重新打开网页，由另一个客户端独立回读。
+  let remote
+  for(let i=0;i<50;i++){
+    remote=await api(sales,path)
+    if(remote.draft.lines[0].drawing==='SYN-LAST-KEY')break
+    await delay(100)
+  }
+  const line=remote.draft.lines[0]
+  assert.equal(line.drawing,'SYN-LAST-KEY','关闭页面后未读到最后一格')
+  assert.equal(line.color,'SYN-KEEP')
+  assert.equal(line.model,pending?'SYN-PENDING':'')
+  assert.deepEqual(remote.rowIds,rowIds)
+  assert.equal(remote.version,pending||withImage?3:2)
+  if(withImage){
+    assert(line.image===draft.lines[0].image)
+    assert(remote.draft.note.images[0]===draft.note.images[0])
+    assert.equal(remote.draft.note.text,draft.note.text)
+  }
+  assert.equal((await api(sales,'workspace/sales-entry-draft-find',lookup)).matches.length,1)
+  if(scenario==='simple'){
+    const another=await context.newPage()
+    await another.goto(origin+'/sales-order-entry')
+    const list=another.locator('section[aria-label="同步草稿"]')
+    await list.locator('div.row-actions').filter({hasText:customerPo}).getByText('载入草稿',{exact:true}).click()
+    await list.getByText('当前版本',{exact:true}).waitFor()
+    await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:remote.version,token:randomUUID()})
+    await list.getByRole('button',{name:'另存同步副本'}).waitFor({timeout:10000})
+    await waitForPageState(sales,teamId,p=>p.current?.remoteId===target.id&&p.current.status==='conflict')
+    assert.equal(await another.locator('.soe-editor [data-soe-row="0"] [data-field="drawing"] :is(input,textarea)[aria-label]').inputValue(),line.drawing)
+    assert.equal((await api(sales,'workspace/sales-entry-draft-find',lookup)).matches.length,0)
+    console.log('PASS 另一端关闭草稿，活动标签页提示冲突并保留内容，未重建草稿')
+  }
+  await context.close()
+  if(scenario!=='simple')await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:remote.version,token:randomUUID()})
+  console.log('PASS',pending?'上一笔保存尚未返回时再输入并关页':withImage?'含大图的草稿改字后关页':'输入后立即关页',
+    '最后一格同步、已有内容和行号保留、未重复建稿')
+}
+
+async function checkNewLiveDraft(sales) {
+  const context=await browser.newContext({storageState:await sales.storageState()})
+  const tab=await context.newPage()
+  tab.setDefaultTimeout(15000)
+  const errors=[]
+  tab.on('pageerror',error=>errors.push(error.message))
+  const observed=tab.waitForResponse(r=>r.url().includes('/sales-entry-draft-live')&&r.ok())
+  await tab.goto(origin+'/sales-order-entry')
+  await observed
+  const {customers}=await api(sales,'workspace/sales-entry')
+  const {id:customerId,teamId}=customers.find(row=>row.customerCode===customerCode)
+  const lookup={customerId,teamId,customerPo:'SYN-LIVE-NEW'}
+  const {target}=await api(sales,'workspace/sales-entry-draft-find',lookup)
+  assert.equal(target.version,0)
+  const lines=Array.from({length:15},(_,i)=>({
+    drawing:'SYN-LIVE-'+i,model:'M-'+i,quantity:String(5+i),sourcePrice:'1.25'
+  }))
+  const [productImage,noteImage]=await tab.evaluate(()=>['#4080d0','#118850'].map((color,i)=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=96
+    canvas.height=56
+    const ctx=canvas.getContext('2d')
+    ctx.fillStyle=color
+    ctx.fillRect(0,0,96,56)
+    return canvas.toDataURL(i?'image/jpeg':'image/png')
+  }))
+  const input={...lookup,...target,operations:[
+    {op:'set',sheet:'header',field:'orderType',value:'样板单'},
+    {op:'set',sheet:'lines',rowId:'new:1',field:'image',value:productImage},
+    {op:'set',sheet:'note',field:'images.1',value:noteImage},
+    ...lines.flatMap((line,i)=>Object.entries(line).map(([field,value])=>({op:'set',sheet:'lines',rowId:'new:'+(i+1),field,value})))
+  ]}
+  const {previewHash}=await api(sales,'workspace/sales-entry-draft-fill-preview',input)
+  assert.equal(await tab.locator('[data-soe-live]').count(),0)
+  const apply='workspace/sales-entry-draft-fill-apply'
+  const saved=await api(sales,apply,{...input,previewHash,token:randomUUID()})
+  assert.equal(saved.version,1)
+  assert.equal(saved.changed,63)
+  assert.equal(saved.skipped,0)
+  await checkFillProgress(tab,saved,lines.length)
+  // 进度显示完成时直接读取整表，不能等待逐格更新。
+  const values=await tab.locator('.soe-editor tbody [data-soe-row]').evaluateAll((rows,fields)=>
+    rows.map(row=>fields.map(field=>row.querySelector('[data-field="'+field+'"] :is(input,textarea)[aria-label]').value)),
+    Object.keys(lines[0]))
+  assert.deepEqual(values,lines.map(Object.values))
+  const product=tab.locator('.soe-editor').getByRole('button',{name:'查看第 1 行产品图',exact:true}).locator('img')
+  const note=tab.locator('.soe-note-body').getByRole('button',{name:'查看整单备注图 1',exact:true}).locator('img')
+  for(const [locator,src] of [[product,productImage],[note,noteImage]]){
+    await locator.waitFor()
+    assert(await locator.evaluate(async (node,expected)=>{
+      await node.decode()
+      return node.src===expected&&node.naturalWidth===96
+    },src))
+  }
+  await tab.locator('[data-soe-live]').evaluate(element=>element.scrollIntoView({block:'start'}))
+  await tab.screenshot({path:path.join(artifacts,'progress.png'),animations:'disabled'})
+  const field=(name,row=0)=>tab.locator('.soe-editor [data-soe-row="'+row+'"] [data-field="'+name+'"] :is(input,textarea)[aria-label]')
+  const draftPath='workspace/sales-entry-draft?'+new URLSearchParams({teamId,id:target.id})
+  const current=await api(sales,draftPath)
+  const second={...lookup,id:target.id,version:1,operations:[
+    {op:'set',sheet:'lines',rowId:current.rowIds[1],field:'drawing',value:'SYN-DO-NOT-OVERWRITE'},
+    {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'image',value:noteImage},
+    {op:'set',sheet:'note',field:'images.1',value:productImage},
+    {op:'set',sheet:'lines',rowId:current.rowIds[1],field:'color',value:'SYN-SECOND'}
+  ]}
+  const planned=await api(sales,'workspace/sales-entry-draft-fill-preview',second)
+  const result=await api(sales,apply,{...second,previewHash:planned.previewHash,token:randomUUID()})
+  assert.equal(result.version,2)
+  assert.equal(result.changed,1)
+  assert.equal(result.skipped,3)
+  await tab.getByText(/当前草稿已同步至 v2/).waitFor()
+  await checkFillProgress(tab,result,lines.length)
+  assert.equal(await field('color',1).inputValue(),'SYN-SECOND')
+  assert.equal(await field('drawing',1).inputValue(),'SYN-LIVE-1')
+  assert(await product.getAttribute('src')===productImage)
+  assert(await note.getAttribute('src')===noteImage)
+  console.log('PASS 批量填写带产品图和备注图后网页自动显示原图，重复补图跳过已有图片')
+  assert.equal((await api(sales,draftPath)).version,2)
+  const add={...lookup,id:target.id,version:2,operations:[
+    {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'color',value:'SYN-CLI-COLOR'}
+  ]}
+  // 让新版回读晚于人工键入，验证不能用请求发出时的“表单干净”覆盖当前输入。
+  let release
+  const hold=new Promise(resolve=>{release=resolve})
+  const reading=new Promise(resolve=>tab.route('**/api/workspace/sales-entry-draft?*',async route=>{
+    resolve()
+    await hold
+    await route.continue()
+  },{times:1}))
+  const plan=await api(sales,'workspace/sales-entry-draft-fill-preview',add)
+  await api(sales,'workspace/sales-entry-draft-fill-apply',{...add,previewHash:plan.previewHash,token:randomUUID()})
+  await Promise.race([reading,delay(10000).then(()=>{throw Error('未自动读取 CLI 新版')})])
+  await field('color').fill('SYN-HUMAN-COLOR')
+  await field('color').blur()
+  release()
+  await tab.getByRole('button',{name:'另存同步副本'}).waitFor()
+  assert.equal(await field('color').inputValue(),'SYN-HUMAN-COLOR')
+  const newer=await api(sales,draftPath)
+  assert.equal(newer.draft.lines[0].color,'SYN-CLI-COLOR')
+  assert.equal(newer.version,3)
+  assert.deepEqual(errors,[])
+  await context.close()
+  await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:3,token:randomUUID()})
+  console.log('PASS CLI 填完网页自动展示整表，逐批显示填写格数、保留格数和总行数，回读期间新增的人工输入保留并提示冲突')
+}
+
+async function pasteInPlace(input,text,html) {
+  return input.evaluate((node,{text,html})=>{
     const data=new DataTransfer()
-    data.setData('text/plain',value)
+    data.setData('text/plain',text)
+    if(html) data.setData('text/html',html)
     const event=new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true})
     node.dispatchEvent(event)
     return event.defaultPrevented
-  },text)
+  },{text,html})
 }
 
 async function paste(input,text) {
   await input.click()
   await pasteInPlace(input,text)
+}
+
+async function copySelection(input) {
+  return input.evaluate(node=>{
+    const data=new DataTransfer()
+    node.dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}))
+    return data.getData('text/plain')
+  })
+}
+
+async function checkMultilinePaste(editor,cell) {
+  const anchor=cell(0,'P10')
+  const readRows=()=>Promise.all([0,1,2].map(async row=>{
+    const part=editor.locator('[data-soe-row="'+row+'"] [data-field="P10"]')
+    const visible=await cell(row,'P10').inputValue()
+    assert.equal(await part.getAttribute('data-filter-value'),visible)
+    return [
+      visible,
+      await cell(row,'quantity').inputValue(),await cell(row,'sourcePrice').inputValue(),
+      await cell(row,'remark').inputValue()
+    ]
+  }))
+  const original=await readRows()
+  await paste(cell(2,'P10'),'SYN-KEEP\t42\t5.25\t\tSYN-TAIL')
+  const guard=['SYN-KEEP','42','5.25','SYN-TAIL']
+  const baseline=[original[0],original[1],guard]
+  assert.deepEqual(await readRows(),baseline)
+  const pasteAndCheck=async (text,expected,html)=>{
+    await anchor.click()
+    assert.equal(await pasteInPlace(anchor,text,html),true)
+    assert.deepEqual(await readRows(),[...expected,guard])
+  }
+  const undo=async ()=>{
+    await page.keyboard.press('Control+z')
+    assert.deepEqual(await readRows(),baseline)
+  }
+
+  // 从 P10 起依次为工艺、数量、单价、只读金额、备注，空金额仍占一列。
+  const rows=[['Gun "Gray"\nBlue','21','2.75','First "A"\nSecond'],['Red\nGold','22','3.40','Next\tLine\nEnd']]
+  await pasteAndCheck('"Gun ""Gray""\nBlue"\t21\t2.75\t\t"First ""A""\r\nSecond"\r\n"Red\r\nGold"\t22\t3.40\t\t"Next\tLine\nEnd"\r\n',rows)
+  await anchor.click()
+  await cell(1,'remark').click({modifiers:['Shift']})
+  const copied=await copySelection(anchor)
+  await undo()
+  await pasteAndCheck(copied,rows)
+  await undo()
+
+  // Excel 同时提供的纯文本缺少引号，只有 HTML 表格能确定换行属于哪一格。
+  await pasteAndCheck('Rose & Gold\nBlue\t31\t4.75\t\tFirst\nSecond\r\nAmber\t32\t4.25\t\tFinal\r\n',
+    [['Rose & Gold\nBlue','31','4.75','First\nSecond'],['Amber','32','4.25','Final']],
+    '<html><body><!--StartFragment--><table><tr><td><b>Rose &amp; Gold</b><br style="mso-data-placement:same-cell">Blue</td>'+
+    '<td>31</td><td>4.75</td><td></td><td>First<br>Second</td></tr>'+
+    '<tr><td>Amber</td><td>32</td><td>4.25</td><td></td><td>Final</td></tr></table><!--EndFragment--></body></html>')
+  await undo()
+  const single=value=>[[value,...original[0].slice(1)],original[1]]
+  await pasteAndCheck('"White ""B""\nBlack"',single('White "B"\nBlack'))
+  await undo()
+  await pasteAndCheck('Green\nGrey\r\n',single('Green\nGrey'),'<table><tr><td>Green<br>Grey</td></tr></table>')
+  await undo()
+  await anchor.click()
+  await anchor.dispatchEvent('keydown',{key:'v',ctrlKey:true,shiftKey:true})
+  assert.equal(await pasteInPlace(anchor,'Line 1\r\nLine 2'),true)
+  await anchor.dispatchEvent('keyup',{key:'v'})
+  assert.deepEqual(await readRows(),[...single('Line 1\nLine 2'),guard])
+  await undo()
+  await pasteAndCheck('\uFEFF"First\rSecond"\r\n',single('First\nSecond'))
+  await undo()
+  assert.equal(await pasteInPlace(anchor,'Lost\nRow','<table><tr><td colspan="2">Lost<br>Row</td></tr></table>'),true)
+  await editor.getByRole('alert').filter({hasText:/合并单元格/}).waitFor()
+  assert.deepEqual(await readRows(),baseline)
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await readRows(),original)
+  console.log('PASS Excel 单格及批量粘贴、区域复制再粘贴保留格内换行、引号和制表符，空列不串位，整批可撤回')
 }
 
 async function workbook(button,po) {
@@ -118,6 +452,9 @@ try {
     ...(process.env.DOON_CHROMIUM_PATH?{executablePath:process.env.DOON_CHROMIUM_PATH}:{channel:'chrome'})})
   const sales=await browser.newContext({viewport:{width:1536,height:1024},acceptDownloads:true})
   await setup(sales)
+  await checkFirstExit(sales)
+  for(const scenario of ['simple','pending','image'])await checkImmediateExit(sales,scenario)
+  await checkNewLiveDraft(sales)
   page=await sales.newPage()
   page.setDefaultTimeout(15000)
   const errors=[]
@@ -127,7 +464,7 @@ try {
   const button=name=>panel.getByRole('button',{name,exact:true})
   const start=button('开始填表'),editor=panel.locator('.soe-editor'),proof=panel.locator('.soe-proof')
   const review=button('一键审核'),download=panel.getByRole('button',{name:/^下载.*\.xlsx/})
-  const cell=(row,field)=>editor.locator('[data-soe-row="'+row+'"] [data-field="'+field+'"] input[aria-label]')
+  const cell=(row,field)=>editor.locator('[data-soe-row="'+row+'"] [data-field="'+field+'"] :is(input,textarea)[aria-label]')
   const previewCell=(key,scope=proof)=>scope.locator('tbody tr').first().locator('td[data-field="'+key+'"]')
   async function editPreview(td,text,key='Enter'){
     await td.click()
@@ -293,6 +630,7 @@ try {
   assert.equal(await cell(0,'sourcePrice').inputValue(),'3.00')
   await page.keyboard.press('Control+z')
   assert.equal(await cell(0,'sourcePrice').inputValue(),'1.25')
+  await checkMultilinePaste(editor,cell)
   const seriesButton=editor.locator('.soe-grid-toolbar').getByRole('button',{name:'序列递增',exact:true})
   const selectRange=async (field,end)=>{
     await cell(0,field).click()
@@ -324,7 +662,7 @@ try {
   const source=cell(1,'model'),fillDown=editor.locator('.soe-grid-toolbar').getByRole('button',{name:'向下填充',exact:true})
   const handle=editor.locator('[data-soe-row="1"] [data-field="model"] .soe-fill-handle')
   const checkModels=async (third,fifth)=>assert.deepEqual(
-    await editor.locator('[data-soe-row] [data-field="model"] input[aria-label]').evaluateAll(nodes=>nodes.map(node=>node.value)),
+    await editor.locator('[data-soe-row] [data-field="model"] :is(input,textarea)[aria-label]').evaluateAll(nodes=>nodes.map(node=>node.value)),
     ['M001','M002',third,'',fifth,'','','']
   )
   await paste(cell(2,'drawing'),'D003\t\r\n\t\r\nD005\t')
@@ -356,7 +694,7 @@ try {
   await cell(4,'color').click({modifiers:['Shift']})
   await editor.locator('.soe-grid-toolbar').getByRole('button',{name:'序列递增',exact:true}).click()
   assert.deepEqual(
-    await editor.locator('[data-soe-row] [data-field="color"] input[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
+    await editor.locator('[data-soe-row] [data-field="color"] :is(input,textarea)[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
     ['C1','C2','C3','C4','C5']
   )
   await page.keyboard.press('Control+z')
@@ -366,7 +704,7 @@ try {
   await cell(4,'color').click({modifiers:['Shift']})
   await page.keyboard.press('Control+d')
   assert.deepEqual(
-    await editor.locator('[data-soe-row] [data-field="color"] input[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
+    await editor.locator('[data-soe-row] [data-field="color"] :is(input,textarea)[aria-label]').evaluateAll(nodes=>nodes.slice(0,5).map(n=>n.value)),
     ['C1','C2','C3','C4','C5']
   )
   await page.keyboard.press('Control+z')
@@ -434,11 +772,7 @@ try {
   await cell(0,'drawing').click()
   await page.keyboard.press('Control+a')
   await editor.getByRole('button',{name:'全选本页',exact:true}).click()
-  const copied=await cell(0,'drawing').evaluate(node=>{
-    const data=new DataTransfer()
-    node.dispatchEvent(new ClipboardEvent('copy',{clipboardData:data,bubbles:true,cancelable:true}))
-    return data.getData('text/plain')
-  })
+  const copied=await copySelection(cell(0,'drawing'))
   assert(copied.includes('\t') && copied.includes('\r\n'),'全选本页复制应输出整页 TSV')
   // P3#7: 勾选抬头 TBC checkbox 后 Shift 点击单元格不抛异常
   const tbcBox=panel.getByLabel('TBC 待复',{exact:true})
@@ -803,6 +1137,17 @@ try {
   assert.equal(await previewCell('P10').innerText(),'Solid Green AB2600T')
   assert.equal(await previewCell('P10').getByRole('textbox').count(),0)
   await panel.getByRole('tab',{name:'PMC 生产单（中文）'}).click()
+  const pageTeam=(await api(sales,'workspace/sales-entry')).customers.find(c=>c.customerCode===customerCode).teamId
+  await cell(0,'P10').focus()
+  const activeState=await waitForPageState(sales,pageTeam,item=>item.current?.po===draftPo&&item.current.status==='synced'&&
+    item.focus?.field==='P10'&&item.focus.row===1)
+  const {form}=await readPageState(sales,pageTeam,{pageId:activeState.pageId})
+  assert.equal(form.draft.lines[0].drawing,'DRAFT-A1')
+  assert.equal(form.draft.lines[0].pFields.P10,'单绿AB2600T')
+  assert.equal(form.draft.note.text,'退出自动暂存备注')
+  assert(form.remoteId&&form.version>0)
+  await cell(0,'P10').blur()
+  await panel.getByRole('region',{name:'同步草稿'}).locator('header').screenshot({path:path.join(artifacts,'sync-header.png')})
   // 同一表单从浏览器的往返缓存恢复后再次离开，只占用一个草稿位。
   await page.evaluate(()=>{
     for (const type of ['pagehide','pageshow']) window.dispatchEvent(new PageTransitionEvent(type,{persisted:true}))
@@ -814,6 +1159,12 @@ try {
   const draftBox=panel.locator('section.soe-drafts')
   await draftBox.waitFor()
   assert.equal(await draftBox.locator('.soe-draft-card').count(),1)
+  const reopened=await waitForPageState(sales,pageTeam,item=>item.pageId!==activeState.pageId&&
+    item.drafts.some(d=>d.po===draftPo&&d.remoteId===form.remoteId))
+  const local=reopened.drafts.find(d=>d.po===draftPo)
+  const personal=await readPageState(sales,pageTeam,{pageId:reopened.pageId,draftId:local.id})
+  assert.deepEqual(personal.form.draft,form.draft)
+  console.log('PASS 无需手动同步，网页当前表单、焦点、行号、个人草稿箱和整单备注均可按本人权限回读')
   assert((await draftBox.textContent()).includes('1 / 3'))
   await draftBox.getByRole('button',{name:'预览',exact:true}).first().click()
   const draftPreview=page.getByRole('dialog')
@@ -831,7 +1182,7 @@ try {
   stale.on('pageerror',error=>errors.push(error.message))
   await stale.goto(origin+'/sales-order-entry')
   await stale.locator('.soe-draft-card').getByRole('button',{name:'继续编辑',exact:true}).click()
-  const staleCell=stale.locator('.soe-editor [data-soe-row="0"] [data-field="drawing"] input[aria-label]')
+  const staleCell=stale.locator('.soe-editor [data-soe-row="0"] [data-field="drawing"] :is(input,textarea)[aria-label]')
   await staleCell.waitFor()
   assert.equal(await staleCell.inputValue(),'DRAFT-A1')
   await cell(0,'drawing').fill('DRAFT-A1-NEW')
@@ -852,6 +1203,41 @@ try {
   await draftBox.getByRole('button',{name:'继续编辑',exact:true}).click()
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1-LATEST')
   console.log('PASS 未修改草稿退出不覆盖新版本，过期暂存保留当前表单并提示冲突')
+  // 网页已收到填写进度，但焦点仍在表内时先保留输入，离开后自动接收已核实的版本。
+  const syncBox=panel.getByRole('region',{name:'同步草稿'})
+  await syncBox.getByText(/当前草稿已同步至 v/).waitFor()
+  const latestDraft=(await api(sales,'workspace/sales-entry-drafts')).drafts.find(row=>row.po===draftPo)
+  assert(latestDraft)
+  const target={id:latestDraft.id,teamId:latestDraft.teamId,version:latestDraft.version}
+  const cellsPath='workspace/sales-entry-draft?'+new URLSearchParams({id:target.id,teamId:target.teamId,view:'cells'})
+  const webDraft=await api(sales,cellsPath)
+  const firstId=webDraft.rowIds[0]
+  assert.equal(webDraft.draft.lines[0].drawing,'DRAFT-A1-LATEST')
+  assert.equal(webDraft.cellMeta['lines.'+firstId+'.drawing'].origin,'web')
+  const patch={...target,operations:[
+    {op:'set',sheet:'lines',rowId:firstId,field:'drawing',value:'KEEP-ORIGINAL'},
+    {op:'set',sheet:'lines',rowId:firstId,field:'quantity',value:'12',expected:'10'},
+    {op:'set',sheet:'lines',rowId:firstId,field:'remark',value:'SYN-CLI'}
+  ]}
+  const preview=await api(sales,'workspace/sales-entry-draft-edit-preview',patch)
+  assert.equal(preview.skipped,1)
+  assert.equal(preview.changed,2)
+  assert.equal((await api(sales,cellsPath)).version,target.version)
+  await cell(0,'drawing').focus()
+  const written=await api(sales,'workspace/sales-entry-draft-edit-apply',{...patch,token:randomUUID(),previewHash:preview.previewHash})
+  assert.equal(written.version,target.version+1)
+  await page.locator('[data-soe-live][data-applied="false"]').waitFor()
+  assert(await cell(0,'drawing').evaluate(node=>node===document.activeElement))
+  assert.equal(await cell(0,'quantity').inputValue(),'10')
+  await cell(0,'drawing').blur()
+  await checkFillProgress(page,written,1)
+  await panel.getByText(/已自动同步 CLI 草稿 v/).waitFor()
+  assert.equal(await cell(0,'quantity').inputValue(),'12')
+  assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1-LATEST')
+  assert.equal(await editor.locator('[data-soe-row="0"] [data-field="remark"] textarea').inputValue(),'SYN-CLI')
+  await button('刷新同步草稿').click()
+  assert.equal((await api(sales,cellsPath)).version,target.version+1)
+  console.log('PASS 同步草稿显示 CLI 填写进度，保留人工内容和输入焦点，离开表格后自动更新')
   // 手动暂存后自动清空当前表单，无需手动清空即可连续开第 2、3、4 份草稿，最多只保留 3 份
   await button('暂存草稿').click()
   await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)

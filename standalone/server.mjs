@@ -119,7 +119,10 @@ async function handle(req,res){
    const invoiceUpload=req.method==='POST'&&['/api/workspace/ar-invoice-import','/api/workspace/ar-invoice-proof','/api/workspace/collection-import','/api/workspace/collection-invoice','/api/workspace/collection-intercompany'].includes(url.pathname);
    const arHistoryUpload=req.method==='POST'&&url.pathname==='/api/workspace/ar-history-maintenance-upload';
    const ieUpload=req.method==='POST'&&['/api/workspace/ie-quote-attachment-upload','/api/workspace/ie-quote-template-register','/api/workspace/ie-quote-catalog-import-preview','/api/workspace/ie-supplier-evidence-upload','/api/workspace/quote-request-upload'].includes(url.pathname);
-   const salesApproval=req.method==='POST'&&url.pathname==='/api/workspace/sales-entry-approve';
+   const salesPageUpdate=req.method==='POST'&&url.pathname==='/api/workspace/sales-entry-page-state';
+   const salesApproval=salesPageUpdate||req.method==='POST'&&(
+    ['/api/workspace/sales-entry-approve','/api/workspace/sales-entry-draft-save'].includes(url.pathname)||
+    /^\/api\/workspace\/sales-entry-draft-(edit|fill)-(preview|apply)$/.test(url.pathname));
    const requestLimit=(salesApproval?32:followupImport?80:largeArchiveUpload?65:projectUpload?51:businessFollowupUpload?50:invoiceUpload?25:customerWorkflowUpload||arHistoryUpload?21:ieUpload?13:11)*1024*1024;
    const parts=[];let size=0;for await(const part of req){size+=part.length;if(size>requestLimit)fail(salesApproval?'销售开单含图片一次最多提交 32 MiB。':followupImport?'跟进迁移 JSON 不能超过 80 MiB；原件每件 20 MiB、合计 50 MiB。':largeArchiveUpload?'归档原件不能超过 64 MB。':projectUpload?'项目附件每件不能超过 50 MiB。':businessFollowupUpload?'附件与沟通一次提交不能超过 50 MiB，每个附件不能超过 20 MiB。':invoiceUpload?'发票原件或付款凭证不能超过 20 MiB，含解析清单的请求不能超过 25 MiB。':arHistoryUpload?'历史应收工作簿不能超过 20 MiB。':customerWorkflowUpload?'客户原始附件不能超过 20 MiB。':ieUpload?'工程图纸或模板不能超过 12 MB。':'文件不能超过 10 MB。',413);parts.push(part);}
   const request=new Request(url,{method:req.method,headers:req.headers,body:req.method==='POST'?Buffer.concat(parts):undefined});
@@ -196,16 +199,21 @@ async function handle(req,res){
     if(!current)fail('请先登录。',401);if(current.account.must_change)fail('请先修改初始密码。',403);
     const action=url.pathname.slice('/api/workspace/'.length);if(!/^[a-z-]+$/.test(action))fail('接口不存在。',404);
     if(current.member.role==='supplier'&&!supplierActions.has(action))fail('供应商账号无权访问内部工作台。',403);
+    if(salesPageUpdate&&current.sessionCookieName===cliSessionOptions(authOptions).cookieName)fail('只有网页会话可同步开单页面状态。',403);
     if(action==='member'&&req.method==='POST'){if(current.member.role!=='admin')fail('需要管理员权限。',403);const b=await request.clone().json();if(!b.id)fail('请通过“创建员工账号”新增成员。');}
     if(reviewMode&&workspaceWrite){
      if(action!=='enroll'||!current.member.active||!current.member.userId||current.member.userId!==current.identity.userId)fail(reviewMessage,403);
      response=reply({ok:true,readOnly:true});
     }else{
      if(workspaceWrite)activeWrites++;
-     try{response=await context.run(current,()=>api[req.method==='POST'?'POST':'GET'](request,{params:Promise.resolve({action})}));}
+     const revalidateSession=()=>{
+      const fresh=session(request,authOptions);
+      return !!fresh&&fresh.digest===current.digest&&fresh.member.id===current.member.id&&!fresh.account.must_change;
+     };
+     try{response=await context.run(current,()=>api[req.method==='POST'?'POST':'GET'](request,{params:Promise.resolve({action}),revalidateSession}));}
      finally{if(workspaceWrite)activeWrites--;}
     }
-    if(!reviewMode&&workspaceWrite&&response.ok&&['admin','pmc'].includes(current.member.role))revokeInactiveSessions();
+    if(!reviewMode&&workspaceWrite&&!salesPageUpdate&&response.ok&&['admin','pmc'].includes(current.member.role))revokeInactiveSessions();
    }else fail('接口不存在。',404);
   }else{
    let relative=decodeURIComponent(url.pathname).replace(/^\//,'');

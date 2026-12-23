@@ -37,10 +37,13 @@ import {verifyLogisticsWrites} from './logistics-writes.mjs';
 import {stageNativeRuntime, temporary, root, testCodec} from '../helpers.mjs';
 import {verifyQuoteFiles} from './quote-files.mjs';
 import {verifyPriceArchive} from './price-archive.mjs';
+import {verifySalesEntry} from './sales-entry.mjs';
+import {salesEntryCommands} from '../../dist/sales-entry-catalog.js';
+for (const command of salesEntryCommands) orderWriteNames.add(command.name);
 
 const dir=await temporary(), runtime=path.join(dir,'runtime');await stageNativeRuntime(runtime);
 await fs.writeFile(path.join(runtime,'client/index.html'),'Synthetic sales CLI integration');
-await build({absWorkingDir:root,entryPoints:['app/api/workspace/[action]/route.ts'],outfile:path.join(runtime,'workspace-api.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'native-cli-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
+await build({absWorkingDir:root,entryPoints:['standalone/workspace-api-entry.ts'],outfile:path.join(runtime,'workspace-api.mjs'),bundle:true,format:'esm',platform:'node',packages:'external',alias:{'@':root},plugins:[{name:'native-cli-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$|chatgpt-auth$/},()=>({path:'./runtime.mjs',external:true}));}}]});
 await fs.writeFile(path.join(runtime,'seed.mjs'), `
 import fs from 'node:fs/promises';import path from 'node:path';import {createHash} from 'node:crypto';import {db,saveRecords,dataDir,env as nativeEnv} from './runtime.mjs';import {createAccount} from './auth.mjs';
 const at='2026-10-20T00:00:00.000Z',a=await createAccount({username:'sales_a',name:'Synthetic Sales A',role:'sales',password:'Synthetic-Only-2026!'},null),b=await createAccount({username:'sales_b',name:'Synthetic Sales B',role:'sales',password:'Synthetic-Only-2026!'},null);
@@ -131,6 +134,7 @@ Object.assign(env,{DOON_DATA_DIR:path.join(dir,'data'),DOON_HOST:'127.0.0.1',DOO
 execFileSync(process.execPath,[path.join(runtime,'seed.mjs')],{env,windowsHide:true,stdio:'pipe'});
 const port=await new Promise(resolve=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
 assert.notEqual(port,8787,'Protected production port');
+assert.notEqual(port,8797,'Protected test environment port');
 const origin='http://127.0.0.1:'+port;
 const child=spawn(process.execPath,[path.join(runtime,'server.mjs')],{env:{...env,DOON_PORT:String(port)},windowsHide:true,stdio:['ignore','ignore','pipe']});
 let logs='';child.stderr.on('data',b=>logs+=b);let exited=false;const done=new Promise(resolve=>child.once('exit',()=>{exited=true;resolve();}));
@@ -509,6 +513,9 @@ try{
   }
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w4-only')){
     const beforeW3=snapshot();testedCommands.push(...await verifyOrderWrites({services,dir,origin,env,root,pass,nativeCommands:Boolean(processState)}));
+    if (processState) await new FoundationService(processState).login(async()=>({username:'sales_a',password:'Synthetic-Only-2026!'}));
+    testedCommands.push(...await verifySalesEntry({services,dir,origin,env,root,pass,processState}));
+    if (processState) await new FoundationService(processState).logout();
     const afterW3=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW3.records)if(row.id!=='delivery1')assert.equal(afterW3.get(row.id),row.data,'W3 changed unrelated original records');
   }
   if(!process.argv.includes('--coverage-only')&&!process.argv.includes('--w10-only')&&!process.argv.includes('--w9-only')&&!process.argv.includes('--w8-only')&&!process.argv.includes('--w7-only')&&!process.argv.includes('--w6-only')&&!process.argv.includes('--w5-only')&&!process.argv.includes('--w2-only')&&!process.argv.includes('--w3-only')){

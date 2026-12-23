@@ -13,8 +13,8 @@ import {
 } from '@/lib/sales-order-entry'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {ExcelTable, useExcelColumnFilters, type ExcelSortState} from './excel-table'
-import {compareExcelValues, toTsvLine} from './excel-table-prefs'
-import {parseExcelClipboard} from './excel-clipboard'
+import {compareExcelValues} from './excel-table-prefs'
+import {formatExcelRow, parseExcelClipboard, parseExcelTable} from './excel-clipboard'
 import {Pager} from './ledger-panels'
 import {SalesEntryImage, salesEntryImage} from './sales-order-entry-image'
 import {choices, SalesDelivery} from './sales-order-entry-header'
@@ -137,8 +137,9 @@ const Editor = memo(function Editor({row,column,value,disabled,change}:{
   if (column.options) return <SalesEntryPicker {...props} options={column.options} onChange={next=>change(row,column,next)}/>
   const textProps = {...props,title:value,maxLength:maxLength(column),
     onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(row,column,event.target.value)}
-  return column.field === 'remark' ? <Textarea {...textProps} className="min-h-0" rows={1}/> :
-    <Input {...textProps} autoComplete="off" spellCheck={false} inputMode={column.numeric ? 'decimal' : 'text'}/>
+  return column.numeric ? <Input {...textProps} autoComplete="off" spellCheck={false} inputMode="decimal"/> :
+    <Textarea {...textProps} autoComplete="off" spellCheck={false} className="min-h-0" rows={1}
+      data-multiline={/[\r\n]/.test(value) || undefined}/>
 })
 
 const textOrder = new Intl.Collator('zh-CN',{numeric:true})
@@ -172,6 +173,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
   const [editingRows,setEditingRows] = useState<number[]|null>(null)
   const [history,setHistory] = useState<{undo:HistoryEntry[];redo:HistoryEntry[]}>({undo:[],redo:[]})
   const typing = useRef({key:'',at:0})
+  const pasteAsText = useRef<EventTarget|null>(null)
   const drag = useRef<Drag|null>(null)
   const focusField = useRef('')
   const table = useRef<HTMLTableElement>(null)
@@ -232,12 +234,17 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     select({row,col})
     setMode(nextMode)
   }
-  useEffect(() => {
+  const focusIssue=useEffectEvent(() => {
     if (!issue || (issue.row===null && issue.field!=='items')) return
     const col = Math.max(2,columns.findIndex(column=>keyOf(column)===issue.field))
     const due = issue.field==='requestedDelivery'
     focusField.current = due ? issue.field : keyOf(columns[col])
     showRow(issue.row ?? 0,due || hidden(col) ? 'form' : mode,col)
+  })
+  useEffect(()=>{
+    if(!issue)return
+    const frame=requestAnimationFrame(()=>focusIssue())
+    return ()=>cancelAnimationFrame(frame)
   },[issue])
 
   function remember(stack:HistoryEntry[]) {
@@ -344,14 +351,13 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     focusField.current = 'drawing'
   }
 
-  function run(action:Action,text?:string,origin?:Point,singleDrag=false) {
+  function run(action:Action,parsed?:string[][],origin?:Point,singleDrag=false) {
     const from = origin ?? active?.start
     const firstRow = origin ? position(origin) : top
     if (!from || disabled || firstRow<0) return
     setStatus({})
     try {
       // 只有原位粘贴单值才复用框选，整块粘贴以实际聚焦格为准。
-      const parsed = text ? parseExcelClipboard(text,maxRows) : null
       const matrix = origin && parsed
       const width = matrix?.[0].length
       const wholeColumn = action==='column'
@@ -420,7 +426,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
       commitLines(result)
       if (fill) setNotice(warning+(numbered?'已按序列填充 ':'已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回')
       if (matrix) setArea({start:from,end:{row:rows[end]?.row ?? end,col:selected[matrix[0].length-1]}})
-      if (text && (!matrix || end>begin || targets.length>1))
+      if (parsed && (!matrix || end>begin || targets.length>1))
         setNotice((matrix?'已粘贴 ':'已填入 ')+(end-begin+1)+' 行 × '+targets.length+' 列，可按 Ctrl + Z 撤回')
     } catch (error) {
       setStatus({error:(error as Error).message+' 本次未修改任何单元格。'})
@@ -433,29 +439,38 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     if (!target || disabled || !root.current?.contains(target)) return
     const row = Number(target.dataset.soeRow)
     const text = event.clipboardData.getData('text/plain')
-    const matrix = /[\t\r\n]/.test(text)
+    const html = event.clipboardData.getData('text/html')
+    const single = pasteAsText.current===input && input instanceof HTMLTextAreaElement
+    pasteAsText.current = null
+    const matrix = /[\t\r\n]/.test(text) || /<table[\s>]/i.test(html)
     const image = Array.from(event.clipboardData.files).find(file=>file.type.startsWith('image/'))
     if (image && !matrix) {
       event.preventDefault()
       return void insertImage(row,image)
     }
-    if (!sheet || !text || !isInput(input)) return
+    if (!sheet || (!text && !matrix) || !isInput(input)) return
     const field = input.closest<HTMLElement>('[data-field]')?.dataset.field
     const col = columns.findIndex(column=>keyOf(column)===field)
     if (col<0) return
     typing.current.key = ''
     const selected = input.selectionStart!==input.selectionEnd
-    const uniform = !matrix && !selected && multi && sameCell(active?.start,{row,col})
+    const uniform = !single && !matrix && !selected && multi && sameCell(active?.start,{row,col})
     if (!matrix && selected && multi) select({row,col})
-    if (!matrix && !uniform && !columns[col].numeric && !columns[col].options) return
+    if (!single && !matrix && !uniform && !columns[col].numeric && !columns[col].options) return
     event.preventDefault()
-    run('paste',text,uniform ? undefined : {row,col})
+    try {
+      const cells = single ? [[text.replace(/\r\n?/g,'\n')]] : parseExcelTable(html,maxRows) ?? parseExcelClipboard(text,maxRows)
+      run('paste',cells,uniform ? undefined : {row,col})
+    } catch (error) {
+      setStatus({error:(error as Error).message+' 本次未修改任何单元格。'})
+    }
   }
 
   function keydown(event:KeyboardEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement
     if (disabled || event.nativeEvent.isComposing || event.defaultPrevented) return
     const key = event.key.toLowerCase(), ctrl = event.ctrlKey || event.metaKey
+    pasteAsText.current = ctrl && event.shiftKey && key==='v' ? target : null
     const expanded = target.getAttribute('aria-expanded')==='true'
     if (ctrl && !event.altKey && (key==='z' || key==='y')) {
       if (isInput(target) && (expanded || target.closest('thead,[data-excel-ui]'))) return
@@ -467,7 +482,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     else if (ctrl && key==='enter') run('uniform')
     else if (key==='delete') run('clear')
     else if (key==='escape') select(active.start)
-    else if (key==='enter' && target instanceof HTMLInputElement && !expanded) {
+    else if (key==='enter' && isInput(target) && !expanded && !event.altKey && !target.closest('[data-field="remark"]')) {
       const next = first + (event.shiftKey ? -1 : 1)
       if (rows[next]) {
         setPage(Math.floor(next/pageSize))
@@ -514,7 +529,8 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     <Button type="button" variant="ghost" size="sm" disabled={disabled || !active}
       onClick={()=>rowsAction('remove')}><Trash2/>删除本行</Button>
   </>
-  return <div ref={root} tabIndex={-1} className="soe-editor grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3" onPaste={paste} onKeyDown={keydown}>
+  return <div ref={root} tabIndex={-1} className="soe-editor grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3" data-image-busy={reading!==null||undefined}
+    onPaste={paste} onKeyDown={keydown} onKeyUp={()=>{pasteAsText.current=null}}>
     <div className="soe-grid-head row-actions min-w-0">
       <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。自动添加的镜片色列位于表格最右侧。空行不计入订单。</span>
       <div className="row-actions min-w-0">
@@ -557,7 +573,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
       </div>
       <div className="soe-grid-hints text-xs text-muted-foreground">
         <span role="status">{status.notice}</span>
-        拖动或双击十字柄向下填充 · 色号选 C1、C2 两格按 Ctrl + D 续号 · 其他编码用「序列递增」· Shift + 单击框选 · Ctrl + Z 撤回 · 点击件号设置交期
+        拖动或双击十字柄向下填充 · 色号选 C1、C2 两格按 Ctrl + D 续号 · 其他编码用「序列递增」· Shift + 单击框选 · Ctrl + Shift + V 粘到一格 · Ctrl + Z 撤回 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
         <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
@@ -573,7 +589,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
             if (!multi) return
             if (isInput(event.target) && event.target.selectionStart!==event.target.selectionEnd) return
             const cols = visible(left,right)
-            event.clipboardData.setData('text/plain',rows.slice(top,bottom+1).map(record=>toTsvLine(cols.map(col=>
+            event.clipboardData.setData('text/plain',rows.slice(top,bottom+1).map(record=>formatExcelRow(cols.map(col=>
               columns[col].field === 'image' ? '' : readValue(record.line,columns[col],pColumns)
             ))).join('\r\n'))
             event.preventDefault()

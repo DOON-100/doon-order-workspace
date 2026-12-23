@@ -17,6 +17,7 @@ import {registerPlanningWrites} from './planning-write-program.js';
 import {registerSupplierWrites} from './supplier-write-program.js';
 import {registerEngineeringWrites} from './engineering-write-program.js';
 import {registerOrderWrites} from './order-write-program.js';
+import {registerSalesEntry} from './sales-entry-program.js';
 import {Command, CommanderError} from 'commander';
 import {CliInvocation, cliInvocation} from './client.js';
 import {StateStore} from './state.js';
@@ -45,10 +46,15 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
     else {
       if (command === 'commands') for (const row of commands) process.stdout.write(`doon ${row.usage}\n  ${row.description}\n`);
       else if (command === 'modules') for (const row of modules) process.stdout.write(`${row.label}\t${row.id}\t${row.status === 'partial' ? '已接部分功能' : '待接入'}\n`);
+      else if (command === 'sales entry rules') process.stdout.write(JSON.stringify(data, null, 2) + '\n');
       else if (['sales ','service ','engineering ','planning ','purchasing ','operations ','quality ','warehouse ','finance '].some(prefix=>command.startsWith(prefix))) {
         const value = data as any;
         process.stdout.write(`业务组: ${clean(value.scope?.teamId || '全部获授权范围')}  客户: ${clean(value.scope?.customerId || value.scope?.customerCode || '全部获授权客户')}\n`);
         if (value.page) {
+          if (command.startsWith('sales entry ')) {
+            const {scope, page, ...metadata} = value;
+            if (Object.keys(metadata).length) process.stdout.write(JSON.stringify(metadata, null, 2) + '\n');
+          }
           process.stdout.write(`匹配 ${value.page.total} 条，本页 ${value.page.rows.length} 条；下一偏移 ${value.page.nextOffset ?? '无'}（${value.scope.pagination==='server'?'服务器':'客户端'}分页）\n`);
           for (const row of value.page.rows) process.stdout.write(Object.entries(row).map(([k,v]) => `${k}: ${clean(v !== null && typeof v === 'object' ? JSON.stringify(v) : v)}`).join('  ') + '\n');
         } else process.stdout.write(JSON.stringify(value, null, 2) + '\n');
@@ -87,7 +93,8 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
   const update=program.command('update').description('检查并安装公司服务器发布的新版 CLI');
   update.command('check').description('使用员工会话检查最新 CLI 版本').action(async()=>result('update check',await foundation().update().check()));
   update.command('install').description('下载并校验最新安装包，升级当前 Windows 用户的 CLI').action(async()=>result('update install',await foundation().update().install()));
-  const sales = program.command('sales').description('业务部：客户、项目、询价、报价、订单与原单查询');
+  const sales = program.command('sales').description('业务部客户、项目、询价、报价、开单草稿、订单与原单');
+  registerSalesEntry(sales, foundation, result);
   function registerQuoteWrites(group:Command,kind:'ie'|'customer',prefix:string){
     group.command('schema').description('查询报价表单与业务动作字段').action(()=>result(prefix+' schema',foundation().quoteWrite().schema(kind)));
     group.command('form <id>').description('读取授权报价字段或指定历史版本').option('--version <number>','指定历史版本').action(async(id,options)=>result(prefix+' form',await foundation().quoteWrite().form(kind,id,options.version)));

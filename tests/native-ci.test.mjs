@@ -70,16 +70,19 @@ test('单一域、交叉依赖、两域并集与测试文件变动', () => {
   assert.equal(selectTests([]).scope,'modules');
 });
 
-test('销售开单界面、接口和三单导出在销售模块及完整回归中均有覆盖', () => {
-  const tests = ['sales-order-entry','sales-order-entry-api'];
+test('销售开单界面、接口、草稿和三单导出在销售模块及完整回归中均有覆盖', () => {
+  const tests = ['sales-order-entry','sales-order-entry-api','sales-entry-drafts'];
   const full = readFileSync('tests/run.mjs','utf8');
   const commands = commandsFor(['sales']).map(([path])=>path);
   for (const id of tests) {
     assert.ok(commands.includes('tests/'+id+'.mjs'));
     assert.ok(full.includes("await import('./"+id+".mjs')"));
   }
-  for (const file of ['app/sales-order-entry-panel.tsx','app/styles/sales-order-entry.css',
-    'lib/sales-order-entry-api.ts','lib/sales-order-translate.ts','lib/sales-order-workbooks.ts',
+  for (const file of ['app/sales-order-entry-panel.tsx','app/sales-order-entry-sync.tsx','app/styles/sales-order-entry.css',
+    'app/sales-order-entry-live.tsx','app/sales-order-entry-page.ts','app/sales-order-entry-personal-sync.ts',
+    'lib/sales-entry-draft-live.ts','lib/sales-entry-draft-page.ts','lib/sales-entry-draft-rules.ts',
+    'lib/sales-order-entry-api.ts','lib/sales-entry-draft-api.ts','lib/sales-entry-draft-cells.ts',
+    'lib/sales-order-translate.ts','lib/sales-order-workbooks.ts',
     'lib/sales-order-kingdee-fields.ts','lib/kingdee-sales-template.ts',...tests.map(id=>'tests/'+id+'.mjs')]) {
     assert.deepEqual(selectTests([file]).modules,['sales'],file);
   }

@@ -202,7 +202,7 @@ async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:Stat
  throw new AppError('其他成员正在更新，请刷新后重试。',409);
 }
 function requireArAction(s:State,m:Member,action:string){if((/^(ar-|payment-terms-|payment-proof-|receipt-ledger-|collection-)/.test(action)||['project-finance-data','project-finance-history','project-document-print'].includes(action)||Object.prototype.hasOwnProperty.call(projectFinanceSchemas,action))&&!arModuleAccess(s,m).allowed)throw new AppError(arPendingMessage,403);}
-type Context={params:Promise<{action:string}>};
+type Context={params:Promise<{action:string}>;revalidateSession?:()=>boolean};
 function requireAdmin(m:Member){if(m.role!=='admin')throw new AppError('此操作需要管理员权限。',403);}
 function requirePMC(m:Member){if(!broad(m))throw new AppError('此操作需要 PMC 或管理员权限。',403);}
 function line(s:State,m:Member,id:string){const o=s.records.find(r=>r.id===id&&r.kind==='order') as Order|undefined;if(!o||!canRead(m,o))throw new AppError('没有此订单明细的访问权限。',403);return o;}
@@ -443,7 +443,7 @@ export async function POST(req:Request,ctx:Context){try{
  if(action==='pmc-accessory-followup')return await saveAccessoryTracking(req);
  if(action==='mes-dashboard-refresh')return await mesDashboardPost(req,await actor(await snapshot(['member'])));
  if(action==='mes-admin-query')return await mesAdminPost(req);
- if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s));}
+ if(salesEntryWrites.has(action)){const s=await snapshot(salesEntryKinds(action,true));return await salesEntryPost(action,req,s,await actor(s),ctx.revalidateSession);}
  if(action===arHistoryMaintenanceWrite){const s=await snapshot(arHistoryMaintenanceKinds);return await arHistoryMaintenancePost(req,s,await actor(s));}
  let s=action==='kingdee-sync-run'?await kingdeeSyncState():action==='kingdee-supplier-catalog-sync'?await kingdeeSupplierCatalogState():await snapshot(action==='enroll'?['member']:undefined);
  if(action==='enroll'){await enroll(s);return json({ok:true});}

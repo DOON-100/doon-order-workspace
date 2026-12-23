@@ -13,12 +13,18 @@ export function getBusinessTeamScope(){
 
 export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,options?:{background?:boolean}):Promise<Response>{
  const teamId=getBusinessTeamScope();
- if(!teamId||typeof window==='undefined')return workspaceFetch(input,init,options);
+ if(typeof window==='undefined')return workspaceFetch(input,init,options);
  const request=input instanceof Request?input:undefined;
  const method=(init?.method||request?.method||'GET').toUpperCase();
  let url:URL;
  try{url=new URL(request?.url||String(input),window.location.href);}catch{return fetch(input,init);}
- if(url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||!isWorkspaceRead(method,url))return workspaceFetch(input,init,options);
+ // 页面心跳独立发送，不合并不同标签的内容，也不清空工作台的业务读取缓存。
+ if(method==='POST'&&url.origin===window.location.origin&&url.pathname==='/api/workspace/sales-entry-page-state'){
+  const headers=new Headers(init?.headers??request?.headers);
+  if(teamId)headers.set('X-Workspace-Team',teamId);
+  return fetch(input,{...init,headers});
+ }
+ if(!teamId||url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||!isWorkspaceRead(method,url))return workspaceFetch(input,init,options);
  const headers=new Headers(init?.headers??request?.headers);
  headers.set('X-Workspace-Team',teamId);
  return workspaceFetch(input,{...init,headers},options);

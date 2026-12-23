@@ -1,4 +1,153 @@
-# 批次 1：业务部查询
+# 业务部
+
+## 销售开单草稿
+
+`sales entry` 需要配套的中台服务。每次传入实际工作组 ID，服务器按本人会话及当前工作组和客户授权重新校验。页面快照可查看网页已上报的编辑和个人草稿箱，持久保存的同步草稿支持读取和修改。请勿直接访问浏览器存储。
+
+网页关闭时，CLI 可独立操作当前账号和工作组的同步草稿。服务端校验身份、权限、版本和预览，整批成功只增加一个版本。CLI 保存并回读后直接返回。用同一账号打开对应工作组的「销售开单 → 新建开单」并保持页面可见时，网页显示整表同步状态、本批实填格数和保留格数。正在输入、表单有未同步修改或打开另一张单时，网页保留原表。遇到版本冲突请重新读取并核对。
+
+以下示例中的工作组、草稿编号、版本和路径请换成实际值。机器调用先检查退出码和 `ok`，再读取 `data`。
+
+### 查询开单规则
+
+CLI 0.51.0 起可在填表前读取当前工作组适用的开单规则。该命令只读，要求已登录且具有相应工作组的开单权限。
+
+```powershell
+doon sales entry rules --team TEAM_ID --json
+doon sales entry rules --team TEAM_ID --output rules.json --json
+```
+
+直接读取时，`data` 保留服务器返回的完整规则。先核对 `teamId` 和 `schemaVersion`，再查 `header` 表头、`line` 明细、`note` 备注、`parts` 工艺列及 `partCells` 原文和改译通道。字段的 `writable` 表示能否录入，`requiredForApproval` 表示审核前是否必填。查重要求、批次上限和允许操作见 `lookup`、`limits` 和 `operations`。用 `--output` 会将完整规则写入新 JSON 文件，并在 `data.file` 返回路径、字节数和 SHA-256 摘要。已有文件不会被覆盖。实际提交时服务器仍会校验权限、版本和业务规则。
+
+### 查看网页和个人草稿箱
+
+同一账号打开销售开单网页后，网页自动上报最新页面状态。CLI 0.50.0 起可按工作组读取本人各个标签页的只读快照。以下命令可查看当前表单、指定本机草稿或将完整快照写入本机新文件。
+
+```text
+doon sales entry page-state --team TEAM_ID --json
+doon sales entry page-show PAGE_ID --team TEAM_ID --json
+doon sales entry page-show PAGE_ID --team TEAM_ID --draft LOCAL_ID --limit 20 --offset 0 --json
+doon sales entry page-show PAGE_ID --team TEAM_ID --draft LOCAL_ID --output form.json --json
+```
+
+- `page-state` 的 `data.pages` 每项对应一个标签页。按 `pageId`、`updatedAt`、`visible`、视图、弹窗及可选的 `focus` 核对目标。`current` 是当前表单摘要，可为空。`drafts` 是该页个人草稿箱摘要。取其中的 `id` 作为 `--draft`。多个标签页可能展示同一草稿。可用 `--output tabs.json` 另存所有摘要。
+- `page-show` 默认读取该页当前表单。`data.record` 含表头 `order`、整单备注 `note`、工艺列和状态。`data.page.rows` 按原始行号列出每格内容，`pFields` 为工艺原文，`zhOverrides` 和 `enOverrides` 为人工改译。图片仅标记为 `[image]`。行号从 1 开始，空白预留行也会列出。按 `page.nextOffset` 翻页，`seq` 变化时重新读取，避免混用不同状态。
+- 用 `--output` 一次读完整表时，不再传分页参数。文件内 `record.draft` 保留完整表头、明细、工艺译文和备注，译文键按从 0 开始的行下标与工艺代码组成。未建立行标识的表单不含 `record.rowIds`。
+- `status` 可为 `empty` 空白、`local` 本机草稿、`editing` 编辑中、`saving` 同步中、`synced` 已同步、`conflict` 冲突、`error` 同步失败或 `approved` 已审核。页面序号 `seq` 仅标记快照先后。快照的本机编号、版本及行标识不可直接用于提交。
+- 如果 `pages` 为空、标签页已关闭或读取失败，用 `draft-list` 查询已持久保存的同步草稿。未上报的网页内容无法读取。没有快照也不能据此认定浏览器内没有同单。
+
+写入前请等同单的网页编辑完成同步，通过 `draft-find` 重新定位。已有草稿再用 `draft-show` 取得服务器版本和稳定行 ID。网页中有同一草稿或同一客户单号的未同步编辑时，服务端可拒绝提交并返回 `CONFLICT`。重新核对网页与同步草稿后再预览，保留人工已经填好的内容。
+
+### 按客户和客户 PO 补填或新建
+
+0.49.0 起可先查询有开单权限的客户，再按客户档案 ID 和客户 PO 查找本人草稿。只在授权工作组内按编号或名称搜索，结果先筛选后分页。请用查询结果中的 `id`，勿用客户名称代替。查找文件 `lookup.json` 形如 `{"customerId":"CUSTOMER_ID","customerPo":"SAMPLE-001"}`。客户 PO 去首尾空白后为 1 至 256 个字符，匹配时按服务器规则统一全半角与常见横线，忽略空白和大小写。
+
+```powershell
+doon sales entry customers --team TEAM_ID --search SAMPLE --json
+doon sales entry draft-find --team TEAM_ID --input lookup.json --json
+doon sales entry draft-find --team TEAM_ID --input lookup.json --po 2026-SAMPLE-001 --json
+```
+
+后两条查找命令选用一条。已知完整生产单号时，推荐把它放在输入文件顶层，例如 `{"customerId":"CUSTOMER_ID","customerPo":"SAMPLE-001","po":"2026-SAMPLE-001"}`，避免单号进入终端历史。也可使用 `--po`，两种方式不能同时传。客户 PO 仍必填。生产单号去首尾空白后须为 1 至 256 个字符，不传只有前缀的单号模板。匹配到生产单号但客户 PO 尚空时，核实草稿后可补填其他格，系统会保留原先空白的客户 PO。
+
+| 匹配结果 | 如何处理 |
+| --- | --- |
+| 未找到 | `target.id` 是服务器建议的新草稿 ID，`target.version` 为 0。查找和预览都不会保存草稿。先核实网页没有未同步的同一单。 |
+| 唯一匹配且 `target` 有值 | 按 `target.id` 和 `target.version` 读取该草稿，逐行核对，已存在的行用稳定 `rowId` 补填。 |
+| 多份匹配或单号冲突 | `target` 为 null 时请经办人核对 `matches`。即使只有一条候选也不能自动选择、另建或提交。 |
+
+填表文件 `fill.json` 使用同一客户、PO 和查找结果中的草稿 ID。下例是新建场景，`new:1` 表示第一条新增行。已有草稿也能追加明细，须先核实没有重复。CLI 不会从图纸号、色号或行号推断是否同一条明细。
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "customerId": "CUSTOMER_ID",
+  "customerPo": "SAMPLE-001",
+  "operations": [
+    {"op":"set","sheet":"header","field":"orderType","value":"样板单"},
+    {"op":"set","sheet":"lines","rowId":"new:1","field":"drawing","value":"SYN-001"},
+    {"op":"set","sheet":"lines","rowId":"new:1","field":"quantity","value":"20"}
+  ]
+}
+```
+
+```powershell
+doon sales entry fill-preview --team TEAM_ID --input fill.json --version 0 --json
+doon sales entry fill-apply --team TEAM_ID --input fill.json --version 0 --preview-hash PREVIEW_HASH --request-id REQUEST_UUID --json
+```
+
+若查找时提供了生产单号，请在 `fill.json` 的顶层传相同的 `po`，或在预览和提交两条命令中均使用相同的 `--po`。这个参数只参与查重。要填入生产单号，请在 `operations` 中明确设置表头 `po`。若没有单独提供查重条件，服务器仍会用操作中给出的完整生产单号复查。两处单号不一致时须重新核对并预览。
+
+已有草稿把两处版本 0 换成实际正整数版本。新建返回 `mode=create`，补填返回 `mode=fill`。两者都只接受 `set`，不允许 `expected`、`clear` 或在操作中改写 `header.customerPo`。输入大小、分页和预览核对规则与下方批量编辑相同。检查跳过项、实际变更及问题，确认后使用原文件、版本、预览摘要和唯一操作 UUID。提交后检查 `verified`。发生冲突时重新查找并核对，禁止切换到另一份草稿自动重试。
+
+### 读取已同步草稿
+
+```powershell
+doon sales teams list --json
+doon sales entry draft-list --team TEAM_ID --json
+doon sales entry draft-show DRAFT_ID --team TEAM_ID --limit 20 --offset 0 --json
+doon sales entry draft-show DRAFT_ID --team TEAM_ID --output draft.json --json
+doon sales entry cell-get DRAFT_ID --team TEAM_ID --path header.customerPo --json
+doon sales entry cell-get DRAFT_ID --team TEAM_ID --row 1 --field P10 --channel zh --json
+doon sales entry cell-get DRAFT_ID --team TEAM_ID --path note.images.1 --output note.png --json
+doon sales entry empty-cells DRAFT_ID --team TEAM_ID --sheet lines --field quantity --json
+doon sales entry changes DRAFT_ID --team TEAM_ID --since-version 2 --json
+```
+
+- `draft-show` 的 `record` 含表头、备注、列定义和版本，`page.rows` 按实际录入行列出 `rowId`、工艺原文、人工改译与计算结果。空白预留行也有稳定行 ID。不要把汇总的有效行数当作总行数。明细行号从 1 开始。按 `page.nextOffset` 继续读取，直到它为 null。版本变化后重新读取。
+- `cell-get` 的路径可用 `header.customerPo`、`note.text`、`lines.行ID.drawing`、`lines.行ID.P10.zh`，或用 `--row-id` / `--row` 加 `--field`。工艺通道默认 `source`，`zh` 和 `en` 读取人工改译。计算字段 `sourceAmount`、`productionQty`、`lossQty` 只读，未知为 null。图片格显示 `[image]`，`lines.行ID.image` 或 `note.images.1` 可用 `--output` 下载，先校验版本和摘要。文件须为新路径。
+- `empty-cells` 检查可录入的空文本和当前已选工艺列，可按 `--sheet header|lines|note`、`--field` 或工艺 `--channel` 缩小范围。空白不一定必填。指定改译通道时仅查有原文且尚无该人工改译的格子。`changes` 按每格最后修改版本筛选，显示当前值和来源，版本下界不含自身。它不提供逐次修改历史。
+- 查询或预览每页默认 20 条，最多 100 条。长行可能减少实际返回条数。校验问题默认显示前 20 项。完整草稿或完整预览使用 `--output 新文件.json`，不要同时指定分页参数。完整草稿位于文件的 `record`，`draft.lines` 与 `rowIds` 下标对应，改译键为从 0 开始的行下标加冒号和工艺代码。图片仍为占位符。
+
+### 上传、替换和清空图片
+
+CLI 0.52.0 起可用现有 `fill-preview`、`fill-apply`、`edit-preview`、`edit-apply` 操作图片。先用 `rules` 核对服务端的 `images` 规则。每张产品图归属一个明细行，整单备注最多 4 张图，按 `images.1` 到 `images.4` 连续追加。图片操作和文字操作可以混合在一批中。
+
+以下示例给已有行和整单备注补图。新建草稿时，产品图与同一行文字共用 `new:1` 等行标识。使用补填命令时，输入文件顶层还须带 `customerId`、`customerPo` 及查找时使用的生产单号条件。
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "operations": [
+    {"op":"set","sheet":"lines","rowId":"00000000-0000-4000-8000-000000000002","field":"image","file":"images/frame.png"},
+    {"op":"set","sheet":"note","field":"images.1","file":"note.jpg"}
+  ]
+}
+```
+
+- `file` 相对于输入 JSON 所在目录，可用子目录。请选择扩展名与内容一致的 PNG 或 JPEG 普通文件，单张不超过 2 MiB。不能使用 URL、绝对路径、上级目录、符号链接、目录联接或硬链接。上传使用原图字节，不自动缩图或转码。图片格不能提供 `value` 或 `channel`。
+- 默认补填会跳过已填图片。通过 `draft-show` 的 `record.imageHashes` 或 `cell-get` 的 `data.cell.sha256` 核对原图。下载可用 `cell-get --output`，请使用新文件名。页面快照只能查看有无图片。
+- 替换时使用编辑命令，在对应的 `set` 操作中加 `expected`，值为原图的 64 位小写 SHA-256。清空时用 `clear` 和同一格的 `expected`，不传 `file`。删除备注图从最后一张开始倒序操作，避免其余图片换号。补填命令不能替换或清空。
+- 预览中 `[image]` 代表有图。核对 `beforeSha256`、新图 `sha256` 和原图字节数 `bytes`，图片正文不写入预览文件。输入文件或照片有变化时须重新预览。提交后 `verified` 表示版本、草稿摘要和本批图片改动通过回读核验。
+
+### 批量补填和修改
+
+输入为 UTF-8 JSON，`id` 是草稿 UUID。每批 1 到 10000 项，输入文件及请求中的文字部分均不超过 8 MiB。含图片请求在图片编码后合计不超过 32 MiB。以下示例先补空白，再对已核对原值的两格执行修改和清空。
+
+```json
+{
+  "id": "00000000-0000-4000-8000-000000000001",
+  "operations": [
+    {"op":"set","sheet":"header","field":"customerPo","value":"SAMPLE-001"},
+    {"op":"set","sheet":"lines","rowId":"00000000-0000-4000-8000-000000000002","field":"quantity","value":"120"},
+    {"op":"set","sheet":"lines","rowId":"00000000-0000-4000-8000-000000000002","field":"color","expected":"C01","value":"C02"},
+    {"op":"clear","sheet":"note","field":"text","expected":"样例备注"}
+  ]
+}
+```
+
+- `header` 可写 `po customerPo salesperson billDate deliveryDate urgent collection orderType styleCode transactionType customerGrade qualityGrade`，`note` 可写 `text`。明细 `lines` 必须使用稳定行 ID，可写 `drawing model color material lensType quantity sourcePrice unit requestedDelivery urgent remark` 与 `P1` 至 `P67`。同批新增行用 `new:1`、`new:2` 等标识，属于同一新增行的格子复用同一标识，保存后重新读取稳定 ID。
+- `urgent` 为布尔值，其他输入均为字符串，包括数量和单价。只有工艺字段接受 `channel`。已有人工改译的原文修改需同时核对相应改译。禁止一批多次操作同一格。默认 `set` 跳过已有内容，明确修改须使用精确的 `expected`。清空使用 `clear` 并提供原值，不传 `value`。原值不符或版本过期时整批拒绝。
+
+```powershell
+doon sales entry edit-preview --team TEAM_ID --input edits.json --version 2 --json
+doon sales entry edit-preview --team TEAM_ID --input edits.json --version 2 --output preview.json --json
+doon sales entry edit-apply --team TEAM_ID --input edits.json --version 2 --preview-hash PREVIEW_HASH --request-id REQUEST_UUID --json
+```
+
+预览不会改动草稿。`changed` 和 `skipped` 分别统计实际改动和保护跳过的格子，`page.rows` 合并展示，`index` 从 0 开始。完整预览文件分列 `changes` 和 `protected`。检查所有页和问题后，再用同一份输入、版本、`previewHash` 和唯一请求 UUID 提交。没有改动时无需提交。成功后 `verified` 表示 CLI 已回读并核对版本和摘要。冲突时重新查看并预览，结果不明时先核对原草稿和变更，切勿自动重试。CLI 不执行审核、归档、历史修订或单据导出。
+
+## 批次 1 业务部查询
 
 客户端 0.2.0，复用现有鉴权和业务 API，无新增服务器部署要求。实际可用性取决于服务器接口版本和员工权限。15 个命令均不写业务记录；导出只在本机创建文件。
 

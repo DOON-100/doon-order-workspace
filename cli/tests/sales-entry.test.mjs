@@ -1,0 +1,534 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID, createHash} from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {FoundationService} from '../dist/service.js';
+import {main} from '../dist/program.js';
+import {routes} from '../dist/routes.js';
+import {store, session} from './helpers.mjs';
+import {png, jpeg, sha, paddedPng} from './sales-entry-images.mjs';
+
+const id = randomUUID(), rowId = randomUUID();
+const team = 'team-one', origin = 'https://synthetic.example.test';
+const before = 'a'.repeat(64), after = 'b'.repeat(64), previewHash = 'c'.repeat(64);
+const key = 'lines.' + rowId + '.drawing';
+const snapshot = () => ({
+  id, teamId:team, customerId:'customer', version:2, digest:before, origin:'web',
+  draft:{order:{customerPo:'SYNTHETIC-KEEP'}, note:{text:'', images:['[image]']}, pColumns:['P10','P38'],
+    lines:[{image:'[image]', drawing:'', color:'C01', urgent:false, lensType:'sun', pFields:{P10:'Black'}}],
+    zhOverrides:{'0:P10':'黑色'}, layoutReady:true},
+  columns:[{code:'P10'}, {code:'P38'}], issues:[], rowIds:[rowId], computed:[{rowId, sourceAmount:0, productionQty:null}],
+  cellMeta:{[key]:{version:2, origin:'web', at:'2026-12-01', actorId:'test'}},
+});
+
+async function fixture(handler) {
+  const state = await store(), requests = [];
+  await state.setup(origin, false);
+  await state.saveSession(session(origin));
+  const foundation = new FoundationService(state, (url, init) => {
+    const request = {url:new URL(url), method:init.method, headers:new Headers(init.headers), body:init.body && JSON.parse(init.body)};
+    requests.push(request);
+    return handler(request);
+  });
+  async function run(...args) {
+    let text = '';
+    const stdout = process.stdout.write;
+    process.stdout.write = chunk => {text += chunk; return true;};
+    try {
+      const code = await main(['sales', 'entry', ...args, '--team',team,'--json'], foundation);
+      const result = JSON.parse(text);
+      assert.equal(result.ok, code === 0);
+      return result;
+    } finally { process.stdout.write = stdout; }
+  }
+  const file = name => path.join(state.directory, name);
+  const input = async operations => {
+    await fs.writeFile(file('edits.json'), JSON.stringify({id, operations}));
+    return ['--input',file('edits.json'),'--version','2'];
+  };
+  return {run, file, input, requests};
+}
+
+const pageId = randomUUID(), localId = 'local-draft:1';
+const revision = {pageId, seq:7, updatedAt:'2026-12-01T00:00:00.000Z'};
+const localForm = {teamId:team,id:localId,customerId:'customer',status:'local',version:0,
+  choosing:['P10'],previousId:'previous',sourceId:'source'};
+const current = {...localForm,id:'',status:'editing',remoteId:id,version:2};
+
+test('entry rules preserves the complete server rule set and writes only to a new JSON file', async () => {
+  const rules = {teamId:team,schemaVersion:1,
+    header:[{field:'orderType',choices:['大货单','样板单']}],line:[{field:'quantity',minimum:0,editable:true}],
+    parts:Array.from({length:67},(_,index)=>({code:'P'+(index+1),required:false})),
+    extra:{conditions:[{when:null,message:'SYNTHETIC-RULE'}]}};
+  const f = await fixture(() => Response.json(rules));
+  const target = f.file('rules.json');
+  assert.equal((await f.run('rules','--output',f.file('rules.txt'))).error.code,'INVALID_ARGUMENT');
+  assert.equal(f.requests.length,0);
+  assert.deepEqual((await f.run('rules')).data,rules);
+  const exported = await f.run('rules','--output',target);
+  const bytes = await fs.readFile(target);
+  assert.deepEqual(JSON.parse(bytes.toString('utf8')),rules);
+  assert.equal(exported.data.file.sha256,createHash('sha256').update(bytes).digest('hex'));
+  assert.equal((await f.run('rules','--output',target)).error.code,'OUTPUT_EXISTS');
+  for (const request of f.requests) {
+    assert.equal(request.url.pathname,'/api/workspace/sales-entry-rules');
+    assert.equal(request.url.search,'');
+    assert.equal(request.headers.get('x-workspace-team'),team);
+    assert.equal(request.headers.get('x-doon-cli-command'),'sales entry rules');
+    assert.equal(request.method,'GET');
+    assert.equal(request.body,undefined);
+  }
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!log.includes('SYNTHETIC-RULE') && !log.includes('rules.json'));
+  const entries = log.trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(entries.map(entry=>entry.operations),[['local'],['view'],['view'],['view']]);
+  for (const mismatch of [{teamId:'other'}, {schemaVersion:2}, {header:null}, {line:{}}, {parts:undefined}]) {
+    const bad = await fixture(() => Response.json({...rules,...mismatch}));
+    const file = bad.file('invalid.json');
+    assert.equal((await bad.run('rules','--output',file)).error.code,'INVALID_RESPONSE');
+    await assert.rejects(fs.stat(file),{code:'ENOENT'});
+  }
+});
+
+test('entry page-state lists tabs and scoped summaries without exposing form contents or logging input', async () => {
+  const summary = {...localForm, customerPo:'SYNTHETIC-LOCAL', total:0, totalQuantity:0, lineCount:2};
+  const tab = {...revision,view:'new',mode:'new',modal:'',preview:'pmc',visible:true,focus:{field:'P10',row:2},
+    current, drafts:[{...summary, draft:snapshot().draft, rowIds:[rowId]}]};
+  const state = {teamId:team,pages:[tab,{...tab,pageId:randomUUID(),current:null,drafts:[],visible:false}]};
+  const f = await fixture(() => Response.json(state));
+  const {data} = await f.run('page-state');
+  assert.equal(data.scope.readOnly,true);
+  assert.equal(data.pages.length,2);
+  assert.deepEqual(data.pages[0],{...tab,drafts:[summary]});
+  assert.equal(data.pages[1].current,null);
+  const target = f.file('tabs.json');
+  assert.equal((await f.run('page-state','--output',target)).data.count,2);
+  assert.deepEqual(JSON.parse(await fs.readFile(target,'utf8')),data);
+  assert(f.requests.every(r => r.method === 'GET' && !r.url.search && r.headers.get('x-workspace-team') === team));
+  tab.drafts[0].teamId = 'other';
+  assert.equal((await f.run('page-state')).error.code,'INVALID_RESPONSE');
+  state.pages = [];
+  assert.deepEqual((await f.run('page-state')).data.pages,[]);
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!log.includes(summary.customerPo) && !log.includes(pageId) && !log.includes(localId));
+  assert.deepEqual(JSON.parse(log.split('\n')[0]).operations,['view']);
+});
+
+test('entry page-show reads current and local form cells, including unsaved translations, with stable paging and full export', async () => {
+  const draft = snapshot().draft;
+  draft.lines.push({...draft.lines[0],remark:'SYNTHETIC\nSECOND',pFields:{P10:'绿'}});
+  draft.enOverrides = {'1:P10':'Green'};
+  const f = await fixture(({url}) => Response.json({teamId:team,...revision,
+    form:url.searchParams.has('draftId') ? {...localForm,draft} : {...current,draft,rowIds:[rowId,id]}}));
+  const show = (await f.run('page-show',pageId,'--limit','1')).data;
+  assert.equal(show.seq,revision.seq);
+  assert.equal(show.scope.readOnly,true);
+  assert.equal(show.record.status,'editing');
+  assert.equal(show.record.remoteId,id);
+  assert.deepEqual(show.record.order,draft.order);
+  assert.deepEqual(show.record.note,draft.note);
+  assert.equal(show.page.rows[0].image,'[image]');
+  assert.equal(show.page.rows[0].rowId,rowId);
+  assert.equal(show.page.rows[0].zhOverrides.P10,'黑色');
+  assert.equal(show.page.nextOffset,1);
+  const local = ['page-show',pageId,'--draft',localId];
+  const next = (await f.run(...local,'--offset','1')).data;
+  assert.equal(next.record.status,'local');
+  assert.equal(next.page.rows[0].row,2);
+  assert.equal(next.page.rows[0].rowId,undefined);
+  assert.equal(next.page.rows[0].remark,draft.lines[1].remark);
+  assert.equal(next.page.rows[0].enOverrides.P10,'Green');
+  assert.equal(next.page.nextOffset,null);
+  const target = f.file('page.json');
+  const result = await f.run(...local,'--output',target);
+  assert(result.data.file.sha256);
+  assert.deepEqual(JSON.parse(await fs.readFile(target,'utf8')).record,{...localForm,draft});
+  assert.equal((await f.run(...local,'--output',target)).error.code,'OUTPUT_EXISTS');
+  assert.deepEqual(Object.fromEntries(f.requests[0].url.searchParams),{pageId});
+  assert.deepEqual(Object.fromEntries(f.requests[1].url.searchParams),{pageId,draftId:localId});
+  assert(f.requests.every(r => r.method === 'GET' && r.url.pathname === '/api/workspace/sales-entry-page-state' &&
+    r.headers.get('x-workspace-team') === team && r.headers.get('x-doon-cli-command') === 'sales entry page-show'));
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!log.includes('SYNTHETIC') && !log.includes(pageId) && !log.includes(localId));
+});
+
+test('entry page-show fails closed on invalid references, mixed scopes, malformed rows or embedded image payloads', async () => {
+  const draft = snapshot().draft;
+  const data = {teamId:team,...revision,form:{...localForm,draft}};
+  const f = await fixture(() => Response.json(data));
+  for (const args of [['bad'], [pageId,'--draft',' '], [pageId,'--draft','x'.repeat(161)],
+    [pageId,'--limit','1','--output',f.file('invalid.json')]])
+    assert.equal((await f.run('page-show',...args)).error.code,'INVALID_ARGUMENT');
+  assert.equal(f.requests.length,0);
+  const read = () => f.run('page-show',pageId,'--draft',localId);
+  for (const patch of [{teamId:'other'}, {pageId:randomUUID()}, {seq:0}]) {
+    Object.assign(data,patch);
+    assert.equal((await read()).error.code,'INVALID_RESPONSE');
+    Object.assign(data,{teamId:team,...revision});
+  }
+  for (const patch of [{id:'other'}, {teamId:'other'}, {status:'unknown'}, {rowIds:[]},
+    {draft:{...draft,note:{text:'',images:['data:image/png;base64,private']}}},
+    {draft:{...draft,lines:[{...draft.lines[0],image:'private'}]}}]) {
+    data.form = {...localForm,draft,...patch};
+    assert.equal((await read()).error.code,'INVALID_RESPONSE');
+  }
+  const denied = await fixture(() => new Response('',{status:403}));
+  assert.equal((await denied.run('page-show',pageId)).error.code,'FORBIDDEN');
+  assert.equal(denied.requests.length,1);
+});
+
+test('sales entry reads preserve source, overrides, zero, null, cleared cells and team boundaries', async () => {
+  const draft = snapshot();
+  const f = await fixture(({url}) => Response.json(url.pathname.endsWith('drafts') ? {teamId:team, drafts:[draft]} : draft));
+  const list = await f.run('draft-list');
+  assert.equal(list.data.page.rows[0].draft, undefined);
+  const show = (await f.run('draft-show',id)).data;
+  assert.equal(show.record.version, 2);
+  assert.equal(show.page.rows[0].rowId, rowId);
+  assert.equal(show.page.rows[0].zhOverrides.P10, '黑色');
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','P10')).data.cell.value, 'Black');
+  assert.equal((await f.run('cell-get',id,'--path','lines.'+rowId+'.P10.zh')).data.cell.value, '黑色');
+  assert.equal((await f.run('cell-get',id,'--row-id',rowId,'--field','urgent')).data.cell.value, false);
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','sourceAmount')).data.cell.value, 0);
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','productionQty')).data.cell.value, null);
+  assert.equal((await f.run('empty-cells',id,'--sheet','lines','--field','P38')).data.page.total, 0);
+  assert.equal((await f.run('empty-cells',id,'--field','drawing')).data.page.rows[0].key, key);
+  const changes = (await f.run('changes',id,'--since-version','1')).data.page.rows;
+  assert.equal(changes[0].meta.origin, 'web');
+  assert.equal(changes[0].value, '');
+  assert.equal((await f.run('changes',id,'--since-version','2')).data.page.total, 0);
+  assert.equal((await f.run('cell-get',id,'--path','lines.'+rowId+'.__proto__')).error.code, 'INVALID_ARGUMENT');
+  assert(f.requests.every(r => r.method === 'GET' && r.headers.get('x-workspace-team') === team));
+  assert(f.requests.slice(1).every(r => r.url.searchParams.get('view') === 'cells'));
+  draft.teamId = 'another';
+  assert.equal((await f.run('draft-show',id)).error.code, 'INVALID_RESPONSE');
+});
+
+test('sales entry large drafts page by original positions and save a complete JSON file without overwriting', async () => {
+  const draft = snapshot();
+  draft.rowIds = Array.from({length:1000}, () => randomUUID());
+  draft.draft.lines = draft.rowIds.map(() => ({...draft.draft.lines[0], remark:'合'.repeat(1000)}));
+  const f = await fixture(() => Response.json(draft));
+  const first = await f.run('draft-show',id,'--limit','100');
+  const {rows, nextOffset, total} = first.data.page;
+  assert.equal(total, 1000);
+  assert(rows.length > 0 && rows.length < 100);
+  assert.equal(nextOffset, rows.length);
+  const next = await f.run('draft-show',id,'--offset',String(nextOffset));
+  assert.equal(next.data.page.rows[0].rowId, draft.rowIds[nextOffset]);
+  const target = f.file('draft.json');
+  assert.equal((await f.run('draft-show',id,'--output',target)).ok, true);
+  assert.equal(JSON.parse(await fs.readFile(target,'utf8')).record.rowIds[999], draft.rowIds[999]);
+  assert.equal((await f.run('draft-show',id,'--output',target)).error.code,'OUTPUT_EXISTS');
+  assert.equal((await f.run('draft-show',id,'--output',target,'--offset','1')).error.code,'INVALID_ARGUMENT');
+  assert.equal(routes['/api/workspace/sales-entry-draft'].maxResponseBytes, 96*1024*1024);
+  assert.equal(routes['/api/workspace/sales-entry-draft-edit-apply'].maxResponseBytes, 64*1024*1024);
+});
+
+test('sales entry images are bound to version, verified and never overwrite existing paths', async () => {
+  const image = Buffer.from('synthetic fixture'), hash = createHash('sha256').update(image).digest('hex');
+  let valid = true;
+  const f = await fixture(({url}) => url.pathname.endsWith('-image')
+    ? new Response(image, {headers:{'X-Content-SHA256':valid ? hash : before}}) : Response.json(snapshot()));
+  const output = f.file('new.png');
+  assert.equal((await f.run('cell-get',id,'--path','note.images.1','--output',output)).data.file.sha256,hash);
+  assert.equal(f.requests[1].url.searchParams.get('noteIndex'),'1');
+  assert.equal(f.requests[1].url.searchParams.get('version'),'2');
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','image','--output',output)).error.code,'OUTPUT_EXISTS');
+  assert.equal(f.requests[3].url.searchParams.get('rowId'),rowId);
+  valid = false;
+  const broken = f.file('bad.png');
+  assert.equal((await f.run('cell-get',id,'--path','note.images.1','--output',broken)).error.code,'INVALID_RESPONSE');
+  await assert.rejects(fs.stat(broken),{code:'ENOENT'});
+});
+
+const operations = [
+  {op:'set',sheet:'lines',rowId,field:'drawing',value:'SYNTHETIC-DRAWING'},
+  {op:'set',sheet:'header',field:'customerPo',value:'SYNTHETIC-SKIP'},
+];
+const plan = {id,teamId:team,version:2,previewHash,digest:before,changed:1,skipped:1,
+  changes:[{index:0,key,before:'',after:'SYNTHETIC-DRAWING'}],protected:[{index:1,key:'header.customerPo'}],
+  issues:[],totalQuantity:12,total:0};
+const commit = ['--request-id',randomUUID(),'--preview-hash',previewHash];
+
+test('image preview verifies original bytes, hides data URLs and binds the readback to the exact image key and hash', async () => {
+  const op = {op:'set',sheet:'lines',rowId,field:'image',file:'子目录/合成图.png'};
+  const imageKey = 'lines.'+rowId+'.image';
+  const receipt = {index:0,key:imageKey,before:'',after:'[image]',bytes:png.length,sha256:sha(png)};
+  const result = {...plan,changes:[receipt],skipped:0,protected:[]};
+  const draft = {...snapshot(),version:3,digest:after,imageHashes:{[imageKey]:sha(png)}};
+  const f = await fixture(({method,url})=>Response.json(method==='GET' ? draft :
+    url.pathname.endsWith('-apply') ? {...result,version:3,digest:after} : result));
+  await fs.mkdir(f.file('子目录'));
+  await fs.writeFile(f.file(op.file),png);
+  const input = await f.input([op]);
+  const preview = await f.run('edit-preview',...input);
+  assert.deepEqual(preview.data.page.rows,[receipt]);
+  assert.deepEqual(f.requests[0].body.operations,[{op:'set',sheet:'lines',rowId,field:'image',
+    value:'data:image/png;base64,'+png.toString('base64')}]);
+  const target = f.file('upload.json');
+  assert((await f.run('edit-preview',...input,'--output',target)).ok);
+  assert.deepEqual(JSON.parse(await fs.readFile(target,'utf8')).changes,[receipt]);
+  const apply = () => f.run('edit-apply',...input,...commit);
+  const saved = await apply();
+  assert.equal(saved.data.verified,true);
+  assert.equal((await f.run('cell-get',id,'--row-id',rowId,'--field','image')).data.cell.sha256,sha(png));
+  assert.deepEqual((await f.run('draft-show',id)).data.record.imageHashes,draft.imageHashes);
+  const display = JSON.stringify([preview,saved])+await fs.readFile(f.file('operations.jsonl'),'utf8');
+  for (const privateText of [op.file,'合成图','data:image/',png.toString('base64')]) assert(!display.includes(privateText));
+  for (const mismatch of [{sha256:after},{bytes:1},{key:'lines.'+randomUUID()+'.image'},
+    {after:'data:image/png;base64,'+png.toString('base64')},{beforeSha256:before},{file:op.file}]) {
+    result.changes = [{...receipt,...mismatch}];
+    assert.equal((await f.run('edit-preview',...input)).error.code,'INVALID_RESPONSE');
+  }
+  result.changes = [receipt];
+  draft.imageHashes[imageKey] = before;
+  assert.equal((await apply()).error.code,'READBACK_FAILED');
+  delete draft.imageHashes;
+  assert.equal((await apply()).error.code,'READBACK_FAILED');
+});
+
+test('image edit supports hash-bound replacement, exact no-op and removal, only masked receipts are accepted', async () => {
+  const op = {op:'set',sheet:'note',field:'images.1',file:'note.JPEG',expected:sha(png)};
+  const slot='note.images.1', receipt = {index:0,key:slot,before:'[image]',beforeSha256:sha(png),
+    after:'[image]',bytes:jpeg.length,sha256:sha(jpeg)};
+  const result = {...plan,changes:[receipt],skipped:0,protected:[]};
+  const draft = {...snapshot(),version:3,digest:after,imageHashes:{[slot]:sha(jpeg)}};
+  const f = await fixture(({method,url})=>Response.json(method==='GET' ? draft :
+    url.pathname.endsWith('-apply') ? {...result,version:draft.version,digest:after} : result));
+  await fs.writeFile(f.file(op.file),jpeg);
+  const input = await f.input([op]);
+  assert.equal((await f.run('edit-preview',...input)).data.page.rows[0].beforeSha256,sha(png));
+  assert.equal(f.requests[0].body.operations[0].value,'data:image/jpeg;base64,'+jpeg.toString('base64'));
+  assert.equal(f.requests[0].body.operations[0].expected,op.expected);
+  assert.equal((await f.run('edit-apply',...input,...commit)).data.verified,true);
+  assert.equal((await f.run('cell-get',id,'--path',slot)).data.cell.sha256,sha(jpeg));
+  const same = await f.input([{...op,expected:sha(jpeg)}]);
+  result.changes=[];result.changed=0;draft.version=2;
+  assert.equal((await f.run('edit-apply',...same,...commit)).data.verified,true);
+  const remove = await f.input([{op:'clear',sheet:'note',field:op.field,expected:sha(jpeg)}]);
+  result.changes=[{index:0,key:slot,before:'[image]',after:'',beforeSha256:sha(jpeg)}];
+  result.changed=1;draft.version=3;
+  assert.equal((await f.run('edit-preview',...remove)).data.page.rows[0].after,'');
+  assert.equal((await f.run('edit-apply',...remove,...commit)).error.code,'READBACK_FAILED');
+  draft.draft.note.images=[];draft.imageHashes={};
+  assert.equal((await f.run('edit-apply',...remove,...commit)).data.verified,true);
+});
+
+test('image uploads reject absolute and parent paths, devices, links, invalid formats and unsupported edit modes before transport', async () => {
+  const f = await fixture(()=>{throw Error('unexpected request');});
+  const slot = {op:'set',sheet:'note',field:'images.1',file:'photo.png'};
+  await fs.writeFile(f.file('photo.png'),png);
+  await fs.writeFile(f.file('fake.png'),Buffer.from('not an image'));
+  await fs.writeFile(f.file('wrong.jpg'),png);
+  await fs.writeFile(f.file('huge.png'),paddedPng(2*1024*1024+1));
+  await fs.mkdir(f.file('inside'));
+  await fs.writeFile(f.file('inside/copy.png'),png);
+  await fs.symlink(f.file('inside'),f.file('linked'),process.platform==='win32'?'junction':'dir');
+  await fs.link(f.file('inside/copy.png'),f.file('hard.png'));
+  for (const file of ['',f.file('photo.png'),'/etc/other.png','../photo.png','..\\photo.png','inside/../photo.png',
+    'D:other.png','\\\\net\\secret.png','photo.png:stuff.png','NUL.png','https://example.test/x.png',
+    'linked/copy.png','hard.png','fake.png','wrong.jpg','huge.png','missing.jpg']) {
+    const result = await f.run('edit-preview',...await f.input([{...slot,file}]));
+    assert.equal(result.error.code,'INVALID_INPUT');
+    if (file) assert(!JSON.stringify(result).includes(file));
+  }
+  for (const patch of [{channel:'zh'},{field:'images.0'},{field:'images.5'},{field:'text'},{rowId},
+    {value:'data:image/png;base64,'+png.toString('base64')},{expected:'[image]'},{expected:before.toUpperCase()},
+    {op:'clear',expected:before},{op:'clear',file:undefined},{sheet:'lines',field:'image',rowId:'new:1',expected:before}])
+    assert.equal((await f.run('edit-preview',...await f.input([{...slot,...patch}]))).error.code,'INVALID_INPUT');
+  for (const patch of [{expected:before},{op:'clear',file:undefined,expected:before}])
+    assert.equal((await f.run('fill-preview',...await fillFile(f,2,[{...slot,...patch}]))).error.code,'INVALID_INPUT');
+  assert.equal(f.requests.length,0);
+});
+
+test('image batches accept the exact 2 MiB boundary and reject excess bytes, text requests keep their original limit', async () => {
+  const file = 'large.png', photo = paddedPng(2*1024*1024);
+  const rows = Array.from({length:12},()=>({op:'set',sheet:'lines',field:'image',rowId:randomUUID(),file}));
+  const f = await fixture(({body})=>Response.json({...plan,changed:0,changes:[],skipped:body.operations.length,
+    protected:body.operations.map((op,index)=>({index,key:'lines.'+op.rowId+'.image'}))}));
+  await fs.writeFile(f.file(file),photo);
+  const allowed = await f.run('edit-preview',...await f.input(rows.slice(0,4)));
+  assert.equal(allowed.data.skipped,4);
+  assert.equal((await f.run('edit-preview',...await f.input(rows))).error.code,'INVALID_INPUT');
+  const text = Array.from({length:2100},()=>({...operations[0],field:'remark',value:'X'.repeat(4000)}));
+  assert.equal((await f.run('edit-preview',...await f.input(text))).error.code,'INVALID_INPUT');
+  assert.equal(f.requests.length,1);
+});
+
+test('sales entry preview protects existing fields, apply verifies version and digest, audit omits business input', async () => {
+  const f = await fixture(({url, body}) => {
+    if (url.pathname.endsWith('-preview')) return Response.json(plan);
+    if (body) return Response.json({...plan,version:3,digest:after});
+    return Response.json({...snapshot(),version:3,digest:after});
+  });
+  const edit = await f.input(operations);
+  const preview = await f.run('edit-preview', ...edit, '--limit','1','--offset','1');
+  assert.equal(preview.data.previewHash,previewHash);
+  assert.equal(preview.data.page.rows[0].protected,true);
+  assert.deepEqual(f.requests[0].body, {teamId:team,id,version:2,operations});
+  assert.equal(f.requests[0].headers.get('x-doon-cli-phase'), 'preview');
+  assert.equal(f.requests[0].headers.get('origin'), origin);
+  const applied = await f.run('edit-apply',...edit,...commit);
+  assert.equal(applied.data.version,3);
+  assert.equal(applied.data.verified,true);
+  assert.equal(f.requests[1].body.previewHash,previewHash);
+  assert.equal(f.requests[1].body.token,commit[1]);
+  assert.equal(f.requests[1].headers.get('x-doon-cli-phase'),'apply');
+  assert.equal(f.requests[1].headers.get('x-doon-cli-invocation'),f.requests[2].headers.get('x-doon-cli-invocation'));
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!log.includes('SYNTHETIC-') && !log.includes(commit[1]) && !log.includes(id) && !log.includes('edits.json'));
+});
+
+test('sales entry rejects unbounded, malformed or destructive operations locally and never retries uncertain writes', async () => {
+  const f = await fixture(({method}) => method === 'GET' ? Response.json(snapshot()) : Response.json({...plan,version:3,digest:after}));
+  for (const invalid of [
+    [], Array(10001).fill(operations[0]), [{...operations[0],rowId:'1'}], [{...operations[0],field:'image'}],
+    [{...operations[0],field:'urgent'}], [{...operations[0],value:''}], [{...operations[0],unknown:true}],
+    [{...operations[0],op:'clear',value:undefined}], [{...operations[0],field:'productionQty'}],
+  ]) assert.equal((await f.run('edit-preview',...await f.input(invalid))).error.code,'INVALID_INPUT');
+  assert.equal(f.requests.length, 0);
+  const edit = await f.input(operations);
+  const failed = await f.run('edit-apply',...edit,...commit);
+  assert.equal(failed.error.code,'READBACK_FAILED');
+  assert.equal(failed.error.outcomeUnknown,true);
+  assert.deepEqual(f.requests.map(r=>r.method), ['POST','GET']);
+  const conflict = await fixture(() => new Response('',{status:409}));
+  assert.equal((await conflict.run('edit-apply',...edit,...commit)).error.code, 'CONFLICT');
+  assert.equal(conflict.requests.length, 1);
+  const offline = await fixture(() => { throw Error('synthetic outage'); });
+  assert.equal((await offline.run('edit-preview',...edit)).error.outcomeUnknown,undefined);
+  assert.equal((await offline.run('edit-apply',...edit,...commit)).error.outcomeUnknown,true);
+});
+
+const lookup = {customerId:'customer', customerPo:'SYN-001'};
+async function fillFile(f, version, changes, customer = lookup) {
+  const file = f.file('fill.json');
+  await fs.writeFile(file, JSON.stringify({id,...customer,operations:changes}));
+  return ['--input',file,'--version',String(version)];
+}
+
+test('entry customers search runs before paging, only projects sales fields and fails closed on scope mismatch', async () => {
+  const customers = ['A0','Ｂ1','B2'].map(customerCode => ({
+    teamId:team, id:customerCode, customer:'Customer '+customerCode, customerCode, salesName:'Synthetic',
+    salespeople:['Synthetic'], internalField:'hidden',
+  }));
+  const f = await fixture(() => Response.json({teamId:team, customers}));
+  const found = await f.run('customers','--search','b','--limit','1','--offset','1');
+  assert.equal(found.data.page.total,2);
+  assert.equal(found.data.page.rows[0].customerCode,'B2');
+  assert.equal(found.data.page.rows[0].internalField,undefined);
+  assert.equal(f.requests[0].url.pathname,'/api/workspace/sales-entry-customers');
+  assert.equal(f.requests[0].headers.get('x-workspace-team'),team);
+  customers[0].teamId = 'another';
+  assert.equal((await f.run('customers','--search','Ｂ1')).error.code,'INVALID_RESPONSE');
+});
+
+test('entry draft-find accepts exactly the create, fill and ambiguous cases and never logs a customer PO', async () => {
+  const target = {id,version:0};
+  const result = {teamId:team, customerId:lookup.customerId, matches:[], target};
+  const f = await fixture(() => Response.json(result));
+  const file = f.file('lookup.json');
+  await fs.writeFile(file,JSON.stringify(lookup));
+  const find = () => f.run('draft-find','--input',file);
+  assert.deepEqual((await find()).data.target, target);
+  assert.deepEqual(f.requests[0].body,{teamId:team,...lookup});
+  assert.equal(f.requests[0].url.pathname,'/api/workspace/sales-entry-draft-find');
+  assert.equal(f.requests[0].url.search,'');
+  result.target = null;
+  assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  result.target = target;
+  result.matches.push({...snapshot(),customerPo:lookup.customerPo});
+  assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  result.target = {id,version:2};
+  const unique = await find();
+  assert.deepEqual(unique.data.target,result.target);
+  assert.equal(unique.data.matches[0].customerPo,lookup.customerPo);
+  assert.equal(unique.data.matches[0].draft,undefined);
+  result.matches.push({...snapshot(),id:randomUUID()});
+  assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  result.target = null;
+  assert.equal((await find()).data.target,null);
+  result.matches[0].customerId = 'outside';
+  assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert.equal(log.includes(lookup.customerPo),false);
+  assert.deepEqual(JSON.parse(log.split('\n')[0]).operations,['view']);
+});
+
+test('entry production number is an extra lookup condition, keeps a single conflict unresolved and stays out of logs', async () => {
+  const po = '2026-SYN-ONLY-007';
+  const match = {...snapshot(),customerPo:lookup.customerPo,po:'2026-SYN-ONLY-008'};
+  const f = await fixture(() => Response.json({teamId:team,customerId:lookup.customerId,matches:[match],target:null}));
+  const file = f.file('lookup.json');
+  await fs.writeFile(file,JSON.stringify(lookup));
+  const find = value => f.run('draft-find','--input',file,'--po',value);
+  for (const bad of ['   ','2026-SYN-','2026-SYN—','k'.repeat(257)])
+    assert.equal((await find(bad)).error.code,'INVALID_ARGUMENT');
+  assert.equal(f.requests.length,0);
+  const {data} = await find('  '+po+'  ');
+  assert.equal(data.target,null);
+  assert.match(data.warning,/核对/);
+  assert.equal(data.matches[0].po,match.po);
+  assert.deepEqual(f.requests[0].body,{teamId:team,...lookup,po});
+  assert.equal(f.requests[0].url.search,'');
+  await fs.writeFile(file,JSON.stringify({...lookup,po}));
+  assert.equal((await find(po)).error.code,'INVALID_ARGUMENT');
+  assert.equal((await f.run('draft-find','--input',file)).data.target,null);
+  assert.deepEqual(f.requests[1].body,f.requests[0].body);
+  await fs.writeFile(file,JSON.stringify({...lookup,po:' '}));
+  assert.equal((await f.run('draft-find','--input',file)).error.code,'INVALID_INPUT');
+  assert.equal(f.requests.length,2);
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!log.includes(po) && !log.includes(match.po) && !log.includes(lookup.customerPo));
+});
+
+test('entry fill validates changed mode, preview, operation UUID and post-apply tenant, customer and digest', async () => {
+  for (const version of [0,2]) {
+    const mode = version ? 'fill' : 'create';
+    const ops = [{...operations[0],rowId:version ? rowId : 'new:1'}];
+    const result = {...plan,mode,version,skipped:0,protected:[]};
+    const current = {...snapshot(),version:version+1,digest:after};
+    const f = await fixture(({url,method}) => {
+      if (method === 'GET') return Response.json(current);
+      return Response.json(url.pathname.endsWith('-apply') ? {...result,version:version+1,digest:after} : result);
+    });
+    const input = await fillFile(f,version,ops);
+    const po = '2026-SYN-ONLY-007';
+    if (version) input.push('--po',po);
+    const preview = await f.run('fill-preview',...input);
+    assert.equal(preview.data.mode,mode);
+    assert.equal(preview.data.previewHash,previewHash);
+    assert.deepEqual(f.requests[0].body,{teamId:team,...lookup,id,version,operations:ops,...(version && {po})});
+    assert.equal(f.requests[0].url.pathname,'/api/workspace/sales-entry-draft-fill-preview');
+    const saved = await f.run('fill-apply',...input,...commit);
+    assert.equal(saved.data.mode,mode);
+    assert.equal(saved.data.verified,true);
+    assert.equal(saved.data.version,version+1);
+    assert.equal(f.requests[1].url.pathname,'/api/workspace/sales-entry-draft-fill-apply');
+    assert.deepEqual(f.requests[1].body,{...f.requests[0].body,token:commit[1],previewHash});
+    assert.equal(f.requests[2].url.searchParams.get('id'),id);
+    current.customerId = 'wrong-customer';
+    assert.equal((await f.run('fill-apply',...input,...commit)).error.code,'READBACK_FAILED');
+    result.mode = mode === 'create' ? 'fill' : 'create';
+    assert.equal((await f.run('fill-preview',...input)).error.code,'INVALID_RESPONSE');
+  }
+});
+
+test('entry fill refuses overwrites, clearing, substitute customer POs, empty operations and existing row IDs on creation', async () => {
+  const f = await fixture(() => new Response('', {status:409}));
+  for (const [version, changes, customer] of [
+    [2, [{...operations[0],expected:''}]], [2, [{op:'clear',sheet:'lines',rowId,field:'color',expected:'C01'}]],
+    [2, [operations[1]]], [0, [operations[0]]], [0, []], [2, [operations[0]],{...lookup,customerPo:' '}],
+    [2, [operations[0]],{...lookup,customerPo:'A'.repeat(257)}],
+  ]) {
+    const input = await fillFile(f,version,changes,customer);
+    assert.equal((await f.run('fill-preview',...input)).error.code, 'INVALID_INPUT');
+    assert.equal((await f.run('fill-apply',...input,...commit)).error.code, 'INVALID_INPUT');
+  }
+  assert.equal(f.requests.length,0);
+  const input = await fillFile(f,2,[{...operations[0],rowId:'new:2'}]);
+  assert.equal((await f.run('fill-apply',...input,...commit)).error.code,'CONFLICT');
+  assert.equal(f.requests.length,1);
+});

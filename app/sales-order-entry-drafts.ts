@@ -7,7 +7,12 @@ export type DraftOrder = Pick<SalesEntryApprove,'draft'|'customerId'> & {
   previous?:SalesEntryRow
   source?:SalesEntryRow
 }
+export type SalesDraftLink = {
+  id:string;version:number;rowIds:string[];synced:boolean
+  pending?:{token:string;afterToken?:string;reuse?:{rows:string[];notes:number[]}}
+}
 export type SavedSalesDraft = DraftOrder & Pick<SalesEntryRow,'id'|'teamId'> & {
+  remote?:SalesDraftLink
   version?:string
   baseVersion?:string
   conflictCopy?:boolean
@@ -93,7 +98,10 @@ function localDrafts(scope:string,action?:Action) {
   const local=pending(scope), result=merge([],local,action)
   if (!result.conflict) {
     const keys=new Set(result.items.map(localKey))
-    for (const row of result.items) if (!local.some(entry=>entry.key===localKey(row))) writeLocal(row)
+    for (const row of result.items) {
+      const stored=local.find(entry=>entry.key===localKey(row))
+      if (!stored || stored.item!==row) writeLocal(row)
+    }
     clearLocal(local.filter(entry=>!keys.has(entry.key)))
   }
   return result

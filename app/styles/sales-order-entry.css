@@ -127,3 +127,17 @@ body .sales-order-entry table.excel-table.soe-output {
   }
 }
 body .sales-order-entry .soe-proof[data-kind=pmc] table.soe-output tr>:last-child {background:var(--brand-50);border-left:2px solid var(--text)}
+
+.sales-order-entry .soe-live {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  padding:8px 14px;
+  border-radius:var(--r-sm);
+  background:var(--subtle);
+  color:var(--text-2);
+  font-size:13px;
+  overflow-wrap:anywhere;
+  &[data-applied="true"] :is(svg,strong) {color:var(--success-fg)}
+}

@@ -211,6 +211,7 @@ await import('./purchase-change.mjs');
 await import('./sales-color-fields.mjs');
 await import('./sales-order-entry.mjs');
 await import('./sales-order-entry-api.mjs');
+await import('./sales-entry-drafts.mjs');
 const {testSalesOrderSources}=await import('./sales-order-sources-cases.mjs');await testSalesOrderSources({api,identity,admin,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(row=>JSON.parse(row.data)),rawInsert:record=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const {testKingdeeSales}=await import('./kingdee-sales-cases.mjs');await testKingdeeSales({api,identity,admin,files,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(row=>JSON.parse(row.data)),rawPut:record=>db.prepare('INSERT INTO records(id,kind,data) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,data=excluded.data').run(record.id,record.kind,JSON.stringify(record))});
 const {testIeQuoteWorkbook}=await import('./ie-quote-workbook-cases.mjs');await testIeQuoteWorkbook({pass});

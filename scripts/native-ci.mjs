@@ -16,7 +16,7 @@ export const suites = {
   service: ['service-order-customer-keys', 'customer-directory', 'customer-master-scope', 'customer-workflow-tasks-ui', 'customer-workflow', 'customer-workflow-json', 'customer-workflow-quote-files', 'customer-workflow-tasks', 'unified-communication'],
   collaboration: ['business-followup', 'handoff-business', 'handoff-audit-isolation', 'project-collaboration-ui'],
   finished: ['finished-supplier', 'finished-department-ui'],
-  sales: ['sales-order-entry', 'sales-order-entry-api', 'sales-order-sources-cases', 'sales-color-fields', 'kingdee-sales-cases', 'kingdee-sales-source-import'],
+  sales: ['sales-order-entry', 'sales-order-entry-api', 'sales-entry-drafts', 'sales-order-sources-cases', 'sales-color-fields', 'kingdee-sales-cases', 'kingdee-sales-source-import'],
   outsourcing: ['metal-outsourcing-cases', 'metal-statement-reconciliation', 'outsourcing-catalog-cases', 'outsourcing-workbook-cases', 'outsourcing-workspace'],
   tools: ['fixed-data-tools', 'fixed-tool-fees', 'fixed-tool-workbook', 'fixed-schedule'],
 };
@@ -34,7 +34,7 @@ const areas = {
   service: /^(customer-(workflow|directory|dossier|followup-queue)|unified-communication|service-(followup|workspace|order))/,
   collaboration: /^(business-followup|project-collaboration|handoff-business)/,
   finished: /^finished-(supplier|department)/,
-  sales: /^(sales-(color|order)|kingdee-sales|excel-clipboard$)/,
+  sales: /^(sales-(color|order|entry-draft)|kingdee-sales|excel-clipboard$)/,
   outsourcing: /^(metal-(outsourcing|statement)|outsourcing-)/,
   tools: /^fixed-(data-tools|tool-)/,
 };

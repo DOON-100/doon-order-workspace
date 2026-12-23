@@ -16,7 +16,7 @@
 | sales | `process-rfq` | 有相关命令 | `sales inquiries` | 按命令帮助核对 |
 | sales | `sales` | 有相关命令 | `sales orders`、`sales sources` | 按命令帮助核对 |
 | sales | `customer-quotes` | 有相关命令 | `sales quotes` | 按命令帮助核对 |
-| sales | `sales-order-entry` | 仅网页操作 | 无 | 销售在网页审核、归档、修订和下载三张表。CLI 不提供开单或修改历史版本的命令 |
+| sales | `sales-order-entry` | 部分操作受限 | `sales entry` | 查询开单规则、本人页面和个人草稿箱、授权客户，按客户 PO 与生产单号查重，新建或补填同步草稿，逐格读写、核查空格，按原图摘要上传、替换、清空和下载产品图及备注图，预览、提交、回读和查询变更。审核、归档、修订和导出仍在网页完成 |
 | sales | `customer-price-archive` | 有相关命令 | `sales prices` | 按命令帮助核对 |
 | sales | `mail` | 部分操作受限 | `management communications`、`sales followups` | 人工邮件与历史档案；没有真实外发SMTP授权 |
 | sales | `whatsapp` | 部分操作受限 | `management communications` | 人工WhatsApp登记，canSend=false；不伪装支持真实发送 |
@@ -37,6 +37,7 @@
 | planning | `process-material-kit` | 有相关命令 | `warehouse records` | 按命令帮助核对 |
 | planning | `pmc` | 有相关命令 | `planning pmc`、`planning rounds` | 按命令帮助核对 |
 | planning | `finished-outsourcing` | 部分操作受限 | `operations finished` | 只验证员工侧；供应商本人动作留供应商门户，不代行 |
+| planning | `pmc-accessories` | 仅网页操作 | 无 | 配件订单跟进表尚未接入 CLI |
 | planning | `pmc-dashboard` | 页面展示，可查相关数据 | `planning pmc`、`planning orders` | 可查询已授权的 PMC 总表和订单，CLI 不提供看板写入或布局同步 |
 | planning | `dashboard` | 页面展示，可查相关数据 | `planning orders`、`system workspace` | 可查询原授权记录与固定报告；网页统计可视化不是独立CLI图表接口 |
 | planning | `planning-control` | 有相关命令 | `planning control` | 按命令帮助核对 |

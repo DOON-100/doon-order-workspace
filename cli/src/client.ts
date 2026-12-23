@@ -71,8 +71,8 @@ export class ApiClient {
 
   private async perform(route: Route, session: SavedSession | null | undefined, body: unknown, options: RequestOptions) {
     if (!Object.hasOwn(routes, route)) throw new CliError('UNSUPPORTED_OPERATION', '该操作尚未接入客户端。', 2);
-    const spec = routes[route] as {method: string;path?:string;maxInputBytes?:number; business?: boolean; write?: boolean; query?: readonly string[]; binary?: boolean | 'file'; multipart?: boolean};
-    const method = spec.method, mutating=method==='POST'||spec.write===true, headers: Record<string, string> = {'Accept': spec.binary==='file' ? 'application/octet-stream' : spec.binary ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/json', 'User-Agent': 'doon-cli/' + version};
+    const spec = routes[route] as {method: string;path?:string;maxInputBytes?:number;maxImageInputBytes?:number; maxResponseBytes?:number; business?: boolean; write?: boolean; readOnlyPreview?: boolean; query?: readonly string[]; binary?: boolean | 'file'; multipart?: boolean};
+    const method = spec.method, mutating=(method==='POST'||spec.write===true) && !spec.readOnlyPreview, headers: Record<string, string> = {'Accept': spec.binary==='file' ? 'application/octet-stream' : spec.binary ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/json', 'User-Agent': 'doon-cli/' + version};
     if (spec.business && !session) throw new CliError('AUTH_REQUIRED', '请先运行 doon login。', 4);
     if (spec.business && ((method !== 'GET' && !spec.write) || (body !== undefined && (!spec.write || method !== 'POST')))) throw new CliError('UNSUPPORTED_OPERATION', '该业务写入尚未接入客户端。', 2);
     if (spec.business && spec.write && method==='POST' && (!body || typeof body !== 'object' || Array.isArray(body))) throw new CliError('INVALID_INPUT', '业务写入必须使用结构化对象。', 2);
@@ -91,13 +91,22 @@ export class ApiClient {
       if (session.origin !== this.config.origin || !validSessionCookie(session.cookie, this.config)) throw new CliError('INVALID_SESSION', '会话地址不匹配。', 4);
       headers.Cookie = session.cookie;
     }
-    if(mutating)headers.Origin=this.config.origin;
+    if(method==='POST'||mutating)headers.Origin=this.config.origin;
     if(method==='POST'&&!spec.multipart)headers['Content-Type']='application/json';
     let encoded: string | FormData | undefined;
     if (method === 'POST') {
       if(spec.multipart){if(!(body instanceof FormData))throw new CliError('INVALID_INPUT','附件上传需要文件表单。',2);encoded=body;}
       else {try { encoded = JSON.stringify(body ?? {}); } catch { throw new CliError('INVALID_INPUT', '输入不能转换为 JSON。', 2); }
-      if (spec.write && (!encoded || Buffer.byteLength(encoded, 'utf8') > (spec.maxInputBytes||1024 * 1024))) throw new CliError('INVALID_INPUT', '业务输入超过该接口大小限制或格式无效。', 2);}
+      let limit = spec.maxInputBytes ?? 1024 * 1024;
+      if (spec.maxImageInputBytes && body && typeof body==='object' && 'operations' in body && Array.isArray(body.operations)) {
+        for (const op of body.operations) {
+          if (op?.op==='set' && typeof op.value==='string' && op.value.startsWith('data:image/') &&
+              (op.sheet==='lines' && op.field==='image' || op.sheet==='note' && /^images\.[1-4]$/.test(op.field)))
+            limit += op.value.length;
+        }
+        limit = Math.min(limit,spec.maxImageInputBytes);
+      }
+      if (spec.write && (!encoded || Buffer.byteLength(encoded, 'utf8') > limit)) throw new CliError('INVALID_INPUT', '业务输入超过该接口大小限制或格式无效。', 2);}
     }
     const invocation = cliInvocation.getStore();
     if (invocation) Object.assign(headers, invocation.headers());
@@ -139,7 +148,7 @@ export class ApiClient {
       const reader = response.body?.getReader();
       if (!reader) throw new CliError('INVALID_RESPONSE', '服务器响应为空。', 5);
       let size = 0; const chunks: Uint8Array[] = [];
-      const responseLimit=route==='/api/cli-update/package'?128*1024*1024:spec.binary==='file'?64*1024*1024:spec.business?32*1024*1024:65536;
+      const responseLimit=spec.maxResponseBytes ?? (route==='/api/cli-update/package'?128*1024*1024:spec.binary==='file'?64*1024*1024:spec.business?32*1024*1024:65536);
       while (true) {
         const {value, done} = await reader.read(); if (done) break;
         if (value.byteLength) progress();

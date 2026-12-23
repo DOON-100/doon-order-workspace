@@ -4,7 +4,7 @@ import {Card} from '@/components/ui/card'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {DatePickerInput,normalizedPickerDate,type DatePickerInputProps} from '@/components/ui/date-picker-input'
-import {addSalesDays,isSampleOrder,isSalesEntryAccount,isUrgentDelivery,orderTypes,salesEntryCustomer,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
+import {addSalesDays,customerGrades,isSampleOrder,isSalesEntryAccount,isUrgentDelivery,orderTypes,qualityGrades,salesEntryCustomer,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryCustomer,SalesEntryData} from '@/lib/sales-order-entry-contract'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {Field,Input} from './ui'
@@ -78,8 +78,8 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHi
       {pick('salesperson','业务员',choices(customer?.salespeople||[]),true)}
       {field('billDate','单据日期',<SalesEntryDate ariaLabel="单据日期" value={order.billDate} onChange={billDate=>onChange({billDate})}/>,true)}
       <div className="field relative min-w-0"><span>订单币种</span><Input aria-label="订单币种" readOnly value="USD · 美元"/></div>
-      {pick('customerGrade','客户等级',choices(['AAA','AA','A','B','']))}
-      {pick('qualityGrade','品质等级',choices(['3Q+','3Q','2Q','1Q','Q','']))}
+      {pick('customerGrade','客户等级',choices(customerGrades))}
+      {pick('qualityGrade','品质等级',choices(qualityGrades))}
       {input('customerPo','客户原 PO','有客户原 PO 时填写')}
       {field('deliveryDate','默认要求交期',<SalesDelivery header billDate={order.billDate} value={order.deliveryDate}
         urgent={order.urgent} onChange={(deliveryDate,urgent)=>onChange({deliveryDate,urgent})}/>)}

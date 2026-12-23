@@ -12,6 +12,8 @@ export type Issue = {text:string;field:string;row:number|null}
 
 export const orderTypes = Object.keys(orderTypeNames)
 export const transactionTypes = ['赊销','现销']
+export const customerGrades = ['AAA','AA','A','B','']
+export const qualityGrades = ['3Q+','3Q','2Q','1Q','Q','']
 export const styleCodes: [string,string][] = [['CP','成品'],['BCP','半成品'],['PJ','配件'],['BC','包装材料'],['SB','色办']]
 export const lensTypes: [string,string][] = [['optical','白片'],['sun','太阳片']]
 export const unitTypes = Object.keys(unitNames)
@@ -218,8 +220,8 @@ export function analyze(draft:SalesDraft) {
   if (!validSalesDate(order.billDate)) issue('请选择有效的单据日期','billDate')
   if (invalidDue(order.deliveryDate)) issue('默认要求交期须为有效日期、TBC 或加急，且不早于单据日期','deliveryDate')
   if (format.version>=3 && order.urgent && isTbc(order.deliveryDate)) issue('默认要求交期不能同时选择待复和加急','deliveryDate')
-  if (!['','AAA','AA','A','B'].includes(order.customerGrade)) issue('请选择有效的客户等级','customerGrade')
-  if (!['','3Q+','3Q','2Q','1Q','Q'].includes(order.qualityGrade)) issue('请选择有效的品质等级','qualityGrade')
+  if (!customerGrades.includes(order.customerGrade)) issue('请选择有效的客户等级','customerGrade')
+  if (!qualityGrades.includes(order.qualityGrade)) issue('请选择有效的品质等级','qualityGrade')
   if (!layoutReady || columns.length!==pColumns.length) issue('请确认本单表头','layout')
   if (lines.length>1000) issue('单张订单最多 1000 行','items')
   const items = lines.map((line,index)=>({line,index})).filter(({line})=>!isBlankLine(line))

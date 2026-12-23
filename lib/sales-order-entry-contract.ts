@@ -8,7 +8,9 @@ const pCode=z.string().regex(/^P(?:[1-9]|[1-5]\d|6[0-7])$/)
 const mutation={teamId:id,token:z.string().uuid()}
 const imageData=z.string().max(2_796_240)
 const translations=z.record(z.string().regex(/^\d{1,3}:P(?:[1-9]|[1-5]\d|6[0-7])$/),text)
-const draftSchema=z.object({
+export const salesEntryMaxRows=1000
+export const salesEntryMaxOperations=10000
+export const draftSchema=z.object({
   note:z.object({
     text:z.string().max(orderNoteTextLimit),
     images:z.array(imageData.min(1)).max(orderNoteImageLimit)
@@ -21,7 +23,7 @@ const draftSchema=z.object({
     image:imageData,drawing:field,model:field,color:field,material:field,lensType:field,
     quantity:field,sourcePrice:field,unit:field,requestedDelivery:field,urgent:z.boolean(),remark:z.string().max(4000),
     pFields:z.record(pCode,text)
-  }).strict()).min(1).max(1000),
+  }).strict()).min(1).max(salesEntryMaxRows),
   pColumns:z.array(pCode).max(67),
   // 仅用于翻单和修订保留输入列次序，导出仍按工艺排序。
   autoLensColumns:z.array(z.string().regex(/^P3[89]$/)).max(2).optional(),
@@ -30,6 +32,7 @@ const draftSchema=z.object({
 }).strict()
 export const approveSchema=z.object({
   ...mutation,customerId:id,glossaryVersion,draft:draftSchema,reviewer:field.trim(),
+  draftId:z.string().uuid().optional(),draftVersion:version.optional(),
   id:id.optional(),version:version.optional(),revision:version.optional(),restore:z.literal(true).optional(),
   sourceId:id.optional(),sourceVersion:version.optional()
 }).strict()
@@ -66,6 +69,11 @@ export type SalesEntryRow = Omit<z.infer<typeof statusSchema>,'token'|'status'> 
 export type SalesEntryNumber = {po:string}
 export type SalesEntryData = SalesEntryGlossary & {
   salesFormatVersion?:number
+  draftSync?:boolean
+  draftLive?:boolean
+  draftPage?:boolean
+  draftImageReuse?:boolean
+  draftPageOwnerId?:string
   teamId:string
   teams:{id:string;name:string}[]
   customers:SalesEntryCustomer[]
@@ -79,3 +87,130 @@ export type SalesEntryDetail = {
   versions:number[]
 }
 export type SalesEntryTranslations = {translations:Record<string,string>}
+
+export type SalesEntryDraftSummary = Pick<SalesEntryRow,
+  'id'|'teamId'|'customerId'|'version'|'po'|'customer'|'orderType'|'lineCount'|'totalQuantity'|'total'> & {
+  customerPo?:string
+  savedAt:string
+  origin:'web'|'cli'
+}
+export type SalesEntryDraftDetail = SalesEntryDraftSummary & {
+  draft:SalesDraft
+  rowIds:string[]
+  previous?:SalesEntryRow
+  source?:SalesEntryRow
+  fixedPoYear?:string
+  choosing?:string[]
+}
+export type SalesEntryDraftLiveRun = {
+  runId:string
+  id:string
+  teamId:string
+  customer:string
+  customerPo:string
+  version:number
+  phase:'done'
+  totalChanges:number
+  skipped:number
+}
+export type SalesEntryDraftLive = {
+  teamId:string
+  listVersion:string
+  runs:SalesEntryDraftLiveRun[]
+}
+
+const localFormId=z.string().max(160)
+const pageForm=z.object({
+  id:localFormId,teamId:field.trim(),customerId:field.trim(),remoteId:z.string().uuid().optional(),
+  version:z.number().int().nonnegative().optional(),savedAt:field.optional(),
+  status:z.enum(['empty','local','editing','saving','synced','conflict','error','approved']),
+  draft:draftSchema.refine(draft=>draft.lines.every(line=>!line.image||line.image==='[image]') &&
+    (!draft.note||draft.note.images.every(image=>image==='[image]'))),
+  choosing:z.array(pCode).max(67).optional(),rowIds:z.array(z.string().uuid()).max(1000).optional(),
+  previousId:id.optional(),sourceId:id.optional()
+}).strict().refine(form=>!form.rowIds || (form.rowIds.length===form.draft.lines.length &&
+  new Set(form.rowIds).size===form.rowIds.length))
+export const salesEntryPageSchema=z.object({
+  pageId:z.string().uuid(),ownerId:id,seq:version,teamId:field.trim(),closed:z.literal(true).optional(),
+  state:z.object({
+    view:z.enum(['new','history','trash']),mode:field,modal:field,preview:field,visible:z.boolean(),
+    focus:z.object({field:id,row:z.number().int().min(0).max(1000).optional()}).strict().optional(),
+    current:pageForm,drafts:z.array(pageForm).max(3)
+  }).strict().refine(state=>state.drafts.every(item=>item.id.trim()) &&
+    new Set(state.drafts.map(item=>item.id)).size===state.drafts.length).optional()
+}).strict().refine(input=>!input.closed||!input.state)
+export type PageForm = z.infer<typeof pageForm>
+export type SalesEntryPageInput = z.infer<typeof salesEntryPageSchema>
+export type SalesEntryPageState = NonNullable<SalesEntryPageInput['state']>
+export type SalesEntryPageAck = {accepted:boolean}
+export type SalesEntryPageFormSummary = Omit<PageForm,'draft'|'rowIds'> &
+  Pick<SalesEntryRow,'po'|'customerPo'|'customer'|'orderType'|'lineCount'|'totalQuantity'|'total'>
+type PageRevision = {pageId:string;seq:number;updatedAt:string}
+export type SalesEntryPageSummary = PageRevision & Omit<SalesEntryPageState,'current'|'drafts'> & {
+  current:SalesEntryPageFormSummary|null
+  drafts:SalesEntryPageFormSummary[]
+}
+export type SalesEntryPageList = {teamId:string;pages:SalesEntryPageSummary[]}
+export type SalesEntryPageDetail = PageRevision & {teamId:string;form:PageForm}
+
+const savedOrder=z.object({id,version,revision:version})
+const draftTarget={teamId:id,id:z.string().uuid(),version}
+export const saveEntryDraftSchema=z.object({
+  ...draftTarget,token:mutation.token,version:version.or(z.literal(0)),customerId:id,ownerId:id.optional(),draft:draftSchema,
+  afterToken:mutation.token.optional(),reuseImages:z.literal(true).optional(),
+  rowIds:z.array(z.string().uuid()).max(1000).optional(),
+  previous:savedOrder.optional(),source:savedOrder.optional(),fixedPoYear:z.string().max(4).optional(),
+  choosing:z.array(pCode).max(67).optional()
+}).strict()
+export const deleteEntryDraftSchema=z.object({...draftTarget,token:mutation.token}).strict()
+const maxCellText=4000
+const cellValue=z.union([z.string().max(maxCellText),z.boolean()])
+export function isSalesEntryImageOperation(op:{sheet:string;field:string}) {
+  return op.sheet==='lines' && op.field==='image' || op.sheet==='note' && /^images\.[1-4]$/.test(op.field)
+}
+const editOperation=z.object({
+  op:z.enum(['set','clear']),sheet:z.enum(['header','lines','note']),
+  rowId:z.union([z.string().uuid(),z.string().regex(/^new:[1-9]\d{0,3}$/)]).optional(),
+  field:id,channel:z.enum(['source','zh','en']).optional(),value:z.union([imageData,z.boolean()]).optional(),expected:cellValue.optional()
+}).strict().refine(op=>{
+  if (!isSalesEntryImageOperation(op)) return op.field!=='image' && !op.field.startsWith('images.') &&
+    (typeof op.value!=='string' || op.value.length<=maxCellText)
+  if ((op.sheet==='lines')!==!!op.rowId || op.channel) return false
+  if (op.expected!==undefined && (typeof op.expected!=='string' || !/^[a-f0-9]{64}$/.test(op.expected))) return false
+  if (op.op==='clear') return op.expected!==undefined && op.value===undefined
+  return typeof op.value==='string' && /^data:image\/(?:png|jpeg);base64,[a-zA-Z0-9+/]+={0,2}$/.test(op.value) &&
+    (op.value.length-op.value.indexOf(',')-1)%4===0
+})
+export type SalesEntryDraftOperation=z.infer<typeof editOperation>
+export const previewEntryEditsSchema=z.object({
+  ...draftTarget,operations:z.array(editOperation).min(1).max(salesEntryMaxOperations)
+}).strict()
+export const applyEntryEditsSchema=previewEntryEditsSchema.extend({
+  token:mutation.token,previewHash:z.string().regex(/^[a-f0-9]{64}$/)
+})
+
+type OrderNumbers={po?:string;customerPo?:string}
+const numberKey=(value='')=>value.normalize('NFKC').replace(/\s+/gu,'').replace(/[‐‑‒–—―−]/gu,'-').toUpperCase()
+export function productionNumberKey(value?:string) {
+  const key=numberKey(value)
+  return key.endsWith('-')?'':key
+}
+
+// 一个非空单号相同即可提示核对。另一项如有冲突，不能自动合并两张订单。
+export function salesEntryNumberMatch(a:OrderNumbers,b:OrderNumbers) {
+  const left=numberKey(a.customerPo),right=numberKey(b.customerPo)
+  const po=productionNumberKey(a.po),other=productionNumberKey(b.po)
+  if (!(left && left===right || po && po===other || !left && po && po===right || !right && other && other===left))
+    return
+  return left && right && left!==right || po && other && po!==other?'conflict':'match'
+}
+
+export const findEntryDraftSchema=z.object({
+  teamId:id,customerId:id,customerPo:field.trim().min(1),po:field.trim().refine(value=>!!productionNumberKey(value)).optional()
+}).strict()
+export const previewEntryFillSchema=findEntryDraftSchema.extend({
+  id:draftTarget.id,version:version.or(z.literal(0)),operations:previewEntryEditsSchema.shape.operations
+})
+export const applyEntryFillSchema=previewEntryFillSchema.extend({
+  token:mutation.token,previewHash:applyEntryEditsSchema.shape.previewHash
+})
