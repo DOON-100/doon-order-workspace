@@ -261,9 +261,58 @@ async function checkNewLiveDraft(sales) {
   tab.setDefaultTimeout(15000)
   const errors=[]
   tab.on('pageerror',error=>errors.push(error.message))
-  const observed=tab.waitForResponse(r=>r.url().includes('/sales-entry-draft-live')&&r.ok())
+  // 仅在第一个批次暂停浏览器消费真实通知。服务端必须能在网页尚未消费完时提交并返回。
+  await tab.addInitScript(()=>{
+    const send=window.fetch
+    const probe=window.fillProbe={frames:[],pause:true}
+    const resume=new Promise(resolve=>{probe.resume=()=>{probe.pause=false;resolve()}})
+    window.fetch=async(input,init)=>{
+      const res=await send(input,init)
+      const url=new URL(res.url)
+      if(!url.pathname.endsWith('/sales-entry-draft-live'))return res
+      if(url.searchParams.get('stream')!=='1'){
+        if(probe.frames.length&&probe.pause)await resume
+        return res
+      }
+      if(!res.ok||!res.body)return res
+      const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
+      let remaining=''
+      const body=new ReadableStream({
+        async start(controller){
+          try{
+            for(;;){
+              const {value,done}=await reader.read()
+              if(done)break
+              const lines=(remaining+value).split('\n')
+              remaining=lines.pop()
+              for(const line of lines){
+                if(!line)continue
+                const event=JSON.parse(line)
+                probe.frames.push(event)
+                if(probe.pause&&event.processed===event.total&&event.phase==='filling'){
+                  await new Promise(resolve=>{probe.next=resolve})
+                }else if(probe.pause&&event.phase!=='filling')await resume
+                controller.enqueue(new TextEncoder().encode(line+'\n'))
+              }
+            }
+            controller.close()
+          }catch(e){controller.error(e)}
+        },
+        cancel(){return reader.cancel()}
+      })
+      return new Response(body,{headers:res.headers})
+    }
+  })
+  let interrupted=false
+  await tab.route('**/api/workspace/sales-entry-draft-live?stream=1',route=>{
+    interrupted=true
+    return route.fulfill({status:503,body:''})
+  },{times:1})
+  const observed=tab.waitForResponse(r=>r.url().includes('/sales-entry-draft-live?stream=1')&&r.ok()&&
+    r.headers()['content-type']?.startsWith('application/x-ndjson'))
   await tab.goto(origin+'/sales-order-entry')
   await observed
+  assert(interrupted,'临时中断后应重连进度流')
   const {customers}=await api(sales,'workspace/sales-entry')
   const {id:customerId,teamId}=customers.find(row=>row.customerCode===customerCode)
   const lookup={customerId,teamId,customerPo:'SYN-LIVE-NEW'}
@@ -289,12 +338,41 @@ async function checkNewLiveDraft(sales) {
   ]}
   const {previewHash}=await api(sales,'workspace/sales-entry-draft-fill-preview',input)
   assert.equal(await tab.locator('[data-soe-live]').count(),0)
+  assert.equal(await tab.evaluate(()=>window.fillProbe.frames.length),0)
   const apply='workspace/sales-entry-draft-fill-apply'
+  const started=performance.now()
   const saved=await api(sales,apply,{...input,previewHash,token:randomUUID()})
+  const elapsed=Math.round(performance.now()-started)
   assert.equal(saved.version,1)
   assert.equal(saved.changed,63)
   assert.equal(saved.skipped,0)
+  const filling=tab.locator('[data-soe-live][data-phase="filling"]')
+  await filling.getByText('CLI 正在填写订单…',{exact:true}).waitFor()
+  await tab.waitForFunction(()=>!!window.fillProbe.next)
+  const frames=await tab.evaluate(()=>window.fillProbe.frames)
+  assert.equal(frames[0].processed,0)
+  assert.equal(frames[0].total,63)
+  assert.equal(frames[0].totalRows,15)
+  assert(!JSON.stringify(frames).includes(lines[0].drawing))
+  assert(!JSON.stringify(frames).includes('data:image'))
+  const half=frames.at(-2)
+  assert(half.processed>0&&half.processed<63)
+  await filling.getByText('已处理 '+half.processed+'/63 格 · '+half.processedRows+'/15 行',{exact:true}).waitFor()
+  await tab.screenshot({path:path.join(artifacts,'filling.png'),animations:'disabled'})
+  await tab.evaluate(()=>{window.fillProbe.next();window.fillProbe.resume()})
   await checkFillProgress(tab,saved,lines.length)
+  await tab.waitForFunction(()=>window.fillProbe.frames.some(f=>f.phase==='done'))
+  const events=await tab.evaluate(()=>window.fillProbe.frames)
+  const counters=['runId','phase','total','processed','totalRows','processedRows','skipped','changed','totalChanges']
+  assert(events.every(event=>Object.keys(event).every(key=>counters.includes(key))))
+  assert(!JSON.stringify(events).includes(target.id))
+  const saving=events.find(f=>f.phase==='saving')
+  assert.equal(saving.processed,63)
+  assert.equal(saving.processedRows,15)
+  assert.equal(saving.changed,63)
+  assert.equal(events.at(-1).runId,saving.runId)
+  assert.equal(events.at(-1).totalChanges,saved.changed)
+  console.log('PASS 真实开单进度流从 0 到 63 格，逐行计数，慢网页未阻塞整批保存，提交耗时',elapsed,'ms')
   await draftCard(tab,lookup.customerPo,true)
   // 进度显示完成时直接读取整表，不能等待逐格更新。
   const values=await tab.locator('.soe-editor tbody [data-soe-row]').evaluateAll((rows,fields)=>
@@ -335,6 +413,24 @@ async function checkNewLiveDraft(sales) {
   assert(await note.getAttribute('src')===noteImage)
   console.log('PASS 批量填写带产品图和备注图后网页自动显示原图，重复补图跳过已有图片')
   assert.equal((await api(sales,draftPath)).version,2)
+  const repeat={...second,version:2}
+  const unchanged=await api(sales,'workspace/sales-entry-draft-fill-preview',repeat)
+  assert.equal(unchanged.changed,0)
+  const unchangedResult=await api(sales,apply,{...repeat,previewHash:unchanged.previewHash,token:randomUUID()})
+  assert.equal(unchangedResult.version,2)
+  await tab.locator('[data-phase="unchanged"]').getByText('无需修改').waitFor()
+  const invalid=await sales.request.post(origin+'/api/'+apply,{headers:{Origin:origin},
+    data:{...repeat,previewHash:'0'.repeat(64),token:randomUUID()}})
+  assert.equal(invalid.status(),409)
+  await tab.locator('[data-phase="failed"]').getByText(/CLI 填写未完成/).waitFor()
+  assert.equal((await api(sales,draftPath)).version,2)
+  assert.equal(await field('drawing',1).inputValue(),'SYN-LIVE-1')
+  await tab.getByRole('tab',{name:/历史订单/}).click()
+  const reconnect=tab.waitForResponse(r=>r.url().includes('/sales-entry-draft-live?stream=1')&&r.ok())
+  await tab.getByRole('tab',{name:'新建开单'}).click()
+  await reconnect
+  assert.equal(await tab.locator('[data-phase="failed"]').count(),0)
+  console.log('PASS 无改动和提交失败均有独立提示，未增加版本或覆盖已填内容')
   const add={...lookup,id:target.id,version:2,operations:[
     {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'color',value:'SYN-CLI-COLOR'},
     {op:'set',sheet:'lines',rowId:current.rowIds[0],field:'remark',value:'SYN-CLI-REMARK'}

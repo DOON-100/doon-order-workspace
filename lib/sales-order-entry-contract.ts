@@ -113,10 +113,22 @@ export type SalesEntryDraftLiveRun = {
   totalChanges:number
   skipped:number
 }
+export type SalesEntryDraftProgress = Pick<SalesEntryDraftLiveRun,'runId'|'id'|'teamId'|'customer'|'customerPo'|'version'|'skipped'> & {
+  phase:'filling'|'saving'|'failed'|'unchanged'
+  processed:number
+  total:number
+  processedRows:number
+  totalRows:number
+  changed:number
+}
+export type SalesEntryDraftCounts = Pick<SalesEntryDraftProgress,
+  'runId'|'phase'|'processed'|'total'|'processedRows'|'totalRows'|'changed'|'skipped'>
+export type SalesEntryDraftSignal = SalesEntryDraftCounts | Pick<SalesEntryDraftLiveRun,'runId'|'phase'|'totalChanges'|'skipped'>
 export type SalesEntryDraftLive = {
   teamId:string
   listVersion:string
   runs:SalesEntryDraftLiveRun[]
+  inFlight?:SalesEntryDraftProgress[]
 }
 
 const localFormId=z.string().max(160)

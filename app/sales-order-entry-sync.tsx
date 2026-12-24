@@ -4,7 +4,7 @@ import {useEffect,useEffectEvent,useLayoutEffect,useMemo,useRef,useState} from '
 import {useQuery} from '@tanstack/react-query'
 import {clientId} from '@/lib/client-id'
 import type {SalesDraft,SalesLine} from '@/lib/sales-order-entry'
-import type {SalesEntryDraftDetail,SalesEntryDraftLive,SalesEntryDraftLiveRun,SalesEntryDraftSummary} from '@/lib/sales-order-entry-contract'
+import type {SalesEntryDraftDetail,SalesEntryDraftLive,SalesEntryDraftLiveRun,SalesEntryDraftCounts,SalesEntryDraftSignal,SalesEntryDraftSummary} from '@/lib/sales-order-entry-contract'
 import {request} from './ui'
 import {businessTeamFetch} from './business-team-client'
 import type {DraftOrder,SalesDraftLink,SavedSalesDraft} from './sales-order-entry-drafts'
@@ -267,8 +267,37 @@ export const draftPath=(row:SalesEntryDraftSummary)=>
 
 type Progress={scope:string;run?:LiveRun;loading?:boolean;offline?:boolean}
 
+// 流只传进度。代理不支持流式传输或连接中断时，原有的列表轮询仍能核对实际保存结果。
+async function receiveProgress(signal:AbortSignal,receive:(update:SalesEntryDraftSignal)=>void){
+  const response=await businessTeamFetch('/api/workspace/sales-entry-draft-live?stream=1',{cache:'no-store',signal})
+  if(!response.ok||!response.body||!response.headers.get('Content-Type')?.startsWith('application/x-ndjson')){
+    await response.body?.cancel()
+    if(!response.ok)throw Object.assign(new Error('进度连接中断'),{status:response.status})
+    return false
+  }
+  if(signal.aborted){await response.body.cancel();return false}
+  const reader=response.body.pipeThrough(new TextDecoderStream()).getReader()
+  const cancel=()=>void reader.cancel().catch(()=>{})
+  signal.addEventListener('abort',cancel,{once:true})
+  let buffer=''
+  try{
+    while(!signal.aborted){
+      const {done,value}=await reader.read()
+      if(done||signal.aborted)break
+      const lines=(buffer+value).split('\n')
+      buffer=lines.pop()!
+      for(const line of lines)if(line)receive(JSON.parse(line))
+    }
+    return true
+  }finally{
+    signal.removeEventListener('abort',cancel)
+    cancel()
+  }
+}
+
 export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOptions){
   const [progress,setProgress]=useState<Progress>({scope:''})
+  const [activity,setActivity]=useState<{scope:string;update:SalesEntryDraftCounts}>()
   const readSerial=useEffectEvent(()=>serial)
   const denied=useEffectEvent(fail)
   const readList=useEffectEvent(async(listVersion:string)=>{
@@ -295,7 +324,48 @@ export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOpti
   useEffect(()=>{
     if(!scope)return
     let known=new Map<string,LiveRun>(),first=true,failures=0
-    let timer:number,reading:AbortController|undefined
+    let timer:number,reading:AbortController|undefined,stream:AbortController|undefined
+    let retry:number,expiry:number,refreshAfterRead=false
+    const received=new Map<string,number>()
+    function show(update:SalesEntryDraftCounts){
+      window.clearTimeout(expiry)
+      setActivity(current=>{
+        const prior=current?.update
+        if(current?.scope===scope&&prior?.runId===update.runId&&update.phase==='filling'&&
+          (prior.phase!=='filling'||prior.processed>=update.processed))return current
+        return {scope,update}
+      })
+      // 失败或无改动不会产生新的草稿版本。断连后也不能让旧的“填写中”一直挂在页面上。
+      expiry=window.setTimeout(()=>setActivity(undefined),update.phase==='failed'||update.phase==='unchanged'?5000:10000)
+    }
+    async function connect(){
+      if(document.hidden||stream)return
+      const controller=stream=new AbortController()
+      const {signal}=controller
+      const started=Date.now()
+      try{
+        const supported=await receiveProgress(signal,update=>{
+          if(signal.aborted||document.hidden)return
+          if(update.phase==='filling'||update.phase==='saving'){show(update);return}
+          received.set(update.runId,readSerial())
+          if(received.size>32)received.delete(received.keys().next().value!)
+          if(update.phase!=='done'){show(update);return}
+          setActivity(current=>current?.update.runId===update.runId?undefined:current)
+          window.clearTimeout(timer)
+          if(reading)refreshAfterRead=true
+          else void poll()
+        })
+        if(!supported)return
+      }catch(error){
+        if(signal.aborted)return
+        const status=(error as {status?:number}).status
+        if(status===401||status===403){stop();denied(error);return}
+      }
+      if(stream===controller){
+        stream=undefined
+        retry=window.setTimeout(connect,Date.now()-started<1000?3000:0)
+      }
+    }
     async function poll(){
       if(document.hidden||reading)return
       const controller=reading=new AbortController()
@@ -304,13 +374,16 @@ export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOpti
       try{
         const feed:SalesEntryDraftLive=await request('sales-entry-draft-live',undefined,{signal})
         if(signal.aborted)return
+        const current=feed.inFlight?.[0]
+        if(current&&!received.has(current.runId))show(current)
+        else setActivity(state=>state&&feed.runs.some(r=>r.runId===state.update.runId)?undefined:state)
         const list=await readList(feed.listVersion)
         if(signal.aborted||!list||list.listVersion!==feed.listVersion)return
         // 避免载入打开页面前已完成的批次，或把上次空表的通知应用到新的表单。
         const next=new Map<string,LiveRun>()
         for(const run of feed.runs){
           if(run.phase!=='done')continue
-          next.set(run.runId,known.get(run.runId)??{...run,serial:first?-1:serial})
+          next.set(run.runId,known.get(run.runId)??{...run,serial:received.get(run.runId)??(first?-1:serial)})
         }
         const saved=[...next.values()].filter(run=>run.serial!==-1)
         const target=select(saved,list)
@@ -329,27 +402,38 @@ export function useSalesDraftLive({scope,serial,sync,canLoad,load,fail}:LiveOpti
       }catch(e){
         if(signal.aborted||(e as Error).name==='AbortError')return
         const {status}=e as Error&{status?:number}
-        if(status===401||status===403){setProgress({scope});denied(e);return}
+        if(status===401||status===403){stop();setProgress({scope});denied(e);return}
         failures++
         setProgress({scope,offline:true})
       }finally{
         if(reading===controller){
           reading=undefined
-          if(!document.hidden)timer=window.setTimeout(poll,Math.min(8000,500*2**failures))
+          if(!document.hidden)timer=window.setTimeout(poll,refreshAfterRead?0:Math.min(8000,500*2**failures))
+          refreshAfterRead=false
         }
       }
     }
     function stop(){
       window.clearTimeout(timer)
+      window.clearTimeout(retry)
+      window.clearTimeout(expiry)
+      setActivity(undefined)
+      stream?.abort()
+      stream=undefined
       reading?.abort()
       reading=undefined
     }
-    function watch(){stop();void poll()}
-    watch()
+    function watch(){
+      stop()
+      if(!document.hidden){void poll();void connect()}
+    }
+    void poll()
+    void connect()
     document.addEventListener('visibilitychange',watch)
     return ()=>{stop();document.removeEventListener('visibilitychange',watch)}
   },[scope])
-  return progress.scope===scope?progress:undefined
+  if(!scope)return
+  return {...(progress.scope===scope?progress:{}),activity:activity?.scope===scope?activity.update:undefined}
 }
 
 type InboxItem={savedAt:string;remote?:SalesEntryDraftSummary;local?:SavedSalesDraft}

@@ -12,7 +12,7 @@ import {
 import type {SalesEntryScope} from './sales-order-entry-api'
 import {decodeOrderImage,imageRatio} from './sales-order-image'
 import {editDraftCells,newRowId,projectCells,updateCellMeta,type CellMeta,type DraftContent} from './sales-entry-draft-cells'
-import {notifyDraftSaved,observeDraftRuns} from './sales-entry-draft-live'
+import {beginDraftFill,currentDraftProgress,draftProgressStream,notifyDraftSaved,observeDraftRuns} from './sales-entry-draft-live'
 import {pendingPageEdit} from './sales-entry-draft-page'
 
 export const entryDraftKind='sales_entry_draft'
@@ -112,7 +112,10 @@ async function initialDraft(scope:SalesEntryScope,input:FillInput):Promise<Sales
     draft:{order,lines:rows.map(()=>newLine()),pColumns:[],zhOverrides:{},layoutReady:true}}
 }
 
-export async function readEntryDraft(action:string,params:URLSearchParams,s:State,m:Member,scope:SalesEntryScope) {
+export async function readEntryDraft(action:string,params:URLSearchParams,s:State,m:Member,scope:SalesEntryScope,revalidateSession?:()=>boolean) {
+  if(action==='sales-entry-draft-live'&&params.get('stream')==='1'&&revalidateSession){
+    return draftProgressStream(m.id,scope.customers,revalidateSession)
+  }
   if (action==='sales-entry-drafts'||action==='sales-entry-draft-live') {
     const drafts=(all(s,entryDraftKind) as StoredDraft[]).filter(item=>!item.deleted&&visible(item,m,scope))
       .map(item=>item.summary).sort((a,b)=>b.savedAt.localeCompare(a.savedAt))
@@ -121,7 +124,7 @@ export async function readEntryDraft(action:string,params:URLSearchParams,s:Stat
       // 旧网页仍会读取这三个字段，兼容响应不携带任何单元格内容。
       const runs=observeDraftRuns(m.id,scope.teamId,scope.customers,drafts)
         .map(run=>({...run,changes:[],durationMs:0,elapsedMs:0}))
-      return json({teamId:scope.teamId,listVersion,runs} satisfies SalesEntryDraftLive)
+      return json({teamId:scope.teamId,listVersion,runs,inFlight:currentDraftProgress(m.id,scope.customers)} satisfies SalesEntryDraftLive)
     }
     return json({teamId:scope.teamId,listVersion,drafts})
   }
@@ -216,8 +219,9 @@ function webContent(input:SaveInput,scope:SalesEntryScope,old?:Snapshot):DraftCo
   return {draft,rowIds,previous:previous&&linked,source:source&&linked,choosing,fixedPoYear}
 }
 
-async function planEdits(m:Member,current:SalesEntryDraftDetail,digest:string,input:EditInput|FillInput) {
-  const {content,changes,protected:protectedCells,report}=await editDraftCells(current,input.operations)
+async function planEdits(m:Member,current:SalesEntryDraftDetail,digest:string,input:EditInput|FillInput,
+  progress?:ReturnType<typeof beginDraftFill>) {
+  const {content,changes,protected:protectedCells,report}=await editDraftCells(current,input.operations,progress?.processed)
   const webSave={...content,teamId:input.teamId,customerId:current.customerId,
     id:input.id,version:input.version+1,token:input.id}
   checkWebSaveSize(webSave)
@@ -302,54 +306,72 @@ export async function writeEntryDraft(action:string,body:unknown,s:State,m:Membe
     await discardDraftObject(before.fileKey)
     return json({id,version:record.summary.version,deleted:true})
   }
-  const old=before&&await load(before)
-  let content:DraftContent,lastEdit:EditResult|undefined,customerId:string
-  if (input.mode==='save') {
-    customerId=input.customerId
-    if (before && before.summary.customerId!==customerId) throw conflict()
-    content=webContent(input,scope,old)
-    validateCustomer(scope,customerId,content)
-  } else {
-    if ('customerPo' in input) await prepareFill(s,m,scope,input)
-    let current:SalesEntryDraftDetail
-    if (before&&old) current=details(before,old)
-    else if ('customerPo' in input) current=await initialDraft(scope,input)
-    else throw denied()
-    customerId=current.customerId
-    const digest=before?.digest??await sha256Json(current)
-    const result=await planEdits(m,current,digest,input)
-    content=result.content
-    validateCustomer(scope,customerId,content)
-    if (input.mode==='preview') return json({...result.plan,digest})
-    if (result.plan.previewHash!==input.previewHash) throw conflict()
-    if (!result.plan.changed) return json({...result.plan,digest})
-    lastEdit={...result.plan,version:version+1}
+  let progress:ReturnType<typeof beginDraftFill>|undefined
+  if(input.mode==='apply'){
+    if(before)progress=beginDraftFill(m.id,before.summary,input.operations)
+    else if('customerPo' in input){
+      const {customerId,customerPo}=input
+      const customer=scope.getCustomer(customerId).customerCode
+      progress=beginDraftFill(m.id,{id,version,teamId,customerId,customer,customerPo},input.operations)
+    }
   }
-  const {draft}=content
-  const report=analyze(draft)
-  const summary:SalesEntryDraftSummary={id,teamId,customerId,version:(before?.summary.version??0)+1,savedAt:now(),origin:lastEdit?'cli':'web',
-    po:draft.order.po,customerPo:draft.order.customerPo,customer:draft.order.customer,orderType:draft.order.orderType,lineCount:report.resolved.length,
-    totalQuantity:report.totalQuantity,total:report.total}
-  const pageConflict=()=>lastEdit && pendingPageEdit(m,scope,summary,old?.draft.order,'customerPo' in input?input:undefined)
-  const pending=()=>new AppError('开单网页或个人草稿箱有未同步的修改，请先核对网页并重新读取草稿。',409)
-  if (pageConflict()) throw pending()
-  const cellMeta=updateCellMeta(old,content,{version:summary.version,origin:summary.origin,at:summary.savedAt,actorId:m.id})
-  const snapshot:Snapshot={...content,cellMeta,lastEdit}
-  const bytes=JSON.stringify(snapshot)
-  const fileKey=newId(entryDraftKind)+'.json'
-  const record:StoredDraft={id:recordId(id),kind:entryDraftKind,ownerId:m.id,summary,fileKey,digest:await sha256Hex(bytes)}
-  await publishWithNewObjects(bucket(),[{key:fileKey,bytes}],()=>{
-    if (lastEdit && revalidateSession && !revalidateSession())
-      throw markRevisionRollback(new AppError('登录状态已变化，请重新登录后核对草稿。',401))
-    // 页面上报不会改变业务库修订号，附件写入期间有新编辑时需再次检查。
-    if (pageConflict()) throw markRevisionRollback(pending())
-    return commit(s.revision,traceDraft(m,record,before,receipt,
-      lastEdit?.mode==='create'?'新建开单草稿':lastEdit?'批量编辑开单草稿':'同步开单草稿'))
-  })
-  if (lastEdit) {
-    try {notifyDraftSaved(m.id,summary,lastEdit.changed,lastEdit.skipped)}
-    catch { /* 草稿已提交。通知不可用时，网页仍可按草稿版本读取最新内容。 */ }
+  try {
+    const old=before&&await load(before)
+    let content:DraftContent,lastEdit:EditResult|undefined,customerId:string
+    if (input.mode==='save') {
+      customerId=input.customerId
+      if (before && before.summary.customerId!==customerId) throw conflict()
+      content=webContent(input,scope,old)
+      validateCustomer(scope,customerId,content)
+    } else {
+      if ('customerPo' in input) await prepareFill(s,m,scope,input)
+      let current:SalesEntryDraftDetail
+      if (before&&old) current=details(before,old)
+      else if ('customerPo' in input) current=await initialDraft(scope,input)
+      else throw denied()
+      customerId=current.customerId
+      const digest=before?.digest??await sha256Json(current)
+      const result=await planEdits(m,current,digest,input,progress)
+      content=result.content
+      validateCustomer(scope,customerId,content)
+      if (input.mode==='preview') return json({...result.plan,digest})
+      if (result.plan.previewHash!==input.previewHash) throw conflict()
+      if (!result.plan.changed) {
+        progress?.phase('unchanged')
+        return json({...result.plan,digest})
+      }
+      lastEdit={...result.plan,version:version+1}
+    }
+    const {draft}=content
+    const report=analyze(draft)
+    const summary:SalesEntryDraftSummary={id,teamId,customerId,version:(before?.summary.version??0)+1,savedAt:now(),origin:lastEdit?'cli':'web',
+      po:draft.order.po,customerPo:draft.order.customerPo,customer:draft.order.customer,orderType:draft.order.orderType,lineCount:report.resolved.length,
+      totalQuantity:report.totalQuantity,total:report.total}
+    const pageConflict=()=>lastEdit && pendingPageEdit(m,scope,summary,old?.draft.order,'customerPo' in input?input:undefined)
+    const pending=()=>new AppError('开单网页或个人草稿箱有未同步的修改，请先核对网页并重新读取草稿。',409)
+    if (pageConflict()) throw pending()
+    progress?.phase('saving')
+    const cellMeta=updateCellMeta(old,content,{version:summary.version,origin:summary.origin,at:summary.savedAt,actorId:m.id})
+    const snapshot:Snapshot={...content,cellMeta,lastEdit}
+    const bytes=JSON.stringify(snapshot)
+    const fileKey=newId(entryDraftKind)+'.json'
+    const record:StoredDraft={id:recordId(id),kind:entryDraftKind,ownerId:m.id,summary,fileKey,digest:await sha256Hex(bytes)}
+    await publishWithNewObjects(bucket(),[{key:fileKey,bytes}],()=>{
+      if (lastEdit && revalidateSession && !revalidateSession())
+        throw markRevisionRollback(new AppError('登录状态已变化，请重新登录后核对草稿。',401))
+      // 页面上报不会改变业务库修订号，附件写入期间有新编辑时需再次检查。
+      if (pageConflict()) throw markRevisionRollback(pending())
+      return commit(s.revision,traceDraft(m,record,before,receipt,
+        lastEdit?.mode==='create'?'新建开单草稿':lastEdit?'批量编辑开单草稿':'同步开单草稿'))
+    })
+    if (lastEdit&&progress) {
+      try {notifyDraftSaved(m.id,summary,lastEdit.changed,lastEdit.skipped,progress.runId)}
+      catch { /* 草稿已提交。通知不可用时，网页仍可按草稿版本读取最新内容。 */ }
+    }
+    await discardDraftObject(before?.fileKey)
+    return json(lastEdit?{...lastEdit,digest:record.digest}:details(record,snapshot))
+  } catch(error) {
+    progress?.phase('failed')
+    throw error
   }
-  await discardDraftObject(before?.fileKey)
-  return json(lastEdit?{...lastEdit,digest:record.digest}:details(record,snapshot))
 }

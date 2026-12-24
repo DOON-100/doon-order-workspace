@@ -1,6 +1,6 @@
 # CLI 命令目录
 
-由命令登记自动生成，客户端版本 0.53.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
+由命令登记自动生成，客户端版本 0.54.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
 
 | 用法 | 行为 | 副作用 |
 | --- | --- | --- |
@@ -273,6 +273,7 @@
 | `doon sales prices source-download <archiveId> <fileId> --output <file>` | 管理员核验并下载价格原件 | local-file-and-session-last-seen |
 | `doon sales prices export [--customer <id>] [--view sku|history] --output <file.xlsx>` | 导出授权价格摘录 | local-file-and-session-last-seen |
 | `doon sales entry rules --team <id> [--output <file.json>]` | 查看工作组销售开单规则，包含表头、明细和全部工艺列 | business-read-and-optional-local-file |
+| `doon sales entry progress --team <id>` | 一次查询本人的开单填写进度和最近结果。预览不通知，网页未打开也会直接保存草稿 | business-read-and-session-last-seen |
 | `doon sales entry page-state --team <id> [--output <file.json>]` | 查看本人销售开单各标签页、当前表单及本机草稿箱摘要 | business-read-and-optional-local-file |
 | `doon sales entry page-show <pageId> --team <id> [--draft <local-id>] [--limit <number>] [--offset <number>] [--output <file.json>]` | 逐行查看当前表单或本机草稿的只读快照，图片只显示有无 | business-read-and-optional-local-file |
 | `doon sales entry customers --team <id> [--search <text>] [--limit <number>] [--offset <number>]` | 按客户编号或名称查询工作组中有开单权限的客户 | business-read-and-session-last-seen |

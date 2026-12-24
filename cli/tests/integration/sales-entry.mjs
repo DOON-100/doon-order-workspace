@@ -99,9 +99,17 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert.equal(preview.skipped, 1);
   assert.equal((await run('draft-show', id)).record.version, 1);
   const apply = [...edit, '--preview-hash', preview.previewHash, '--request-id', randomUUID()];
+  const before = await run('progress');
+  assert.deepEqual(before.scope,{teamId:'t1',readOnly:true});
+  assert(![...before.inFlight,...before.runs].some(row=>row.id===id));
   const saved = await run('edit-apply', ...apply);
   assert.equal(saved.version, 2);
   assert.equal(saved.verified, true);
+  const progress = await run('progress');
+  const recent = progress.runs.filter(row=>row.id===id);
+  assert.equal(recent.length,1);
+  assert.deepEqual(recent[0],{runId:recent[0].runId,id,version:1,phase:'done',totalChanges:2,skipped:1});
+  assert(!JSON.stringify(progress).includes(order.customerPo));
   assert.equal((await run('edit-apply', ...apply)).version, 2);
   const changes = await run('changes', id, '--since-version','1');
   assert.equal(changes.page.rows.find(row => row.key === 'lines.' + rowId + '.quantity')?.meta.origin, 'cli');
@@ -369,7 +377,7 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     assert(audit.every(row=>row.path===pagePath && row.method==='GET' && row.operation==='view' && row.username==='sales_a'));
     const log = JSON.stringify(audit);
     assert(!log.includes(pageId) && !log.includes(localId) && !log.includes('SYN-PAGE'));
-    for (const [action,method] of [['rules','GET'],['draft-find','POST']]) {
+    for (const [action,method] of [['rules','GET'],['progress','GET'],['draft-find','POST']]) {
       const reads = db.prepare('SELECT * FROM cli_operations WHERE command=?').all('sales entry '+action);
       assert(reads.length>0 && reads.every(row=>row.method===method && row.operation==='view'));
       assert(!JSON.stringify(reads).includes(productionPo));

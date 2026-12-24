@@ -6,7 +6,7 @@ export function registerSalesEntry(sales: Command, foundation: () => FoundationS
   const group = sales.command('entry').description('销售开单页面与同步草稿');
   for (const {action, name, description} of salesEntryCommands) {
     const command = group.command(action).description(description).requiredOption('--team <id>', '业务组 ID');
-    if (!['cell-get','draft-find','page-state','rules'].includes(action) && !action.endsWith('-apply'))
+    if (!['cell-get','draft-find','page-state','progress','rules'].includes(action) && !action.endsWith('-apply'))
       command.option('--limit <number>', '每页 1 至 100 条').option('--offset <number>', '起始偏移，从 0 开始');
     if (action === 'rules' || action === 'draft-show' || action.startsWith('page-') || action.endsWith('-preview'))
       command.option('--output <file.json>', '完整 JSON 新文件，不与分页参数同用');
@@ -14,6 +14,8 @@ export function registerSalesEntry(sales: Command, foundation: () => FoundationS
       command.option('--po <production-no>', '附加查重用的完整生产单号，推荐改用输入文件顶层 po，两者不可同时传');
     if (action === 'rules') {
       command.action(async options => result(name, await foundation().salesEntry().rules(options)));
+    } else if (action === 'progress') {
+      command.action(async options => result(name, await foundation().salesEntry().progress(options)));
     } else if (action === 'page-state') {
       command.action(async options => result(name, await foundation().salesEntry().pageState(options)));
     } else if (action === 'page-show') {

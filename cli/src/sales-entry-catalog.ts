@@ -8,6 +8,7 @@ const apply = edit + ' --preview-hash <sha256> --request-id <uuid>';
 
 export const salesEntryCommands = [
   ['rules', '--team <id> [--output <file.json>]', '查看工作组销售开单规则，包含表头、明细和全部工艺列', withFile],
+  ['progress', '--team <id>', '一次查询本人的开单填写进度和最近结果。预览不通知，网页未打开也会直接保存草稿', read],
   ['page-state', '--team <id> [--output <file.json>]', '查看本人销售开单各标签页、当前表单及本机草稿箱摘要', withFile],
   ['page-show', '<pageId> --team <id> [--draft <local-id>]' + page + ' [--output <file.json>]', '逐行查看当前表单或本机草稿的只读快照，图片只显示有无', withFile],
   ['customers', '--team <id> [--search <text>]' + page, '按客户编号或名称查询工作组中有开单权限的客户', read],

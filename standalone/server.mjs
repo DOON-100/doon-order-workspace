@@ -11,6 +11,8 @@ import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {supplierGatewayConfig,supplierEndpoint} from './supplier-gateway.mjs';
 import {employeeGatewayConfig,employeeEndpoint} from './employee-gateway.mjs';
@@ -239,6 +241,15 @@ async function handle(req,res){
    }
   }
   const outgoing=new Headers(security);for(const [name,value] of response.headers)outgoing.set(name,value);
+  if(req.method==='GET'&&url.pathname==='/api/workspace/sales-entry-draft-live'&&response.ok&&
+     response.body&&outgoing.get('Content-Type')?.startsWith('application/x-ndjson')){
+   if(res.destroyed){await response.body.cancel();finish(499);return;}
+   res.writeHead(response.status,Object.fromEntries(outgoing));
+   res.flushHeaders();
+   try{await pipeline(Readable.fromWeb(response.body),res);finish(response.status);}
+   catch{finish(499);}
+   return;
+  }
   let payload=Buffer.from(await response.arrayBuffer());
   const acceptsGzip=String(req.headers['accept-encoding']||'').split(',').some(value=>/^\s*gzip\s*(?:;\s*q=(0(?:\.\d+)?|1(?:\.0+)?))?\s*$/.test(value)&&!/[;]\s*q=0(?:\.0*)?\s*$/.test(value));
   if(payload.length>=1024&&response.status===200&&!outgoing.has('Content-Encoding')&&/^(?:text\/|application\/json|image\/svg)/.test(outgoing.get('Content-Type')||'')){

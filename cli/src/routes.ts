@@ -305,6 +305,7 @@ export const routes = {
   '/api/workspace/factory-order-table-export': {method:'GET',business:true,binary:true,query:['lineId','reference']},
   '/api/workspace/sales-order-sources-import': {method:'POST',business:true,write:true,maxInputBytes:8*1024*1024},
   '/api/workspace/sales-entry-drafts': {method:'GET',business:true},
+  '/api/workspace/sales-entry-draft-live': {method:'GET',business:true},
   '/api/workspace/sales-entry-rules': {method:'GET',business:true},
   '/api/workspace/sales-entry-page-state': {method:'GET',business:true,query:['pageId','draftId'],maxResponseBytes:96*1024*1024},
   '/api/workspace/sales-entry-customers': {method:'GET',business:true},

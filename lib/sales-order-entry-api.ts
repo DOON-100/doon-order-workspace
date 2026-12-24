@@ -137,7 +137,7 @@ async function detail(s:State,item:OrderRecord,version:number):Promise<SalesEntr
   return {row:{...row,status:item.row.status,revision:item.row.revision},draft,glossary,versions:entries.map(v=>v.version)}
 }
 
-export async function salesEntryGet(action:string,req:Request,s:State,m:Member) {
+export async function salesEntryGet(action:string,req:Request,s:State,m:Member,revalidateSession?:()=>boolean) {
   if (action==='sales-entry-glossary') return json(companyGlossary(s,m).dictionary)
   const params=new URL(req.url).searchParams
   if (action==='sales-entry-page-state' && !req.headers.get(businessTeamHeader)?.trim())
@@ -147,7 +147,7 @@ export async function salesEntryGet(action:string,req:Request,s:State,m:Member) 
   const access=scope(req,s,m,params.get('teamId')?.trim())
   if (action==='sales-entry-rules') return json(salesEntryRules(access.teamId))
   if (action==='sales-entry-page-state') return json(readEntryPages(params,m,access))
-  if (action.startsWith('sales-entry-draft')) return readEntryDraft(action,params,s,m,access)
+  if (action.startsWith('sales-entry-draft')) return readEntryDraft(action,params,s,m,access,revalidateSession)
   const {teamId,teams,customers,orders,getOrder,getCustomer}=access
   if (action==='sales-entry-customers') return json({teamId,customers})
   if (action==='sales-entry-number') {

@@ -140,4 +140,26 @@ body .sales-order-entry .soe-proof[data-kind=pmc] table.soe-output tr>:last-chil
   font-size:13px;
   overflow-wrap:anywhere;
   &[data-applied="true"] :is(svg,strong) {color:var(--success-fg)}
+  &[data-phase] {
+    position:sticky;
+    top:8px;
+    z-index:10;
+    background:var(--surface);
+    box-shadow:var(--sh-sm);
+    & :is(svg,strong) {color:var(--brand)}
+    & progress {
+      appearance:none;
+      overflow:hidden;
+      height:6px;
+      width:clamp(70px,14vw,200px);
+      border:0;
+      border-radius:var(--r-sm);
+      background:var(--subtle);
+      accent-color:var(--brand);
+    }
+    & progress::-webkit-progress-bar {background:var(--subtle)}
+    & progress::-webkit-progress-value {background:var(--brand)}
+    & progress::-moz-progress-bar {background:var(--brand)}
+  }
+  &[data-phase="failed"] :is(svg,strong) {color:var(--danger-fg)}
 }

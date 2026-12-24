@@ -18,7 +18,7 @@ const map={
  'customer-followup-queue':linked(['sales customers','sales customer-tasks'],'客户档案的跟进记录、下次安排和客户任务。项目开发中的“我的客户跟进”沿用 sales followups'),
  'customer-projects':linked(['sales projects','sales followups','sales attachments','engineering projects','finance project','system collaboration']),
  sales:linked(['sales orders','sales sources']), 'customer-quotes':linked(['sales quotes']), 'customer-price-archive':linked(['sales prices']),
- 'sales-order-entry':boundary(['sales entry'],'支持查询开单规则、只读查看本人页面和个人草稿箱、查询授权客户、按客户 PO 和生产单号查重、新建或补填同步草稿、逐格修改、产品图与备注图上传替换和清空、变更查询。审核、归档和导出仍由网页处理'),
+ 'sales-order-entry':boundary(['sales entry'],'支持查询开单规则、填写进度和最近结果、只读查看本人页面和个人草稿箱、查询授权客户、按客户 PO 和生产单号查重、新建或补填同步草稿、逐格修改、产品图与备注图上传替换和清空、变更查询。审核、归档和导出仍由网页处理'),
  mail:boundary(['management communications','sales followups'],'人工邮件与历史档案；没有真实外发SMTP授权'),whatsapp:boundary(['management communications'],'人工WhatsApp登记，canSend=false；不伪装支持真实发送'),communications:linked(['management communications','sales followups']),
  service:linked(['sales orders','service documents','service records']), 'service-workspace':linked(['service records','service shipments','finance receivables']), 'service-followups':linked(['service records']),
  'order-confirmations':linked(['service documents','service pi']), 'factory-orders':linked(['purchasing factory-orders']), 'kingdee-sales':deferred('12条金蝶命令保留但按用户指示暂缓，不纳入本期成品动作'),

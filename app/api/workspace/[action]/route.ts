@@ -198,6 +198,8 @@ async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:Stat
    response.headers.set('X-Workspace-Revision',String(s.revision));
    return response;
   }
+  // 修订号已变化，不再发送这次读取的响应，立即释放它可能注册的进度订阅。
+  await response.body?.cancel();
  }
  throw new AppError('其他成员正在更新，请刷新后重试。',409);
 }
@@ -353,7 +355,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
  if(action==='read-version')return json(await readVersion());
- if(salesEntryReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(salesEntryKinds(action)),(s,m)=>salesEntryGet(action,req,s,m));
+ if(salesEntryReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(salesEntryKinds(action)),(s,m)=>salesEntryGet(action,req,s,m,ctx.revalidateSession));
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
  if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();

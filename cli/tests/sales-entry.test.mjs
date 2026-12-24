@@ -56,6 +56,64 @@ const localForm = {teamId:team,id:localId,customerId:'customer',status:'local',v
   choosing:['P10'],previousId:'previous',sourceId:'source'};
 const current = {...localForm,id:'',status:'editing',remoteId:id,version:2};
 
+test('entry progress makes one authenticated read and includes only identifiers, phases and counters', async () => {
+  const secret = 'SYNTHETIC-PRIVATE';
+  const inFlight = ['filling','saving','failed','unchanged'].map((phase,index) => ({
+    runId:randomUUID(), id, version:index, phase, processed:index === 0 ? 2 : 3, total:3,
+    changed:phase === 'unchanged' ? 0 : 1, skipped:1
+  }));
+  const runs = [{runId:randomUUID(), id, version:0, phase:'done', totalChanges:4, skipped:1}];
+  const decorate = row => ({...row, teamId:team, customer:secret, customerPo:secret, changes:[{before:secret}],
+    operations:[{value:secret}], debug:secret});
+  const f = await fixture(() => Response.json({teamId:team, listVersion:secret,
+    inFlight:inFlight.map(decorate), runs:runs.map(decorate)}));
+  const result = await f.run('progress');
+  assert.deepEqual(result.data,{scope:{teamId:team,readOnly:true}, inFlightSupported:true, inFlight, runs});
+  assert.equal(f.requests.length,1);
+  const [request] = f.requests;
+  assert.equal(request.url.pathname,'/api/workspace/sales-entry-draft-live');
+  assert.equal(request.url.search,'');
+  assert.equal(request.method,'GET');
+  assert.equal(request.headers.get('x-workspace-team'),team);
+  assert.equal(request.headers.get('x-doon-cli-command'),'sales entry progress');
+  assert(request.headers.has('cookie'));
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(!JSON.stringify(result).includes(secret));
+  assert(![secret, id, inFlight[0].runId].some(value => log.includes(value)));
+});
+
+test('entry progress distinguishes an idle server, a legacy feed and a missing endpoint', async () => {
+  const finished = {runId:randomUUID(), id, version:2, phase:'done', totalChanges:9, skipped:0};
+  const f = await fixture(() => Response.json({teamId:team, runs:[{...finished,teamId:team,changes:[],durationMs:0}]}));
+  assert.deepEqual((await f.run('progress')).data,
+    {scope:{teamId:team,readOnly:true},inFlightSupported:false,inFlight:[],runs:[finished]});
+  const empty = await fixture(() => Response.json({teamId:team, inFlight:[], runs:[]}));
+  assert.deepEqual((await empty.run('progress')).data,
+    {scope:{teamId:team,readOnly:true},inFlightSupported:true,inFlight:[],runs:[]});
+  for (const [status,code] of [[401,'AUTH_REQUIRED'],[403,'FORBIDDEN'],[404,'NOT_FOUND']]) {
+    const blocked = await fixture(() => new Response(null,{status}));
+    const {error} = await blocked.run('progress');
+    assert.equal(error.code,code);
+    if (status===404) assert.match(error.message,/draft-show/);
+    assert.equal(blocked.requests.length,1);
+  }
+});
+
+test('entry progress rejects mismatched scopes and malformed counters without returning the payload', async () => {
+  const secret = 'SYN-DO-NOT-RETURN';
+  const live = {teamId:team,runId:randomUUID(),id,version:1,phase:'filling',processed:3,total:4,changed:2,skipped:1};
+  const done = {teamId:team,runId:randomUUID(),id,version:0,phase:'done',totalChanges:1,skipped:0};
+  const badRows = [{teamId:'other'}, {version:-1}, {processed:5}, {phase:secret}, {id:secret}, {runId:[id]},
+    {skipped:1.5}, {changed:3}, {processed:'3'}, {total:null}];
+  for (const bad of [{teamId:'other'}, {inFlight:null}, {runs:{}}, {runs:[{...done,teamId:'other'}]},
+    {runs:[{...done,totalChanges:-1}]}, ...badRows.map(patch=>({inFlight:[{...live,...patch}]}))]) {
+    const f = await fixture(() => Response.json({teamId:team, inFlight:[], runs:[], ...bad}));
+    const result = await f.run('progress');
+    assert.equal(result.error.code,'INVALID_RESPONSE');
+    assert(!JSON.stringify(result).includes(secret));
+  }
+});
+
 test('entry rules preserves the complete server rule set and writes only to a new JSON file', async () => {
   const rules = {teamId:team,schemaVersion:1,
     header:[{field:'orderType',choices:['大货单','样板单']}],line:[{field:'quantity',minimum:0,editable:true}],
@@ -373,6 +431,7 @@ test('sales entry preview protects existing fields, apply verifies version and d
   const applied = await f.run('edit-apply',...edit,...commit);
   assert.equal(applied.data.version,3);
   assert.equal(applied.data.verified,true);
+  assert.deepEqual(f.requests.map(r=>r.method),['POST','POST','GET']);
   assert.equal(f.requests[1].body.previewHash,previewHash);
   assert.equal(f.requests[1].body.token,commit[1]);
   assert.equal(f.requests[1].headers.get('x-doon-cli-phase'),'apply');
@@ -506,6 +565,7 @@ test('entry fill validates changed mode, preview, operation UUID and post-apply 
     assert.equal(saved.data.mode,mode);
     assert.equal(saved.data.verified,true);
     assert.equal(saved.data.version,version+1);
+    assert.deepEqual(f.requests.map(r=>r.method),['POST','POST','GET']);
     assert.equal(f.requests[1].url.pathname,'/api/workspace/sales-entry-draft-fill-apply');
     assert.deepEqual(f.requests[1].body,{...f.requests[0].body,token:commit[1],previewHash});
     assert.equal(f.requests[2].url.searchParams.get('id'),id);

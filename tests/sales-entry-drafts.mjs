@@ -372,6 +372,10 @@ async function testLiveDrafts() {
   await ok(fillApply,{...offline,token:randomUUID(),previewHash:offPlan.previewHash})
   const start=await watch()
   assert.deepEqual(start.runs,[])
+  assert.deepEqual(start.inFlight,[])
+  const offlineSaved=await read(offline.id)
+  assert.equal(offlineSaved.version,1)
+  assert.equal(offlineSaved.draft.lines[0].drawing,offline.operations[1].value)
   assert.equal(start.teamId,teamId)
   assert.ok(start.listVersion)
   assert.equal(start.listVersion,(await ok(listPath)).listVersion)
@@ -385,6 +389,8 @@ async function testLiveDrafts() {
       bucket.put=async(...args)=>{
         await put(...args)
         during=await watch()
+        assert.deepEqual((await watch([],bob)).inFlight,[])
+        assert.deepEqual((await watch([],h.admin)).inFlight,[])
       }
       globalThis.setTimeout=(callback,ms,...args)=>{
         const timer=timeout(callback,ms,...args)
@@ -397,14 +403,27 @@ async function testLiveDrafts() {
       bucket.put=put
     }
     assert.equal(timers.some(timer=>timer.hasRef()),false,'CLI 提交不得等待网页展示')
-    assert.deepEqual(during,before)
+    assert.deepEqual({...during,inFlight:[]},before)
+    assert.equal(during.inFlight.length,1)
+    const [saving]=during.inFlight
+    assert.equal(saving.phase,'saving')
+    assert.equal(saving.id,input.id)
+    assert.equal(saving.processed,input.operations.length)
+    assert.equal(saving.total,input.operations.length)
+    assert.equal(saving.skipped,result.skipped)
+    assert.equal(saving.totalRows,new Set(input.operations.filter(op=>op.sheet==='lines').map(op=>op.rowId)).size)
+    assert.equal(saving.processedRows,saving.totalRows)
+    assert(!JSON.stringify(saving).includes(input.token))
+    assert(!('operations' in saving||'changes' in saving))
     const after=await watch()
+    assert.deepEqual(after.inFlight,[])
     assert.notEqual(after.listVersion,before.listVersion)
     assert.equal(after.listVersion,(await ok(listPath)).listVersion)
     const added=after.runs.filter(run=>!before.runs.some(old=>old.runId===run.runId))
     assert.equal(added.length,1)
     const [run]=added
     assert.ok(run.runId)
+    assert.equal(run.runId,saving.runId)
     // 只推送提交摘要。旧网页兼容字段保持空值，整单内容由已授权的草稿详情回读。
     assert.deepEqual(run,{
       runId:run.runId,id:input.id,teamId,customer:order.customer,customerPo:lookup.customerPo,

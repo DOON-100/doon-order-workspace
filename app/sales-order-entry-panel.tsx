@@ -28,7 +28,7 @@ import {downloads,ledgerNames,OrderPreview,PreviewTabs,previewChecks,ReviewCheck
 import {EntryDialog,SalesFacts,FrozenOrder,CompanyGlossaryDialog,SalesHistory,companyGlossary,saveCompanyGlossary,type HistoryAction} from './sales-order-entry-history'
 import {draftVersion,hasSalesDraftContent,salesDrafts,saveOnExit,type DraftOrder,type SavedSalesDraft,type SalesDraftLink} from './sales-order-entry-drafts'
 import {draftPath,salesDraftInbox,useSalesDraftLive,useSalesDraftSync} from './sales-order-entry-sync'
-import {SalesEntryLive} from './sales-order-entry-live'
+import {SalesEntryFilling,SalesEntryLive} from './sales-order-entry-live'
 import {useSalesEntryPage} from './sales-order-entry-page'
 import {localSyncTarget,usePersonalDraftSync} from './sales-order-entry-personal-sync'
 import {reconcileSalesDraft} from './sales-order-entry-reconcile'
@@ -401,7 +401,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const liveRun=live?.run
   const liveRow=liveRun&&remoteDrafts.find(row=>row.id===liveRun.id&&row.version===liveRun.version+1&&row.origin==='cli')
   const applied=!!liveRow&&link?.id===liveRow.id&&link.version===liveRow.version
-  const progress=liveRun&&liveRow&&(applied||liveRun.serial===serial)&&
+  const activity=live?.activity
+  const progress=activity?<SalesEntryFilling update={activity}/>:liveRun&&liveRow&&(applied||liveRun.serial===serial)&&
     <SalesEntryLive run={liveRun} row={liveRow} applied={applied} loading={live.loading}/>
   function canReopen(row:SalesEntryRow){
     const account=salesEntryCustomer(db,row.customerId)
@@ -719,14 +720,14 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
             <TabsTrigger disabled={busy} value="trash">回收站 ({voidOrders.length})</TabsTrigger></TabsList>
         </Tabs>
         <Button variant="outline" disabled={busy} onClick={()=>{setError('');setModal('glossary')}}><BookOpen/>词库维护 ({Object.keys(db.glossary).length})</Button>
-        {!listing&&!approved&&draftScopeKey&&<Button variant="outline" disabled={busy||!canSaveDraft}
+        {!listing&&!approved&&draftScopeKey&&<Button variant="outline" disabled={busy||!canSaveDraft||suggest&&number.isPending}
           onClick={()=>run(()=>persistDraft('manual'))}><Save/>暂存草稿</Button>}
         {!listing&&<Button variant="outline" disabled={busy||(!hasChanges&&!canSaveDraft&&!approved)} onClick={newOrderForm}>{approved?<><Plus/>继续开单</>:<><RotateCcw/>清空当前草稿</>}</Button>}
       </div>
     </div>
     {!modal&&error&&<div className="error sticky top-1 z-10" role="alert">{error} <Button size="xs" variant="ghost" className="float-right" onClick={()=>setError('')}>关闭</Button></div>}
     {!modal&&note&&(listing||!ready)&&<div className="soe-draft-toast notice rounded-md bg-secondary px-3.5 py-2.5 text-secondary-foreground" role="status">{note} <Button size="xs" variant="ghost" onClick={()=>setNote('')}>关闭</Button></div>}
-    {(!applied||!ready)&&progress}
+    {(activity||!applied||!ready)&&progress}
     {live?.offline&&<p className="error" role="status">实时同步暂时中断，正在重连。当前表单已保留。</p>}
     {pageState.offline&&<p className="error" role="status">CLI 暂时看不到最新页面，正在自动重连。当前表单已保留。</p>}
     {!listing&&!!(syncScope||drafts.length)&&<section className="panel soe-section soe-drafts" aria-label="草稿箱">
@@ -791,7 +792,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       {ready&&<>
         <Card className="soe-section gap-0 border-border py-0" ref={editor}>
           <header><h3>订单明细表 <Badge variant="secondary">已填 {report.resolved.length} 行 / 共 {draft.lines.length} 行</Badge></h3>{teamName&&<small>{teamName}</small>}</header>
-          {applied&&progress}
+          {!activity&&applied&&progress}
           <SalesOrderEntryGrid key={serial} ref={editCell} draft={draft}
             onChange={edit}
             summary={report} issue={issue} disabled={busy}/>

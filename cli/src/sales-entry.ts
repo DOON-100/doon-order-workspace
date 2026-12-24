@@ -293,6 +293,21 @@ function summary(row: Row, team: string) {
   return pick(row, summaryFields);
 }
 
+function progressRun(row: Row, team: string, done: boolean) {
+  const {runId, id, phase, version, processed, total, changed, skipped, totalChanges} = row;
+  const count = (value: number) => Number.isSafeInteger(value) && value >= 0;
+  if (row.teamId !== team || typeof runId !== 'string' || !uuid.test(runId) || !uuid.test(id) ||
+      !count(version) || !count(skipped)) return failResponse();
+  // Older servers may include cell values. Only return identifiers and progress counters.
+  if (done) {
+    if (phase !== 'done' || !count(totalChanges)) return failResponse();
+    return {runId, id, version, phase, totalChanges, skipped};
+  }
+  if (!['filling','saving','failed','unchanged'].includes(phase) || ![processed,total,changed].every(count) ||
+      processed > total || changed + skipped > processed) return failResponse();
+  return {runId, id, version, phase, processed, total, changed, skipped};
+}
+
 export class SalesEntryService {
   constructor(private store: StateStore, private transport: typeof fetch = fetch) {}
 
@@ -315,6 +330,21 @@ export class SalesEntryService {
     if (data?.teamId !== team) return failResponse();
     const rows = collection(data, 'drafts').map(row => summary(row, team));
     return paged({scope: {teamId: team, pagination: 'client'}}, rows, options);
+  }
+
+  async progress(options: Pick<Options, 'team'>) {
+    const {api, session, team} = await this.connection(options.team);
+    const {data} = await api.request('/api/workspace/sales-entry-draft-live', session, undefined, {team})
+      .catch(error => {
+        if (error instanceof CliError && error.code === 'NOT_FOUND')
+          throw new CliError(error.code, '当前中台未提供开单进度查询，请用 draft-show 查看已保存的草稿。', error.exitCode, error.details);
+        throw error;
+      });
+    if (data?.teamId !== team) return failResponse();
+    const inFlightSupported = data.inFlight !== undefined;
+    const inFlight = inFlightSupported ? collection(data, 'inFlight').map(row => progressRun(row, team, false)) : [];
+    const runs = collection(data, 'runs').map(row => progressRun(row, team, true));
+    return {scope:{teamId:team, readOnly:true}, inFlightSupported, inFlight, runs};
   }
 
   async rules(options: Options) {

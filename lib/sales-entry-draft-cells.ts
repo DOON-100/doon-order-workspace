@@ -163,7 +163,8 @@ export async function newRowId(id:string,version:number,alias:string) {
 
 type Edit = {index:number;key:string}
 type CellChange = Edit & {before:Value;after:Value;beforeSha256?:string;sha256?:string;bytes?:number}
-export async function editDraftCells(detail:SalesEntryDraftDetail,operations:SalesEntryDraftOperation[]) {
+export async function editDraftCells(detail:SalesEntryDraftDetail,operations:SalesEntryDraftOperation[],
+  processed?:(count:number,changed:number,skipped:number)=>void) {
   const {draft:before,previous}=detail
   const draft=structuredClone(before),rowIds=detail.rowIds.slice()
   const positions=new Map(rowIds.map((id,i)=>[id,i]))
@@ -180,6 +181,7 @@ export async function editDraftCells(detail:SalesEntryDraftDetail,operations:Sal
   }
   const original=cellValues({draft,rowIds})
   for (const [index,operation] of operations.entries()) {
+    if(index)processed?.(index,changes.length,skipped.length)
     const row=operation.rowId?positions.get(operation.rowId):-1
     if (row===undefined) throw new AppError('目标行已变化，请重新读取该草稿。',409)
     const op=row<0?operation:{...operation,rowId:rowIds[row]}
@@ -209,6 +211,7 @@ export async function editDraftCells(detail:SalesEntryDraftDetail,operations:Sal
     changes.push(image?{index,key,before:prior?'[image]':'',after:after?'[image]':'',beforeSha256,...uploaded}
       :{index,key,before:prior,after})
   }
+  processed?.(operations.length,changes.length,skipped.length)
   if (operations.some(o=>o.rowId?.startsWith('new:')&&o.op==='clear'))
     throw new AppError('新增行不能用于清空操作。')
   for (const [i,id] of rowIds.entries()) {
