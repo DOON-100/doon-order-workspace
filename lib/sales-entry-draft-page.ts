@@ -169,6 +169,8 @@ export function pendingPageEdit(m:Member,scope:SalesEntryScope,target:SalesEntry
       if (form.status==='empty' || form.status==='approved') continue
       if (form.status==='synced' && form.remoteId && form.version &&
         (form.remoteId!==target.id || form.version<target.version)) continue
+      // 无单号新建时，尚未同步的同客户表单可能就是本单。预填的生产单号不能排除这种情况。
+      if (!previous && lookup && !lookup.customerPo && !lookup.po && !form.draft.order.customerPo.trim()) return true
       if ((form.remoteId??form.id)===target.id ||
         [target,previous,lookup].some(numbers=>numbers && salesEntryNumberMatch(form.draft.order,numbers))) return true
     }

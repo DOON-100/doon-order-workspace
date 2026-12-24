@@ -33,7 +33,7 @@ export {engineeringWriteCommands} from './engineering-write-catalog.js';
 import {orderWriteCommands} from './order-write-catalog.js';
 export {orderWriteCommands} from './order-write-catalog.js';
 import {salesEntryCommands} from './sales-entry-catalog.js';
-export const version = '0.54.0';
+export const version = '0.55.0';
 export const outputSchema = 'doon-cli-output-v1';
 export const foundationCommands = [
   {name: 'setup', usage: 'setup --server <origin> [--allow-local-http]', description: '保存公司 HTTPS 地址；HTTP 仅供显式启用的本机测试', effect: 'local-config'},

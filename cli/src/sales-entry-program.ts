@@ -2,7 +2,7 @@ import type {Command} from 'commander';
 import type {FoundationService} from './service.js';
 import {salesEntryCommands} from './sales-entry-catalog.js';
 
-export function registerSalesEntry(sales: Command, foundation: () => FoundationService, result: (name: string, data: unknown) => void) {
+export function registerSalesEntry(sales: Command, foundation: () => FoundationService, result: (name: string, data: unknown, search?: string) => void) {
   const group = sales.command('entry').description('销售开单页面与同步草稿');
   for (const {action, name, description} of salesEntryCommands) {
     const command = group.command(action).description(description).requiredOption('--team <id>', '业务组 ID');
@@ -24,16 +24,16 @@ export function registerSalesEntry(sales: Command, foundation: () => FoundationS
         .action(async (pageId, options) => result(name, await foundation().salesEntry().pageShow(pageId, options)));
     } else if (action === 'customers') {
       command.option('--search <text>', '按客户编号或名称搜索')
-        .action(async options => result(name, await foundation().salesEntry().customers(options)));
+        .action(async options => result(name, await foundation().salesEntry().customers(options), options.search));
     } else if (action === 'draft-find') {
-      command.requiredOption('--input <file>', '含 customerId 和 customerPo 的 UTF-8 JSON 文件')
+      command.requiredOption('--input <file>', '含 customerId 的 UTF-8 JSON 文件，customerPo 和 po 可省略')
         .action(async options => result(name, await foundation().salesEntry().find(options)));
     } else if (action === 'draft-list') {
       command.action(async options => result(name, await foundation().salesEntry().list(options)));
     } else if (action === 'edit-preview' || action === 'edit-apply' || action === 'fill-preview' || action === 'fill-apply') {
       const fill = action.startsWith('fill-');
-      command.requiredOption('--input <file>', fill ? '含 customerId、customerPo、id 和 operations 的 JSON 文件，图片 file 相对于此文件' : '含 id 和 operations 的 JSON 文件，图片 file 相对于此文件')
-        .requiredOption('--version <number>', fill ? 'draft-find 返回的目标版本，新建为 0' : '正在编辑的草稿版本');
+      command.requiredOption('--input <file>', fill ? '含 customerId、id 和 operations 的 JSON 文件，customerPo 可省略，图片 file 相对于此文件' : '含 id 和 operations 的 JSON 文件，图片 file 相对于此文件')
+        .requiredOption('--version <number>', fill ? '继续填写用对应草稿的当前版本，新建用 0' : '正在编辑的草稿版本');
       if (action.endsWith('-apply')) command.requiredOption('--preview-hash <sha256>', '原预览返回的 previewHash')
         .requiredOption('--request-id <uuid>', '本次提交的幂等 UUID');
       command.action(async options => result(name, await foundation().salesEntry().edit(action, options)));

@@ -68,17 +68,28 @@ async function matchingDrafts(s:State,m:Member,scope:SalesEntryScope,input:FindI
   const customer=scope.getCustomer(input.customerId)
   const matches:SalesEntryDraftSummary[]=[]
   let conflicting=false
+  const requested=productionNumberKey(input.po)
   for (const item of all(s,entryDraftKind) as StoredDraft[]) {
     const row=item.summary
     if (item.deleted || item.ownerId!==m.id || row.teamId!==input.teamId ||
       row.customerId!==customer.id || row.customer!==customer.customerCode) continue
+    if (!input.customerPo) {
+      if (!requested || productionNumberKey(row.po)===requested) matches.push(row)
+      continue
+    }
     // 已保存的早期草稿没有把客户单号放在摘要里。
     const customerPo=row.customerPo??(await load(item)).draft.order.customerPo
     const match=salesEntryNumberMatch({customerPo,po:row.po},input)
     if (match) matches.push({...row,customerPo})
     if (match==='conflict') conflicting=true
   }
-  return {matches,ambiguous:conflicting || matches.length>1}
+  // 同一客户可开多张单。自动预填不占号，也不能据此认定是哪张草稿。
+  const byCustomerOnly=!input.customerPo && !requested
+  if (matches.length===1 && !conflicting && !byCustomerOnly && (!input.customerPo || !matches[0].customerPo)) {
+    const saved=await load(owned(s,m,scope,matches[0].id))
+    conflicting=saved.fixedPoYear===undefined && saved.previous?.status!=='approved'
+  }
+  return {matches,ambiguous:conflicting || matches.length>1 || byCustomerOnly && matches.length>0}
 }
 
 async function prepareFill(s:State,m:Member,scope:SalesEntryScope,input:FillInput) {
@@ -96,7 +107,20 @@ async function prepareFill(s:State,m:Member,scope:SalesEntryScope,input:FillInpu
       po=op.value
     }
   }
+  // 已选定的草稿按自己的 ID 和版本接续，不能仅凭客户或自动预填号决定目标。
+  if (!creating && !input.customerPo) {
+    const selected=owned(s,m,scope,input.id).summary
+    if (selected.customerId!==input.customerId ||
+        input.po && productionNumberKey(selected.po)!==productionNumberKey(input.po)) throw conflict()
+    if (po && !selected.po) {
+      const {matches}=await matchingDrafts(s,m,scope,{...input,po})
+      if (matches.length) throw conflict()
+    }
+    return
+  }
   const {matches,ambiguous}=await matchingDrafts(s,m,scope,{...input,po})
+  // 无单号另开时把当前候选一起绑定到预览，提交前有人新建或修改草稿则须重读。
+  if (!input.customerPo && !po) return matches.map(row=>[row.id,row.version])
   if (ambiguous || (creating?matches.length>0:matches[0]?.id!==input.id||matches[0]?.version!==input.version))
     throw new AppError('客户单号或生产单号匹配的草稿已变化、不唯一或单号冲突，请重新查找并核对。',409)
 }
@@ -167,7 +191,7 @@ export async function discardDraftObject(key?:string) {
   try {await bucket().delete(key)} catch {console.error('旧开单草稿文件未能移除')}
 }
 
-function parse<T>(schema:z.ZodType<T>,body:unknown) {
+function parse<T extends z.ZodTypeAny>(schema:T,body:unknown):z.output<T> {
   const result=schema.safeParse(body)
   if (!result.success) throw new AppError('草稿格式不正确，请核对字段、行数和操作参数。')
   return result.data
@@ -219,17 +243,29 @@ function webContent(input:SaveInput,scope:SalesEntryScope,old?:Snapshot):DraftCo
   return {draft,rowIds,previous:previous&&linked,source:source&&linked,choosing,fixedPoYear}
 }
 
-async function planEdits(m:Member,current:SalesEntryDraftDetail,digest:string,input:EditInput|FillInput,
+async function planEdits(m:Member,scope:SalesEntryScope,current:SalesEntryDraftDetail,digest:string,input:EditInput|FillInput,
+  candidates:Awaited<ReturnType<typeof prepareFill>>,
   progress?:ReturnType<typeof beginDraftFill>) {
   const {content,changes,protected:protectedCells,report}=await editDraftCells(current,input.operations,progress?.processed)
+  const {order}=content.draft
+  const prior=current.draft.order
+  const year=order.billDate.slice(0,4)
+  const headerChanged=year!==prior.billDate.slice(0,4)||order.orderType!==prior.orderType
+  let suggestedPo:string|undefined
+  if (changes.length && content.previous?.status!=='approved' && content.fixedPoYear===undefined &&
+      (!order.po || headerChanged)) {
+    suggestedPo=await scope.suggestPo(current.customerId,year,order.orderType)
+    order.po=suggestedPo
+  }
   const webSave={...content,teamId:input.teamId,customerId:current.customerId,
     id:input.id,version:input.version+1,token:input.id}
   checkWebSaveSize(webSave)
   const mode='customerPo' in input?(input.version===0?'create':'fill'):undefined
   const previewHash=await sha256Json({rules:1,actorId:m.id,base:digest,teamId:input.teamId,
     mode,...'customerPo' in input?{customerId:input.customerId,customerPo:input.customerPo,po:input.po}:{},
-    id:input.id,version:input.version,operations:input.operations,content})
+    id:input.id,version:input.version,operations:input.operations,content,candidates})
   const plan={teamId:input.teamId,id:input.id,version:input.version,previewHash,mode,
+    suggestedPo,
     changed:changes.length,skipped:protectedCells.length,changes,protected:protectedCells,
     issues:report.issues,totalQuantity:report.totalQuantity,total:report.total}
   return {content,plan}
@@ -266,8 +302,10 @@ export async function writeEntryDraft(action:string,body:unknown,s:State,m:Membe
     const input=parse(findEntryDraftSchema,body)
     const {teamId,customerId}=input
     const {matches,ambiguous}=await matchingDrafts(s,m,resolve(teamId),input)
-    const target=ambiguous?null:matches.length?{id:matches[0].id,version:matches[0].version}:{id:crypto.randomUUID(),version:0}
-    return json({teamId,customerId,matches,target})
+    const newDraft=()=>({id:crypto.randomUUID(),version:0})
+    const target=ambiguous?null:matches.length?{id:matches[0].id,version:matches[0].version}:newDraft()
+    return json({teamId,customerId,matches,target,
+      ...(!target && !input.customerPo && !input.po?{newDraft:newDraft()}:{})})
   }
   const input=mutationInput(action,body)
   if (input.mode==='save' && (input.ownerId || input.reuseImages) && input.ownerId!==m.id) throw denied()
@@ -324,14 +362,14 @@ export async function writeEntryDraft(action:string,body:unknown,s:State,m:Membe
       content=webContent(input,scope,old)
       validateCustomer(scope,customerId,content)
     } else {
-      if ('customerPo' in input) await prepareFill(s,m,scope,input)
+      const candidates='customerPo' in input?await prepareFill(s,m,scope,input):undefined
       let current:SalesEntryDraftDetail
       if (before&&old) current=details(before,old)
       else if ('customerPo' in input) current=await initialDraft(scope,input)
       else throw denied()
       customerId=current.customerId
       const digest=before?.digest??await sha256Json(current)
-      const result=await planEdits(m,current,digest,input,progress)
+      const result=await planEdits(m,scope,current,digest,input,candidates,progress)
       content=result.content
       validateCustomer(scope,customerId,content)
       if (input.mode==='preview') return json({...result.plan,digest})

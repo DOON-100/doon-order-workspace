@@ -197,7 +197,7 @@ async function testFillByCustomerPo() {
   await expect(403,find,first,h.viewer)
   await expect(403,find,{...first,customerId:'SYN-C2'})
   await expect(409,find,first,alice,otherTeam)
-  await expect(400,find,{...first,customerPo:'  '})
+  await expect(400,find,{...first,customerPo:'A'.repeat(257)})
 
   // 两次未命中的查询不得占用草稿或单号，任一提交完成后另一份新建预览失效。
   const vacant=await ok(find,first)
@@ -236,6 +236,9 @@ async function testFillByCustomerPo() {
   assert.equal(saved.origin,'cli')
   assert.equal(saved.draft.layoutReady,true)
   assert.equal(saved.draft.order.customerPo,first.customerPo)
+  assert.equal(saved.draft.order.po,(await ok('-number?'+new URLSearchParams({
+    teamId,customerId,year:saved.draft.order.billDate.slice(0,4),orderType:'大货单'
+  }))).po)
   assert.equal(saved.draft.order.customer,order.customer)
   assert.equal(saved.draft.order.salesperson,alice.name)
   assert.ok([day,today()].includes(saved.draft.order.billDate))
@@ -343,10 +346,114 @@ async function testFillByCustomerPo() {
   const addTypePlan=await ok(fillPreview,addType)
   assert.equal(addTypePlan.changed,1)
   await ok(fillApply,{...addType,previewHash:addTypePlan.previewHash,token:randomUUID()})
-  assert.equal((await read(head.id)).draft.order.orderType,'样板单')
+  const typed=(await read(head.id)).draft.order
+  assert.equal(typed.orderType,'样板单')
+  assert.equal(typed.po,typed.billDate.slice(0,4)+'-SYN-THIRD-YB-')
   h.put(group)
   await expect(403,find,another)
   await expect(403,fillPreview,head)
+}
+
+async function testOptionalCustomerPo() {
+  const find='-draft-find',plan='-draft-fill-preview',submit='-draft-fill-apply'
+  const lookup={teamId,customerId:'SYN-NO-PO'}
+  const read=id=>ok('-draft?'+new URLSearchParams({teamId,id}))
+  const number=async(year,orderType)=>(await ok('-number?'+new URLSearchParams({...lookup,year,orderType}))).po
+  const commit=(input,preview)=>({...input,previewHash:preview.previewHash,token:randomUUID()})
+  h.put({id:lookup.customerId,kind:'customer_account',customer:'SYN Blank PO',customerCode:'SYN-NOPO',active:true})
+  h.put({...group,customerIds:[customerId,lookup.customerId]})
+  const empty=await ok(find,lookup)
+  assert.deepEqual(empty.matches,[])
+  assert.equal(empty.target.version,0)
+  const first={...lookup,...empty.target,operations:[
+    set('header','orderType','样板单'),set('header','billDate','2031-03-16'),
+    set('lines','drawing','SYN-D',{rowId:'new:1'})
+  ]}
+  const provisional=await ok(plan,first)
+  assert.equal(provisional.suggestedPo,'2031-SYN-NOPO-YB-')
+  assert.equal(provisional.suggestedPo,await number('2031','样板单'))
+  assert.deepEqual((await ok(find,lookup)).matches,[],'预览不建稿、不占号')
+  h.put({kind:'sales_order_source',id:'SYN-NOPO-HISTORY',orderNo:'PO#2031-SYN-NOPO-WEB-018'})
+  await expect(409,submit,commit(first,provisional))
+  const proposal=await ok(plan,first)
+  assert.equal(proposal.suggestedPo,'2031-SYN-NOPO-YB-019')
+  assert.equal(proposal.changed,first.operations.length)
+  const input=commit(first,proposal)
+  const saved=await ok(submit,input)
+  assert.deepEqual(await ok(submit,input),saved)
+  assert.equal(saved.suggestedPo,await number('2031','样板单'))
+  const original=await read(first.id)
+  assert.equal(original.draft.order.customerPo,'')
+  assert.equal(original.draft.order.po,saved.suggestedPo)
+  assert.equal(original.fixedPoYear,undefined)
+
+  // 同客户只有一份也不能猜测。自动预填号可以重复，不作为选定草稿的依据。
+  const blank=await ok(find,{...lookup,customerPo:'  '})
+  const auto={...lookup,po:saved.suggestedPo}
+  for (const result of [blank,await ok(find,auto),await ok(find,{...lookup,customerPo:saved.suggestedPo})]) {
+    assert.deepEqual(result.matches.map(row=>row.id),[first.id])
+    assert.equal(result.target,null)
+  }
+  assert.deepEqual((await ok(find,lookup,bob)).matches,[])
+  assert.equal(blank.newDraft.version,0)
+  assert.notEqual(blank.newDraft.id,first.id)
+  const separate={...lookup,...blank.newDraft,operations:first.operations}
+  const stale=await ok(plan,separate)
+  const rowId=original.rowIds[0]
+  const fill={...auto,id:first.id,version:saved.version,operations:[
+    set('lines','drawing','SYN-OTHER',{rowId}),set('lines','quantity','7',{rowId})
+  ]}
+  await expect(403,plan,fill,bob)
+  await expect(409,plan,{...fill,customerId,po:undefined})
+  const filling=await ok(plan,fill)
+  assert.equal(filling.skipped,1)
+  assert.equal(filling.changed,1)
+  await ok(submit,commit(fill,filling))
+  const updated=await read(first.id)
+  assert.equal(updated.draft.lines[0].drawing,'SYN-D')
+  assert.equal(updated.draft.lines[0].quantity,'7')
+  await expect(409,submit,commit(separate,stale))
+  const created=await ok(submit,commit(separate,await ok(plan,separate)))
+  assert.equal(created.suggestedPo,saved.suggestedPo)
+  const candidates=await ok(find,lookup)
+  assert.equal(candidates.target,null)
+  assert.deepEqual(candidates.matches.map(m=>m.id).sort(),[first.id,created.id].sort())
+  const byChoice={...fill,version:updated.version,operations:[set('lines','model','SYN-ONE',{rowId})]}
+  assert.equal((await ok(plan,byChoice)).changed,1,'同一预填号可按已选草稿继续')
+
+  const change=async(version,field,value,expected)=>{
+    const input={teamId,id:first.id,version,operations:[set('header',field,value,{expected})]}
+    await ok(apply,commit(input,await ok(preview,input)))
+    return read(first.id)
+  }
+  const standard=await change(updated.version,'orderType','大货单','样板单')
+  assert.equal(standard.draft.order.po,await number('2031','大货单'))
+  const renamed=await change(standard.version,'billDate','2032-01-01','2031-03-16')
+  assert.equal(renamed.draft.order.po,'2032-SYN-NOPO-')
+  assert.equal((await read(created.id)).draft.order.po,saved.suggestedPo)
+
+  // 人工先填数量，补空保护原格。点名改错需匹配原值，预览后人工改动必须使旧提交失效。
+  const web=async(current,quantity)=>ok(save,{...lookup,id:current.id,version:current.version,
+    token:randomUUID(),rowIds:current.rowIds,fixedPoYear:'2032',draft:{...current.draft,
+      order:{...current.draft.order,po:'2032-SYN-NOPO-MANUAL'},lines:[{...current.draft.lines[0],quantity}]}})
+  const human=await web(renamed,'100')
+  const quantity=set('lines','quantity','200',{rowId})
+  const target={teamId,id:human.id,version:human.version}
+  const keep=await ok(plan,{...target,...lookup,operations:[quantity]})
+  assert.equal(keep.changed,0)
+  assert.equal(keep.skipped,1)
+  const requested={...target,operations:[{...quantity,expected:'100'}]}
+  const staleEdit=commit(requested,await ok(preview,requested))
+  const newer=await web(human,'150')
+  await expect(409,apply,staleEdit)
+  await expect(409,preview,{...requested,version:newer.version})
+  const correction={...target,version:newer.version,operations:[{...quantity,expected:'150'}]}
+  await ok(apply,commit(correction,await ok(preview,correction)))
+  const corrected=await read(human.id)
+  assert.equal(corrected.draft.lines[0].quantity,'200')
+  assert.equal(corrected.draft.order.po,'2032-SYN-NOPO-MANUAL')
+  assert.deepEqual(corrected.draft.lines[0],{...newer.draft.lines[0],quantity:'200'})
+  h.put(group)
 }
 
 async function testLiveDrafts() {
@@ -544,7 +651,7 @@ async function testLiveDrafts() {
 
 async function testProductionNumbers() {
   const find='-draft-find',plan='-draft-fill-preview',submit='-draft-fill-apply'
-  const write=(po,customerPo='')=>ok(save,{...create,id:randomUUID(),token:randomUUID(),
+  const write=(po,customerPo='')=>ok(save,{...create,id:randomUUID(),token:randomUUID(),fixedPoYear:'2026',
     draft:{...draft,order:{...order,po,customerPo}}})
   const read=id=>ok('-draft?'+new URLSearchParams({id,teamId}))
   const prefix=order.po.slice(0,-3)
@@ -560,6 +667,7 @@ async function testProductionNumbers() {
   const first={id:manual.id,version:1}
   const unchanged=await state()
   assert.deepEqual((await ok(find,byPo)).target,first)
+  assert.deepEqual((await ok(find,{teamId,customerId,po:byPo.po})).target,first)
   assert.deepEqual((await ok(find,{...lookup,customerPo:byPo.po})).target,first)
   assert.equal((await ok(find,byPo,bob)).target.version,0)
   const vacant=await ok(find,lookup)
@@ -586,6 +694,7 @@ async function testProductionNumbers() {
   assert.equal(saved.version,2)
   assert.equal(saved.draft.order.customerPo,'')
   assert.equal(saved.draft.order.po,production)
+  assert.equal(saved.fixedPoYear,'2026')
   assert.equal(saved.draft.lines[0].remark,'SYN-MANUAL')
 
   // 不同的非空客户单号不能借相同生产单号合并，反向冲突和两个不同的命中也必须拦截。
@@ -942,6 +1051,8 @@ async function testPageState(sourceId) {
   const focused={...current,status:'synced'}
   const localPo={...local,draft:{...local.draft,order:{...local.draft.order,customerPo:''}}}
   await send(4,{current:focused,drafts:[localPo]})
+  const noNumbers=await fillInput({...fill,id:randomUUID(),customerPo:undefined})
+  await expect(409,'-draft-fill-apply',noNumbers)
   const poOnly=await fillInput({...fill,id:randomUUID(),customerPo:'２０２６—SYN-CODE-873'})
   await expect(409,'-draft-fill-apply',poOnly)
   const byHint=await fillInput({...fill,id:randomUUID(),po:localPo.draft.order.po})
@@ -995,6 +1106,17 @@ async function testPageState(sourceId) {
   await expect(409,'-draft-fill-apply',pending)
   await ok(action,{...base,seq:15,closed:true})
   assert.equal((await ok('-draft-fill-apply',pending)).changed,1)
+
+  // 两种单号都还没有的网页正在编辑，CLI 不能在后台静默另建同客户草稿。
+  const candidate=(await ok('-draft-find',{teamId,customerId})).newDraft
+  const noNumber=await fillInput({teamId,customerId,...candidate,operations:fill.operations})
+  const unsaved={id:'',teamId,customerId,status:'editing',
+    draft:{...pageDraft,order:{...order,po:'',customerPo:''}}}
+  await send(16,{current:unsaved,drafts:[]})
+  const protectedState=await state()
+  await expect(409,'-draft-fill-apply',noNumber)
+  assert.deepEqual(await state(),protectedState)
+  await ok(action,{...base,seq:17,closed:true})
 }
 
 try {
@@ -1266,6 +1388,7 @@ try {
   await testDraftInbox()
   await testDraftReconcile()
   await testFillByCustomerPo()
+  await testOptionalCustomerPo()
   await testLiveDrafts()
   await testProductionNumbers()
   await testExitSave()
@@ -1279,7 +1402,7 @@ try {
   assert.ok(events.every(r=>r.actorId===alice.id))
   assert.ok(!JSON.stringify(events).includes('SYN-NOTE'))
   assert.ok(!JSON.stringify(events).includes(image))
-  console.log('销售开单页面和本机草稿可见范围、未同步编辑保护、草稿查找与补填、实时进度、权限隔离、并发重放、图片及归档回读通过。')
+  console.log('销售开单页面和本机草稿可见范围、未同步编辑保护、无客户原 PO 选稿与预填生产单号、草稿补填、实时进度、权限隔离、并发重放、图片及归档回读通过。')
 } finally {
   await h.close()
 }

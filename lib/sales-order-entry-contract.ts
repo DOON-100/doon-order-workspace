@@ -218,7 +218,7 @@ export function salesEntryNumberMatch(a:OrderNumbers,b:OrderNumbers) {
 }
 
 export const findEntryDraftSchema=z.object({
-  teamId:id,customerId:id,customerPo:field.trim().min(1),po:field.trim().refine(value=>!!productionNumberKey(value)).optional()
+  teamId:id,customerId:id,customerPo:field.trim().default(''),po:field.trim().refine(value=>!!productionNumberKey(value)).optional()
 }).strict()
 export const previewEntryFillSchema=findEntryDraftSchema.extend({
   id:draftTarget.id,version:version.or(z.literal(0)),operations:previewEntryEditsSchema.shape.operations

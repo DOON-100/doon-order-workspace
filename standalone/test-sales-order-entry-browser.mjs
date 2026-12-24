@@ -59,10 +59,10 @@ async function setup(sales) {
   assert.equal(data.orders.length,0)
 }
 
-async function pick(label,text) {
-  const input=page.getByRole('combobox',{name:label,exact:true})
+async function pick(label,text,tab=page) {
+  const input=tab.getByRole('combobox',{name:label,exact:true})
   await input.fill(text)
-  await page.getByRole('option').filter({hasText:text}).first().waitFor()
+  await tab.getByRole('option').filter({hasText:text}).first().waitFor()
   await input.press('Enter')
 }
 
@@ -473,6 +473,59 @@ async function checkNewLiveDraft(sales) {
   assert.deepEqual(matches.map(({id,version})=>({id,version})),[{id:target.id,version:4}])
   await api(sales,'workspace/sales-entry-draft-delete',{teamId,id:target.id,version:newer.version,token:randomUUID()})
   console.log('PASS CLI 填完网页自动展示整表和进度，回读期间人工改色自动保存到同一份草稿，保留 CLI 备注和各格来源')
+}
+
+async function checkDraftWithoutCustomerPo(sales,{teamId,customerId,billDate,po:approvedPo},prefix) {
+  // 下载按钮出现后，上一单的网页快照仍可能处于保存中。等网页确认已审核后再开新单。
+  await waitForPageState(sales,teamId,({current})=>current?.status==='approved'&&current.po===approvedPo)
+  const find=()=>api(sales,'workspace/sales-entry-draft-find',{teamId,customerId})
+  const {target}=await find()
+  assert.equal(target.version,0)
+  const input={teamId,customerId,...target,operations:[
+    {op:'set',sheet:'header',field:'billDate',value:billDate},
+    {op:'set',sheet:'header',field:'orderType',value:'样板单'},
+    {op:'set',sheet:'lines',rowId:'new:1',field:'drawing',value:'SYN-NO-PO'}
+  ]}
+  const preview=await api(sales,'workspace/sales-entry-draft-fill-preview',input)
+  const suggested=prefix+'YB-040'
+  assert.equal(preview.suggestedPo,suggested)
+  const saved=await api(sales,'workspace/sales-entry-draft-fill-apply',{...input,previewHash:preview.previewHash,token:randomUUID()})
+  assert.equal(saved.suggestedPo,suggested)
+  assert.equal(saved.changed,input.operations.length)
+  const candidates=await find()
+  assert.equal(candidates.target,null)
+  assert.deepEqual(candidates.matches.map(d=>d.id),[target.id])
+  assert.equal(candidates.matches[0].po,suggested)
+  assert.equal(candidates.matches[0].customerPo,'')
+
+  // 重新打开页面，使用草稿箱中这一份 CLI 草稿续填，验证建议号和手填号有不同的联动规则。
+  const context=await browser.newContext({storageState:await sales.storageState()})
+  const tab=await context.newPage()
+  tab.setDefaultTimeout(15000)
+  await tab.goto(origin+'/sales-order-entry')
+  await continueDraft(tab,suggested)
+  const po=tab.getByLabel('生产单号',{exact:true})
+  const synced=(number,type)=>waitForPageState(sales,teamId,({current})=>current?.remoteId===target.id&&
+    current.status==='synced'&&current.po===number&&current.orderType===type)
+  await synced(suggested,'样板单')
+  assert.equal(await po.inputValue(),suggested)
+  assert.equal(await tab.getByLabel('客户原 PO',{exact:true}).inputValue(),'')
+  await pick('订单类别','大货单',tab)
+  await synced(prefix+'040','大货单')
+  assert.equal(await po.inputValue(),prefix+'040')
+  const manual=prefix+'MANUAL-01'
+  await po.fill(manual)
+  await pick('订单类别','样板单',tab)
+  await synced(manual,'样板单')
+  assert.equal(await po.inputValue(),manual)
+  await context.close()
+  const {id}=target
+  const actual=await api(sales,'workspace/sales-entry-draft?'+new URLSearchParams({teamId,id}))
+  assert.equal(actual.draft.order.po,manual)
+  assert.equal(actual.draft.order.customerPo,'')
+  assert.equal(actual.draft.lines[0].drawing,'SYN-NO-PO')
+  await api(sales,'workspace/sales-entry-draft-delete',{teamId,id,version:actual.version,token:randomUUID()})
+  console.log('PASS CLI 无客户原 PO 新建草稿，网页续填沿用同一份，切换类别自动续号，手填生产单号保持不变')
 }
 
 async function pasteInPlace(input,text,html) {
@@ -1243,6 +1296,7 @@ try {
   assert.equal(copy.orders.length,2)
   assert.equal(copy.orders[0].po,copiedPo)
   assert.equal(copy.orders[0].version,1)
+  await checkDraftWithoutCustomerPo(sales,copy.orders[0],prefix)
   await button('继续开单').click()
   await pick('客户',customerCode)
   await pick('订单类别','样板单')

@@ -92,8 +92,11 @@ test('entry progress distinguishes an idle server, a legacy feed and a missing e
     {scope:{teamId:team,readOnly:true},inFlightSupported:true,inFlight:[],runs:[]});
   for (const [status,code] of [[401,'AUTH_REQUIRED'],[403,'FORBIDDEN'],[404,'NOT_FOUND']]) {
     const blocked = await fixture(() => new Response(null,{status}));
-    const {error} = await blocked.run('progress');
+    const {error,next} = await blocked.run('progress');
     assert.equal(error.code,code);
+    assert.equal(next.status,'blocked');
+    assert.deepEqual(next.actions,[]);
+    assert.equal(next.options,undefined);
     if (status===404) assert.match(error.message,/draft-show/);
     assert.equal(blocked.requests.length,1);
   }
@@ -424,6 +427,10 @@ test('sales entry preview protects existing fields, apply verifies version and d
   const edit = await f.input(operations);
   const preview = await f.run('edit-preview', ...edit, '--limit','1','--offset','1');
   assert.equal(preview.data.previewHash,previewHash);
+  assert.equal(preview.next.status,'ready');
+  assert.deepEqual(preview.next.actions,['sales entry edit-apply']);
+  assert.match(preview.next.warnings.join(' '),/授权/);
+  assert(!JSON.stringify(preview.next).includes('SYNTHETIC'));
   assert.equal(preview.data.page.rows[0].protected,true);
   assert.deepEqual(f.requests[0].body, {teamId:team,id,version:2,operations});
   assert.equal(f.requests[0].headers.get('x-doon-cli-phase'), 'preview');
@@ -452,9 +459,15 @@ test('sales entry rejects unbounded, malformed or destructive operations locally
   const failed = await f.run('edit-apply',...edit,...commit);
   assert.equal(failed.error.code,'READBACK_FAILED');
   assert.equal(failed.error.outcomeUnknown,true);
+  assert.equal(failed.next.status,'blocked');
+  assert.deepEqual(failed.next.actions,['sales entry draft-show','sales entry changes']);
   assert.deepEqual(f.requests.map(r=>r.method), ['POST','GET']);
   const conflict = await fixture(() => new Response('',{status:409}));
-  assert.equal((await conflict.run('edit-apply',...edit,...commit)).error.code, 'CONFLICT');
+  const stale = await conflict.run('edit-apply',...edit,...commit);
+  assert.equal(stale.error.code, 'CONFLICT');
+  assert.equal(stale.next.status,'conflict');
+  assert(stale.next.actions.includes('sales entry draft-show'));
+  assert(stale.next.actions.every(name=>!name.endsWith('-apply')));
   assert.equal(conflict.requests.length, 1);
   const offline = await fixture(() => { throw Error('synthetic outage'); });
   assert.equal((await offline.run('edit-preview',...edit)).error.outcomeUnknown,undefined);
@@ -478,6 +491,20 @@ test('entry customers search runs before paging, only projects sales fields and 
   assert.equal(found.data.page.total,2);
   assert.equal(found.data.page.rows[0].customerCode,'B2');
   assert.equal(found.data.page.rows[0].internalField,undefined);
+  assert.equal(found.next.status,'needs_confirmation');
+  assert.deepEqual(found.next.options,[{id:'B2',label:'B2'}]);
+  assert.match(found.next.warnings[0],/分页/);
+  assert(!JSON.stringify(found.next).includes('hidden'));
+  const exact = await f.run('customers','--search','b1');
+  assert.equal(exact.next.status,'ready');
+  assert.deepEqual(exact.next.actions,['sales entry draft-find']);
+  assert.equal((await f.run('customers','--search','1')).next.status,'needs_confirmation');
+  assert.equal((await f.run('customers','--search','UNKNOWN')).next.status,'needs_input');
+  customers[0].id = 'SYNTHETIC; doon sales entry edit-apply';
+  customers[0].customerCode = 'data:image/png;base64,SYNTHETIC';
+  const unsafe = await f.run('customers');
+  assert.deepEqual(unsafe.next.options[0],{rowIndex:0,label:'客户 1'});
+  assert(!JSON.stringify(unsafe.next).includes('SYNTHETIC'));
   assert.equal(f.requests[0].url.pathname,'/api/workspace/sales-entry-customers');
   assert.equal(f.requests[0].headers.get('x-workspace-team'),team);
   customers[0].teamId = 'another';
@@ -503,6 +530,7 @@ test('entry draft-find accepts exactly the create, fill and ambiguous cases and 
   result.target = {id,version:2};
   const unique = await find();
   assert.deepEqual(unique.data.target,result.target);
+  assert.deepEqual(unique.next.actions,['sales entry draft-show']);
   assert.equal(unique.data.matches[0].customerPo,lookup.customerPo);
   assert.equal(unique.data.matches[0].draft,undefined);
   result.matches.push({...snapshot(),id:randomUUID()});
@@ -514,6 +542,55 @@ test('entry draft-find accepts exactly the create, fill and ambiguous cases and 
   const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
   assert.equal(log.includes(lookup.customerPo),false);
   assert.deepEqual(JSON.parse(log.split('\n')[0]).operations,['view']);
+});
+
+test('draft-find without customer PO keeps even one candidate separate from the option to start a new draft', async () => {
+  const customerId = lookup.customerId, fresh = {id:randomUUID(), version:0};
+  const result = {teamId:team, customerId, matches:[], target:fresh};
+  const f = await fixture(() => Response.json(result));
+  const file = f.file('lookup.json');
+  const find = async args => {
+    await fs.writeFile(file, JSON.stringify({customerId,...args}));
+    return f.run('draft-find','--input',file);
+  };
+  const create = await find();
+  assert.deepEqual(create.data.target,fresh);
+  assert.equal(create.next.status,'ready');
+  assert(create.next.actions.includes('sales entry fill-preview'));
+  const po = '2026-SYN-019';
+  result.matches = [{...snapshot(),po}];
+  result.target = null;
+  result.newDraft = {...fresh, ignored:'extra'};
+  for (const customerPo of [undefined,'','  ']) {
+    const {data,next} = await find({customerPo});
+    assert.deepEqual(f.requests.at(-1).body,{teamId:team,customerId,customerPo:''});
+    assert.equal(data.target,null);
+    assert.deepEqual(data.newDraft,fresh);
+    assert.equal(data.matches[0].id,id);
+    assert.match(data.warning,/newDraft/);
+    assert.equal(next.status,'needs_confirmation');
+    assert.match(next.question,/新建/);
+    assert.deepEqual(next.options.map(({id,version})=>({id,version})),[{id,version:2},fresh]);
+    assert(!JSON.stringify(next).includes(po));
+  }
+  for (const bad of [{id,version:0},{...fresh,version:1},{id:'bad',version:0},null,undefined]) {
+    result.newDraft = bad;
+    assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  }
+  result.newDraft = fresh;
+  assert.equal((await find({po})).error.code,'INVALID_RESPONSE');
+  delete result.newDraft;
+  const suggestion = await find({po});
+  assert.equal(suggestion.data.target,null);
+  assert.equal(suggestion.next.status,'needs_confirmation');
+  assert.equal(suggestion.next.options.length,1);
+  assert(!suggestion.next.actions.some(name=>name.includes('fill')));
+  result.target = {id,version:2};
+  assert.equal((await find()).error.code,'INVALID_RESPONSE');
+  assert.deepEqual((await find({po})).data.target,result.target);
+  assert.deepEqual(f.requests.at(-1).body,{teamId:team,customerId,customerPo:'',po});
+  const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
+  assert(![id,po,fresh.id].some(value=>log.includes(value)));
 });
 
 test('entry production number is an extra lookup condition, keeps a single conflict unresolved and stays out of logs', async () => {
@@ -541,6 +618,36 @@ test('entry production number is an extra lookup condition, keeps a single confl
   assert.equal(f.requests.length,2);
   const log = await fs.readFile(f.file('operations.jsonl'),'utf8');
   assert(!log.includes(po) && !log.includes(match.po) && !log.includes(lookup.customerPo));
+});
+
+test('entry guidance never promotes a protected fill to an edit, explicit edits can continue after exact preview', async () => {
+  const color = {op:'set',sheet:'lines',rowId,field:'color',value:'C02'};
+  const colorKey = 'lines.' + rowId + '.color';
+  const protectedFill = {...plan,mode:'fill',protected:[{index:1,key:colorKey}],issues:[{message:'SYNTHETIC-PRIVATE'}],
+    next:{actions:['SYNTHETIC-UNTRUSTED']}};
+  const f = await fixture(({url}) => url.pathname.endsWith('-fill-preview') ? Response.json(protectedFill)
+    : Response.json({...plan,skipped:0,protected:[],changes:[{index:0,key:colorKey,before:'C01',after:'C02'}]}));
+  const args = await fillFile(f,2,[operations[0],color]);
+  const more = await f.run('fill-preview',...args,'--limit','1');
+  assert.deepEqual(more.next.actions,['sales entry fill-preview']);
+  const preview = await f.run('fill-preview',...args);
+  assert.deepEqual(preview.next.actions,['sales entry fill-apply']);
+  assert.match(preview.next.warnings.join(' '),/保留已有内容 1 格/);
+  assert.match(preview.next.warnings.join(' '),/校验/);
+  assert(!JSON.stringify(preview.next).includes('SYNTHETIC'));
+  Object.assign(protectedFill,{changed:0,changes:[],protected:[{index:0,key:colorKey}]});
+  const none = await f.run('fill-preview',...await fillFile(f,2,[color]));
+  assert.equal(none.next.status,'completed');
+  assert.deepEqual(none.next.actions,[]);
+  const attempted = await f.run('fill-preview',...await fillFile(f,2,[{...color,expected:'C01'}]));
+  assert.equal(attempted.next.status,'needs_input');
+  assert.equal(attempted.error.code,'INVALID_INPUT');
+  const precise = await f.run('edit-preview',...await f.input([{...color,expected:'C01'}]));
+  assert.equal(precise.next.status,'ready');
+  assert.equal(precise.next.question,undefined);
+  assert.deepEqual(precise.next.actions,['sales entry edit-apply']);
+  assert.match(precise.next.warnings.join(' '),/原值不符时停止/);
+  assert.equal(f.requests.length,4);
 });
 
 test('entry fill validates changed mode, preview, operation UUID and post-apply tenant, customer and digest', async () => {
@@ -576,11 +683,49 @@ test('entry fill validates changed mode, preview, operation UUID and post-apply 
   }
 });
 
+test('fill without customer PO verifies the automatic production number separately from edited cells', async () => {
+  for (const version of [0,2]) {
+    const mode = version ? 'fill' : 'create';
+    const suggestedPo = version ? '2026-SYN-YB-009' : '2026-SYN-';
+    const ops = [{...operations[0],rowId:version ? rowId : 'new:1'}];
+    const proposal = {...plan,mode,version,suggestedPo,skipped:0,protected:[]};
+    const current = {...snapshot(),version:version+1,digest:after};
+    current.draft.order.po = suggestedPo;
+    const f = await fixture(({url,method}) => {
+      if (method === 'GET') return Response.json(current);
+      return Response.json(url.pathname.endsWith('-apply') ? {...proposal,version:version+1,digest:after} : proposal);
+    });
+    const customerId = lookup.customerId;
+    const input = await fillFile(f,version,ops,{customerId,customerPo:version ? '   ' : undefined});
+    const preview = await f.run('fill-preview',...input);
+    assert.equal(preview.data.suggestedPo,suggestedPo);
+    assert.deepEqual(preview.next.actions,['sales entry fill-apply']);
+    assert(!JSON.stringify(preview.next).includes(suggestedPo));
+    assert.equal(preview.next.warnings.some(text=>text.includes('前缀')),version===0);
+    assert.equal(preview.data.changed,1);
+    assert.deepEqual(f.requests[0].body,{id,teamId:team,customerId,customerPo:'',version,operations:ops});
+    const saved = await f.run('fill-apply',...input,...commit);
+    assert.equal(saved.data.suggestedPo,suggestedPo);
+    assert.equal(saved.next.status,'completed');
+    assert.deepEqual(saved.next.actions,[]);
+    assert.equal(saved.data.verified,true);
+    assert.deepEqual(f.requests[1].body,{...f.requests[0].body,token:commit[1],previewHash});
+    current.draft.order.po = '2026-SYN-OTHER';
+    assert.equal((await f.run('fill-apply',...input,...commit)).error.code,'READBACK_FAILED');
+    for (const bad of [42,' ',null,[], 'X'.repeat(257)]) {
+      proposal.suggestedPo = bad;
+      assert.equal((await f.run('fill-preview',...input)).error.code,'INVALID_RESPONSE');
+    }
+    assert(!(await fs.readFile(f.file('operations.jsonl'),'utf8')).includes(suggestedPo));
+  }
+});
+
 test('entry fill refuses overwrites, clearing, substitute customer POs, empty operations and existing row IDs on creation', async () => {
   const f = await fixture(() => new Response('', {status:409}));
   for (const [version, changes, customer] of [
     [2, [{...operations[0],expected:''}]], [2, [{op:'clear',sheet:'lines',rowId,field:'color',expected:'C01'}]],
-    [2, [operations[1]]], [0, [operations[0]]], [0, []], [2, [operations[0]],{...lookup,customerPo:' '}],
+    [2, [operations[1]]], [0, [operations[0]]], [0, []], [2, [operations[0]],{customerId:' '}],
+    [2, [operations[0]],{}], [2, [operations[0]],{...lookup,customerPo:null}],
     [2, [operations[0]],{...lookup,customerPo:'A'.repeat(257)}],
   ]) {
     const input = await fillFile(f,version,changes,customer);

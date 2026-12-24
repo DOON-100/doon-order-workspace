@@ -41,7 +41,7 @@ const channels = ['source', 'zh', 'en'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ref = {type: 'string', min: 1, max: 160, required: true} as const;
 const customerSchema: WriteSchema = {
-  customerId: {...ref, max: 256}, customerPo: {type: 'string', required: true}, po: {type: 'string'},
+  customerId: {...ref, max: 256}, customerPo: {type: 'string'}, po: {type: 'string'},
 };
 const inputSchema: WriteSchema = {
   id: ref,
@@ -59,9 +59,9 @@ function number(value: string | undefined, label: string, min = 1) {
   return Number(value);
 }
 function customerInput(input: Row, productionPo?: string) {
-  const customerId = (input.customerId as string).trim(), customerPo = (input.customerPo as string).trim();
-  if (!customerId || !customerPo || customerPo.length > 256)
-    throw new CliError('INVALID_INPUT', '须提供客户 ID 和 1 至 256 个字符的客户 PO。', 2);
+  const customerId = (input.customerId as string).trim(), customerPo = (input.customerPo as string | undefined)?.trim() ?? '';
+  if (!customerId || customerPo.length > 256)
+    throw new CliError('INVALID_INPUT', '须提供客户 ID，客户原 PO 可留空，最长 256 个字符。', 2);
   if (input.po !== undefined && productionPo !== undefined) invalid('请仅在输入文件或 --po 中提供一次生产单号。');
   const po = (productionPo ?? input.po)?.trim();
   if (po !== undefined && (!po || po.length > 256 || /[-‐‑‒–—―−]$/u.test(po.normalize('NFKC'))))
@@ -282,9 +282,10 @@ function verifyEdit(data: Row, team: string, id: string, version: number, mode?:
   if (data?.teamId !== team || data.id !== id || !digest.test(data.digest) || !digest.test(data.previewHash) ||
       !Array.isArray(data.issues) || !Array.isArray(data.changes) || !Array.isArray(data.protected) ||
       data.changed !== data.changes.length || data.skipped !== data.protected.length ||
+      data.suggestedPo !== undefined && (typeof data.suggestedPo !== 'string' || !data.suggestedPo.trim() || data.suggestedPo.length > 256) ||
       (mode && data.mode !== mode) || (mode === 'create' && !data.changed) ||
       (previewHash ? data.previewHash !== previewHash || data.version !== version + (data.changed ? 1 : 0) : data.version !== version)) failResponse();
-  return {...pick(data, fields('id version digest previewHash changed skipped totalQuantity total')), ...(mode && {mode}),
+  return {...pick(data, fields('id version digest previewHash changed skipped totalQuantity total suggestedPo')), ...(mode && {mode}),
     issueCount: data.issues.length, issues: data.issues.slice(0, 20)};
 }
 
@@ -393,7 +394,8 @@ export class SalesEntryService {
     if (data?.teamId !== team) return failResponse();
     const query = options.search?.normalize('NFKC').trim().toLowerCase();
     const rows = collection(data, 'customers').map(row => {
-      if (row.teamId !== team || typeof row.customerCode !== 'string' || typeof row.customer !== 'string' ||
+      if (row.teamId !== team || !row.id.trim() || row.id.length > 256 || /[\u0000-\u001f\u007f]/.test(row.id) ||
+          typeof row.customerCode !== 'string' || typeof row.customer !== 'string' ||
           !Array.isArray(row.salespeople) || !row.salespeople.every((name: unknown) => typeof name === 'string')) failResponse();
       return pick(row, fields('teamId id customer customerCode salesName salespeople'));
     }).filter(row => !query || [row.customer, row.customerCode].some(value => value.normalize('NFKC').toLowerCase().includes(query)));
@@ -406,16 +408,24 @@ export class SalesEntryService {
     const {data} = await api.request('/api/workspace/sales-entry-draft-find', session, {teamId: team, ...lookup}, {team});
     if (data?.teamId !== team || data.customerId !== lookup.customerId) return failResponse();
     const matches = collection(data, 'matches').map(row => {
-      if (row.customerId !== lookup.customerId || !uuid.test(row.id)) failResponse();
+      if (row.customerId !== lookup.customerId || typeof row.id !== 'string' || !uuid.test(row.id)) failResponse();
       return summary(row, team);
     });
-    const target = data.target;
+    const {target, newDraft} = data;
     if (target === null ? !matches.length : matches.length > 1 ||
-        !target || !uuid.test(target.id) || target.version !== (matches[0]?.version ?? 0) || (matches.length && target.id !== matches[0].id))
+        !target || typeof target.id !== 'string' || !uuid.test(target.id) || target.version !== (matches[0]?.version ?? 0) || (matches.length && target.id !== matches[0].id))
       failResponse();
+    const noNumbers = !lookup.customerPo && !lookup.po;
+    if (noNumbers && matches.length) {
+      if (target || typeof newDraft?.id !== 'string' || !uuid.test(newDraft.id) ||
+          newDraft.version !== 0 || matches.some(row => row.id === newDraft.id)) failResponse();
+    } else if (newDraft !== undefined) failResponse();
     const scope = {teamId: team, customerId: lookup.customerId};
     return {scope, ...scope, matches, target: target && pick(target, ['id', 'version']),
-      ...(target === null && {warning: '匹配到多个草稿或单号有冲突，请核对候选后再操作。'})};
+      ...(newDraft && {newDraft: pick(newDraft, ['id','version'])}),
+      ...(target === null && {warning: noNumbers
+        ? '同客户的草稿仅供核对。继续填写用对应草稿的 id 和版本，新开一单用 newDraft 的 id 和版本 0。'
+        : '单号不足以唯一确定草稿，请核对候选后再操作。'})};
   }
 
   async read(action: string, rawId: string, options: Options) {
@@ -486,6 +496,7 @@ export class SalesEntryService {
       const receipts = verifyImages(data,images,uuid);
       const current = await detail(id);
       if (current.version !== data.version || current.digest !== data.digest || (lookup && current.customerId !== lookup.customerId)) failResponse();
+      if (data.suggestedPo !== undefined && current.draft.order.po !== data.suggestedPo) failResponse();
       if (receipts.size && !current.imageHashes) failResponse();
       for (const [key,sha256] of receipts) {
         const cell = getCell(current,key,true);

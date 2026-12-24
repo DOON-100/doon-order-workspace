@@ -53,7 +53,7 @@ doon sales entry page-show PAGE_ID --team TEAM_ID --draft LOCAL_ID --output form
 
 ### 按客户和客户 PO 补填或新建
 
-0.49.0 起可先查询有开单权限的客户，再按客户档案 ID 和客户 PO 查找本人草稿。只在授权工作组内按编号或名称搜索，结果先筛选后分页。请用查询结果中的 `id`，勿用客户名称代替。查找文件 `lookup.json` 形如 `{"customerId":"CUSTOMER_ID","customerPo":"SAMPLE-001"}`。客户 PO 去首尾空白后为 1 至 256 个字符，匹配时按服务器规则统一全半角与常见横线，忽略空白和大小写。
+0.55.0 配套中台只要求提供客户档案 ID。用 `customers` 在授权工作组内按编号或名称搜索，结果先筛选后分页。请用查询结果中的 `id`，勿用客户名称代替。查找文件 `lookup.json` 可只写 `{"customerId":"CUSTOMER_ID"}`。有客户原 PO 时再加 `"customerPo":"SAMPLE-001"`，去首尾空白后最长 256 个字符，省略或空白均可。匹配时按服务器规则统一全半角与常见横线，忽略空白和大小写。销售开单各命令的 `--json` 都带 [下一步指引](agent-usage.md#销售开单)。
 
 ```powershell
 doon sales entry customers --team TEAM_ID --search SAMPLE --json
@@ -61,21 +61,21 @@ doon sales entry draft-find --team TEAM_ID --input lookup.json --json
 doon sales entry draft-find --team TEAM_ID --input lookup.json --po 2026-SAMPLE-001 --json
 ```
 
-后两条查找命令选用一条。已知完整生产单号时，推荐把它放在输入文件顶层，例如 `{"customerId":"CUSTOMER_ID","customerPo":"SAMPLE-001","po":"2026-SAMPLE-001"}`，避免单号进入终端历史。也可使用 `--po`，两种方式不能同时传。客户 PO 仍必填。生产单号去首尾空白后须为 1 至 256 个字符，不传只有前缀的单号模板。匹配到生产单号但客户 PO 尚空时，核实草稿后可补填其他格，系统会保留原先空白的客户 PO。
+后两条查找命令选用一条。已知完整生产单号时，推荐把它放在输入文件顶层，例如 `{"customerId":"CUSTOMER_ID","po":"2026-SAMPLE-001"}`，避免单号进入终端历史。也可使用 `--po`，两种方式不能同时传。生产单号去首尾空白后须为 1 至 256 个字符，勿用自动预填号或前缀查重。只按生产单号匹配时，唯一匹配的明确手填完整号可定位草稿，预填建议号仅供核对。已有草稿会保留原先的客户 PO，即使它为空。
 
 | 匹配结果 | 如何处理 |
 | --- | --- |
 | 未找到 | `target.id` 是服务器建议的新草稿 ID，`target.version` 为 0。查找和预览都不会保存草稿。先核实网页没有未同步的同一单。 |
 | 唯一匹配且 `target` 有值 | 按 `target.id` 和 `target.version` 读取该草稿，逐行核对，已存在的行用稳定 `rowId` 补填。 |
+| 两种单号都没提供，有同客户草稿 | `target` 为 null。`matches` 列出同一工作组、本人、同客户的候选。即使只有一份也需确认。继续填写用所选候选的 `id` 和 `version`，明确新建用 `newDraft.id` 和 `newDraft.version`（0）。 |
 | 多份匹配或单号冲突 | `target` 为 null 时请经办人核对 `matches`。即使只有一条候选也不能自动选择、另建或提交。 |
 
-填表文件 `fill.json` 使用同一客户、PO 和查找结果中的草稿 ID。下例是新建场景，`new:1` 表示第一条新增行。已有草稿也能追加明细，须先核实没有重复。CLI 不会从图纸号、色号或行号推断是否同一条明细。
+填表文件 `fill.json` 使用同一客户、查找条件和选定的草稿 ID。下例是客户原 PO 留空的新建场景，`new:1` 表示第一条新增行。已有草稿也能追加明细，须先核实没有重复。CLI 不会从图纸号、色号或行号推断是否同一条明细。
 
 ```json
 {
   "id": "00000000-0000-4000-8000-000000000001",
   "customerId": "CUSTOMER_ID",
-  "customerPo": "SAMPLE-001",
   "operations": [
     {"op":"set","sheet":"header","field":"orderType","value":"样板单"},
     {"op":"set","sheet":"lines","rowId":"new:1","field":"drawing","value":"SYN-001"},
@@ -89,7 +89,9 @@ doon sales entry fill-preview --team TEAM_ID --input fill.json --version 0 --jso
 doon sales entry fill-apply --team TEAM_ID --input fill.json --version 0 --preview-hash PREVIEW_HASH --request-id REQUEST_UUID --json
 ```
 
-若查找时提供了生产单号，请在 `fill.json` 的顶层传相同的 `po`，或在预览和提交两条命令中均使用相同的 `--po`。这个参数只参与查重。要填入生产单号，请在 `operations` 中明确设置表头 `po`。若没有单独提供查重条件，服务器仍会用操作中给出的完整生产单号复查。两处单号不一致时须重新核对并预览。
+中台按网页相同的客户、年份、订单类型规则预填生产单号。预览和提交有预填时会返回 `suggestedPo`，不计入 `changed`。提交后 CLI 回读核对该值。已有人工固定号会保留。若仅返回前缀，审核前需补全，不要自行编造流水号。
+
+若查找时提供了生产单号，请在 `fill.json` 的顶层传相同的 `po`，或在预览和提交两条命令中均使用相同的 `--po`。这个参数只参与查重。确需手填指定生产单号时，才在 `operations` 中明确设置表头 `po`。若没有单独提供查重条件，服务器仍会用操作中给出的完整生产单号复查。两处单号不一致时须重新核对并预览。
 
 已有草稿把两处版本 0 换成实际正整数版本。新建返回 `mode=create`，补填返回 `mode=fill`。两者都只接受 `set`，不允许 `expected`、`clear` 或在操作中改写 `header.customerPo`。输入大小、分页和预览核对规则与下方批量编辑相同。检查跳过项、实际变更及问题，确认后使用原文件、版本、预览摘要和唯一操作 UUID。提交后检查 `verified`。发生冲突时重新查找并核对，禁止切换到另一份草稿自动重试。
 
@@ -116,7 +118,7 @@ doon sales entry changes DRAFT_ID --team TEAM_ID --since-version 2 --json
 
 CLI 0.52.0 起可用现有 `fill-preview`、`fill-apply`、`edit-preview`、`edit-apply` 操作图片。先用 `rules` 核对服务端的 `images` 规则。每张产品图归属一个明细行，整单备注最多 4 张图，按 `images.1` 到 `images.4` 连续追加。图片操作和文字操作可以混合在一批中。
 
-以下示例给已有行和整单备注补图。新建草稿时，产品图与同一行文字共用 `new:1` 等行标识。使用补填命令时，输入文件顶层还须带 `customerId`、`customerPo` 及查找时使用的生产单号条件。
+以下示例给已有行和整单备注补图。新建草稿时，产品图与同一行文字共用 `new:1` 等行标识。使用补填命令时，输入文件顶层还须带 `customerId` 和查找时使用的单号条件。客户原 PO 可省略。
 
 ```json
 {

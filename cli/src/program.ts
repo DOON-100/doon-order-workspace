@@ -18,6 +18,7 @@ import {registerSupplierWrites} from './supplier-write-program.js';
 import {registerEngineeringWrites} from './engineering-write-program.js';
 import {registerOrderWrites} from './order-write-program.js';
 import {registerSalesEntry} from './sales-entry-program.js';
+import {entryNext, entryFailure} from './sales-entry-next.js';
 import {Command, CommanderError} from 'commander';
 import {CliInvocation, cliInvocation} from './client.js';
 import {canSchedule, schedule} from './auto-update.js';
@@ -40,10 +41,17 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
   const json = argv.includes('--json');
   const foundation = () => service ||= new FoundationService();
   let emitted = false;
-  function result(command: string, data: unknown) {
-    if (Buffer.byteLength(machineJson({schema: outputSchema, ok: true, command, data}), 'utf8') > 512 * 1024) throw new CliError('OUTPUT_TOO_LARGE', '输出超过 512 KiB，请缩小 limit 或查询范围。', 2);
+  function result(command: string, data: unknown, search?: string) {
+    const next = entryNext(command, data, search);
+    const response = {schema: outputSchema, ok: true, command, data, next};
+    let output = machineJson(response);
+    if (next?.options?.length && Buffer.byteLength(output, 'utf8') > 512 * 1024) {
+      output = machineJson({...response, next: {...next, options: undefined,
+        warnings: [...next.warnings ?? [], '候选摘要较大，请核对 data 中的候选。']}});
+    }
+    if (Buffer.byteLength(output, 'utf8') > 512 * 1024) throw new CliError('OUTPUT_TOO_LARGE', '输出超过 512 KiB，请缩小 limit 或查询范围。', 2);
     emitted = true;
-    if (json) process.stdout.write(machineJson({schema: outputSchema, ok: true, command, data}));
+    if (json) process.stdout.write(output);
     else {
       if (command === 'commands') for (const row of commands) process.stdout.write(`doon ${row.usage}\n  ${row.description}\n`);
       else if (command === 'modules') for (const row of modules) process.stdout.write(`${row.label}\t${row.id}\t${row.status === 'partial' ? '已接部分功能' : '待接入'}\n`);
@@ -301,10 +309,11 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
     }
     const failure = error instanceof CommanderError ? new CliError('INVALID_ARGUMENT', '命令或参数无效，请运行 doon --help。', 2) : error;
     const data = publicError(failure);
-    if (json) process.stdout.write(machineJson({schema: outputSchema, ok: false, error: data}));
-    else process.stderr.write(`${data.code}: ${data.message}\n`);
     exitCode = failure instanceof CliError ? failure.exitCode : 1;
     uncertain = data.outcomeUnknown === true;
+    const next = entryFailure(invocation.entry(exitCode, uncertain).command, data);
+    if (json) process.stdout.write(machineJson({schema: outputSchema, ok: false, error: data, next}));
+    else process.stderr.write(`${data.code}: ${data.message}\n`);
     return exitCode;
   } finally {
     try {

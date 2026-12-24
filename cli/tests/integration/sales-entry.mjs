@@ -29,6 +29,7 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
       method: 'POST', headers, body: JSON.stringify({
         id:draftId, teamId:'t1', customerId:'c1', token:randomUUID(), version:0,
         draft:{...draft, order:{...order, customerPo, po}}, rowIds:[lineId],
+        ...(po ? {fixedPoYear:po.slice(0,4)} : {}),
       }),
     });
     assert.equal(created.status, 200);
@@ -38,6 +39,12 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     const response = await fetch(origin + '/api/workspace/sales-entry-draft?teamId=t1&id=' + draftId, {headers});
     assert.equal(response.status, 200);
     return response.json();
+  }
+  async function webNumber({billDate,orderType}) {
+    const query = new URLSearchParams({teamId:'t1',customerId:'c1',year:billDate.slice(0,4),orderType});
+    const response = await fetch(origin + '/api/workspace/sales-entry-number?' + query, {headers});
+    assert.equal(response.status,200);
+    return (await response.json()).po;
   }
   await createWebDraft(id, order.customerPo, rowId);
   const flag = process.argv.indexOf('--cli-root');
@@ -61,6 +68,15 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     const result = JSON.parse(raw);
     assert.equal(result.ok, true);
     assert.equal(result.command, 'sales entry ' + action);
+    assert(result.next.message);
+    assert(result.next.actions.every(name => salesEntryCommands.some(cmd => cmd.name === name)));
+    if (action === 'draft-find' && !result.data.target) assert.equal(result.next.status, 'needs_confirmation');
+    else if (action.endsWith('-apply') || (action.endsWith('-preview') && !result.data.changed)) {
+      assert.equal(result.next.status, 'completed');
+      assert.deepEqual(result.next.actions, []);
+    }
+    else if (action === 'page-show') assert.equal(result.next.status, 'conflict');
+    else assert.equal(result.next.status, 'ready');
     tested.add(result.command);
     return result.data;
   }
@@ -71,7 +87,8 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert.equal(rules.header.find(field=>field.field==='customer').writable,false);
   assert.equal(rules.line.find(field=>field.field==='quantity').requiredForApproval,true);
   assert.deepEqual(rules.partCells.channels,['source','zh','en']);
-  assert.deepEqual(rules.lookup.optional,['po']);
+  assert.deepEqual(rules.lookup.required,['customerId']);
+  assert.deepEqual(rules.lookup.optional,['customerPo','po']);
   assert.equal(rules.images.writable,true);
   assert.equal(rules.images.maxNoteImages,4);
   const raw = await fetch(origin+'/api/workspace/sales-entry-rules',{headers});
@@ -115,6 +132,9 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert.equal(changes.page.rows.find(row => row.key === 'lines.' + rowId + '.quantity')?.meta.origin, 'cli');
   const current = await webDraft(id);
   assert.equal(current.draft.order.customerPo, 'KEPT');
+  assert.equal(preview.suggestedPo, await webNumber(order));
+  assert.equal(saved.suggestedPo, preview.suggestedPo);
+  assert.equal(current.draft.order.po, preview.suggestedPo);
   assert.equal(current.draft.lines[0].quantity, '12');
   assert.equal(current.draft.lines[0].color, 'C02');
   assert.equal(current.draft.zhOverrides['0:P10'], '黑色');
@@ -197,13 +217,45 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert.equal(entry.draft.order.customer, customer.customerCode);
   assert.equal(entry.draft.order.salesperson, customer.salesName);
   assert.equal(entry.draft.order.orderType, '样板单');
-  assert.equal(entry.draft.order.po, '');
+  assert.equal(creating.preview.suggestedPo, await webNumber(entry.draft.order));
+  assert.equal(created.suggestedPo, creating.preview.suggestedPo);
+  assert.equal(entry.draft.order.po, created.suggestedPo);
   assert.equal(entry.fixedPoYear, undefined);
   assert.equal(entry.draft.layoutReady, true);
   assert(entry.draft.pColumns.includes('P39'));
   assert.deepEqual(entry.draft.lines.map(row => row.drawing), ['SYN-NEW-A', 'SYN-NEW-B']);
   assert.equal(entry.draft.lines[0].quantity, '2');
   assert.equal(new Set(entry.rowIds).size, 2);
+  pass();
+
+  // Without either reference the caller must explicitly choose an existing draft or the version-zero option.
+  const choices = await find();
+  assert.equal(choices.target,null);
+  assert(choices.matches.some(row => row.id === id));
+  assert.equal(choices.newDraft.version,0);
+  const unnumbered = await plan(undefined, choices.newDraft, [
+    {sheet:'header', op:'set', field:'orderType', value:'大货单'},
+    {sheet:'lines', rowId:'new:1', op:'set', field:'drawing', value:'SYN-NO-PO'},
+  ]);
+  const savedNoPo = await unnumbered.apply();
+  const chosen = await webDraft(savedNoPo.id);
+  assert.equal(chosen.draft.order.customerPo,'');
+  assert.equal(chosen.draft.order.po,await webNumber(chosen.draft.order));
+  assert.equal(chosen.draft.order.po,unnumbered.preview.suggestedPo);
+  assert.equal(savedNoPo.verified,true);
+  const selection = (await find('  ')).matches.find(row=>row.id===chosen.id);
+  assert.equal(selection.version,1);
+  const resume = await plan(undefined, selection, [
+    {sheet:'lines', rowId:chosen.rowIds[0], op:'set', field:'drawing', value:'SYN-IGNORED'},
+    {sheet:'lines', rowId:chosen.rowIds[0], op:'set', field:'quantity', value:'3'},
+  ]);
+  assert.equal(resume.preview.skipped,1);
+  assert.equal(resume.preview.changed,1);
+  assert.equal((await resume.apply()).verified,true);
+  const resumed = await webDraft(chosen.id);
+  assert.equal(resumed.draft.lines[0].drawing,'SYN-NO-PO');
+  assert.equal(resumed.draft.lines[0].quantity,'3');
+  assert.deepEqual(resumed.draft.order,chosen.draft.order);
   pass();
 
   const duplicateId = randomUUID();

@@ -118,7 +118,12 @@ function scope(req:Request,s:State,m:Member,requestedTeam?:string) {
     return item
   }
   const draftClosed=(id:string,team:string,customerId:string)=>closedEntryDraft(s,m,id,team,customerId)
-  return {teamId,teams,customers,orders,getOrder,getCustomer,draftClosed}
+  function suggestPo(customerId:string,year:string,orderType:string) {
+    const customer=getCustomer(customerId)
+    if (orderType && !orderTypes.includes(orderType)) throw new AppError('请选择有效的订单类别。')
+    return orderNumber(s,numberPrefixes(year,customer.customerCode,orderType),'')
+  }
+  return {teamId,teams,customers,orders,getOrder,getCustomer,draftClosed,suggestPo}
 }
 export type SalesEntryScope=ReturnType<typeof scope>
 type Scope=SalesEntryScope
@@ -148,16 +153,13 @@ export async function salesEntryGet(action:string,req:Request,s:State,m:Member,r
   if (action==='sales-entry-rules') return json(salesEntryRules(access.teamId))
   if (action==='sales-entry-page-state') return json(readEntryPages(params,m,access))
   if (action.startsWith('sales-entry-draft')) return readEntryDraft(action,params,s,m,access,revalidateSession)
-  const {teamId,teams,customers,orders,getOrder,getCustomer}=access
+  const {teamId,teams,customers,orders,getOrder}=access
   if (action==='sales-entry-customers') return json({teamId,customers})
   if (action==='sales-entry-number') {
     const customerId=params.get('customerId')?.trim()
     if (!customerId) throw new AppError('请先选择客户。')
-    const customer=getCustomer(customerId)
-    const orderType=params.get('orderType') || ''
-    if (orderType && !orderTypes.includes(orderType)) throw new AppError('请选择有效的订单类别。')
-    const prefixes=numberPrefixes(params.get('year') || '',customer.customerCode,orderType)
-    return json({po:await orderNumber(s,prefixes,'')} satisfies SalesEntryNumber)
+    const po=await access.suggestPo(customerId,params.get('year') || '',params.get('orderType') || '')
+    return json({po} satisfies SalesEntryNumber)
   }
   if (action==='sales-entry-detail') {
     const item=getOrder(params.get('id') || '')
