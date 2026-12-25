@@ -37,15 +37,16 @@ function newRow(kind:IeProcessKey,values:Partial<IeProcessRow>={}):IeProcessRow{
 }
 type Picker={mode:PickerMode;row?:string};
 
-function VendorCell({label,value,onChange}:{label:string;value:string;onChange:(name:string)=>boolean}){
+function VendorCell({label,value,onChange,setPending}:{label:string;value:string;onChange:(name:string)=>boolean;setPending:(pending:boolean)=>void}){
  const [draft,setDraft]=useState(value);
  return <Input aria-label={label} maxLength={240} value={draft} placeholder="供应商"
-  onChange={e=>setDraft(e.target.value)} onBlur={()=>{
+  onChange={e=>{setDraft(e.target.value);setPending(e.target.value!==value);}} onBlur={()=>{
+   setPending(false);
    const next=draft.trim();
    if(next===value||!onChange(next))setDraft(value);
   }} onKeyDown={e=>{
    if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.blur();}
-   if(e.key==='Escape')setDraft(value);
+   if(e.key==='Escape'){setDraft(value);setPending(false);}
   }}/>;
 }
 
@@ -146,7 +147,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></select>;
   }
   const reset={condition:'',conditionRule:undefined,conditionVendor:undefined,defaultSurcharge:undefined,surchargePercent:null};
-  const text=plate&&key==='vendor'?<VendorCell key={row.vendor} label={title} value={row.vendor??''} onChange={value=>{
+  const text=plate&&key==='vendor'?<VendorCell key={row.vendor} label={title} value={row.vendor??''} setPending={editor.setAuxDirty} onChange={value=>{
    if(row.vendor&&(row.price!=null||row.condition||row.finish)){
     if(!window.confirm('供应商变更会清除原工艺、单价、单位、用量和条件。确认更换？'))return false;
     edit({...reset,vendor:value,finish:'',price:null,unit:'',gross:null,quantity:null,tax:0,bespoke:false});

@@ -64,12 +64,17 @@ async function exercise(context){
  const desk=page.locator('.ie-desk:not(.desk-dialog)').first();
  const tabs=desk.locator('.desk-tabs'),picks=desk.locator('.desk-picks');
  const dialog=page.getByRole('dialog');
+ const auto=field(desk,'自动保存'),margin=field(desk,'目标毛利率（%）');
+ const saveUrl=origin+'/api/workspace/ie-quote-source-save';
+ let saves=0;
+ page.on('request',r=>{if(r.url()===saveUrl&&r.method()==='POST')saves++;});
  const active=async(model,color)=>{
   await desk.locator('.desk-product-id').filter({hasText:model}).filter({hasText:color}).waitFor();
   assert.equal(page.url(),origin+'/ie-quotes?tab=desk');
  };
  await page.goto(origin+'/ie-quotes?tab=desk');
  await active(source.model,source.color);
+ assert(await auto.isChecked());
  await button(desk,'新建报价').click();
  await dialog.getByPlaceholder('度昂款号').fill('SYN-CREATED');
  await manage(dialog,'创建报价');
@@ -99,9 +104,16 @@ async function exercise(context){
  await desk.getByRole('heading',{name:'合成配色说明'}).waitFor();
  console.log('PASS 资料修改持久化，重复色号被拦截，新增三色后自动打开第一个新色');
 
- await field(desk,'目标毛利率（%）').fill('27');
- const save=button(desk.locator('.desk-team'),'保存核价草稿');
- await result('ie-quote-source-save',()=>save.click());
+ assert.equal(saves,0);
+ const saved=await result('ie-quote-source-save',async()=>{
+  await margin.fill('26');
+  await margin.fill('27');
+ });
+ assert.equal(saved.input.marginPercent,27);
+ await button(desk,'已保存').waitFor();
+ assert(await margin.evaluate(field=>field===document.activeElement),'自动保存后应能继续输入');
+ assert.equal(saves,1);
+ console.log('PASS 自动保存默认开启，浏览不写入，连续修改毛利率只保存最后一次输入');
  await button(desk,'同步同款成本').click();
  await dialog.getByRole('checkbox',{name:'目标毛利率'}).check();
  await button(dialog,'全部选择').click();
@@ -117,6 +129,7 @@ async function exercise(context){
  await dialog.getByText('核价草稿 v2').waitFor();
  await page.keyboard.press('Escape');
  await dialog.waitFor({state:'hidden'});
+ assert.equal(saves,1);
  console.log('PASS 保存毛利率、多色同步及逐条回读，查看历史版本后可按 Esc 返回');
 
  await button(tabs,'图纸与资料').click();
@@ -136,6 +149,21 @@ async function exercise(context){
  await active('SYN-COPY','C02');
  assert.equal(await field(desk,'目标毛利率（%）').inputValue(),'27');
  console.log('PASS 跨款复制保留成本，管理员删除后不可直接访问，恢复后保留原有资料');
+ await page.route(saveUrl,route=>route.fulfill({status:503,json:{error:'合成保存失败'}}),{times:1});
+ await margin.fill('28');
+ await desk.getByRole('alert').filter({hasText:'合成保存失败'}).waitFor();
+ assert.equal(await margin.inputValue(),'28');
+ await delay(3000);
+ assert.equal(saves,2);
+ await auto.uncheck();
+ await margin.fill('29');
+ await button(desk.locator('.desk-feedback'),'保存核价草稿').waitFor();
+ await delay(3000);
+ assert.equal(saves,2);
+ const manual=await result('ie-quote-source-save',()=>button(desk.locator('.desk-team'),'保存核价草稿').click());
+ assert.equal(manual.input.marginPercent,29);
+ assert.equal(saves,3);
+ console.log('PASS 自动保存失败保留输入且不反复重试，关闭后可手动保存');
  assert.deepEqual(errors,[]);
 }
 let server,browser;

@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {BookOpen,Calculator,Clock3,Database,FileText,FolderOpen,Infinity as Loops,Layers,Plus,Save} from 'lucide-react';
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
@@ -87,10 +87,28 @@ export default function IeDesk(props:DeskProps){
 }
 
 function AutoSave({editor,enabled}:{editor:SourceEditor;enabled:boolean}){
- const {input,dirty,canSave,save,failure}=editor;
+ const {input,dirty,canSave,save,saved,failure}=editor;
+ const resume=useRef<(()=>void)|null>(null);
+ useLayoutEffect(()=>{
+  if(!saved&&!failure)return;
+  resume.current?.();
+  resume.current=null;
+ },[saved,failure]);
  useEffect(()=>{
   if(!enabled||!dirty||!canSave||failure)return;
-  const timer=window.setTimeout(()=>void save(),2500);
+  const timer=window.setTimeout(()=>{
+   // 保存时禁用表单会导致输入框失焦。用户已切换焦点时不抢回。
+   const field=document.activeElement;
+   if((field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement)&&field.closest('.desk-edit')){
+    const {selectionStart,selectionEnd}=field;
+    resume.current=()=>{
+     if(!field.isConnected||document.activeElement!==document.body)return;
+     field.focus({preventScroll:true});
+     if(selectionStart!==null&&selectionEnd!==null)field.setSelectionRange(selectionStart,selectionEnd);
+    };
+   }
+   void save();
+  },2500);
   return ()=>window.clearTimeout(timer);
  },[enabled,dirty,canSave,input,failure,save]);
  return null;
@@ -107,7 +125,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const [tab,setTab]=useState<DeskTab>('home');
  const [modal,setModal]=useState<DeskModal>();
  const [customer,setCustomer]=useState('');
- const [auto,setAuto]=useState(false);
+ const [auto,setAuto]=useState(true);
+ const [composing,setComposing]=useState(false);
  const [curr,setCurrency]=useState<'USD'|'CNY'>();
  const [readRevision,setReadRevision]=useState(revision);
  const [epoch,setEpoch]=useState(0);
@@ -170,7 +189,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
       <button type="button" onClick={()=>tools('engineering')}>工程核价</button>
       {editor&&<button type="button" disabled={saving||auxDirty||!editor.canSave} onClick={()=>void editor.save()}>保存核价草稿</button>}
       {editor&&<><label className="row"><input type="checkbox" checked={auto} disabled={saving} onChange={e=>setAuto(e.target.checked)}/>自动保存</label>
-       <AutoSave editor={editor} enabled={auto&&!saving&&!auxDirty&&!modal&&view==='work'}/></>}
+       <AutoSave editor={editor} enabled={auto&&!saving&&!auxDirty&&!composing&&!modal&&!context?.detail.needsReview&&view==='work'}/></>}
       <button type="button" onClick={reload} disabled={saving}>立即同步</button>
      </div>
     </div></div>
@@ -259,7 +278,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
     description:active.description,editing:editor.editing,edit:editor.edit,preview:()=>setModal('preview'),
     factory:()=>setModal('factory'),openCatalog:()=>change('vendor'),
     currency:curr??editor.input.business?.currency??editor.input.priceOverride?.currency??s.historyPrice?.currency??'USD',setCurrency};
-   return display(<fieldset disabled={saving} aria-busy={saving} className="desk-edit">
+   return display(<fieldset disabled={saving} aria-busy={saving} className="desk-edit"
+    onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} onBlur={()=>setComposing(false)}>
     {s.basisOnly&&<section className="card sp desk-basis">
      <div className="wrap">
       <div><small>{s.customerCode}　/　{active.rfq||s.model}</small><h2>{s.model}　{s.color}　{active.description}</h2></div>
