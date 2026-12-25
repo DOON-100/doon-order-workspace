@@ -1,7 +1,5 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
-import {Download,Plus,Search} from 'lucide-react'
-import {Card} from '@/components/ui/card'
-import {Badge} from '@/components/ui/badge'
+import {Download,Plus} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Dialog,DialogContent,DialogHeader,DialogDescription,DialogTitle,DialogFooter} from '@/components/ui/dialog'
 import {analyze,isUrgentDelivery,orderTypes} from '@/lib/sales-order-entry'
@@ -12,6 +10,7 @@ import {glossaryCsv,glossaryKey,glossaryLabel,parseGlossaryCsv} from '@/lib/sale
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table'
 import {Pager} from './ledger-panels'
 import {dateTime,Empty,Input,request} from './ui'
+import {WorkspaceHistoryCard} from './workspace-history-card'
 import {choices} from './sales-order-entry-header'
 import {SalesEntryPicker} from './sales-order-entry-picker'
 import {saveFile} from './sales-order-entry-image'
@@ -75,14 +74,17 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
       default:return row[field]===''?'—':row[field]
     }
   }
-  return <Card className="soe-section gap-0 border-border py-0">
-    <header><h3>{trash?'销售订单回收站':'历史销售订单'} <Badge variant="secondary">{orders.length} 单</Badge></h3>
-      <span>{trash?'点「恢复」可修改单号，审核通过后回到历史订单。':'审核通过后自动归档，可查看版本、重新下载或复制翻单。'}</span>
-      <div className="row-actions min-w-0"><Button size="sm" disabled={busy} onClick={onNew}><Plus/>新建销售订单</Button></div>
-    </header><div className="row-actions min-w-0 bg-muted px-4.5 py-3">
-      <div className="search w-105 max-w-full"><Search size={15}/><Input className="flex-1" aria-label={'搜索'+title} value={query} placeholder="单号、客户、业务员、图纸号、客款号或审核人" onChange={e=>setQuery(e.target.value)}/></div>
-      <SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>
-    </div><div className="soe-table-scroll soe-preview-scroll" tabIndex={0} role="region" aria-label={title+'列表'}>
+  return <WorkspaceHistoryCard title={trash?'销售订单回收站':'历史销售订单'} countLabel={orders.length+' 单'}
+    description={trash?'点「恢复」可修改单号，审核通过后回到历史订单。':'审核通过后自动归档，可查看版本、重新下载或复制翻单。'}
+    actions={<Button size="sm" disabled={busy} onClick={onNew}><Plus/>新建销售订单</Button>}
+    searchLabel={'搜索'+title} placeholder="单号、客户、业务员、图纸号、客款号或审核人" query={query} onQuery={setQuery}
+    filters={<SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>}
+    regionLabel={title+'列表'}
+    footer={<>
+      {!rows.length&&<Empty title={trash&&!orders.length?'回收站为空':'暂无符合条件的订单'}
+        detail={orders.length?'请调整关键词或筛选条件。':trash?'已作废的订单会显示在这里。':'审核完成的订单会自动归档到这里。'}/>}
+      <Pager count={rows.length} page={current} setPage={setPage}/>
+    </>}>
     <ExcelTable aria-label={title} className="soe-history w-full" filterModel={model}>
       <thead><tr>{historyFields.map(([field,label])=><th key={field}>{label}</th>)}<th data-excel-no-filter="">操作</th></tr></thead>
       <tbody>{rows.slice(current*20,current*20+20).map(row=>{
@@ -96,11 +98,8 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
           </div></td>
         </tr>
       })}</tbody>
-    </ExcelTable></div>
-    {!rows.length&&<Empty title={trash&&!orders.length?'回收站为空':'暂无符合条件的订单'}
-      detail={orders.length?'请调整关键词或筛选条件。':trash?'已作废的订单会显示在这里。':'审核完成的订单会自动归档到这里。'}/>}
-    <Pager count={rows.length} page={current} setPage={setPage}/>
-  </Card>
+    </ExcelTable>
+  </WorkspaceHistoryCard>
 }
 
 export function FrozenOrder({data,changeVersion,download,busy}:{

@@ -24,7 +24,10 @@ export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,option
   if(teamId)headers.set('X-Workspace-Team',teamId);
   return fetch(input,{...init,headers});
  }
- if(!teamId||url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||!isWorkspaceRead(method,url))return workspaceFetch(input,init,options);
+ const quoteWrite=method==='POST'&&['ie-quote-source-save','ie-quote-source-import','ie-quote-price-import','ie-quote-catalog-save','ie-quote-save']
+  .some(action=>url.pathname==='/api/workspace/'+action);
+ if(!teamId||url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||
+    (!quoteWrite&&!isWorkspaceRead(method,url)))return workspaceFetch(input,init,options);
  const headers=new Headers(init?.headers??request?.headers);
  headers.set('X-Workspace-Team',teamId);
  return workspaceFetch(input,{...init,headers},options);

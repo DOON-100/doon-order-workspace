@@ -22,7 +22,11 @@ test('samples keep quantity and explicit project association without private pay
 });
 test('IE quote costs preserve zero and unknowns, current and historical bindings, and reject unsupported team filtering',async()=>{
  const f=await fixture();const result=await f.service.execute('ie-quotes','show',{},'ie1');assert.equal(result.lines.rows[0].materials[0].basePrice,0);assert.equal(result.lines.rows[0].materials[0].usage,null);assert.equal(result.costs.lines.rows[0].productionCost,null);assert.equal(result.costs.lines.rows[0].factoryPriceCny,0);
- assert.equal((await f.service.execute('ie-quotes','version',{},'ie1','1')).record.version,1);assert.equal((await f.service.execute('ie-quotes','history',{},'ie1')).page.total,1);
+ f.data['ie-quote'].quote.lines[0].materials[0].materialCode='SYN-010-L';
+ const prior=await f.service.execute('ie-quotes','version',{},'ie1','1');
+ assert.equal(prior.record.version,1);
+ assert.equal(prior.lines.rows[0].materials[0].materialCode,'SYN-010-L');
+ assert.equal((await f.service.execute('ie-quotes','history',{},'ie1')).page.total,1);
  f.data['ie-quote'].quote.customerAccountId='c2';await assert.rejects(f.service.execute('ie-quotes','version',{},'ie1','1'),{code:'INVALID_RESPONSE'});
  const before=f.calls.length;await assert.rejects(f.service.execute('ie-quotes','list',{team:'t1'}),{code:'INVALID_ARGUMENT'});assert.equal(f.calls.length,before);
 });

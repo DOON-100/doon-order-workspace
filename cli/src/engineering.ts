@@ -44,7 +44,7 @@ export class EngineeringService {
       const selected=action==='version'?object((await read('/api/workspace/ie-quote',{id:id!,version:rawVersion!})).quote):current;
       if(selected.id!==id||selected.customerAccountId!==current.customerAccountId||action==='version'&&selected.version!==Number(rawVersion))return failResponse();
       const lines=collection(selected,'lines').map(l=>({...pick(l,fields('id model customerModel color drawingNo drawingRevision quantityMin quantityMax structureNotes scopeNotes')),
-        materials:collection(l,'materials').map(x=>pick(x,fields('id name specification unit basePrice usage coefficient lossRate lossAdjustmentReason notApplicable notes priceSource'))),
+        materials:collection(l,'materials').map(x=>pick(x,fields('id materialCode name specification unit basePrice usage coefficient lossRate lossAdjustmentReason notApplicable notes priceSource'))),
         processes:collection(l,'processes').map(x=>pick(x,fields('id name parentId sequence standardSeconds basePrice difficulty notApplicable notes priceSource'))),
         outsourcing:collection(l,'outsourcing').map(x=>pick(x,fields('id category name unitPrice notApplicable notes priceSource')))}));
       const costs=object(selected.costs);

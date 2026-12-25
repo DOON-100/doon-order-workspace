@@ -131,7 +131,7 @@ export async function quoteRequestPost(action:string,req:Request,s:State,m:Membe
   return persist(s,m,{...next,attachmentIds:r.attachmentIds.filter(id=>id!==attachmentId)},r,'移除需求附件引用（保留原件）',input.token,memo.hash);
  }
  if(action==='quote-request-submit'){
-  editable(s,m,r);const engineer=availableQuoteEngineer(s);if(!engineer)throw new AppError('请管理员在 IE 工程报价中核对工程师账号绑定；接收人必须有效且具有工程报价填写权限，不能是只读账号。',409);
+  editable(s,m,r);const engineer=availableQuoteEngineer(s);if(!engineer)throw new AppError('请管理员在“报价工作台 → 角色配置”中核对工程师账号绑定；接收人必须有效且具有工程报价填写权限，不能是只读账号。',409);
   if(!r.requirementText&&!r.attachmentIds.length&&!r.lines.some(l=>l.model||l.customerModel||l.requirements))throw new AppError('请填写款式需求、粘贴客户要求或上传附件后再发送。');
   return persist(s,m,{...next,status:'submitted',assigneeId:engineer.id,assigneeName:engineer.name,submittedAt:at},r,'发送报价需求给 IE 工程师',input.token,memo.hash);
  }

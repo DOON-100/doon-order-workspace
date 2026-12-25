@@ -8,7 +8,7 @@ export const domainCases = {
   materials: ['acetate-bom', 'acetate-materials'],
   purchasing: ['purchase', 'kingdee-pending', 'kingdee-readonly'],
   quotes: [
-    'ie-quote-editor-access', 'ie-quote-calculation', 'ie-material-checklist', 'ie-quote-manual',
+    'ie-quote-source', 'ie-quote-editor-access', 'ie-quote-calculation', 'ie-material-checklist', 'ie-quote-manual',
     'ie-quote-attachment-handoff', 'customer-quote-ie', 'ie-quote-workbook-api', 'ie-quote-change-log',
     'ie-quote-grid', 'ie-material-names', 'ie-quote-notification',
   ],

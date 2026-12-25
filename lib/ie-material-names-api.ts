@@ -7,7 +7,7 @@ import {ieMaterialNameCatalog,latestIeMaterialNameCatalog,searchIeMaterialNames,
 
 export function ieMaterialNamesGet(action:string,url:URL,s:State,m:Member):Response|null{
  if(action!=='ie-material-names')return null;
- if(!canUseIeQuotes(s,m))throw new AppError('没有 IE 工程报价权限。',403);
+ if(!canUseIeQuotes(s,m))throw new AppError('没有报价工作台访问权限。',403);
  const catalog=latestIeMaterialNameCatalog(s),query=url.searchParams.get('q')||'',kind=url.searchParams.get('kind')||'raw';if(query.length>100)throw new AppError('查询名称不能超过100字。');
  if(!['raw','part'].includes(kind))throw new AppError('名称查询类型无效。');
  const rawOffset=url.searchParams.get('offset')||'0',rawLimit=url.searchParams.get('limit'),offset=Number(rawOffset),limit=rawLimit===null?2000:Number(rawLimit);

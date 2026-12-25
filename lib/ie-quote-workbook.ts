@@ -1,7 +1,7 @@
 import {sha256Hex} from './sha256';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import type { IeQuote } from './ie-quotes';
-import { calculateIeQuote, ieCalculationVersion, ieCostMultiply, ieCostSum, ieCostRoundCents, ieAdjustmentTargets, ieIndirectCosts, type IeLineAdjustmentKey, type IeFormulaVersion } from './ie-quote-calculation';
+import type { IeQuote, IeQuoteCosts } from './ie-quotes';
+import { calculateIeQuote, ieQuoteCostsForRead, ieCalculationVersion, ieCostMultiply, ieCostSum, ieCostRoundCents, ieAdjustmentTargets, ieIndirectCosts, type IeLineAdjustmentKey, type IeFormulaVersion } from './ie-quote-calculation';
 
 export const IE_TEMPLATE_MAX_BYTES = 12 * 1024 * 1024;
 const MAX_INFLATED_BYTES = 80 * 1024 * 1024;
@@ -558,14 +558,35 @@ function genericDraftTemplate(quote: IeQuote,offlineConfirmed=false) {
   return { entries, mappings };
 }
 
-type IeEditableWorkbookOptions = { issues: string[]; purpose?: 'draft' | 'internal'; offlineConfirmation?:{evidence:string;recordedAt:string;recordedBy:string;attachmentSha256:string;contentSha256:string}|null; template?: { bytes: Uint8Array; expectedSha256: string; sheetBindings: { sheetName: string; lineId: string }[] } };
+export type IeWorkbookTemplate = { bytes: Uint8Array; expectedSha256: string; sheetBindings: { sheetName: string; lineId: string }[] };
+type IeEditableWorkbookOptions = {
+  issues: string[];
+  offlineConfirmation?: { evidence: string; recordedAt: string; recordedBy: string; attachmentSha256: string; contentSha256: string } | null;
+  template?: IeWorkbookTemplate;
+};
+type IeInternalWorkbookOptions = IeEditableWorkbookOptions & { template: IeWorkbookTemplate };
 
-export async function exportIeQuoteInternalWorkbook(quote: IeQuote, options: IeEditableWorkbookOptions & { template: NonNullable<IeEditableWorkbookOptions['template']> }) {
-  if (options.issues.length || calculateIeQuote(quote).adjustmentCells.some(c => c.stale)) fail('内部报价导出前请补全并核对所有明细和人工调整', 'IE_EXPORT_INPUT');
-  return exportIeQuoteDraftWorkbook(quote, { ...options, purpose: 'internal' });
+// 仅用于服务端按版本读取的报价。核验和填表绑定同一份快照，导出选项不接收外部金额。
+export function prepareSavedIeQuoteWorkbook(quote: IeQuote) {
+  const costs = ieQuoteCostsForRead(quote);
+  return {
+    costs,
+    exportDraft: (options: IeEditableWorkbookOptions) => renderIeQuoteWorkbook(quote, costs, options, 'draft'),
+    exportInternal: (options: IeInternalWorkbookOptions) => renderIeQuoteWorkbook(quote, costs, options, 'internal'),
+  };
+}
+
+export async function exportIeQuoteInternalWorkbook(quote: IeQuote, options: IeInternalWorkbookOptions) {
+  return renderIeQuoteWorkbook(quote, calculateIeQuote(quote), options, 'internal');
 }
 
 export async function exportIeQuoteDraftWorkbook(quote: IeQuote, options: IeEditableWorkbookOptions) {
+  return renderIeQuoteWorkbook(quote, calculateIeQuote(quote), options, 'draft');
+}
+
+async function renderIeQuoteWorkbook(quote: IeQuote, costs: IeQuoteCosts, options: IeEditableWorkbookOptions, purpose: 'draft' | 'internal') {
+  const internal = purpose === 'internal';
+  if (internal && (options.issues.length || costs.adjustmentCells.some(c => c.stale))) fail('内部报价导出前请补全并核对所有明细和人工调整', 'IE_EXPORT_INPUT');
   let entries: WorkbookEntries, mappings: { sheetName: string; lineId: string; path: string }[];
   if (options.template) {
     const inspected = await checkedTemplate(options.template.bytes, options.template.expectedSha256);
@@ -574,7 +595,7 @@ export async function exportIeQuoteDraftWorkbook(quote: IeQuote, options: IeEdit
     mappings = binding.map(b => { const sheet = inspected.inspection.sheets.find(s=>s.name===b.sheetName), line = quote.lines.find(l=>l.id===b.lineId); if (!sheet || !line || identity(sheet.customerCode)!==identity(quote.customerCode) || identity(sheet.model)!==identity(line.model)) fail('草稿模板的客户、款式绑定不一致', 'IE_TEMPLATE_BINDING'); return {...b,path:sheet.path}; });
     entries = inspected.entries;
   } else ({ entries, mappings } = genericDraftTemplate(quote,!!options.offlineConfirmation));
-  const internal=options.purpose==='internal', formulaVersion=ieCalculationVersion(quote), excel=formulaVersion!=='ie-cost-v2-line-loss', sourceExcel=formulaVersion==='ie-cost-v6-source-excel', checklist=formulaVersion==='ie-cost-v5-material-checklist', costs=calculateIeQuote(quote);
+  const formulaVersion=costs.formulaVersion, excel=formulaVersion!=='ie-cost-v2-line-loss', sourceExcel=formulaVersion==='ie-cost-v6-source-excel', checklist=formulaVersion==='ie-cost-v5-material-checklist';
   const materialRows: GridRow[] = [['款式行编号','款式','材料名称','规格','单位（可选）','未税基价','用量','系数','本项总损耗率','材料金额（公式）','损耗金额（公式）','不适用=1 / 适用=0','备注','额外损耗原因','价格依据','正常损耗率','额外百分点','自动材料金额（公式）']];
   const processRows: GridRow[] = [['款式行编号','款式','直接人工工艺 / 工序名称','上级工序编号','顺序','工价基价','难度系数','人工金额 / 副（公式）','标准秒数（可选）','不适用=1 / 适用=0','备注','价格依据','用量 / 次数（每副）']];
   const outsourceHeader: GridRow=['款式行编号','款式','类别','工序 / 电镀名称','未税单价','不适用=1 / 适用=0','金额 / 副（公式）','备注','价格依据','具体部位','用量 / 次数（每副）'];

@@ -1,9 +1,9 @@
-import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,readStateIndexToken,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount} from './customer-quote-access';
 import {canFillIeQuote,canReadIeQuote,ieQuotePolicy,iePolicyMember,isIeApprover} from './ie-quote-access';
 import {ieTemplateStatus} from './ie-quote-template';
 import {ieAttachmentIssues,publicIeAttachments,type IeAttachmentRef} from './ie-quote-attachments';
-import {calculateIeQuote,ieAdjustmentTargets} from './ie-quote-calculation';
+import {calculateIeQuote,ieAdjustmentTargets,ieQuoteCostsForRead} from './ie-quote-calculation';
 import {ieHandoffFields} from './ie-quote-handoffs';
 import {validateIeMaterialNameReferences} from './ie-material-names';
 import type {IeCatalogMetadata} from './ie-price-catalog';
@@ -21,18 +21,37 @@ export type IeQuote=Entity & IeQuoteFields & {kind:'ie_quote';version:number;rev
 export type IeQuoteRevision=Entity & {kind:'ie_quote_revision';quoteId:string;version:number;revision:number;action:string;updatedAt:string;updatedBy:string;snapshot:IeQuote};
 export type IeQuoteCosts=ReturnType<typeof calculateIeQuote>;
 export function currentIeQuote(s:State,id:string){return recordOfKind<IeQuote>(s,'ie_quote',id);}
+function buildRevisionIndex(s:State){
+ const history=new Map<string,IeQuoteRevision[]>(),released=new Map<string,IeQuoteRevision>();
+ for(const row of all(s,'ie_quote_revision') as IeQuoteRevision[]){
+  const rows=history.get(row.quoteId);
+  if(rows)rows.push(row);else history.set(row.quoteId,[row]);
+  const previous=released.get(row.quoteId);
+  if(row.snapshot?.status==='released'&&(!previous||row.version>previous.version))released.set(row.quoteId,row);
+ }
+ return {history,released};
+}
+const revisionIndexes=new WeakMap<object,ReturnType<typeof buildRevisionIndex>>();
+function revisionIndex(s:State){
+ const token=readStateIndexToken(s);
+ if(!token)return buildRevisionIndex(s);
+ let index=revisionIndexes.get(token);
+ if(!index){index=buildRevisionIndex(s);revisionIndexes.set(token,index);}
+ return index;
+}
+function revisions(s:State,id:string){return revisionIndex(s).history.get(id)||[];}
 export function releasedIeSnapshot(s:State,id:string,version:number):IeQuote|null{
- const rows=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===id&&r.version===version&&r.snapshot?.status==='released');
+ const rows=revisions(s,id).filter(r=>r.version===version&&r.snapshot?.status==='released');
  if(rows.length!==1)return null;const q=rows[0].snapshot;return q.id===id&&q.version===version?q:null;
 }
 export const findReleasedIeVersion=releasedIeSnapshot;
-export function latestReleasedIeVersion(s:State,id:string){return (all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===id&&r.snapshot?.status==='released').sort((a,b)=>b.version-a.version)[0]?.snapshot||null;}
+export function latestReleasedIeVersion(s:State,id:string){return revisionIndex(s).released.get(id)?.snapshot||null;}
 export function ieQuoteVersion(s:State,id:string,version?:number):IeQuote|null{
  const q=currentIeQuote(s,id);if(!q)return null;if(!version||version===q.version)return q;
- const rows=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===id&&r.version===version);return rows.length===1?rows[0].snapshot:null;
+ const rows=revisions(s,id).filter(r=>r.version===version);return rows.length===1?rows[0].snapshot:null;
 }
 export function ieQuotePreparedByIds(s:State,q:Pick<IeQuote,'id'|'version'|'preparedByIds'|'createdById'>,actorId=''){
- const history=(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===q.id&&r.version<=q.version&&r.snapshot?.id===q.id);
+ const history=revisions(s,q.id).filter(r=>r.version<=q.version&&r.snapshot?.id===q.id);
  return [...new Set([q.createdById,...(q.preparedByIds||[]),...history.flatMap(r=>[r.snapshot.createdById,...(r.snapshot.preparedByIds||[])]),actorId].filter(id=>typeof id==='string'&&!!id))];
 }
 export function ieQuoteReviewRouting(s:State,q:Pick<IeQuote,'id'|'version'|'preparedByIds'|'createdById'>,actorId=''){
@@ -42,10 +61,10 @@ export function ieQuoteReviewRouting(s:State,q:Pick<IeQuote,'id'|'version'|'prep
  return {preparedByIds,reviewer,reason:reviewer?'':'杨德周、曲艳红均已参与本笔报价填报，不能审核同一笔报价。请管理员安排未参与填报的独立复核人后再提交；历史参与记录不能清除。'};
 }
 export function canReviewIeQuote(s:State,m:Member,q:IeQuote){return isIeApprover(s,m)&&q.status==='submitted'&&q.requiredReviewMemberId===m.id&&!ieQuotePreparedByIds(s,q).includes(m.id);}
-export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttachmentRef[];costs?:{formulaVersion?:string}},ownId=''){
+export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttachmentRef[];costs?:{formulaVersion?:string}},ownId='',costs:IeQuoteCosts=calculateIeQuote(q)){
  const issues:string[]=ieAttachmentIssues(s,q,ownId),need=(condition:unknown,message:string)=>{if(!condition)issues.push(message);};
  const nameReferenceIssue=validateIeMaterialNameReferences(s,q);if(nameReferenceIssue)issues.push(nameReferenceIssue);
- const costs=calculateIeQuote(q),sourceExcel=costs.formulaVersion==='ie-cost-v6-source-excel',checklist=sourceExcel||costs.formulaVersion==='ie-cost-v5-material-checklist',manualCells=new Map(costs.adjustmentCells.filter(c=>c.applied).map(c=>[c.target,c]));
+ const sourceExcel=costs.formulaVersion==='ie-cost-v6-source-excel',checklist=sourceExcel||costs.formulaVersion==='ie-cost-v5-material-checklist',manualCells=new Map(costs.adjustmentCells.filter(c=>c.applied).map(c=>[c.target,c]));
  for(const c of costs.adjustmentCells)if(c.stale)issues.push(c.label+'：计算依据已变动，须重新确认人工调整或恢复自动计算');
  const account=recordOfKind(s,'customer_account',q.customerAccountId);need(account?.active,'客户档案不存在或已停用');
  need(q.quoteNo,'填写工程报价编号');need(q.quoteDate,'填写报价日期');need(q.validUntil,'填写报价有效期');need(!q.validUntil||!q.quoteDate||q.validUntil>=q.quoteDate,'有效期不能早于报价日期');need(q.batchId,'填写客户报价批次编号，用于跨款共用模具计费');
@@ -61,6 +80,7 @@ export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttac
   l.outsourcing.forEach((r,i)=>{need(r.name,prefix+`外发 ${i+1} 名称为空`);if(r.notApplicable){need(r.notes,prefix+`外发 ${i+1} 不适用须说明`);return;}const adjusted=manualCells.get(ieAdjustmentTargets.outsourcing(l.id,r.id));need(adjusted||r.unitPrice!==null&&r.usage!==null,prefix+`外发 ${i+1} 未税单价 / 用量缺失`);need(r.priceSource||adjusted?.adjustment?.reason,prefix+`外发 ${i+1} 价格依据缺失`);});
  });
  const lineIds=new Set(q.lines.map(l=>l.id)),used=new Set<string>();
+ let otherCharges:Map<string,IeQuote>|undefined;
  for(const t of q.tooling){
   need(t.name,'一次性费用名称缺失');need(t.lineIds.length&&t.lineIds.every(id=>lineIds.has(id))&&new Set(t.lineIds).size===t.lineIds.length,'一次性费用须关联有效且不重复的款式');
   if(t.chargeMode==='not_applicable'){need(t.notes,'不适用的一次性费用须说明原因');continue;}
@@ -68,7 +88,18 @@ export function ieQuoteIssues(s:State,q:IeQuoteFields & {attachmentRefs?:IeAttac
   const registry=all(s,'ie_quote_tooling').find(r=>r.id===t.toolingId&&r.customerAccountId===q.customerAccountId) as IeTooling|undefined;need(registry,'先选择该客户的有效模具 / 一次性费用登记编号');
   if(t.chargeMode==='charge'){
    need(t.amount!==null&&t.amount>0,'单独收费金额须为正数');need(registry?.chargeStatus!=='collected','此模具已有收费凭证，请选择已收费，不能再次收费');
-   const duplicate=(all(s,'ie_quote') as IeQuote[]).flatMap(other=>[other.status==='submitted'?other:null,latestReleasedIeVersion(s,other.id)]).find(other=>other&&other.id!==ownId&&other.customerAccountId===q.customerAccountId&&other.tooling.some(r=>r.toolingId===t.toolingId&&r.chargeMode==='charge'));
+   if(!otherCharges){
+    otherCharges=new Map();
+    const {released}=revisionIndex(s);
+    for(const other of all(s,'ie_quote') as IeQuote[]){
+     if(other.id===ownId)continue;
+     for(const source of [other.status==='submitted'?other:null,released.get(other.id)?.snapshot]){
+      if(!source||source.customerAccountId!==q.customerAccountId)continue;
+      for(const fee of source.tooling)if(fee.chargeMode==='charge'&&!otherCharges.has(fee.toolingId))otherCharges.set(fee.toolingId,source);
+     }
+    }
+   }
+   const duplicate=otherCharges.get(t.toolingId);
    need(!duplicate,`同客户模具已在 ${duplicate?.quoteNo||''} 单独计费，请引用关联收费版本，不能通过更换批次重复列费`);
   }else if(t.chargeMode==='already_charged')need(registry?.chargeStatus==='collected'&&registry.evidence,'已收费必须已有授权审核人登记的实际收费凭证');
   else {
@@ -84,9 +115,9 @@ export function publicIeQuote(s:State,m:Member,q:IeQuote){
  const current=currentIeQuote(s,q.id),latest=current?.version===q.version,editable=latest&&['draft','returned'].includes(q.status)&&canFillIeQuote(s,m);
  const routing=ieQuoteReviewRouting(s,q,m.id),submissionBlockReason=editable?routing.reason:'';
  const account=recordOfKind<CustomerAccount>(s,'customer_account',q.customerAccountId);
- const templateStatus=ieTemplateStatus(s,m,q),issues=ieQuoteIssues(s,q,q.id),costs=calculateIeQuote(q);
+ const templateStatus=ieTemplateStatus(s,m,q),costs=ieQuoteCostsForRead(q),issues=ieQuoteIssues(s,q,q.id,costs);
  const offlineConfirmation=activeIeOfflineConfirmation(s,q),warnings=offlineConfirmation?costs.warnings.map(warning=>warning==='已按原 Excel 公式生成工程报价，仍待 IE 工程师审核和修改；计算结果不表示已复核或已释放。'?'工程主管已在线下确认；本记录为当前版本确认依据登记，不是线上复核签名。':warning):costs.warnings;
- return {...q,...ieHandoffFields(s,m,q),offlineConfirmation:publicIeOfflineConfirmation(offlineConfirmation),offlineConfirmationAttachments:publicIeOfflineSourceAttachments(s,q),canRegisterOfflineConfirmation:!!latest&&canRegisterIeOfflineConfirmation(s,m,q),attachments:publicIeAttachments(s,q),costs,warnings,issues,...(editable&&q.materialPricingMode!=='checklist'?{checklistIssues:ieQuoteIssues(s,{...q,materialPricingMode:'checklist',costs:undefined},q.id)}:{}),templateStatus,canExportDraftWorkbook:canReadIeQuote(s,m,q),canExportWorkbook:templateStatus.verified&&!issues.length,canEdit:!!editable,canSubmit:!!editable&&!!routing.reviewer,nextReviewMemberId:editable?routing.reviewer?.id||'':'',submissionBlockReason,canReview:!!latest&&canReviewIeQuote(s,m,q),canRevise:!!latest&&q.status==='released'&&canFillIeQuote(s,m),canExport:canReadIeQuote(s,m,q),canHandoff:q.status==='released'&&!!account&&canMaintainCustomerQuoteAccount(s,m,account),
- history:(all(s,'ie_quote_revision') as IeQuoteRevision[]).filter(r=>r.quoteId===q.id&&canReadIeQuote(s,m,r.snapshot)).sort((a,b)=>b.version-a.version).map(({version,revision,action,updatedAt,updatedBy,snapshot})=>({version,revision,action,updatedAt,updatedBy,status:snapshot.status})),
+ return {...q,...ieHandoffFields(s,m,q),offlineConfirmation:publicIeOfflineConfirmation(offlineConfirmation),offlineConfirmationAttachments:publicIeOfflineSourceAttachments(s,q),canRegisterOfflineConfirmation:!!latest&&canRegisterIeOfflineConfirmation(s,m,q),attachments:publicIeAttachments(s,q),costs,warnings,issues,...(editable&&q.materialPricingMode!=='checklist'?{checklistIssues:costs.formulaVersion==='ie-cost-v6-source-excel'?issues:ieQuoteIssues(s,{...q,materialPricingMode:'checklist',costs:undefined},q.id)}:{}),templateStatus,canExportDraftWorkbook:canReadIeQuote(s,m,q),canExportWorkbook:templateStatus.verified&&!issues.length,canEdit:!!editable,canSubmit:!!editable&&!!routing.reviewer,nextReviewMemberId:editable?routing.reviewer?.id||'':'',submissionBlockReason,canReview:!!latest&&canReviewIeQuote(s,m,q),canRevise:!!latest&&q.status==='released'&&canFillIeQuote(s,m),canExport:canReadIeQuote(s,m,q),canHandoff:q.status==='released'&&!!account&&canMaintainCustomerQuoteAccount(s,m,account),
+ history:revisions(s,q.id).filter(r=>canReadIeQuote(s,m,r.snapshot)).sort((a,b)=>b.version-a.version).map(({version,revision,action,updatedAt,updatedBy,snapshot})=>({version,revision,action,updatedAt,updatedBy,status:snapshot.status})),
  };
 }

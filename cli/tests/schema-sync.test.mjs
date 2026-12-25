@@ -48,6 +48,28 @@ test('IE forms keep the Excel formula inputs and omit unrelated file metadata', 
   assert.throws(() => validateWriteInput({...sourceFormula, resultBasis:'guess'}, formula.properties), {code:'INVALID_INPUT'});
 });
 
+test('IE note-only edits keep material codes, supplier snapshots and legacy rows intact', async () => {
+  const legacy = {id:'m1',basePrice:0,usage:null,coefficient:1,notApplicable:false};
+  const offer = {...legacy,id:'m2',materialCode:'SYN-010-L',unit:'件',basePrice:1.234567,
+    catalogId:'catalog',catalogVersion:3,priceSource:'synthetic'};
+  const materials = [legacy, offer, {...legacy,id:'m3',materialCode:'00123'}];
+  const lines = [{id:'l1',quantityMin:100,quantityMax:null,materials,processes:[],outsourcing:[]}];
+  let quote = {id:'q',version:2,customerAccountId:'c',exchangeRateCnyPerUsd:null,notes:'old',lines,tooling:[]};
+  const {service,input,calls} = await fixture(QuoteWriteService, (_url,init) => {
+    if (init.method === 'POST') quote = {...JSON.parse(init.body),version:3};
+    return {ok:true,quote};
+  });
+  assert.deepEqual((await service.form('ie','q')).record.lines,lines);
+  const {record} = await service.save('ie',await input({id:'q',notes:'updated'}),'2');
+  assert.deepEqual(calls.map(c=>c.init.method),['GET','GET','POST','GET']);
+  const posted = JSON.parse(calls[2].init.body);
+  assert.equal(posted.notes,'updated');
+  assert.deepEqual(posted.lines,lines);
+  assert.deepEqual(record.lines,lines);
+  const fields = service.schema('ie').fields.lines.items.properties.materials.items.properties;
+  assert.throws(()=>validateWriteInput({...legacy,materialCode:'x'.repeat(241)},fields),{code:'INVALID_INPUT'});
+});
+
 test('drawing fields accept single or multiple people and only return the authorized roster', async () => {
   const assignees = [{id:'a',name:'A'}, {id:'b',name:'B'}];
   const row = {id:'d',version:3,assignees,assignee:'A、B'};

@@ -8,7 +8,16 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  const source=rawRecords().find(q=>q.kind==='ie_quote'&&q.quoteNo==='IE-CATALOG');
  const keys=['customerAccountId','quoteNo','quoteDate','validUntil','batchId','exchangeRateCnyPerUsd','exchangeRateDate','exchangeRateSource','notes','lines','tooling','manualAdjustments'];
  const fields=q=>Object.fromEntries([...keys,'id','version'].filter(k=>q[k]!==undefined).map(k=>[k,structuredClone(q[k])]));
- const fresh=name=>{const input=fields(source);delete input.id;delete input.version;input.quoteNo=name;return input;};
+ const historicalCopy=name=>{const input=fields(source);delete input.id;delete input.version;input.quoteNo=name;return input;};
+ const obsolete=historicalCopy('IE-STALE-PRICE');
+ const price=rawRecords().find(r=>r.kind==='ie_quote_catalog'&&r.id===obsolete.lines[0].materials[0].catalogId);
+ assert(price.version>obsolete.lines[0].materials[0].catalogVersion);
+ assert.equal((await call('ie-quote-save',obsolete,e)).status,400,'新建报价不得直接引用已被替代的版本');
+ const fresh=name=>{
+  const input=historicalCopy(name);
+  Object.assign(input.lines[0].materials[0],{basePrice:price.basePrice,catalogVersion:price.version,priceSource:price.priceSource});
+  return input;
+ };
  const decision=(q,kind='approve')=>({id:q.id,version:q.version,decision:kind,reason:'合成独立审核验证'});
  const revisionSnapshot=q=>JSON.stringify(rawRecords().find(s=>s.kind==='ie_quote_revision'&&s.quoteId===q.id&&s.version===q.version));
  const taskPath='ie-quotes?scope=tasks';

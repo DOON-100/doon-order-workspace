@@ -88,7 +88,7 @@ let revision:number|undefined;
 export function setWorkspaceReadRevision(next:number){if(revision!==undefined&&revision!==next)workspaceReadQueue.invalidate();revision=next;}
 
 export function isWorkspaceRead(method:string,url:URL){
- return method==='GET'||method==='POST'&&url.pathname==='/api/workspace/customer-directory-page';
+ return method==='GET'||method==='POST'&&['/api/workspace/customer-directory-page','/api/workspace/ie-quote-preview','/api/workspace/ie-quote-source-preview','/api/workspace/ie-quote-price-lookup'].includes(url.pathname);
 }
 
 export function workspaceFetch(input:RequestInfo|URL,init?:RequestInit,options?:{background?:boolean;unscoped?:boolean}):Promise<Response>{

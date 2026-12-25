@@ -11,7 +11,7 @@ export const suites = {
   materials: ['run-domain materials'],
   projects: ['run-domain projects', 'customer-project-followup-cases', 'customer-project-list-filters', 'customer-project-list-filters-ui', 'customer-project-navigation', 'customer-project-personal', 'customer-project-trash-workflow', 'customer-project-attachment-preview-ui', 'customer-project-attachment-upload-ui'],
   engineering: ['run-domain engineering', 'drawing-deadline', 'original-file-preview-dialog', 'pdf-original-preview'],
-  quotes: ['run-ie', 'customer-quote-template-cases', 'customer-quote-write-grants', 'customer-service-quote-readonly', 'quote-request-cases', 'ie-quote-selection', 'ie-source-formula', 'customer-price-archive-ui'],
+  quotes: ['run-ie', 'ie-supplier-lookup', 'customer-quote-template-cases', 'customer-quote-write-grants', 'customer-service-quote-readonly', 'quote-request-cases', 'ie-quote-selection', 'ie-source-formula', 'customer-price-archive-ui'],
   suppliers: ['supplier-import', 'supplier-operations', 'supplier-workspace', 'supplier-workspace-preservation', 'kingdee-supplier-catalog', 'kingdee-supplier-catalog-ui'],
   service: ['service-order-customer-keys', 'customer-directory', 'customer-master-scope', 'customer-workflow-tasks-ui', 'customer-workflow', 'customer-workflow-json', 'customer-workflow-quote-files', 'customer-workflow-tasks', 'unified-communication'],
   collaboration: ['business-followup', 'handoff-business', 'handoff-audit-isolation', 'project-collaboration-ui'],

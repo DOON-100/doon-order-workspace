@@ -105,7 +105,7 @@ async function handle(req,res){
   const url=new URL(req.url,endpoint.origin);if(url.origin!==endpoint.origin)fail('访问地址未获授权。',403);if(!['GET','POST','HEAD'].includes(req.method))fail('不支持的请求方法。',405);
   if(url.pathname.startsWith('/api/')||url.pathname==='/health')auditPath=url.pathname;
   if(req.method==='POST'&&req.headers.origin!==url.origin)fail('不允许跨站提交，请刷新登录页面。',403);
-  const workspaceWrite=req.method==='POST'&&url.pathname!=='/api/workspace/customer-directory-page';
+  const workspaceWrite=req.method==='POST'&&!['/api/workspace/customer-directory-page','/api/workspace/ie-quote-preview','/api/workspace/ie-quote-source-preview','/api/workspace/ie-quote-price-lookup'].includes(url.pathname);
   if(reviewMode&&workspaceWrite&&!['/api/auth/login','/api/auth/logout','/api/workspace/enroll'].includes(url.pathname))fail(reviewMessage,403);
   if(reviewMode&&url.pathname.startsWith('/api/auth/')&&!['/api/auth/session','/api/auth/login','/api/auth/logout','/api/auth/maintenance','/api/auth/accounts','/api/auth/history'].includes(url.pathname))fail(reviewMessage,403);
   if(supplierOnly){

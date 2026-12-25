@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {all,type Entity,type State} from './domain';
+import {all,recordOfKind,type Entity,type State} from './domain';
 
 const id=z.string().trim().min(1).max(120);
 export const ieMaterialNameReference=z.object({catalogId:id,catalogVersion:z.number().int().positive(),entryId:id,nameUsage:z.literal('part-v1').optional()}).strict();
@@ -39,9 +39,17 @@ export function searchIeMaterialParts(catalog:IeMaterialNameCatalogRecord|null,q
  return {items:matches.slice(0,limit).map(({entry})=>entry),total:matches.length};
 }
 export function validateIeMaterialNameReferences(s:State,fields:{lines:{materials:{name:string;nameReference?:IeMaterialNameReference}[]}[]}):string|null{
+ const catalogs=new Map<string,{version:number;names:Map<string,string>}>();
  for(const line of fields.lines)for(const material of line.materials){const ref=material.nameReference;if(!ref)continue;
-  const catalog=all(s,'ie_material_name_catalog').find(r=>r.id===ref.catalogId&&r.version===ref.catalogVersion) as IeMaterialNameCatalogRecord|undefined;
-  const entry=catalog?.catalog.entries.find(e=>e.id===ref.entryId);
-  if(!entry||(ref.nameUsage==='part-v1'?materialPartName(entry.name):entry.name)!==material.name)return '材料名称与所选资料版本不一致，请重新选用名称；手工改名时须清除资料引用。';
+  let index=catalogs.get(ref.catalogId);
+  if(!index){
+   const catalog=recordOfKind<IeMaterialNameCatalogRecord>(s,'ie_material_name_catalog',ref.catalogId);
+   if(catalog){
+    index={version:catalog.version,names:new Map(catalog.catalog.entries.map(entry=>[entry.id,entry.name]))};
+    catalogs.set(ref.catalogId,index);
+   }
+  }
+  const name=index?.version===ref.catalogVersion?index.names.get(ref.entryId):undefined;
+  if(name===undefined||(ref.nameUsage==='part-v1'?materialPartName(name):name)!==material.name)return '材料名称与所选资料版本不一致，请重新选用名称；手工改名时须清除资料引用。';
  }return null;
 }

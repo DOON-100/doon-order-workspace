@@ -32,7 +32,12 @@ import {all,countPreviewRows,indexReadState,recordById,allowedFields,broad,reads
 import {makeWorkbook,openWorkbook,previewOrders,previewReports,sha,sheetRows,suggestMapping,isOriginalLedger,detectHeader} from '@/lib/workbooks';
 import {canSeeSupplierPrice} from '@/lib/suppliers';
 import {customerQuoteGet,customerQuotePost} from '@/lib/customer-quote-api';
-import {ieQuoteGet,ieQuotePost,ieQuoteTasks} from '@/lib/ie-quote-api';
+import {ieQuoteGet,ieQuotePost,ieQuoteTasks,previewIeDraft} from '@/lib/ie-quote-api';
+import {ieQuoteLibrary,ieQuoteLibraryKinds} from '@/lib/ie-quote-library-api';
+import {importIeQuoteSources} from '@/lib/ie-quote-source-import';
+import {supplierPriceLookup} from '@/lib/ie-supplier-price-api';
+import {importSupplierPrices} from '@/lib/ie-supplier-price-import';
+import {ieQuoteSources,previewIeQuoteSource,saveIeQuoteSource} from '@/lib/ie-quote-source-api';
 import {ieMaterialNamesGet,ieMaterialNamesPost} from '@/lib/ie-material-names-api';
 import {acetateMaterialsGet,acetateMaterialsPost} from '@/lib/acetate-materials-api';
 import {acetateBomGet,acetateBomPost} from '@/lib/acetate-bom-api';
@@ -328,7 +333,7 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const materialNames=ieMaterialNamesGet(action,url,s,m);if(materialNames)return materialNames;
  const materialLibrary=await acetateMaterialsGet(action,req,s,m);if(materialLibrary)return materialLibrary;
  const acetate=acetateBomGet(action,url,s,m);if(acetate)return acetate;
- const ieQuotation=await ieQuoteGet(action,url,s,m);if(ieQuotation)return ieQuotation;
+ const ieQuotation=await ieQuoteGet(action,url,s,m,req);if(ieQuotation)return ieQuotation;
  const quotation=await customerQuoteGet(action,req,s,m);if(quotation)return quotation;
  const service=await serviceWorkspaceGet(action,req,s,m);if(service)return service;
  const operation=await operationGet(action,req,s,m);if(operation)return operation;
@@ -359,6 +364,16 @@ export async function GET(req:Request,ctx:Context){try{
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
  if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
+ if(action==='ie-quote-library'){
+  const kinds=ieQuoteLibraryKinds(req,team?teamDirectoryReadKinds:directoryContextReadKinds);
+  return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteLibrary(req,s,m));
+ }
+ if(action==='ie-quote-sources'){
+  const directory=team?teamDirectoryReadKinds:directoryContextReadKinds;
+  const kinds=[...directory,'ie_quote','ie_quote_source_draft'];
+  if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source');
+  return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m));
+ }
  if(action==='drawing-todos'){
   return await readAtWorkspaceRevision(()=>snapshot(team?teamDirectoryReadKinds:['member']),(s,m)=>drawingTodos(req,s,m));
  }
@@ -432,6 +447,40 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ if(action==='ie-quote-price-lookup'||action==='ie-quote-price-import'){
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const kinds=[...directory,'ie_quote_catalog'];
+  if(action==='ie-quote-price-lookup'){
+   const input:unknown=await req.json().catch(()=>null);
+   return await readAtWorkspaceRevision(()=>snapshot(kinds),async(s,m)=>supplierPriceLookup(req,s,m,input));
+  }
+  const s=await snapshot(kinds);
+  return await importSupplierPrices(req,s,await actor(s));
+ }
+ if(action==='ie-quote-source-import'){
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const s=await snapshot([...directory,'ie_quote_source']);
+  return await importIeQuoteSources(req,s,await actor(s));
+ }
+ if(action==='ie-quote-source-save'){
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const s=await snapshot([...directory,'ie_quote','ie_quote_source_draft','ie_quote_catalog','ie_quote_catalog_revision']);
+  return await saveIeQuoteSource(req,s,await actor(s));
+ }
+ if(action==='ie-quote-source-preview'){
+  const input:unknown=await req.json().catch(()=>{throw new AppError('来源试算输入格式无效。');});
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  return await readAtWorkspaceRevision(()=>snapshot(directory),(s,m)=>previewIeQuoteSource(req,s,m,input));
+ }
+ if(action==='ie-quote-preview'){
+  const input:unknown=await req.json().catch(()=>{throw new AppError('试算输入格式无效。');});
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const kinds=[...directory,'ie_quote','ie_quote_attachment','ie_quote_catalog','ie_quote_catalog_revision','ie_material_name_catalog','ie_quote_tooling'];
+  // 仅跨报价核对模具收费时需要历史发布版本。
+  const tooling=(input as {tooling?:unknown}|null)?.tooling;
+  if(Array.isArray(tooling)&&tooling.some(t=>t?.chargeMode==='charge'||t?.chargeMode==='included_in_batch'))kinds.push('ie_quote_revision');
+  return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>previewIeDraft(req,s,m,input));
+ }
  if(action==='customer-directory-page'){
   const kinds=scopedReadKinds[req.headers.get(businessTeamHeader)?.trim()?action+'-team':action];
   const query:unknown=await req.json().catch(()=>{throw new AppError('客户清单查询格式无效。');});

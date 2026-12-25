@@ -24,10 +24,49 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  const snapshotCount=()=>rawRecords().filter(r=>r.kind==='ie_quote_revision').length;
  assert.equal((await call('ie-quote-save',draft,intruder.user)).status,403);
  assert.equal((await call('ie-quote-save',{...draft,costs:{productionCost:0}},engineer.user)).status,400);
+ const savePreview=(body,previewId,user=engineer.user)=>call('ie-quote-save',body,user,'POST',{'x-ie-quote-preview':previewId});
+ assert.equal((await call('ie-quote-preview',draft,intruder.user)).status,403);
+ assert.equal((await call('ie-quote-preview',{...draft,costs:{productionCost:0}},engineer.user)).status,400);
+ const beforePreview=rawRecords();
+ const preview=await ok('ie-quote-preview',draft,engineer.user);
+ assert.equal(typeof preview.previewId,'string');
+ assert(preview.previewId.length>0);
+ const scoped=await call('ie-quote-preview',draft,engineer.user,'POST',{'X-Workspace-Team':'__ungrouped'});
+ assert.equal(scoped.status,200);
+ const inTeam=await scoped.json();
+ assert.notEqual(inTeam.previewId,preview.previewId);
+ assert.equal((await savePreview(draft,inTeam.previewId)).status,409);
+ assert.equal((await call('ie-quote-preview',draft,engineer.user,'POST',{'X-Workspace-Team':'unknown-team'})).status,403);
+ const concurrent=await Promise.all([1,2].map(()=>ok('ie-quote-preview',draft,engineer.user)));
+ assert(concurrent.every(item=>item.previewId===preview.previewId));
+ const renamed=structuredClone(draft);
+ renamed.quoteNo='IE-PREVIEW-RENAMED';
+ renamed.notes='更换单号和普通备注';
+ renamed.lines[0].materials[0].notes='仅修改材料备注';
+ assert.deepEqual(await ok('ie-quote-preview',renamed,engineer.user),preview);
+ const changedUsage=structuredClone(draft);
+ changedUsage.lines[0].materials[0].usage=3;
+ assert.equal((await savePreview(changedUsage,preview.previewId)).status,409);
+ assert.equal((await savePreview({...draft,customerAccountId:accountB.id},preview.previewId)).status,409);
+ assert.equal((await savePreview(draft,preview.previewId,reviewer.user)).status,409);
+ assert.equal((await savePreview(draft,preview.previewId,intruder.user)).status,403);
+ assert.equal((await savePreview({...draft,costs:preview.costs},preview.previewId)).status,400);
+ assert.deepEqual(rawRecords(),beforePreview,'试算及被拒绝的保存不得写入业务记录、快照或审计');
  let q=(await ok('ie-quote-save',draft,engineer.user)).quote;
+ assert.deepEqual(q.costs,preview.costs);
+ assert.deepEqual(q.issues,preview.issues);
  assert.equal(q.costs.lines[0].material,6);assert.equal(q.costs.lines[0].materialLoss,0.6);assert.equal(q.costs.lines[0].process,4.5);assert.equal(q.costs.lines[0].productionCost,26.3);assert.equal(q.costs.lines[0].factoryPriceCny,34.19);assert.equal(q.costs.lines[0].factoryPriceUsd,4.884286);assert.equal(q.costs.toolingChargeCny,0);assert.deepEqual(q.issues,[]);
  const changed=fields(q);changed.lines[0].materials[0].lossRate=0.25;
- q=(await ok('ie-quote-save',changed,engineer.user)).quote;assert.equal(q.costs.lines[0].materialLoss,1.5);assert.equal(q.costs.lines[0].productionCost,27.2);assert(q.issues.some(v=>v.includes('损耗须说明')));
+ const revisedPreview=await ok('ie-quote-preview',changed,engineer.user);
+ const saved=await savePreview({...changed,notes:'试算后补充说明'},revisedPreview.previewId);
+ assert.equal(saved.status,200);
+ q=(await saved.json()).quote;
+ assert.equal(q.notes,'试算后补充说明');
+ assert.deepEqual(q.costs,revisedPreview.costs);
+ assert.deepEqual(q.issues,revisedPreview.issues);
+ assert.equal(q.costs.lines[0].materialLoss,1.5);assert.equal(q.costs.lines[0].productionCost,27.2);assert(q.issues.some(v=>v.includes('损耗须说明')));
+ assert.equal((await savePreview(fields(q),revisedPreview.previewId)).status,409);
+ pass('工程报价试算只读，同价输入修改单号或备注复用试算结果，换人、换客户、改用量或升版后不能复用旧编号');
  assert.equal((await call('ie-quote-submit',{id:q.id,version:q.version},engineer.user)).status,400);
  const corrected=fields(q);corrected.lines[0].materials[0].lossAdjustmentReason='结构导致额外损耗 15 个百分点';corrected.lines[0].processes[0].standardSeconds=999;
  q=(await ok('ie-quote-save',corrected,engineer.user)).quote;assert.equal(q.costs.lines[0].process,4.5);assert.equal(q.costs.lines[0].productionCost,27.2);
@@ -101,6 +140,56 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  cq=(await ok('ie-quote-review',{id:cq.id,version:cq.version,decision:'approve',reason:''},reviewer.user)).quote;
  assert.equal(cq.lines[0].materials[0].catalogVersion,1);assert.equal(cq.costs.lines[0].material,7.2);
  pass('基价和标准工艺目录独立维护版本；报价冻结引用的旧基价依据，目录新版本不暗改旧报价');
+ {
+  const legacy={category:'material',name:'合成材料',specification:'合成规格',unit:'件',basePrice:2.5,
+   standardSeconds:null,priceSource:'合成供应商未税基价',effectiveDate:'2020-01-01',active:true};
+  const create=async input=>(await ok('ie-quote-catalog-save',input,engineer.user)).catalog;
+  const reference=(item,no,extra={})=>{
+   const input=structuredClone(draft);
+   input.quoteNo=no;
+   Object.assign(input.lines[0].materials[0],{catalogId:item.id,catalogVersion:item.version,name:item.name,
+    specification:item.specification,unit:item.unit,basePrice:item.basePrice,priceSource:item.priceSource,...extra});
+   return input;
+  };
+  const future=await create({...legacy,effectiveDate:'2099-01-01'});
+  assert.equal((await call('ie-quote-save',reference(future,'IE-NEW-FUTURE'),engineer.user)).status,400);
+  const plain=await create(legacy);
+  const disabled=await create({...legacy,id:plain.id,version:plain.version,active:false});
+  for(const item of [disabled,plain]){
+   assert.equal((await call('ie-quote-save',reference(item,'IE-NEW-DISABLED'),engineer.user)).status,400);
+  }
+  const offer={...legacy,customerAccountId:a.id,materialCode:'SYN-V1-LOCK',supplierCode:'SYN-LOCK',supplier:'合成调价供应商',
+   currency:'CNY',taxBasis:'exclusive',taxRate:0};
+  const v1=await create(offer);
+  const lookup=await ok('ie-quote-price-lookup',{customerAccountId:a.id,quantity:100,index:0,lines:[
+   {code:offer.materialCode,name:offer.name,specification:offer.specification,unit:offer.unit,usage:2}
+  ]},engineer.user);
+  const choice=lookup.items.find(item=>item.id===v1.id);
+  const input=reference(v1,'IE-LOCK-V1',{materialCode:choice.code,priceSource:choice.priceSource,basePrice:choice.netPrice});
+  const saved=(await ok('ie-quote-save',input,engineer.user)).quote;
+  await create({...offer,id:v1.id,version:v1.version,basePrice:4.5});
+  const noteOnly=fields(saved);
+  noteOnly.notes='旧端只改备注';
+  delete noteOnly.lines[0].materials[0].materialCode;
+  const resumed=(await ok('ie-quote-save',noteOnly,engineer.user)).quote;
+  assert.equal(resumed.lines[0].materials[0].materialCode,choice.code);
+  const submitted=(await ok('ie-quote-submit',{id:resumed.id,version:resumed.version},engineer.user)).quote;
+  assert.equal(submitted.status,'submitted');
+  assert.equal(submitted.lines[0].materials[0].catalogVersion,v1.version);
+  assert.equal(submitted.lines[0].materials[0].basePrice,2.5);
+  const manual=structuredClone(draft);
+  manual.quoteNo='IE-MANUAL-CODE';
+  manual.lines[0].materials[0].materialCode='SYN-MANUAL';
+  const kept=fields((await ok('ie-quote-save',manual,engineer.user)).quote);
+  delete kept.lines[0].materials[0].materialCode;
+  const oldEdit=(await ok('ie-quote-save',{...kept,notes:'旧端编辑'},engineer.user)).quote;
+  assert.equal(oldEdit.lines[0].materials[0].materialCode,'SYN-MANUAL');
+  const clear=fields(oldEdit);
+  clear.lines[0].materials[0].materialCode='';
+  assert.equal((await ok('ie-quote-save',clear,engineer.user)).quote.lines[0].materials[0].materialCode,'');
+  pass('旧端仅修改备注保留手填和供应商的材料编码，新版明确传空仍可清除手填编码');
+  pass('普通材料新单拦截未来、停用及旧版本，已保存供应商价格在单纯调价后仍能按原版送审');
+ }
 
  const processList=[...draft.lines[0].processes,{...draft.lines[0].processes[0],id:'p2',parentId:'p1',sequence:2,name:'合成子工序'}],presetInput={name:'合成整套流程',description:'用于复用主子工序',processes:processList,active:true};
  assert.equal((await call('ie-quote-process-preset-save',presetInput,intruder.user)).status,403);
@@ -116,6 +205,8 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
   const mine=(await ok('ie-quote-save',{...draft,customerAccountId:owned.id,quoteNo:'IE-SALES-READ'},engineer.user)).quote;
   const user={userId:member.userId,email:member.email,displayName:member.name,fullName:member.name},view=await ok('ie-quotes',undefined,user);
   assert(view.quotes.some(row=>row.id===mine.id&&row.lines[0].materials[0].basePrice===2.5));assert(!view.quotes.some(row=>row.id===q.id));assert.equal((await call('ie-quote?id='+q.id,undefined,user)).status,403);assert.equal((await call('ie-quote-save',draft,user)).status,403);
+  assert.equal((await call('ie-quote-preview',draft,user)).status,403);
+  assert.equal((await call('ie-quote-preview',fields(mine),user)).status,403);
   pass('业务按稳定客户责任只读工程完整成本和明细，不能越权看其他客户或改工程核价');
  }}
  assert(snapshotCount()>15);return {engineer,reviewer,manager,account:a,releasedQuote:q};
@@ -130,11 +221,18 @@ export async function testIeToolingChargeSources({ok,rawRecords,pass}){
 
 if(process.argv[1]&&new URL(import.meta.url).pathname.toLowerCase().endsWith(process.argv[1].replaceAll('\\','/').toLowerCase().replace(/^.*\/tests\//,'/tests/'))){
  const {build}=await import('esbuild');const {mkdir}=await import('node:fs/promises');await mkdir('test-output',{recursive:true});
- const store=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status;}} export const bucket=()=>globalThis.__ieTestBucket;export const snapshot=async()=>structuredClone(globalThis.__ieTestState);export const json=(v,status=200)=>Response.json(v,{status});export const audit=(m,target,before,action,source,after)=>({id:'audit_'+crypto.randomUUID(),kind:'audit',actorId:m.id,targetId:target.id,before,after,action,source});export async function commit(revision,records){const s=globalThis.__ieTestState;if(s.revision!==revision)throw new AppError('revision conflict',409);const ids=new Set(records.map(r=>r.id));s.records=[...s.records.filter(r=>!ids.has(r.id)),...structuredClone(records)];s.revision++;}`;
+ const store=`export class AppError extends Error{constructor(message,status=400){super(message);this.status=status;}} export const actor=()=>{throw new Error('独立报价用例不读取会话')};export const database=()=>{throw new Error('独立报价用例不访问数据库')};export const bucket=()=>globalThis.__ieTestBucket;export const snapshot=async()=>structuredClone(globalThis.__ieTestState);export const json=(v,status=200)=>Response.json(v,{status});export const audit=(m,target,before,action,source,after)=>({id:'audit_'+crypto.randomUUID(),kind:'audit',actorId:m.id,targetId:target.id,before,after,action,source});export async function commit(revision,records){const s=globalThis.__ieTestState;if(s.revision!==revision)throw new AppError('revision conflict',409);const ids=new Set(records.map(r=>r.id));s.records=[...s.records.filter(r=>!ids.has(r.id)),...structuredClone(records)];s.revision++;}`;
  await build({entryPoints:['lib/ie-quote-api.ts'],outfile:'test-output/ie-quote-api-test.mjs',bundle:true,platform:'node',format:'esm',plugins:[{name:'isolated-ie-store',setup(b){b.onResolve({filter:/^\.\/store$/},()=>({path:'store',namespace:'ie-test'}));b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'ie-test'}));b.onLoad({filter:/.*/,namespace:'ie-test'},args=>({contents:args.path==='env'?'export const env={};':store}));}}]});
  const api=await import('../test-output/ie-quote-api-test.mjs?run='+Date.now()),admin={id:'ie_unit_admin',kind:'member',userId:'ie_unit_admin',name:'合成管理员',email:'admin@test.invalid',role:'admin',customers:[],active:true,createdAt:'2026-10-01'};
  globalThis.__ieTestState={revision:0,records:[admin]};const rawRecords=()=>structuredClone(globalThis.__ieTestState.records),rawInsert=record=>globalThis.__ieTestState.records.push(structuredClone(record));
- const call=async(action,body,user={userId:admin.userId})=>{const s=structuredClone(globalThis.__ieTestState),m=s.records.find(r=>r.kind==='member'&&r.userId===user.userId),url=new URL('https://test.invalid/api/workspace/'+action);try{return body===undefined?await api.ieQuoteGet(action.split('?')[0],url,s,m):await api.ieQuotePost(action,new Request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),s,m);}catch(e){return Response.json({error:e.message},{status:e.status||500});}};
+ const call=async(action,body,user={userId:admin.userId},method=body===undefined?'GET':'POST',headers={})=>{
+  const s=structuredClone(globalThis.__ieTestState),m=s.records.find(r=>r.kind==='member'&&r.userId===user.userId),url=new URL('https://test.invalid/api/workspace/'+action);
+  try{
+   const request=new Request(url,{method,headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
+   if(action==='ie-quote-preview')return await api.previewIeDraft(request,s,m,body);
+   return method==='GET'?await api.ieQuoteGet(action.split('?')[0],url,s,m,request):await api.ieQuotePost(action,request,s,m);
+  }catch(e){return Response.json({error:e.message},{status:e.status||500});}
+ };
  const ok=async(...args)=>{const r=await call(...args),b=await r.json();assert.equal(r.status,200,JSON.stringify(b));return b;};
  await testIeQuotes({ok,call,pass:console.log,rawRecords,rawInsert});console.log('IE synthetic API checks passed.');
 }

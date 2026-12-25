@@ -25,7 +25,10 @@ globalThis.__testEnv={DB:{prepare:sql=>new Statement(sql),batch:async statements
 await build({entryPoints:['app/api/workspace/[action]/route.ts'],outfile:'test-output/api.mjs',bundle:true,platform:'node',format:'esm',packages:'external',alias:{'@':process.cwd()},plugins:[{name:'test-only-bindings',setup(b){b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'cloudflare',namespace:'test'}));b.onResolve({filter:/chatgpt-auth$/},()=>({path:'auth',namespace:'test'}));b.onLoad({filter:/.*/,namespace:'test'},args=>({contents:args.path==='auth'?'export async function getChatGPTUser(){return globalThis.__testIdentity.getStore()||null}':'export const env=globalThis.__testEnv;'}));}}]});
 const api=await import('../test-output/api.mjs');
 const admin={userId:'test_admin',username:'admin',email:'admin@test.invalid',displayName:'测试 PMC',fullName:'测试 PMC'},clerk={userId:'test_clerk',username:'clerk',email:'clerk@test.invalid',displayName:'测试文员',fullName:'测试文员'},sales={userId:'test_sales',username:'sales',email:'sales@test.invalid',displayName:'测试客服',fullName:'测试客服'};
-async function call(action,body,user=admin,method=body===undefined?'GET':'POST'){return identity.run(user,()=>api[method==='HEAD'?'GET':method](new Request('https://orders.test/api/workspace/'+action,{method,headers:body instanceof FormData?{}:{'Content-Type':'application/json'},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));}
+async function call(action,body,user=admin,method=body===undefined?'GET':'POST',headers={}){
+ const requestHeaders=body instanceof FormData?headers:{'Content-Type':'application/json',...headers};
+ return identity.run(user,()=>api[method==='HEAD'?'GET':method](new Request('https://orders.test/api/workspace/'+action,{method,headers:requestHeaders,body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));
+}
 async function ok(action,body,user=admin){const res=await call(action,body,user),result=await res.json();assert.equal(res.status,200,JSON.stringify(result));return result;}
 const state=()=>ok('data');
 const checks=[];function pass(name){checks.push(name);console.log('PASS '+name);}
@@ -129,6 +132,8 @@ const {testIeQuotes}=await import('./ie-quote-cases.mjs');await testIeQuotes({ok
 const {testIePriceImports}=await import('./ie-price-import-cases.mjs');await testIePriceImports({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const ieHarness={ok,call,state,pass,files,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record)),rawUpdate:record=>db.prepare('UPDATE records SET data=? WHERE id=? AND kind=?').run(JSON.stringify(record),record.id,record.kind)};
 const {testIeToolingChargeSources}=await import('./ie-quote-cases.mjs');await testIeToolingChargeSources(ieHarness);
+await import('./ie-supplier-lookup.mjs');
+const {testIeQuoteSources}=await import('./cases/quotes/ie-quote-source-cases.mjs');await testIeQuoteSources(ieHarness);
 const {testIeAdditionalEditors}=await import('./cases/quotes/ie-quote-editor-access-cases.mjs');await testIeAdditionalEditors(ieHarness);
 const {testIeQuoteExcelCalculation}=await import('./cases/quotes/ie-quote-calculation-cases.mjs');await testIeQuoteExcelCalculation(ieHarness);
 const {testIeMaterialChecklist}=await import('./cases/quotes/ie-material-checklist-cases.mjs');await testIeMaterialChecklist(ieHarness);

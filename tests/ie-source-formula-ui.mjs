@@ -3,8 +3,10 @@ import {build} from 'esbuild';
 
 const built=await build({entryPoints:['app/ie-source-formula-panel.tsx'],bundle:true,platform:'node',format:'esm',write:false,loader:{'.css':'empty'},plugins:[{name:'source-formula-ui-harness',setup(b){
  b.onResolve({filter:/^react\/jsx-runtime$/},()=>({path:'jsx',namespace:'synthetic'}));
+ b.onResolve({filter:/^\.\/ui$/},()=>({path:'ui',namespace:'synthetic'}));
+ b.onResolve({filter:/components\/ui\/button$/},()=>({path:'button',namespace:'synthetic'}));
  b.onResolve({filter:/^\.\/excel-table$/},()=>({path:'table',namespace:'synthetic'}));
- b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='jsx'?"export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;export const Fragment='fragment';":"export const ExcelTable='table';"}));
+ b.onLoad({filter:/.*/,namespace:'synthetic'},a=>({contents:a.path==='ui'?"export const Field='label',Input='input';":a.path==='button'?"export const Button='button';":a.path==='jsx'?"export const jsx=(type,props)=>({type,props:props||{}});export const jsxs=jsx;export const Fragment='fragment';":"export const ExcelTable='table';"}));
 }}]});
 const {IeSourceFormulaPanel}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 const nodes=(node,out=[])=>{if(Array.isArray(node))node.forEach(n=>nodes(n,out));else if(node&&typeof node==='object'){out.push(node);nodes(node.props?.children,out);}return out;};

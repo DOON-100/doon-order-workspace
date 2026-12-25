@@ -4,9 +4,9 @@ import {all,newId,now,type Member,type State} from './domain';
 import {actor,AppError,audit,bucket,commit,json,snapshot} from './store';
 import {sha} from './workbooks';
 import {canConfigureIeQuotes,canReadIeQuote} from './ie-quote-access';
-import {calculateIeQuote,currentIeQuote,ieQuoteIssues,ieQuoteVersion,releasedIeSnapshot,type IeQuote} from './ie-quotes';
+import {currentIeQuote,ieQuoteIssues,ieQuoteVersion,releasedIeSnapshot,type IeQuote} from './ie-quotes';
 import {ieQuoteTemplate,ieTemplateFingerprint,ieTemplateStatus,type IeQuoteTemplate} from './ie-quote-template';
-import {IE_TEMPLATE_MAX_BYTES,IeWorkbookError,exportIeQuoteInternalWorkbook,exportIeQuoteDraftWorkbook,inspectIeQuoteTemplate,prepareIeQuoteTemplate} from './ie-quote-workbook';
+import {IE_TEMPLATE_MAX_BYTES,IeWorkbookError,inspectIeQuoteTemplate,prepareIeQuoteTemplate,prepareSavedIeQuoteWorkbook,type IeWorkbookTemplate} from './ie-quote-workbook';
 import {activeIeOfflineConfirmation} from './ie-quote-offline-confirmation';
 const mapping=z.array(z.object({sheetName:z.string().trim().min(1).max(120),lineId:z.string().trim().min(1).max(120)}).strict()).min(1).max(100);
 const safeFilename=(name:string)=>name.replace(/[\\/\r\n\u0000-\u001f]/g,'_').slice(0,160);
@@ -14,11 +14,23 @@ function quoted(s:State,m:Member,id:string,version:number){if(!Number.isSafeInte
 export async function buildIeQuoteWorkbookAttachment(s:State,m:Member,q:IeQuote){
  if(!canReadIeQuote(s,m,q))throw new AppError('无权读取此工程报价附件。',403);
  const template=ieQuoteTemplate(s,q);if(!template)throw new AppError('此客户、款色和图纸版本尚未登记原 Excel 打印模板；请管理员先上传并逐款映射。',409);
- const issues=ieQuoteIssues(s,q,q.id);if(issues.length)throw new AppError('内部报价导出前请补全并核对：'+issues.slice(0,6).join('；'));
+ const tooling=q.tooling.map(t=>{
+  if(t.chargeMode==='already_charged'){
+   const registry=all(s,'ie_quote_tooling').find(r=>r.id===t.toolingId&&r.customerAccountId===q.customerAccountId);
+   return {...t,evidence:t.evidence||String(registry?.evidence||'')};
+  }
+  if(t.chargeMode==='included_in_batch'){
+   const source=t.chargeVersion?releasedIeSnapshot(s,t.chargeQuoteId,t.chargeVersion):null;
+   return {...t,evidence:source?`共用来源 ${source.quoteNo} / R${source.revision} / V${source.version}`:t.evidence};
+  }
+  return t;
+ });
+ const workbook=prepareSavedIeQuoteWorkbook({...q,tooling});
+ const issues=ieQuoteIssues(s,q,q.id,workbook.costs);if(issues.length)throw new AppError('内部报价导出前请补全并核对：'+issues.slice(0,6).join('；'));
  const object=await bucket().get(template.preparedFileKey);if(!object)throw new AppError('原版打印模板副本暂不可用。',404);
  try{
-  const tooling=q.tooling.map(t=>{if(t.chargeMode==='already_charged'){const registry=all(s,'ie_quote_tooling').find(r=>r.id===t.toolingId&&r.customerAccountId===q.customerAccountId);return {...t,evidence:t.evidence||String(registry?.evidence||'')};}if(t.chargeMode==='included_in_batch'){const source=t.chargeVersion?releasedIeSnapshot(s,t.chargeQuoteId,t.chargeVersion):null;return {...t,evidence:source?`共用来源 ${source.quoteNo} / R${source.revision} / V${source.version}`:t.evidence};}return t;});
-  const offlineConfirmation=activeIeOfflineConfirmation(s,q),bytes=new Uint8Array(await new Response(object.body).arrayBuffer()),result=await exportIeQuoteInternalWorkbook({...q,tooling,costs:calculateIeQuote(q)},{issues:[],offlineConfirmation,template:{bytes,expectedSha256:template.preparedSha256,sheetBindings:template.sheetBindings}});
+  const offlineConfirmation=activeIeOfflineConfirmation(s,q),bytes=new Uint8Array(await new Response(object.body).arrayBuffer());
+  const result=await workbook.exportInternal({issues,offlineConfirmation,template:{bytes,expectedSha256:template.preparedSha256,sheetBindings:template.sheetBindings}});
   const prefix=offlineConfirmation?'主管线下已确认报价':q.status==='released'?'已复核内部报价':'未发布内部核价',filename=safeFilename(`${prefix}_${q.quoteNo}_R${q.revision}_V${q.version}.xlsx`),sha256=await sha256Hex(new Uint8Array(result.bytes).buffer);
   return {filename,contentType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',bytes:new Uint8Array(result.bytes),sha256,size:result.bytes.length,templateId:template.id,templateSha256:template.preparedSha256};
  }catch(e){if(e instanceof IeWorkbookError)throw new AppError(e.message,409);throw e;}
@@ -41,9 +53,14 @@ export async function ieWorkbookGet(action:string,url:URL,s:State,m:Member):Prom
   return new Response(bytes,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Content-Length':String(bytes.byteLength),'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer'}});
  }
  if(action==='ie-quote-draft-export'){
-  const template=ieQuoteTemplate(s,q);let source:Parameters<typeof exportIeQuoteDraftWorkbook>[1]['template'];
+  const template=ieQuoteTemplate(s,q);let source:IeWorkbookTemplate|undefined;
   if(template){const object=await bucket().get(template.preparedFileKey);if(!object)throw new AppError('已登记的原版打印模板副本暂不可用，请恢复后再导出。',404);source={bytes:new Uint8Array(await new Response(object.body).arrayBuffer()),expectedSha256:template.preparedSha256,sheetBindings:template.sheetBindings};}
-  try{const offlineConfirmation=activeIeOfflineConfirmation(s,q),result=await exportIeQuoteDraftWorkbook(q,{issues:ieQuoteIssues(s,q,q.id),offlineConfirmation,template:source}),filename=safeFilename(`${offlineConfirmation?'主管线下已确认报价':'未审填报草稿'}_${q.quoteNo}_R${q.revision}_V${q.version}.xlsx`);return new Response(new Uint8Array(result.bytes).buffer,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-IE-Workbook-Mode':result.templateMode}});}catch(e){if(e instanceof IeWorkbookError)throw new AppError(e.message,409);throw e;}
+  try{
+   const workbook=prepareSavedIeQuoteWorkbook(q),issues=ieQuoteIssues(s,q,q.id,workbook.costs);
+   const offlineConfirmation=activeIeOfflineConfirmation(s,q),result=await workbook.exportDraft({issues,offlineConfirmation,template:source});
+   const filename=safeFilename(`${offlineConfirmation?'主管线下已确认报价':'未审填报草稿'}_${q.quoteNo}_R${q.revision}_V${q.version}.xlsx`);
+   return new Response(new Uint8Array(result.bytes).buffer,{headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-IE-Workbook-Mode':result.templateMode}});
+  }catch(e){if(e instanceof IeWorkbookError)throw new AppError(e.message,409);throw e;}
  }
  const attachment=await buildIeQuoteWorkbookAttachment(s,m,q);
  return new Response(new Uint8Array(attachment.bytes).buffer,{headers:{'Content-Type':attachment.contentType,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(attachment.filename)}`,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});

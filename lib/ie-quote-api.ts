@@ -1,5 +1,10 @@
 import {adminPolicyInput,adminPolicyReplay,adminPolicyReceipt} from './admin-policy-write';
 import {z} from 'zod';
+import {today} from './business-date';
+import {offerState} from './ie-supplier-lookup';
+import {filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
+import {ieQuoteCostsForRead} from './ie-quote-calculation';
+import {forgetIeQuotePreview,ieDraftCosts,ieQuotePreview} from './ie-quote-preview';
 import {recordOfKind,all,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {AppError,audit,bucket,commit,database,json} from './store';
 import {sha} from './workbooks';
@@ -10,16 +15,17 @@ import {ieQuoteNotificationGet,ieQuoteNotificationPost} from './ie-quote-notific
 import {memberNotificationMailboxGet,memberNotificationMailboxPost} from './member-notification-mailboxes';
 import {ieAttachmentGet,ieAttachmentPost} from './ie-quote-attachment-api';
 import {ieHandoffGet,ieHandoffPost} from './ie-quote-handoff-api';
-import {ieCatalogInput,publicIeCatalog,ieCatalogIsCnyExclusive} from './ie-price-catalog';
+import {ieCatalogInput,publicIeCatalog,ieCatalogIsCnyExclusive,isSupplierOffer} from './ie-price-catalog';
+import {engineeringPriceCheck,requirePriceCustomer} from './ie-supplier-price-api';
 import {iePriceImportGet,iePriceImportPost} from './ie-price-import-api';
 import {ieSupplierEvidenceGet,ieSupplierEvidencePost,requireIeSupplierEvidence} from './ie-supplier-evidence';
 import {validateIeMaterialNameReferences,latestIeMaterialNameCatalog,materialPartChecklist} from './ie-material-names';
 import {canConfigureIeQuotes,canFillIeQuote,canReadIeAccount,canReadIeQuote,canUseIeQuotes,ieCapabilities,iePolicyInput,iePolicyMember,ieQuotePolicy,isIeApprover,publicIePolicy,type IeQuotePolicy} from './ie-quote-access';
-import {calculateIeQuote,canReviewIeQuote,currentIeQuote,ieQuoteInput,ieQuoteIssues,ieQuotePreparedByIds,ieQuoteReviewRouting,ieQuoteVersion,ieProcessSchema,latestReleasedIeVersion,publicIeQuote,type IeCatalog,type IeQuote,type IeQuoteFields,type IeQuoteRevision,type IeTooling} from './ie-quotes';
+import {canReviewIeQuote,currentIeQuote,ieQuoteInput,ieQuoteIssues,ieQuotePreparedByIds,ieQuoteReviewRouting,ieQuoteVersion,ieProcessSchema,latestReleasedIeVersion,publicIeQuote,type IeCatalog,type IeQuote,type IeQuoteFields,type IeQuoteRevision,type IeTooling} from './ie-quotes';
 
 const id=z.string().trim().min(1).max(120),version=z.number().int().positive(),change=z.object({id,version}).strict();
 function parse<T extends z.ZodTypeAny>(schema:T,input:unknown):z.output<T>{const result=schema.safeParse(input);if(!result.success)throw new AppError(result.error.issues.slice(0,6).map(i=>`${i.path.join('.')}: ${i.message}`).join('；'));return result.data;}
-function allowed(s:State,m:Member){if(!canUseIeQuotes(s,m))throw new AppError('没有 IE 工程报价权限，请联系管理员核对角色绑定和客户责任。',403);}
+function allowed(s:State,m:Member){if(!canUseIeQuotes(s,m))throw new AppError('没有报价工作台访问权限，请联系管理员核对角色绑定和客户责任。',403);}
 export async function ieQuoteTasks(s:State,m:Member){
  allowed(s,m);
  const canFill=canFillIeQuote(s,m),approver=isIeApprover(s,m);
@@ -86,11 +92,36 @@ export function buildIeQuotePersistenceRecords(m:Member,q:IeQuote,before:IeQuote
  return [q,revision,audit(m,q,before,action,'IE 工程报价',q)];
 }
 async function persist(s:State,m:Member,q:IeQuote,before:IeQuote|null,action:string){const records=buildIeQuotePersistenceRecords(m,q,before,action);await commit(s.revision,records);return json({ok:true,quote:publicIeQuote(mergeState(s,records),m,q)});}
-function validateCatalog(s:State,fields:IeQuoteFields){
+function validateCatalog(s:State,fields:IeQuoteFields,before:IeQuote|null=null){
+ const date=today();
+ const saved=new Map(before?.lines.map(l=>[l.id,new Map(l.materials.map(r=>[r.id,r]))]));
+ let checkPrice:ReturnType<typeof engineeringPriceCheck>|undefined;
+ let catalog:Map<string,IeCatalog|null>|undefined;
+ const key=(id:unknown,version:unknown)=>JSON.stringify([id,version]);
  for(const l of fields.lines){for(const [category,rows] of [['material',l.materials],['process',l.processes],['outsourcing',l.outsourcing]] as const){for(const row of rows){
   if(!row.catalogId&&!row.catalogVersion)continue;
-  const entries=all(s,'ie_quote_catalog_revision').filter(r=>r.catalogId===row.catalogId&&r.version===row.catalogVersion),c=entries.length===1?entries[0].snapshot as IeCatalog:null;
+  if(!catalog){
+   catalog=new Map();
+   for(const item of all(s,'ie_quote_catalog_revision')){
+    const ref=key(item.catalogId,item.version);
+    catalog.set(ref,catalog.has(ref)?null:item.snapshot as IeCatalog);
+   }
+  }
+  const c=catalog.get(key(row.catalogId,row.catalogVersion));
   if(!c||c.category!==(category==='outsourcing'?(row as IeQuoteFields['lines'][number]['outsourcing'][number]).category:category))throw new AppError('引用的工艺 / 基价版本无效，请重新选择价格依据。');
+  if(category==='material'&&isSupplierOffer(c)){
+   checkPrice??=engineeringPriceCheck(s,fields,before);
+   checkPrice(l,row as IeQuoteFields['lines'][number]['materials'][number],c);
+   continue;
+  }
+  if(category==='material'){
+   const material=row as IeQuoteFields['lines'][number]['materials'][number];
+   const prior=saved.get(l.id)?.get(material.id);
+   const pinned=prior?.catalogId===c.id&&prior.catalogVersion===c.version&&prior.unit===material.unit&&prior.materialCode===material.materialCode;
+   const usable=pinned?c:recordOfKind<IeCatalog>(s,'ie_quote_catalog',c.id);
+   if(!usable||usable.version!==c.version||offerState(usable,date)!=='启用')
+    throw new AppError('所选材料基价尚未生效、已失效或已有新版本，请重新选价。');
+  }
   if(!ieCatalogIsCnyExclusive(c))throw new AppError('报价计算采用人民币未税价格，外币或含税目录报价须先核对换算后另建未税依据。');
   const exact=row.name===c.name&&row.priceSource===c.priceSource&&(category==='outsourcing'?(row as IeQuoteFields['lines'][number]['outsourcing'][number]).unitPrice===c.basePrice:(row as IeQuoteFields['lines'][number]['materials'][number]).basePrice===c.basePrice);
   if(!exact)throw new AppError('所选目录版本的名称、基价和依据不能被静默改写；要手动价请清除目录引用并写明依据。');
@@ -98,9 +129,49 @@ function validateCatalog(s:State,fields:IeQuoteFields){
   if(category==='process'&&(row as IeQuoteFields['lines'][number]['processes'][number]).standardSeconds!==c.standardSeconds)throw new AppError('标准秒工时不符合所选工艺目录版本。');
  }}}
 }
+// 旧客户端修改备注时可能漏传编码。只补回同一材料的缺省字段，明确传入空串仍可清空。
+function retainOmittedMaterialCodes(fields:IeQuoteFields,before:IeQuote){
+ const lines=new Map(before.lines.map(line=>[line.id,line]));
+ for(const line of fields.lines){
+  const previous=lines.get(line.id);
+  if(!previous?.materials.some(row=>row.materialCode))continue;
+  const materials=new Map(previous.materials.map(row=>[row.id,row]));
+  for(const row of line.materials){
+   if(row.materialCode!==undefined)continue;
+   const prior=materials.get(row.id);
+   if(prior?.materialCode&&prior.name===row.name&&prior.specification===row.specification&&prior.unit===row.unit
+    &&prior.catalogId===row.catalogId&&prior.catalogVersion===row.catalogVersion)row.materialCode=prior.materialCode;
+  }
+ }
+}
+function prepareIeDraft(req:Request,s:State,m:Member,input:unknown){
+ engineering(s,m);const {id,version,...fields}=parse(ieQuoteInput,input),before=id?quote(s,m,id):null;
+ if(before){editable(s,m,before);current(before,version!);if(before.customerAccountId!==fields.customerAccountId)throw new AppError('已保存工程报价不能改为其他客户；请为其他客户新建报价。');if(before.materialPricingMode==='checklist'&&fields.materialPricingMode!=='checklist')throw new AppError('此报价已使用材料清单规则，请刷新页面后保存，避免退回旧计价口径。',409);if(before.manualAdjustments?.length&&fields.manualAdjustments===undefined)throw new AppError('此报价包含人工调整，请刷新到支持人工调整的表格后保存，避免覆盖已确认的人工金额。',409);}
+ if(before?.calculationMode&&fields.calculationMode===undefined||before?.sourceFormula&&fields.sourceFormula===undefined)throw new AppError('此报价已保存原表公式模式及来源，请刷新到支持原表公式的页面后保存，避免丢失计算依据。',409);
+ const a=recordOfKind(s,'customer_account',fields.customerAccountId) as CustomerAccount|undefined;if(a&&!canReadIeAccount(s,m,a))throw new AppError('没有此客户的访问权限。',403);
+ if(!a?.active)throw new AppError('请选择有效的客户档案。');
+ if(before)retainOmittedMaterialCodes(fields,before);
+ const nameReferenceIssue=validateIeMaterialNameReferences(s,fields);if(nameReferenceIssue)throw new AppError(nameReferenceIssue);validateCatalog(s,fields,before);
+ const teamId=requireBusinessTeamScope(req,s,m);
+ if(teamId&&!filterBusinessTeamRows(s,[a],teamId).length)throw new AppError('所选客户不在当前业务小组内。',403);
+ const scope={memberId:m.id,teamId,policyVersion:ieQuotePolicy(s)!.version};
+ const lineIds=new Set(fields.lines.map(line=>line.id));
+ const attachmentRefs=(before?.attachmentRefs||[]).filter(ref=>lineIds.has(ref.lineId));
+ return {a,fields,before,scope,attachmentRefs};
+}
+export async function previewIeDraft(req:Request,s:State,m:Member,input:unknown){
+ allowed(s,m);
+ const {fields,before,scope,attachmentRefs}=prepareIeDraft(req,s,m,input);
+ const preview=await ieQuotePreview(scope,fields,before);
+ if(!preview)throw new AppError('试算已失效，请重新试算。',409);
+ const issues=ieQuoteIssues(s,{...fields,attachmentRefs},before?.id,preview.costs);
+ const response=json({...preview,issues});
+ response.headers.set('Cache-Control','no-store');
+ return response;
+}
 function publicTooling(t:IeTooling){const {id,version,customerAccountId,name,reference,chargeStatus,evidence,updatedAt,updatedBy}=t;return {id,version,customerAccountId,name,reference,chargeStatus,evidence,updatedAt,updatedBy};}
 
-export async function ieQuoteGet(action:string,url:URL,s:State,m:Member):Promise<Response|null>{
+export async function ieQuoteGet(action:string,url:URL,s:State,m:Member,req?:Request):Promise<Response|null>{
  const supplierEvidence=await ieSupplierEvidenceGet(action,url,s,m);if(supplierEvidence)return supplierEvidence;
  const priceImport=await iePriceImportGet(action,url,s,m);if(priceImport)return priceImport;
  const handoff=ieHandoffGet(action,url,s,m);if(handoff)return handoff;
@@ -110,20 +181,23 @@ export async function ieQuoteGet(action:string,url:URL,s:State,m:Member):Promise
  const workbook=await ieWorkbookGet(action,url,s,m);if(workbook)return workbook;
  if(!['ie-quotes','ie-quote','ie-quote-policy'].includes(action))return null;allowed(s,m);
  if(action==='ie-quote-policy'){if(!canConfigureIeQuotes(m))throw new AppError('仅管理员可查看角色绑定候选成员。',403);return json({policy:publicIePolicy(s,m)});}
+ const teamId=req?requireBusinessTeamScope(req,s,m):'';
  if(action==='ie-quote'){
   const quoteId=url.searchParams.get('id')||'',raw=url.searchParams.get('version'),v=raw===null?undefined:Number(raw);if(v!==undefined&&(!Number.isSafeInteger(v)||v<1))throw new AppError('工程报价版本无效。');
-  const q=ieQuoteVersion(s,quoteId,v),current=currentIeQuote(s,quoteId);if(!q||!current||current.customerAccountId!==q.customerAccountId||!canReadIeQuote(s,m,current)||!canReadIeQuote(s,m,q))throw new AppError('工程报价版本不存在或无权查看。',403);return json({quote:publicIeQuote(s,m,q)});
+  const q=ieQuoteVersion(s,quoteId,v),current=currentIeQuote(s,quoteId);if(!q||!current||current.customerAccountId!==q.customerAccountId||!canReadIeQuote(s,m,current)||!canReadIeQuote(s,m,q)||!filterBusinessTeamRows(s,[q],teamId).length)throw new AppError('工程报价版本不存在或无权查看。',403);return json({quote:publicIeQuote(s,m,q)});
  }
- const customers=(all(s,'customer_account') as CustomerAccount[]).filter(a=>a.active&&canReadIeAccount(s,m,a)).map(({id,customer,customerCode})=>({id,customer,customerCode}));
+ const customers=filterBusinessTeamRows(s,all(s,'customer_account') as CustomerAccount[],teamId).filter(a=>a.active&&canReadIeAccount(s,m,a)).map(({id,customer,customerCode})=>({id,customer,customerCode}));
  const inactiveMode=url.searchParams.get('includeInactive'),canReadInactive=canFillIeQuote(s,m);
  if(inactiveMode==='1'&&!canReadInactive)throw new AppError('只有工程维护人员可查询已停用的基价和工艺预设。',403);
  const includeInactive=canReadInactive&&(inactiveMode==='1'||inactiveMode==='if-authorized');
  const visibleCustomers=new Set(customers.map(a=>a.id));
- const toolingChargeSources=(all(s,'ie_quote') as IeQuote[]).filter(q=>canReadIeQuote(s,m,q)).flatMap(q=>{const released=latestReleasedIeVersion(s,q.id);return released&&released.customerAccountId===q.customerAccountId&&canReadIeQuote(s,m,released)&&released.tooling.some(t=>t.chargeMode==='charge')?[publicIeQuote(s,m,released)]:[];});
- return json({materialChecklist:materialPartChecklist(latestIeMaterialNameCatalog(s)),canUse:true,quotes:(all(s,'ie_quote') as IeQuote[]).filter(q=>canReadIeQuote(s,m,q)).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(q=>publicIeQuote(s,m,q)),customers,capabilities:ieCapabilities(s,m),policy:publicIePolicy(s,m),
+ const visibleQuotes=filterBusinessTeamRows(s,all(s,'ie_quote') as IeQuote[],teamId).filter(q=>canReadIeQuote(s,m,q));
+ const toolingChargeSources=visibleQuotes.flatMap(q=>{const released=latestReleasedIeVersion(s,q.id);return released&&released.customerAccountId===q.customerAccountId&&canReadIeQuote(s,m,released)&&released.tooling.some(t=>t.chargeMode==='charge')?[publicIeQuote(s,m,released)]:[];});
+ return json({materialChecklist:materialPartChecklist(latestIeMaterialNameCatalog(s)),canUse:true,quotes:visibleQuotes.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).map(q=>publicIeQuote(s,m,q)),customers,capabilities:ieCapabilities(s,m),policy:publicIePolicy(s,m),
  toolingChargeSources,
  toolingRegistry:(all(s,'ie_quote_tooling') as IeTooling[]).filter(t=>visibleCustomers.has(t.customerAccountId)).map(publicTooling),
- catalog:(all(s,'ie_quote_catalog') as IeCatalog[]).filter(c=>c.active||includeInactive).map(publicIeCatalog),
+ catalog:(all(s,'ie_quote_catalog') as IeCatalog[]).filter(c=>(c.active||includeInactive)&&
+  (!isSupplierOffer(c)||canReadInactive&&(!c.customerAccountId||visibleCustomers.has(c.customerAccountId)))).map(publicIeCatalog),
  processPresets:all(s,'ie_quote_process_preset').filter(p=>p.active||includeInactive).map(({id,version,name,description,processes,active,updatedAt,updatedBy})=>({id,version,name,description,processes,active,updatedAt,updatedBy})),
  });
 }
@@ -152,31 +226,33 @@ export async function ieQuotePost(action:string,req:Request,s:State,m:Member):Pr
   const object=await bucket().get(file.fileKey);if(!object)throw new AppError('确认依据原件暂不可用。',404);const bytes=await new Response(object.body).arrayBuffer();
   if(bytes.byteLength!==file.size||await sha(bytes)!==file.sha256)throw new AppError('确认依据原件完整性校验未通过。',409);
   let workbook:ReturnType<typeof readIeWorkbookArchive>;try{workbook=readIeWorkbookArchive(new Uint8Array(bytes));}catch{throw new AppError('确认依据须为可核验的 XLSX 工作簿原件。',409);}if(!workbook['xl/workbook.xml'])throw new AppError('确认依据不是有效 XLSX 工作簿。',409);
-  const costs=calculateIeQuote(before);if(costs.adjustmentCells.some(cell=>cell.stale)||costs.lines.some(line=>[line.productionCost,line.factoryPriceCny,line.factoryPriceUsd].some(value=>value===null||!Number.isFinite(value))))throw new AppError('先保存有效工厂报价，并核对已失效的人工调整后再登记线下确认。',409);
+  const costs=ieQuoteCostsForRead(before);if(costs.adjustmentCells.some(cell=>cell.stale)||costs.lines.some(line=>[line.productionCost,line.factoryPriceCny,line.factoryPriceUsd].some(value=>value===null||!Number.isFinite(value))))throw new AppError('先保存有效工厂报价，并核对已失效的人工调整后再登记线下确认。',409);
   const contentSnapshot=ieOfflineContentSnapshot(before),row:IeOfflineConfirmation={id:newId('ie_quote_offline_confirmation'),kind:'ie_quote_offline_confirmation',quoteId:before.id,quoteVersion:before.version,customerAccountId:before.customerAccountId,contentSnapshot,contentSha256:await sha(contentSnapshot),attachmentId:file.id,attachmentSha256:file.sha256,confirmedRole:'engineering-supervisor',evidence:input.evidence,recordedAt:now(),recordedBy:m.name,recordedById:m.id};
   await commit(s.revision,[row,audit(m,row,null,'登记线下工程主管已确认依据','IE 工程报价',{...row,contentSnapshot:undefined})]);
   return json({ok:true,quote:publicIeQuote(mergeState(s,[row]),m,before)});
  }
  if(action==='ie-quote-save'){
-  engineering(s,m);const {id,version,...fields}=parse(ieQuoteInput,await req.json()),before=id?quote(s,m,id):null;
-  if(before){editable(s,m,before);current(before,version!);if(before.customerAccountId!==fields.customerAccountId)throw new AppError('已保存工程报价不能改为其他客户；请为其他客户新建报价。');if(before.materialPricingMode==='checklist'&&fields.materialPricingMode!=='checklist')throw new AppError('此报价已使用材料清单规则，请刷新页面后保存，避免退回旧计价口径。',409);if(before.manualAdjustments?.length&&fields.manualAdjustments===undefined)throw new AppError('此报价包含人工调整，请刷新到支持人工调整的表格后保存，避免覆盖已确认的人工金额。',409);}
-  if(before?.calculationMode&&fields.calculationMode===undefined||before?.sourceFormula&&fields.sourceFormula===undefined)throw new AppError('此报价已保存原表公式模式及来源，请刷新到支持原表公式的页面后保存，避免丢失计算依据。',409);
-  const a=recordOfKind(s,'customer_account',fields.customerAccountId) as CustomerAccount|undefined;if(!a?.active)throw new AppError('请选择有效的客户档案。');
-  const nameReferenceIssue=validateIeMaterialNameReferences(s,fields);if(nameReferenceIssue)throw new AppError(nameReferenceIssue);validateCatalog(s,fields);const at=now(),q:IeQuote={...before,...fields,id:before?.id||newId('ie_quote'),kind:'ie_quote',version:(before?.version||0)+1,revision:before?.revision||1,status:before?.status==='returned'?'returned':'draft',customerName:a.customer,customerCode:a.customerCode,preparedByIds:before?ieQuotePreparedByIds(s,before,m.id):[m.id],policyVersion:ieQuotePolicy(s)!.version,requiredReviewMemberId:'',costs:calculateIeQuote(fields),createdAt:before?.createdAt||at,createdBy:before?.createdBy||m.name,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
-  q.attachmentRefs=(before?.attachmentRefs||[]).filter(ref=>fields.lines.some(line=>line.id===ref.lineId));
-  return persist(s,m,q,before,before?'保存工程报价草稿':'创建工程报价草稿');
+  const {fields,before,scope,attachmentRefs,a}=prepareIeDraft(req,s,m,await req.json());
+  const previewId=req.headers.get('x-ie-quote-preview');
+  const preview=previewId===null?null:await ieQuotePreview(scope,fields,before,previewId);
+  if(previewId!==null&&!preview)throw new AppError('试算已过期或报价依据已变动，请重新试算并核对后保存。',409);
+  const at=now(),q:IeQuote={...before,...fields,id:before?.id||newId('ie_quote'),kind:'ie_quote',version:(before?.version||0)+1,revision:before?.revision||1,status:before?.status==='returned'?'returned':'draft',customerName:a.customer,customerCode:a.customerCode,preparedByIds:before?ieQuotePreparedByIds(s,before,m.id):[m.id],policyVersion:ieQuotePolicy(s)!.version,requiredReviewMemberId:'',costs:preview?.costs??ieDraftCosts(fields,before),createdAt:before?.createdAt||at,createdBy:before?.createdBy||m.name,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
+  q.attachmentRefs=attachmentRefs;
+  const result=await persist(s,m,q,before,before?'保存工程报价草稿':'创建工程报价草稿');
+  if(preview)forgetIeQuotePreview(preview.previewId);
+  return result;
  }
  if(action==='ie-quote-review'){
   const input=parse(change.extend({decision:z.enum(['approve','return']),reason:z.string().trim().max(4000)}).strict(),await req.json()),before=quote(s,m,input.id);current(before,input.version);
   if(!canReviewIeQuote(s,m,before))throw new AppError('该提交版本只能由指定复核人审核，填报人与复核人不能相同。',403);
   if(input.decision==='return'&&!input.reason)throw new AppError('退回必须说明原因。');
-  if(input.decision==='approve'){const issues=ieQuoteIssues(s,before,before.id);if(issues.length)throw new AppError('报价仍需补充：'+issues.slice(0,8).join('；'));}
+  if(input.decision==='approve'){const issues=ieQuoteIssues(s,before,before.id,ieQuoteCostsForRead(before));if(issues.length)throw new AppError('报价仍需补充：'+issues.slice(0,8).join('；'));}
   const at=now(),q:IeQuote={...before,status:input.decision==='approve'?'released':'returned',version:before.version+1,reviewedAt:at,reviewedBy:m.name,reviewedById:m.id,reviewReason:input.reason,updatedAt:at,updatedBy:m.name,updatedById:m.id};
   return persist(s,m,q,before,input.decision==='approve'?'复核发布工程报价':'退回工程报价补充');
  }
  const input=parse(change,await req.json()),before=quote(s,m,input.id);current(before,input.version);engineering(s,m);const at=now();
  if(action==='ie-quote-submit'){
-  editable(s,m,before);const issues=ieQuoteIssues(s,before,before.id);if(issues.length)throw new AppError('报价仍需补充：'+issues.slice(0,8).join('；'));validateCatalog(s,before);
+  editable(s,m,before);const issues=ieQuoteIssues(s,before,before.id,ieQuoteCostsForRead(before));if(issues.length)throw new AppError('报价仍需补充：'+issues.slice(0,8).join('；'));validateCatalog(s,before,before);
   const {preparedByIds,reviewer,reason}=ieQuoteReviewRouting(s,before,m.id);
   if(!reviewer)throw new AppError(reason,409);
   const tooling=before.tooling.map(t=>t.chargeMode==='already_charged'?{...t,evidence:String(all(s,'ie_quote_tooling').find(r=>r.id===t.toolingId&&r.customerAccountId===before.customerAccountId)?.evidence||'')}:t);
@@ -212,8 +288,21 @@ async function saveCatalog(req:Request,s:State,m:Member){
  engineering(s,m);const input=parse(ieCatalogInput,await req.json());
  const before=input.id?recordOfKind(s,'ie_quote_catalog',input.id) as IeCatalog|undefined:undefined;if(input.id&&!before)throw new AppError('目录项目不存在。',404);if(before)current(before,input.version||0);else if(input.version)throw new AppError('新目录不能提供版本。');
  if(before&&before.category!==input.category)throw new AppError('已登记目录不能变更类别，请新建。');
+ const fullOffer='hold' in input||isSupplierOffer(input);
+ if(before?.customerAccountId){
+  requirePriceCustomer(req,s,m,before.customerAccountId);
+  if(fullOffer&&input.customerAccountId!==before.customerAccountId)throw new AppError('请为其他客户新建价格，已绑定的客户不能更改。');
+ }
+ if(input.customerAccountId)requirePriceCustomer(req,s,m,input.customerAccountId);
  if(input.evidenceId)requireIeSupplierEvidence(s,m,input.evidenceId);
  const c:IeCatalog={...before,...input,id:before?.id||newId('ie_quote_catalog'),kind:'ie_quote_catalog',version:(before?.version||0)+1,updatedAt:now(),updatedBy:m.name};
+ if(fullOffer){
+  for(const field of ['materialCode','supplierCode','minimumQuantity','expiresAt','exchangeRateCnyPerUnit','hold'] as const)
+   if(input[field]===undefined)delete c[field];
+ }
+ if(before?.customerAccountId&&c.customerAccountId!==before.customerAccountId)throw new AppError('请为其他客户新建价格。');
+ if(isSupplierOffer(c)&&!ieCatalogInput.safeParse({...input,expiresAt:c.expiresAt,exchangeRateCnyPerUnit:c.exchangeRateCnyPerUnit}).success)
+  throw new AppError('请核对有效期、币种和汇率。');
  await commit(s.revision,[c,{id:newId('ie_quote_catalog_revision'),kind:'ie_quote_catalog_revision',catalogId:c.id,version:c.version,snapshot:structuredClone(c)},audit(m,c,before||null,'维护工程报价基价及工艺目录','IE 工程报价',c)]);return json({ok:true,catalog:c});
 }
 async function saveProcessPreset(req:Request,s:State,m:Member){

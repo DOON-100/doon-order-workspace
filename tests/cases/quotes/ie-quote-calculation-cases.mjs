@@ -3,10 +3,26 @@ import {build} from 'esbuild';
 import fs from 'node:fs/promises';
 export async function testIeQuoteExcelCalculation({pass}){
  await fs.mkdir('test-output',{recursive:true});await build({entryPoints:['lib/ie-quote-calculation.ts'],outfile:'test-output/ie-quote-calculation-test.mjs',bundle:true,platform:'node',format:'esm'});
- const {calculateIeQuote,ieCostMultiply,ieAdjustmentTargets:T}=await import('../../../test-output/ie-quote-calculation-test.mjs');
+ const {calculateIeQuote,ieCostMultiply,ieAdjustmentTargets:T,ieAdjustmentTargetSet,ieQuoteCostsForRead,ieQuotePricingKey}=await import('../../../test-output/ie-quote-calculation-test.mjs');
  const material=(price,rate=.1)=>({basePrice:price,usage:1,coefficient:1,lossRate:rate,notApplicable:false});
  const fields={exchangeRateCnyPerUsd:7,lines:[{id:'line',materials:[material(1.005),material(2.004)],processes:[{basePrice:.123456,difficulty:1.5,notApplicable:false}],outsourcing:[{category:'plating',unitPrice:.5,notApplicable:false},{category:'general',unitPrice:0,notApplicable:false}]}],tooling:[]};
  const result=calculateIeQuote(fields),line=result.lines[0];
+ const stored={...fields,costs:result};
+ assert.equal(ieQuoteCostsForRead(stored),result,'完整服务端快照复用原结果');
+ assert.deepEqual(ieAdjustmentTargetSet(fields.lines),new Set(result.adjustmentCells.map(c=>c.target)));
+ const renamed=structuredClone(fields);renamed.lines[0].materials[0].notes='只改备注';
+ assert.equal(ieQuotePricingKey(renamed),ieQuotePricingKey(fields));
+ renamed.lines[0].materials[0].usage=0;
+ assert.notEqual(ieQuotePricingKey(renamed),ieQuotePricingKey(fields));
+ for(const damage of [
+  costs=>{costs.lines[0].factoryPriceCny=99;},
+  costs=>{costs.toolingChargeCny=2;},
+  costs=>{costs.adjustmentCells.pop();},
+  costs=>{costs.adjustmentCells[0].target='missing';},
+ ]){
+  const damaged=structuredClone(stored);damage(damaged.costs);
+  assert.deepEqual(ieQuoteCostsForRead(damaged),result,'缺项或明细与合计不一致须按原公式补算');
+ }
  assert.equal(result.formulaVersion,'ie-cost-v3-excel');assert.equal(line.material,3.01);assert.equal(line.materialLoss,.3);assert.equal(line.process,.185184);assert.equal(line.productionCost,17.695184);assert.equal(line.factoryPriceCny,23.003739);assert.equal(line.factoryPriceUsd,3.286248);
  assert.equal(ieCostMultiply([1.005,1,1],2),1.01,'Excel positive .5 cent boundary');
  const extra=structuredClone(fields);extra.lines[0].materials[0].lossRate=.25;assert.equal(calculateIeQuote(extra).lines[0].materialLoss,.45);assert.equal(extra.lines[0].materials[1].lossRate,.1);
@@ -33,4 +49,59 @@ export async function testIeQuoteExcelCalculation({pass}){
  for(const [key,value] of [['specification','changed-spec'],['unit','changed-unit'],['catalogId','changed-catalog'],['catalogVersion',2],['nameReference',{catalogId:'names-v2',catalogVersion:2,entryId:'name-entry'}]]){const changed={...structuredClone(fields),manualAdjustments:[]};set(changed,T.material('line','0'),3);changed.lines[0].materials[0][key]=value;assert(calculateIeQuote(changed).adjustmentCells.find(c=>c.target===T.material('line','0')).stale,key+' change requires manual amount re-confirmation');}
  const historical={...structuredClone(fields),costs:{formulaVersion:'ie-cost-v3-excel'},manualAdjustments:editable.manualAdjustments};assert.equal(calculateIeQuote(historical).lines[0].factoryPriceCny,line.factoryPriceCny,'Historical v3 rule does not reinterpret injected new overrides');
  pass('IE人工核价：逐行及各级汇总覆盖向下传递、原因/自动金额可审阅、上游改变只失效依赖项、零价与恢复自动明确、两币种优先口径和分表用量正确');
+
+ const sourceModule=await build({entryPoints:['lib/ie-quote-source-costs.ts'],bundle:true,platform:'node',format:'esm',write:false});
+ const {ieSourceMaterials,ieSourcePlating,ieSourceTargetPrice}=await import('data:text/javascript;base64,'+Buffer.from(sourceModule.outputFiles[0].contents).toString('base64'));
+ const rows=[{usage:1.5,basePrice:0.67,coefficient:1},{usage:2,basePrice:0.012345,coefficient:1.5}];
+ assert.deepEqual(ieSourceMaterials(rows,10,2),{amounts:[1.01,0.04],raw:1.05,loss:0.11,mat:1.16});
+ assert.deepEqual(ieSourceMaterials(rows,10,6),{amounts:[1.005,0.037035],raw:1.042035,loss:0.1,mat:1.142035});
+ assert.deepEqual(ieSourceMaterials([{usage:1,basePrice:0.049999,coefficient:1}],10,6),
+  {amounts:[0.049999],raw:0.049999,loss:0,mat:0.049999},'损耗未到半分不能二次舍入进位');
+ assert.deepEqual(ieSourceMaterials([{usage:0.5,basePrice:0.000001,coefficient:1}],0,6),
+  {amounts:[0.000001],raw:0.000001,loss:0,mat:0.000001});
+ assert.deepEqual(ieSourceMaterials([{...rows[0],basePrice:0}],0,2),{amounts:[0],raw:0,loss:0,mat:0});
+ assert.equal(ieSourceMaterials([],10,2),null);
+ assert.equal(ieSourceMaterials(rows,10,3),null);
+ for(const invalid of [null,-1,NaN,Infinity,0.00000049]){
+  assert.equal(ieSourceMaterials(rows,invalid,2),null);
+  for(const key of ['usage','basePrice','coefficient']){
+   assert.equal(ieSourceMaterials([rows[0],{...rows[1],[key]:invalid}],10,6),null);
+  }
+ }
+ pass('来源材料逐行保留两位或六位小数，损耗按汇总额一次取分，区分零价与缺项');
+
+ const plating={mode:'once',first:2,quantity:12,yieldPercent:75,rework:[0.5,1.5],extra:0.75,scrap:0.25};
+ assert.equal(ieSourcePlating({...plating,mode:'net',amount:2.29}),2.29,'已核定净额不再叠加返工、补费或报废');
+ assert.equal(ieSourcePlating({mode:'net',amount:0}),0);
+ assert.equal(ieSourcePlating(plating),2+7/12);
+ assert.equal(ieSourcePlating({...plating,mode:'repeat'}),2.75);
+ assert.equal(ieSourcePlating({...plating,quantity:11}),2+6.5/11,'返工量保留小数');
+ assert.equal(ieSourcePlating({...plating,yieldPercent:0}),2+25/12);
+ assert.equal(ieSourcePlating({...plating,mode:'repeat',yieldPercent:0}),null);
+ assert.equal(ieSourcePlating({...plating,mode:'repeat',yieldPercent:100}),2+1/12);
+ assert.equal(ieSourcePlating({...plating,rework:[0],extra:0,scrap:0}),2);
+ for(const invalid of [{quantity:0},{quantity:1.5},{yieldPercent:101},{rework:[]}]){
+  assert.equal(ieSourcePlating({...plating,...invalid}),null);
+ }
+ for(const invalid of [null,-1,NaN,Infinity]){
+  assert.equal(ieSourcePlating({mode:'net',amount:invalid}),null);
+  assert.equal(ieSourcePlating({...plating,rework:[1,invalid]}),null);
+  for(const key of ['first','quantity','yieldPercent','extra','scrap']){
+   assert.equal(ieSourcePlating({...plating,[key]:invalid}),null);
+  }
+ }
+ pass('来源电镀区分核定净额、一次返工与循环返工，按交付量分摊附加成本并保留未舍入单价');
+
+ assert.deepEqual(ieSourceTargetPrice(80,20,7),{cny:100,foreign:100/7});
+ assert.deepEqual(ieSourceTargetPrice(10,25,6.5),{cny:10/0.75,foreign:10/0.75/6.5});
+ assert.deepEqual(ieSourceTargetPrice(0,0,7),{cny:0,foreign:0});
+ for(const invalid of [null,-1,NaN,Infinity]){
+  assert.equal(ieSourceTargetPrice(invalid,20,7),null);
+  assert.equal(ieSourceTargetPrice(80,invalid,7),null);
+  assert.equal(ieSourceTargetPrice(80,20,invalid),null);
+ }
+ assert.equal(ieSourceTargetPrice(80,20,0),null);
+ assert.equal(ieSourceTargetPrice(80,100,7),null);
+ assert.equal(ieSourceTargetPrice(80,101,7),null);
+ pass('来源目标价按毛利率倒推，原币与外币均不提前舍入，拒绝无效毛利率和汇率');
 }

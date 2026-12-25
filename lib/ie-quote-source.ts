@@ -1,0 +1,54 @@
+export type IeSourceMaterial = {
+ id:string;materialCode?:string;name:string;specification:string;usage:number|null;basePrice:number|null;coefficient:number|null;
+ unit:string;candidateUnit:string;alternateUnit:string;unitStatus:'confirmed'|'candidate'|'conflict'|'unknown';
+};
+export type IeSourcePlating = {
+ mode:'pending'|'net'|'once'|'repeat';
+ first:number|null;yieldPercent:number|null;rework:number|null;extra:number|null;scrap:number|null;
+};
+export type IeSourceAmounts = {
+ material:number|null;loss:number|null;plating:number|null;cost:number|null;cny:number|null;usd:number|null;
+};
+export type IeQuoteSource = {
+ id:string;kind:'ie_quote_source';version:number;customerAccountId:string;customerCode:string;customerName:string;
+ model:string;color:string;drawingNo:string;drawingVersion:string;quantity:number|null;basisOnly:boolean;
+ filename:string;sheet:string;sheetIndex:number;sourceFilename:string;sha256:string;
+ precision:2|6;lossPercent:number|null;materials:IeSourceMaterial[];unpricedCount?:number;plating:IeSourcePlating;
+ labor:number|null;outsourcing:number|null;fixed:number|null;rack:number|null;rackIncluded?:boolean|null;fx:number|null;marginPercent:number|null;
+ sourceUpdatedDate?:string;historyPrice?:{currency:'CNY'|'USD';unitPrice:number}|null;
+ tooling?:{mode:'off'|'separate';amountCny:number|null};
+ original:IeSourceAmounts;
+};
+export type IeSourceCandidate = {
+ id:string;lineId:string;version:number;quoteNo:string;model:string;color:string;drawingNo:string;drawingVersion:string;
+ quantity:number|null;quantityMin:number|null;quantityMax:number|null;colorMatch:'exact'|'possible'|'different';
+};
+export type IeSourceSummary = Pick<IeQuoteSource,'id'|'version'|'customerAccountId'|'customerCode'|'customerName'|'model'|'color'|'drawingNo'|'drawingVersion'|'quantity'|'basisOnly'> & {
+ pendingUnits:number;candidateCount:number;filenameMismatch:boolean;draftVersion:number|null;
+};
+export type IeSourceDetail = {
+ source:IeQuoteSource;candidates:IeSourceCandidate[];input:IeSourceInput;trial:IeSourceTrial;derived:string[];
+ initial:{input:IeSourceInput;trial:IeSourceTrial};basisKey:string;
+ draft:{version:number;updatedAt:string;updatedBy:string}|null;
+};
+export type IeSourceMaterialEdit = Pick<IeSourceMaterial,'id'>&Partial<Pick<IeSourceMaterial,'usage'|'basePrice'|'coefficient'>>&{
+ offer?:{id:string;version:number;code:string;priceSource:string};
+};
+export type IeSourceFees = Pick<IeQuoteSource,'labor'|'outsourcing'|'fixed'|'rack'|'lossPercent'>&{plating:number|null};
+export type IeSourcePrice = {currency:'CNY'|'USD';unitPrice:number;stage?:'final'};
+export type IeSourceSale = {
+ targetCny:number|null;targetUsd:number|null;unitCny:number|null;unitUsd:number|null;
+ grossProfit:number|null;grossMarginPercent:number|null;
+ targetMarginPercent:number|null;targetMarkupPercent:number|null;
+ productCny:number|null;productUsd:number|null;
+ toolingCny:number|null;toolingUsd:number|null;totalCny:number|null;totalUsd:number|null;
+};
+export type IeSourceInput = {
+ id:string;version:number;
+ units:{id:string;unit:string;reason:string}[];
+ plating:IeSourcePlating;quantity:number|null;includeRack:boolean|null;fx:number|null;marginPercent:number|null;
+ materialEdits:IeSourceMaterialEdit[];fees:IeSourceFees;priceOverride:IeSourcePrice|null;discountPercent:number|null;
+ pricingBasis:'margin'|'markup';markupPercent:number|null;
+ toolingCny:number|null;
+};
+export type IeSourceTrial = {amounts:IeSourceAmounts;sale:IeSourceSale;issues:string[];pendingUnits:number;materialAmounts:(number|null)[]};

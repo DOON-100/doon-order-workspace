@@ -26,6 +26,25 @@ export async function testIeManualWorkbook({pass=console.log}={}){
   return {entries,sheets,cell,decode};
  };
  const expected=calculateIeQuote(q),draft=await m.exportIeQuoteDraftWorkbook(q,{issues:[],template}),official=await m.exportIeQuoteInternalWorkbook(q,{issues:[],template});
+ const saved=m.prepareSavedIeQuoteWorkbook({...q,costs:expected});
+ assert.equal(saved.costs,expected,'已保存版本应复用完整核价结果');
+ assert.deepEqual((await saved.exportDraft({issues:[],template})).bytes,draft.bytes);
+ assert.deepEqual((await saved.exportInternal({issues:[],template})).bytes,official.bytes);
+ await assert.rejects(()=>saved.exportInternal({issues:['Synthetic incomplete'],template}),/核对所有明细和人工调整/);
+ const incomplete=structuredClone(expected);
+ delete incomplete.adjustmentCells.find(cell=>cell.applied).adjustment;
+ const recovered=m.prepareSavedIeQuoteWorkbook({...q,costs:incomplete});
+ assert.deepEqual(recovered.costs,expected);
+ assert.deepEqual((await recovered.exportInternal({issues:[],template})).bytes,official.bytes);
+ const sourceQuote={...q,manualAdjustments:[],calculationMode:'source-excel-v1',sourceFormula:{
+  version:'ie-source-excel-v1',sourceFilename:'synthetic.xlsx',sourceSha256:'d'.repeat(64),resultBasis:'source-C73-D73',
+  costExchangeRateCnyPerUsd:7,quoteExchangeRateCnyPerUsd:6.8,finalExchangeRateCnyPerUsd:7.1,factoryMarkupRate:.3,
+ }};
+ const sourceCosts=calculateIeQuote(sourceQuote),missingMarkup=structuredClone(sourceCosts);
+ delete missingMarkup.lines[0].sourceMarkupPriceCny;
+ const recoveredSource=m.prepareSavedIeQuoteWorkbook({...sourceQuote,costs:missingMarkup});
+ assert.deepEqual(recoveredSource.costs,sourceCosts);
+ assert.deepEqual((await recoveredSource.exportDraft({issues:[],template})).bytes,(await m.exportIeQuoteDraftWorkbook(sourceQuote,{issues:[],template})).bytes);
  for(const output of [draft,official]){
   const {sheets,cell,entries}=parse(output.bytes);assert.equal(output.formulaVersion,'ie-cost-v4-manual');
   for(const name of ['STYLE1','材料填报','电镀填报','外发填报','工序填报','间接费用','人工调整','单列费用'])assert(sheets.has(name),name);
@@ -42,7 +61,14 @@ export async function testIeManualWorkbook({pass=console.log}={}){
  const withEvidence=await m.exportIeQuoteInternalWorkbook({...q,tooling:q.tooling.map(t=>({...t,evidence:'Synthetic later resolved evidence'}))},{issues:[],template});assert.equal(parse(withEvidence.bytes).cell('单列费用','F3').value,80);assert(parse(withEvidence.bytes).sheets.get('单列费用').includes('Synthetic later resolved evidence'));
  await fs.writeFile('test-output/ie-manual-workbook-synthetic.xlsx',official.bytes);
  await fs.writeFile('test-output/ie-manual-workbook-engine.xlsx',(await m.exportIeQuoteDraftWorkbook(q,{issues:[]})).bytes);
- const stale=structuredClone(q);stale.lines[0].materials[0].basePrice=3;const staleCost=calculateIeQuote(stale),staleOutput=parse((await m.exportIeQuoteDraftWorkbook(stale,{issues:['Synthetic stale override'],template})).bytes);assert.equal(staleOutput.cell('材料填报','J2').value,staleCost.adjustmentCells.find(c=>c.target===t.material('line','m')).effectiveValue);assert(staleOutput.sheets.get('人工调整').includes('来源已变更，人工值未采用'));await assert.rejects(()=>m.exportIeQuoteInternalWorkbook(stale,{issues:[],template}),/核对所有明细和人工调整/);
+ const stale=structuredClone({...q,costs:expected});
+ stale.lines[0].materials[0].basePrice=3;
+ const staleCost=calculateIeQuote(stale),staleOutput=parse((await m.exportIeQuoteDraftWorkbook(stale,{issues:['Synthetic stale override'],template})).bytes);
+ assert.equal(staleOutput.cell('材料填报','J2').value,staleCost.adjustmentCells.find(c=>c.target===t.material('line','m')).effectiveValue);
+ assert(staleOutput.sheets.get('人工调整').includes('来源已变更，人工值未采用'));
+ await assert.rejects(()=>m.exportIeQuoteInternalWorkbook(stale,{issues:[],template}),/核对所有明细和人工调整/);
+ const savedStale=m.prepareSavedIeQuoteWorkbook({...stale,costs:staleCost});
+ await assert.rejects(()=>savedStale.exportInternal({issues:[],template}),/核对所有明细和人工调整/);
  const zero=structuredClone(q);zero.manualAdjustments=[];set(zero,t.process('line','p'),0);set(zero,t.line('line','factoryPriceCny'),0);const zeroOutput=parse((await m.exportIeQuoteInternalWorkbook(zero,{issues:[],template})).bytes);assert.equal(zeroOutput.cell('STYLE1','H53').value,0);assert.equal(zeroOutput.cell('STYLE1','I66').value,0);assert.equal(zeroOutput.cell('STYLE1','I67').value,0);
  const manualMissing=structuredClone(zero);manualMissing.manualAdjustments=[];manualMissing.lines[0].materials[0].basePrice=null;set(manualMissing,t.material('line','m'),8);const manualOutput=parse((await m.exportIeQuoteInternalWorkbook(manualMissing,{issues:[],template})).bytes);assert.equal(manualOutput.cell('材料填报','F2').value,null);assert.equal(manualOutput.cell('STYLE1','H7').value,8);assert.equal(manualOutput.cell('STYLE1','H62').value,calculateIeQuote(manualMissing).lines[0].productionCost);
  pass('IE Excel 人工价格与子表：电镀部位/次数、外发工序、直接人工、间接费用分别明细汇总；v4全部金额与服务端一致，自动/人工/原因/签名留存，0与缺基础价人工金额正确，失效调整不采用且正式导出阻断，原STYLE版式图片保全');
@@ -70,9 +96,13 @@ export async function testIeManualWorkbook({pass=console.log}={}){
  }
  for(const version of ['ie-cost-v2-line-loss','ie-cost-v3-excel','ie-cost-v4-manual']){
   const old=structuredClone(checklist);delete old.materialPricingMode;old.costs={formulaVersion:version};const oldBytes=await m.exportIeQuoteDraftWorkbook(old,{issues:['Synthetic legacy incomplete'],template});
+  const legacy=m.prepareSavedIeQuoteWorkbook(old);
+  assert.equal(legacy.costs.formulaVersion,version);
+  assert.deepEqual((await legacy.exportDraft({issues:['Synthetic legacy incomplete'],template})).bytes,oldBytes.bytes);
   old.materialPricingMode='checklist';const unchanged=await m.exportIeQuoteDraftWorkbook(old,{issues:['Synthetic legacy incomplete'],template});assert.equal(unchanged.formulaVersion,version);assert.deepEqual(unchanged.bytes,oldBytes.bytes);const oldOutput=parse(unchanged.bytes);assert.equal(oldOutput.cell('材料填报','J2').value,null);assert.equal(oldOutput.cell('STYLE1','H62').value,null);assert(oldOutput.cell('材料填报','R2').formula.includes('COUNT(F2:H2)=3'));
  }
  await fs.writeFile('test-output/ie-checklist-workbook-synthetic.xlsx',(await m.exportIeQuoteDraftWorkbook(checklist,{issues:[],template})).bytes);
+ pass('IE 已保存版本复用核价结果，草稿与内部 Excel 保持字节一致，旧快照按原规则补算，直接导出重新校验已修改输入和人工调整');
  pass('IE Excel 材料清单：v5空价按0、空用量系数按1、明确0保留；材料源格仍空白，公式缓存/STYLE汇总与服务端一致；人工价与失效签名保留；v2/v3/v4历史字节不变，原版式图片保全');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await testIeManualWorkbook();

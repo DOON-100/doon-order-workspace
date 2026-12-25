@@ -1,4 +1,6 @@
 'use client';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
 import {useEffect,useId,useRef,useState,type KeyboardEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {businessTeamFetch} from './business-team-client';
@@ -44,16 +46,16 @@ export function IeMaterialPicker({value,label,disabled,onChange,onSelect,referen
  };
  return <div className="ieq-material-picker" ref={anchor}>
   <div className="ieq-material-input">
-   <input ref={input} aria-label={label} role="combobox" aria-autocomplete="none" aria-haspopup="listbox" aria-controls={open?listId:undefined} aria-expanded={open} autoComplete="off" disabled={disabled} value={value} placeholder="手填名称，或点右侧下拉选用" onChange={event=>onChange(event.target.value)} onKeyDown={candidateKeys}/>
-   <button type="button" aria-label={label+'查询下拉清单'} aria-expanded={open} aria-controls={open?listId:undefined} disabled={disabled} onClick={()=>{if(open)close();else browse();}}>⌄</button>
+   <Input ref={input} aria-label={label} role="combobox" aria-autocomplete="none" aria-haspopup="listbox" aria-controls={open?listId:undefined} aria-expanded={open} autoComplete="off" disabled={disabled} value={value} placeholder="手填名称，或点右侧下拉选用" onChange={event=>onChange(event.target.value)} onKeyDown={candidateKeys}/>
+   <Button variant="outline" size="icon-sm" type="button" aria-label={label+'查询下拉清单'} aria-expanded={open} aria-controls={open?listId:undefined} disabled={disabled} onClick={()=>{if(open)close();else browse();}}>⌄</Button>
   </div>
   {reference&&<small className="ieq-material-confirmed">{reference.nameUsage==='part-v1'?'已选配件 / 部位':'已选原资料名称'} · v{reference.catalogVersion}</small>}
   {open&&!disabled&&createPortal(<div className="ieq-material-options" data-ieq-grid-popover="material-names" ref={popup} style={position} onKeyDown={event=>event.stopPropagation()} onBlur={event=>{const target=event.relatedTarget as Node|null;if(target&&!popup.current?.contains(target)&&!anchor.current?.contains(target))setOpen(false);}}>
    <div className="ieq-material-options-heading" style={{position:'sticky',top:0,zIndex:1}}>
     选择配件 / 部位名称<small>取自名称资料中的配件与部位；输入中文、英文或编码查询。选用只修改名称。</small>
     <div style={{display:'flex',gap:6,marginTop:8}}>
-     <input ref={search} type="search" role="combobox" aria-label={label+'查询中文英文或编码'} aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-activedescendant={active>=0?listId+'-'+active:undefined} autoComplete="off" maxLength={100} placeholder="查询中文 / 英文 / 编码" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={candidateKeys} style={{width:'100%',minWidth:0,border:'1px solid #a8c1ab',borderRadius:4,padding:'7px 8px',background:'#fff',color:'#274b35',fontSize:13}}/>
-     {query&&<button type="button" onClick={()=>{setQuery('');search.current?.focus();}} style={{flexShrink:0,padding:'4px 7px',border:'1px solid #a8c1ab',borderRadius:4,background:'#fff'}}>全部</button>}
+     <Input ref={search} type="search" role="combobox" aria-label={label+'查询中文英文或编码'} aria-autocomplete="list" aria-expanded="true" aria-controls={listId} aria-activedescendant={active>=0?listId+'-'+active:undefined} autoComplete="off" maxLength={100} placeholder="查询中文 / 英文 / 编码" value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={candidateKeys}/>
+     {query&&<Button variant="outline" size="sm" type="button" onClick={()=>{setQuery('');search.current?.focus();}}>全部</Button>}
     </div>
     <small aria-live="polite">{loading?'正在查询…':error?'查询未完成':query?`匹配 ${total} 项`:`全部 ${total} 项`} · ↑↓选择，Enter确认，Esc关闭</small>
    </div>
@@ -64,7 +66,7 @@ export function IeMaterialPicker({value,label,disabled,onChange,onSelect,referen
     {!items.length&&<p>{query?'没有匹配名称，可清空查询查看全部，或关闭后直接手填。':'尚无名称资料，可关闭后直接手填材料名称。'}</p>}
     {total>items.length&&<p>共 {total} 项，当前显示 {items.length} 项；输入文字查询其他名称。</p>}
    </>}
-   <button type="button" className="ieq-material-close" onClick={close}>保留手填名称并关闭</button>
+   <Button variant="ghost" size="sm" type="button" className="w-full" onClick={close}>保留手填名称并关闭</Button>
   </div>,document.body)}
  </div>;
 }

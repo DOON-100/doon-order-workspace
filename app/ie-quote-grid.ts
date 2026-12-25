@@ -3,6 +3,17 @@ import {parseExcelClipboard} from './excel-clipboard';
 import type {Line,Material,Outsource,Process} from './ie-quote-panel';
 
 export type IeGridKind='material'|'plating'|'general'|'process';
+export function updateMaterial(row:Material,changes:Partial<Material>):Material{
+ const next={...row,...changes};
+ if(!('catalogId' in changes)&&['name','materialCode','specification','unit','basePrice','priceSource'].some(key=>key in changes)){
+  next.catalogId='';
+  next.catalogVersion=null;
+  if(row.catalogId&&!('priceSource' in changes))next.priceSource=('人工调整，参考 '+row.priceSource).slice(0,1000);
+ }
+ if('name' in changes&&!('nameReference' in changes))next.nameReference=null;
+ if('name' in changes&&row.name!==changes.name&&!('materialCode' in changes))delete next.materialCode;
+ return next;
+}
 type GridField={key:string;label:string;numeric?:boolean;max?:number;integer?:boolean};
 const name={key:'name',label:'名称'},source={key:'priceSource',label:'价格来源'};
 const columns:Record<IeGridKind,(GridField|null)[]>={
@@ -44,8 +55,12 @@ export function applyIeGridPaste({line,kind,rowId,column,text,idFactory}:{line:L
   rows.push(kind==='material'?{...common,specification:'',unit:'',basePrice:null,usage:1,coefficient:1,lossRate:0.1,lossAdjustmentReason:''}:kind==='process'?{...common,parentId:'',sequence:++sequence,usage:1,standardSeconds:null,basePrice:null,difficulty:1}:{...common,category:kind,part:'',usage:1,unitPrice:null});
  }
  parsed.forEach((values,i)=>{
-  const clearsCatalog=(kind==='material'?['name','basePrice','priceSource']:kind==='process'?['name','basePrice','standardSeconds','priceSource']:['name','unitPrice','priceSource']).some(key=>key in values);
-  rows[start+i]={...rows[start+i],...values,...(clearsCatalog?{catalogId:'',catalogVersion:null}:{}),...(kind==='material'&&'name' in values?{nameReference:null}:{})} as Material|Process|Outsource;
+  if(kind==='material'){
+   rows[start+i]=updateMaterial(rows[start+i] as Material,values);
+   return;
+  }
+  const clearsCatalog=(kind==='process'?['name','basePrice','standardSeconds','priceSource']:['name','unitPrice','priceSource']).some(key=>key in values);
+  rows[start+i]={...rows[start+i],...values,...(clearsCatalog?{catalogId:'',catalogVersion:null}:{})} as Process|Outsource;
  });
  if(kind==='process'&&rows.some(row=>(row as Process).sequence>10000))throw new Error('工序顺序不能超过 10000，请一并粘贴或调整顺序。');
  let patch:Partial<Line>;

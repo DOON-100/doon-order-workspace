@@ -96,6 +96,7 @@ export const quoteSchemas = {
               "type": "object",
               "properties": {
                 "id": requiredTextMin1Max120(),
+                "materialCode": textMax240(),
                 "name": textMax240(),
                 "specification": textMax1000(),
                 "unit": {

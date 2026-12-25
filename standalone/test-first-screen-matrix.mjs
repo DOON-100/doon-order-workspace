@@ -100,7 +100,7 @@ const cases=[
  {id:'engineering-drawings',label:'工程画图',url:'/engineering-drawings',roles:technical,ready:page=>page.getByText('暂无画图需求。',{exact:true})},
  {id:'engineering-sop',label:'工程 SOP',url:'/engineering-drawings?tab=sop',roles:technical,ready:page=>page.getByText('当前分类暂无 SOP 任务。',{exact:true})},
  {id:'customer-quotes',label:'客户报价',url:'/customer-quotes',roles:['admin','clerk'],ready:page=>page.getByText(/^暂无可查看的报价。/)},
- {id:'ie-quotes',label:'工程报价',url:'/ie-quotes',roles:['admin'],ready:page=>page.getByText('暂无符合条件的报价',{exact:true})},
+ {id:'ie-quotes',label:'报价工作台',url:'/ie-quotes',roles:['admin'],ready:page=>page.getByText('暂无符合条件的报价',{exact:true})},
  {id:'customer-price-archive',label:'历史报价档案',url:'/customer-price-archive',roles:['admin','clerk'],ready:page=>page.getByText('SKU 行数',{exact:true})},
  {id:'communications',label:'客户沟通',url:'/communications',roles:documents,ready:page=>page.getByRole('heading',{name:/^沟通记录 · 0$/})},
  {id:'customers',label:'客户清单',url:'/customers',roles:['admin','sales'],ready:page=>page.getByText(customerName,{exact:true}).first()},

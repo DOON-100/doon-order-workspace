@@ -1,0 +1,53 @@
+.ieq-source-search { margin-bottom: 12px; }
+.ieq-source-search input { flex: 1 1 250px; max-width: 440px; }
+.ieq-source-scroll { min-width: 0; max-height: 56dvh; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); }
+.ieq-source-scroll table { width: 100%; text-align: left; font-variant-numeric: tabular-nums; }
+.ieq-source-scroll thead th { background: var(--excel-head); color: var(--text-2); font-weight: 600; }
+.ieq-source-scroll tbody tr:hover td { background: var(--row-hover); }
+.ieq-source-scroll tbody tr[data-recommended="true"] td { background: var(--success-bg); }
+.ieq-source-scroll tbody tr[data-recommended="true"] td:first-child { box-shadow: inset 3px 0 var(--success); }
+.ieq-source-scroll td { max-width: 320px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ieq-source-dialog { max-width: min(1160px,calc(100vw - 32px)); max-height: 92dvh; overflow: auto; grid-template-columns: minmax(0,1fr); }
+.ieq-source-dialog [data-slot="dialog-description"], .ieq-source-unit-editor { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ieq-source-dialog [data-slot="dialog-footer"] { padding-top: 12px; border-top: 1px solid var(--border); }
+.ieq-picker-toolbar { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 14px; padding: 12px; background: var(--subtle); border: 1px solid var(--border); border-radius: var(--r-md); }
+.ieq-picker-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); margin: 0; font-variant-numeric: tabular-nums; }
+.ieq-picker-card[data-recommended="true"] { border-color: var(--success-border); background: var(--success-bg); }
+.ieq-badge-good { background: var(--success-bg); color: var(--success-fg); border-color: var(--success-border); }
+.ieq-badge-warning { background: var(--warning-bg); color: var(--warning-fg); border-color: var(--warning-border); }
+.ieq-badge-neutral { background: var(--subtle); color: var(--text-2); border-color: var(--border); }
+.ieq-history-switcher { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--subtle); border: 1px solid var(--border); border-radius: var(--r-md); font-size: 12px; color: var(--text-2); }
+.ieq-history-details { border: 1px solid var(--border); border-radius: var(--r-md); padding: 12px 14px; background: var(--surface); }
+.ieq-history-details summary { font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer; }
+.ieq-num { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+ .ieq-picker-toolbar { grid-template-columns: 1fr; }
+}
+.ieq-source-editor { min-width: 0; padding: 0; margin: 0; border: 0; }
+.ieq-source-tabs { min-width: 0; }
+.ieq-source-tabs [data-slot="tabs-list"] { max-width: 100%; justify-content: start; overflow-x: auto; }
+.ieq-source-tabs [data-slot="tabs-content"] { min-width: 0; margin-top: 6px; }
+.ieq-source-tabs .ieq-source-scroll { margin-top: 12px; max-height: 42dvh; }
+.ieq-source-unit-editor { display: grid; gap: 8px; margin-top: 12px; }
+.ieq-source-unit-editor .row-actions { align-items: end; }
+.ieq-source-delta { color: var(--warning-fg); }
+.ieq-source-number, .ieq-source-number input { min-width: 0; }
+.ieq-source-number small { display: block; margin-top: 3px; overflow-wrap: anywhere; }
+.ieq-source-summary strong { font-variant-numeric: tabular-nums; }
+.ieq-trial-heading { margin: 10px 0; }
+.ieq-source-history { margin-bottom: 12px; }
+.ieq-source-grid { grid-template-columns: repeat(4,minmax(0,1fr)); align-items: start; gap: 10px 14px; }
+.ieq-source-grid .ieq-source-totals { grid-column: 2/-1; grid-template-columns: repeat(3,minmax(0,1fr)); margin: 0; }
+.ieq-source-grid .ieq-manual-number input { font-variant-numeric: tabular-nums; }
+@media (max-width: 850px) {
+ .ieq-source-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .ieq-source-grid .ieq-source-totals { grid-column: 1/-1; }
+}
+@media (max-width: 640px) {
+ .ieq-source-dialog { padding: 14px; }
+ .ieq-source-tabs .ieq-form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+}
+@media (max-width: 365px) {
+ .ieq-source-tabs .ieq-form-grid { grid-template-columns: minmax(0,1fr); }
+ .ieq-source-grid .ieq-source-totals { grid-template-columns: minmax(0,1fr); }
+}

@@ -94,6 +94,9 @@
     "lib/workspace-tools-api.ts": ["planning", "production", "service"]
   },
   "overrides": [
+    {"actions": ["ie-quote-library", "ie-quote-sources", "ie-quote-preview", "ie-quote-source-preview", "ie-quote-price-lookup"], "groups": ["engineering"], "object": "IE 报价与核价规则", "boundary": "read-contract-review", "note": "报价库与来源查询、试算和供应商速查按现有角色及客户范围核对，不保存业务单据。"},
+    {"actions": ["ie-quote-source-save"], "groups": ["engineering"], "object": "IE 报价与核价规则", "note": "保存核价草稿时校验来源、版本和报价权限。"},
+    {"actions": ["ie-quote-price-import", "ie-quote-source-import"], "groups": ["engineering"], "object": "IE 报价与核价规则", "boundary": "application-only", "note": "仅管理员经预检和确认接收历史报价及供应商价格，禁止自动写入或覆盖已有记录。"},
     {"actions": ["mes-admin-query"], "groups": ["production"], "object": "MES 专题看板实时查询", "boundary": "human-admin-flow", "note": "仅全部业务小组的内部管理员可按固定来源查询，明细不写入中台或日志。"},
     {"actions": ["sales-color-fields-save"], "groups": ["management"], "object": "销售字段目录及客户对应配置", "boundary": "human-admin-flow", "note": "仅现有管理员维护完整私有配置；版本、幂等和字段引用校验；不写订单或实际颜色值。"},
     {"actions": ["purchase-change-contract", "purchase-change", "purchase-change-preview", "purchase-change-confirm", "purchase-change-cancel"], "groups": ["purchasing"], "object": "采购跟进、收货、退货、补货与齐货存档人工确认", "boundary": "application-only", "note": "只接入已登记动作、每份预览一条明细；数量由固定程序计算，确认绑定载荷和效果；不向模型开放确认或任意 URL。"},

@@ -1,3 +1,33 @@
-.ieq-price-library .ieq-price-scroll{overflow:auto;max-height:65vh;margin:16px 0;border:1px solid #dce5e1;border-radius:8px}.ieq-price-library table{width:100%;border-collapse:collapse;font-size:12px;white-space:nowrap}.ieq-price-library th,.ieq-price-library td{padding:9px 12px;border-bottom:1px solid #e4ebe8;text-align:left}.ieq-price-library th{background:#eff6f3;color:var(--text)}.ieq-price-import{margin:18px 0;padding:16px;background:#f6f9f7;border:1px solid #dce5e1;border-radius:var(--r-md)}.ieq-price-import summary{cursor:pointer;font-weight:600;color:var(--brand)}.ieq-price-library .ieq-catalog-filter{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ieq-price-library .ieq-catalog-filter input{min-width:260px}.ieq-price-library fieldset{border:0;padding:0}.ieq-price-library .ieq-actions{margin-top:12px}
-
-.ieq-detail-link{border:0;background:none;color:var(--brand);text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit;text-align:left}.ieq-price-detail-dialog{max-width:min(860px,calc(100vw - 32px))!important;max-height:90dvh;overflow:auto}.ieq-price-detail-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 24px}.ieq-price-detail-fields>div{min-width:0;border-bottom:1px solid #e4ebe8;padding:8px 0}.ieq-price-detail-fields dt{font-size:12px;color:var(--text-2)}.ieq-price-detail-fields dd{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}@media(max-width:640px){.ieq-price-detail-fields{grid-template-columns:1fr}}
+.ieq-price-library{container-type:inline-size;min-width:0}
+.ieq-price-library .ieq-section-title{flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.ieq-price-library .ieq-section-title .ieq-help{margin:4px 0 0}
+.ieq-catalog-filter{display:grid;grid-template-columns:minmax(240px,1fr) 144px minmax(160px,220px) 136px auto auto;gap:10px;align-items:center;padding:10px 12px;background:var(--subtle);border:1px solid var(--border);border-radius:var(--r-md)}
+.ieq-catalog-filter .muted{white-space:nowrap;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.ieq-price-scroll{overflow:auto;max-height:65vh;margin:12px 0;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+.ieq-price-scroll table{width:100%;font-size:13px;white-space:nowrap;text-align:left;font-variant-numeric:tabular-nums}
+.ieq-price-scroll thead th{background:var(--excel-head);color:var(--text-2);font-weight:600}
+.ieq-price-scroll tbody tr:hover td{background:var(--row-hover)}
+.ieq-price-scroll td.ieq-num{text-align:right;font-variant-numeric:tabular-nums}
+.ieq-price-import{margin:18px 0 0;padding:14px 16px;background:var(--subtle);border:1px solid var(--border);border-radius:var(--r-md);transition:border-color .15s var(--ease-ui)}
+.ieq-price-import:hover{border-color:var(--border-strong)}
+.ieq-price-import summary{cursor:pointer;font-weight:600;color:var(--brand);font-size:13px}
+.ieq-price-import .ieq-help{margin:8px 0 12px}
+.ieq-price-library .ieq-row-card{margin-bottom:16px;background:var(--subtle);border-color:var(--border-strong)}
+.ieq-price-library .ieq-row-card h3{margin:0 0 12px;font-size:14px;font-weight:600;color:var(--text)}
+@container (width < 950px){
+ .ieq-catalog-filter{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+}
+@container (width < 640px){
+ .ieq-catalog-filter{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ieq-catalog-filter input,.ieq-catalog-filter .muted{grid-column:1 / -1}
+}
+.ieq-price-library .ieq-actions{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+.ieq-price-detail-dialog{max-width:min(860px,calc(100vw - 32px));max-height:90dvh;overflow:auto}
+.ieq-price-detail-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;border-top:1px solid var(--border);margin-top:4px}
+.ieq-price-detail-fields>div{min-width:0;border-bottom:1px solid var(--border);padding:10px 0}
+.ieq-price-detail-fields dt{font-size:12px;color:var(--text-3)}
+.ieq-price-detail-fields dd{margin:3px 0 0;font-size:13px;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ieq-price-detail-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding-top:12px;margin-top:4px;border-top:1px solid var(--border)}
+@media(max-width:640px){
+ .ieq-price-detail-fields{grid-template-columns:1fr}
+}
