@@ -1,0 +1,79 @@
+.ie-desk .desk-page {min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ie-desk .desk-page .field {display:grid;gap:6px;min-width:0}
+.ie-desk .desk-page .field>label {color:var(--muted);font-size:14px;font-weight:500}
+.ie-desk .desk-page .field input[readonly] {color:var(--ink);background:var(--bg)}
+.ie-desk .desk-page .field .ieq-manual-number input {min-width:0;flex:1}
+.ie-desk .desk-page .ieq-manual-number button {min-height:30px;height:30px;padding:0 7px;flex:none}
+.ie-desk .desk-cols,.ie-desk .desk-stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
+.ie-desk .desk-cols.three {grid-template-columns:repeat(3,minmax(0,1fr))}
+.ie-desk .desk-cols.two {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ie-desk .desk-cols>* {min-width:0}
+.ie-desk .desk-cols h2 {font-size:21px;margin-top:4px}
+.ie-desk .desk-wide {grid-column:span 2}
+.ie-desk .desk-doc {display:grid;grid-template-rows:auto auto minmax(150px,1fr);gap:9px}
+.ie-desk .desk-empty {display:flex;align-items:center;justify-content:center;gap:9px;font-size:14px;border-radius:11px;background:var(--bg);color:var(--muted)}
+.ie-desk .desk-note {background:#edf6f5;color:#355d60;font-size:14px;padding:14px 18px;border-radius:10px}
+.ie-desk .desk-note.warning,.ie-desk .desk-below {color:var(--warn)}
+.ie-desk .desk-note.warning {background:#fff7e8}
+.ie-desk .desk-foot {padding:14px 22px;border-top:1px solid var(--line);font-size:14px}
+.ie-desk .desk-next b,.ie-desk .desk-foot b {font-size:20px}
+.ie-desk .desk-tip,.ie-desk .desk-materials>.row-actions,.ie-desk .desk-materials>.ieq-help {padding:0 22px 14px;color:var(--muted);font-size:14px;margin:0}
+.ie-desk .desk-materials>.ieq-source-unit-editor {margin:0 16px 12px}
+.ie-desk .desk-materials>.row-actions {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.ie-desk .desk-materials {scroll-margin-top:16px}
+.ie-desk .desk-page .ieq-source-scroll {border-radius:0;border-width:1px 0 0;border-color:var(--line)}
+.ie-desk .desk-page .ieq-source-scroll :is(th,td) {border-bottom:1px solid var(--line);padding:10px 12px;vertical-align:middle;font-size:14px}
+.ie-desk .desk-page .ieq-source-scroll th {background:var(--bg);color:var(--muted);white-space:nowrap}
+.ie-desk .desk-page .ieq-source-scroll td {min-width:88px}
+.ie-desk .desk-page .ieq-source-scroll td:has(input[type=checkbox]) {min-width:56px}
+.ie-desk .desk-page .ieq-source-scroll input[type=checkbox] {width:17px;height:17px;min-width:17px;min-height:17px;accent-color:var(--accent)}
+.ie-desk .desk-page .ieq-source-scroll td button {min-height:30px;padding:3px 9px;white-space:nowrap}
+.ie-desk .desk-page .ieq-source-scroll td input[type=number] {min-width:80px;padding:7px 8px}
+.ie-desk .desk-page .ieq-source-scroll td .min-w-28 {min-width:89px}
+.ie-desk .desk-page .ieq-source-scroll td:first-child {white-space:nowrap}
+.ie-desk .desk-materials .ieq-source-scroll td:nth-child(3) {min-width:132px}
+.ie-desk .desk-materials .ieq-source-scroll td:first-child button+button {margin-left:5px;color:var(--accent);background:var(--aqua);border-color:transparent}
+.ie-desk .desk-bom-nav {padding:12px 16px}
+.ie-desk .desk-bom-nav .btnrow {gap:4px;border-radius:10px;background:var(--bg);padding:4px}
+.ie-desk .desk-bom-nav .btnrow button {background:transparent;border:0;min-height:38px;min-width:115px;font-size:15px;font-weight:650}
+.ie-desk .desk-bom-nav .btnrow button[aria-pressed=true] {background:#116c60;color:#fff}
+.ie-desk .desk-stats {border-top:1px solid var(--line);padding-top:16px}
+.ie-desk .desk-stats>div+div {border-left:1px solid var(--line);padding-left:20px}
+.ie-desk .desk-stats strong {display:block;font-size:22px}
+.ie-desk .desk-offers>div {padding:20px 24px;border-radius:14px;color:white;background:var(--deep)}
+.ie-desk .desk-offers>div:first-child {background:linear-gradient(112deg,#00695f,var(--accent))}
+.ie-desk .desk-offers strong {display:block;font-size:clamp(29px,3vw,41px);line-height:1.5;font-weight:675;margin:6px 0;letter-spacing:-1px}
+.ie-desk .desk-offers small {color:#daefed;font-size:14px;font-weight:450;letter-spacing:0}
+.ie-desk .desk-offers .between small {background:#ffffff15;border-radius:6px;padding:4px 9px}
+.ie-desk .desk-fold summary {display:flex;align-items:center;gap:17px;cursor:pointer;padding:18px 23px;list-style:none}
+.ie-desk .desk-fold summary::-webkit-details-marker {display:none}
+.ie-desk .desk-fold summary svg {color:var(--accent);flex:none}
+.ie-desk .desk-fold summary:after {content:'展开';margin-left:auto;color:var(--accent);font-size:14px}
+.ie-desk .desk-fold[open] summary:after {content:'收起'}
+.ie-desk .desk-fold[open] summary {border-bottom:1px solid var(--line)}
+@container (max-width:850px) {
+ .ie-desk .desk-cols,.ie-desk .desk-stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+ .ie-desk .desk-stats>div:nth-child(3) {border-left:0;padding-left:0}
+ .ie-desk .desk-bom-nav .btnrow button {min-width:0;padding:7px}
+ .ie-desk .desk-fold summary .hint {display:none}
+ .ie-desk .desk-materials .ieq-source-scroll td:first-child {white-space:normal}
+}
+@container (max-width:640px) {
+ .ie-desk .desk-cols.three,.ie-desk .desk-cols.two,.ie-desk .desk-page .desk-offers {grid-template-columns:minmax(0,1fr)}
+ .ie-desk .desk-cols>*,.ie-desk .desk-page .field input {max-width:100%}
+ .ie-desk .desk-bom-nav {padding:10px}
+ .ie-desk .desk-bom-nav .btnrow button {font-size:14px}
+ .ie-desk .desk-tip,.ie-desk .desk-materials>.row-actions,.ie-desk .desk-materials>.ieq-help {padding:0 14px 12px}
+}
+@container (max-width:390px) {
+ .ie-desk .desk-cols {grid-template-columns:minmax(0,1fr)}
+ .ie-desk .desk-wide {grid-column:auto}
+ .ie-desk .desk-bom-nav .btnrow {flex-wrap:wrap}
+}
+.ie-desk.desk-dialog.desk-bom-edit {width:min(1500px,95vw);grid-template-columns:minmax(0,1fr)}
+.ie-desk.desk-bom-edit .scroll {max-height:52vh}
+.ie-desk.desk-bom-edit td input {min-width:104px}
+.ie-desk.desk-bom-edit td:first-child input {min-width:152px}
+.ie-desk.desk-bom-edit td select {min-width:128px}
+.ie-desk.desk-bom-edit .btnrow input {max-width:160px}
+.ie-desk .desk-files {min-width:0;overflow-wrap:anywhere}

@@ -6,6 +6,7 @@ import {Badge} from '@/components/ui/badge';
 import {Card} from '@/components/ui/card';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import type {SupplierOfferChoice} from '@/lib/ie-supplier-price-api';
+import type {IeSourceInput,IeSourceMaterial} from '@/lib/ie-quote-source';
 import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {money,ReadFailure,show,useSourcePage} from './ie-quote-source-shared';
@@ -16,6 +17,16 @@ import './styles/sales-order-entry.css';
 type Choice=SupplierOfferChoice;
 export type PriceRow={code:string;name:string;specification:string;unit:string;usage:number|null};
 export type LookupSelection={index:number;targets?:never}|{index?:never;targets:number[]};
+export function adoptSourceOffers(materials:IeSourceMaterial[],edits:IeSourceInput['materialEdits'],choices:SupplierOfferChoice[],targets?:number[]){
+ const next=new Map(edits.map(row=>[row.id,row]));
+ const selected=targets&&new Set(targets);
+ for(const {index,id,version,code,priceSource,netPrice} of choices){
+  const item=materials[index];
+  if(!item||netPrice===null||selected&&!selected.has(index))continue;
+  next.set(item.id,{id:item.id,...next.get(item.id),basePrice:netPrice,offer:{id,version,code,priceSource}});
+ }
+ return [...next.values()];
+}
 type Props={
  customerAccountId:string;quantity:number|null;lines:PriceRow[];selection:LookupSelection;
  onChoose:(items:Choice[])=>void;onClose:()=>void;source?:boolean;

@@ -1,11 +1,17 @@
 import {businessTeamHeader,filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
-import {all,clean,type CustomerAccount,type Entity,type Member,type State} from './domain';
-import {canFillIeQuote,canReadIeQuote} from './ie-quote-access';
-import type {IeQuoteSource,IeSourceCandidate,IeSourceDetail,IeSourceSummary} from './ie-quote-source';
+import {all,clean,recordOfKind,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {canConfigureIeQuotes,canFillIeQuote,canReadIeQuote} from './ie-quote-access';
+import type {IeQuoteSource,IeSourceCandidate} from './ie-quote-source';
 import {ieSourceSchema,initialSourceReview,normalizeSourceTrial} from './ie-quote-source-trial';
 import {verifySourcePrices} from './ie-supplier-price-api';
-import {draftInfo,readSourceDraft,saveSourceDraft,sourceDraftContext,sourceDraftSave,sourceDrafts} from './ie-quote-source-draft';
-import {AppError,database,json,snapshot} from './store';
+import {draftInfo,readSourceDraft,saveSourceDraft,sourceDraftContext,sourceDraftSave,sourceDrafts,sourceFormula} from './ie-quote-source-draft';
+import {AppError,bucket,database,json,snapshot} from './store';
+import {sha256Hex} from './sha256';
+import {inquiryExcluded,readSourceExtras} from './ie-quote-source-extras';
+import {downloadRfq,readDraftBody} from './ie-quote-rfq-evidence';
+import {profileInfo,profilesOf,projectSource} from './ie-desk-profile-record';
+import type {DeskList,DeskSourceDetail} from './ie-desk-management';
+import {deskSource} from './ie-desk-materials';
 
 const text=(value:unknown)=>typeof value==='string'?clean(value):'';
 const key=(value:unknown)=>text(value).toUpperCase();
@@ -27,10 +33,10 @@ export function visibleCustomers(req:Request,s:State,m:Member){
   if(!text(account.customer)||counts.get(key(account.customerCode))!==1)continue;
   if(canReadIeQuote(s,m,{customerAccountId:account.id}))byCode.set(key(account.customerCode),account);
  }
- return {byCode,teamId};
+ return {byCode,teamId,profiles:profilesOf(s)};
 }
 
-export function readableSource(row:Entity|undefined,customers:ReturnType<typeof visibleCustomers>){
+export function readableSource(row:Entity|undefined,customers:ReturnType<typeof visibleCustomers>,historical=false){
  if(!row)return null;
  const customer=customers.byCode.get(key(row.customerCode));
  if(!customer||key(row.customerName)!==key(customer.customer))return null;
@@ -39,10 +45,11 @@ export function readableSource(row:Entity|undefined,customers:ReturnType<typeof 
  const source:IeQuoteSource=parsed.data;
  // 未绑定来源只按唯一有效编码和全名解析；已绑定的 ID 不允许隐式改绑。
  if(source.id!==row.id||source.customerAccountId&&source.customerAccountId!==customer.id)return null;
- return {...source,customerAccountId:customer.id};
+ const bound={...source,customerAccountId:customer.id};
+ return historical?bound:projectSource(bound,customers.profiles.get(bound.id));
 }
 
-async function requireSource(customers:ReturnType<typeof visibleCustomers>,id:unknown){
+export async function requireSource(customers:ReturnType<typeof visibleCustomers>,id:unknown){
  if(typeof id!=='string'||!id.trim()||id.length>120)throw new AppError('请提供有效的来源编号。');
  // 明细读取与改价只查一个主键，外层 readAtWorkspaceRevision 保证与客户权限处于同一版本。
  const row=await database().prepare("SELECT data FROM records WHERE id=? AND kind='ie_quote_source'").bind(id).first<{data:string}>();
@@ -97,56 +104,116 @@ function response(data:unknown){
 }
 
 async function sourceDetail(s:State,m:Member,customers:ReturnType<typeof visibleCustomers>,source:IeQuoteSource,
- save?:Parameters<typeof saveSourceDraft>[4]){
+ save?:Parameters<typeof saveSourceDraft>[4],file?:File){
  const context=await sourceDraftContext(s,m,customers.teamId,source);
- const draft=save?await saveSourceDraft(s,m,source,context,save):context.current;
+ const extras=await readSourceExtras(source);
+ const excluded=inquiryExcluded(extras);
+ const loadTarget=async(id:string)=>{
+  const other=await requireSource(customers,id);
+  if(profileInfo(s,other,artworkFor(s,other)).rfq!==profileInfo(s,source,artworkFor(s,source)).rfq)
+   throw new AppError('询价单号不一致，无法同时更新配色。',409);
+  return other;
+ };
+ const saved=save?await saveSourceDraft(s,m,source,context,save,{file,excluded,teamId:customers.teamId,loadTarget}):undefined;
+ const draft=saved?.draft??context.current;
  const lines=candidateLines(s,[source]).get(styleKey(source.customerAccountId,source.model))??[];
  const candidates=lines.map(line=>({...line,colorMatch:colorMatch(text(source.color),line.color)}));
  const {derived,...initial}=initialSourceReview(source);
- const review=draft?await readSourceDraft(draft):initial;
- return response({source,candidates,initial,...review,derived,draft:draftInfo(draft),basisKey:context.basisKey} satisfies IeSourceDetail);
+ const savedReview=draft?await readSourceDraft(draft):initial;
+ const needsReview=!!draft&&draft.formula!==sourceFormula;
+ const review=needsReview?normalizeSourceTrial(source,savedReview.input,excluded):savedReview;
+ return response({source,candidates,initial,...review,derived,processes:extras.processes,processCatalog:extras.processCatalog,
+  profile:profileInfo(s,source,artworkFor(s,source)),bomRouting:extras.bom,...(needsReview?{needsReview}:{}),
+  inquiryExcluded:excluded,updatedTargets:saved?.updatedTargets.length?saved.updatedTargets:undefined,
+  draft:draftInfo(draft),basisKey:context.basisKey} satisfies DeskSourceDetail);
 }
 
 export async function saveIeQuoteSource(req:Request,s:State,m:Member){
  const customers=visibleCustomers(req,s,m);
- const parsed=sourceDraftSave.safeParse(await req.json().catch(()=>null));
+ const {payload,file}=await readDraftBody(req);
+ const parsed=sourceDraftSave.safeParse(payload);
  if(!parsed.success)throw new AppError('请重新读取来源并核对草稿版本和保存参数。');
  const source=await requireSource(customers,parsed.data.input.id);
- return sourceDetail(s,m,customers,source,parsed.data);
+ return sourceDetail(s,m,customers,source,parsed.data,file);
+}
+
+// 展示资料独立于计价依据。绑定到已获授权的原件、工作表、客户和来源版本。
+export function artworkFor(s:State,source:IeQuoteSource){
+ const row=recordOfKind(s,'ie_quote_source_artwork','ie_art_'+source.id);
+ if(!row||row.customerAccountId!==source.customerAccountId||row.sourceId!==source.id||
+   row.sourceVersion!==source.version||row.sourceSha256!==source.sha256||row.sheetIndex!==source.sheetIndex)return;
+ const box=row.box,origin=row.originalSourceId??source.id;
+ if(origin!==source.id){
+  const linked=recordOfKind(s,'ie_quote_source_artwork','ie_art_'+origin);
+  if(!linked||linked.customerAccountId!==source.customerAccountId||linked.sourceId!==origin||
+     linked.sha256!==row.sha256||linked.fileKey!==row.fileKey)return;
+ }
+ const artworkBox=Array.isArray(box)&&box.length===6&&box.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=20000)&&
+  box[2]>0&&box[3]>0&&box[4]>0&&box[5]>0&&/^[a-f0-9]{64}$/.test(row.sha256)&&
+  row.fileKey==='ie-quote-artwork/'+origin+'/'+row.sha256+'.png'?box as number[]:undefined;
+ return {description:text(row.description),rfq:text(row.rfq),artworkBox,fileKey:row.fileKey,sha256:row.sha256};
+}
+
+async function sourceArtwork(s:State,source:IeQuoteSource){
+ const art=artworkFor(s,source);
+ if(!art?.artworkBox)throw new AppError('当前来源没有匹配的彩图。',404);
+ const stored=await bucket().get(art.fileKey);
+ if(!stored)throw new AppError('彩图原件暂不可用。',404);
+ const bytes=await new Response(stored.body).arrayBuffer();
+ if(bytes.byteLength>12*1024*1024||bytes.byteLength<8||new DataView(bytes).getUint32(0)!==0x89504e47||
+    await sha256Hex(bytes)!==art.sha256)throw new AppError('彩图原件完整性校验失败。',409);
+ return new Response(bytes,{headers:{'Content-Type':'image/png','X-Content-Type-Options':'nosniff',
+  'Cache-Control':'private, no-store','Cross-Origin-Resource-Policy':'same-origin','Vary':businessTeamHeader}});
 }
 
 export async function ieQuoteSources(req:Request,s:State,m:Member){
  const customers=visibleCustomers(req,s,m),params=new URL(req.url).searchParams;
  if(params.getAll('id').length>1)throw new AppError('每次只能查看一条来源。');
+ if(params.has('reply')&&(!params.has('id')||params.has('artwork')||params.getAll('reply').length!==1))
+  throw new AppError('请指定一份来源的回价原件。');
  if(params.has('id')){
   const source=await requireSource(customers,params.get('id'));
+  if(params.has('reply'))return downloadRfq(source,params.get('reply')!);
+  if(params.get('artwork')==='1')return sourceArtwork(s,source);
   return sourceDetail(s,m,customers,source);
  }
  const sources:IeQuoteSource[]=[];
+ const canManage=canConfigureIeQuotes(m),deleted:NonNullable<DeskList['deleted']>=[];
+ const findDraft=sourceDrafts(s);
  for(const row of all(s,'ie_quote_source')){
   const source=readableSource(row,customers);
   if(source)sources.push(source);
+  else if(canManage&&customers.profiles.get(row.id)?.deleted){
+   const raw=readableSource(row,customers,true);
+   if(!raw)continue;
+   const p=customers.profiles.get(row.id)!;
+   deleted.push({id:row.id,version:raw.version,customerCode:raw.customerCode,model:p.fields.model,color:p.fields.color,
+    draftVersion:findDraft(raw)?.version??0,profileVersion:p.version});
+  }
  }
- const candidates=candidateLines(s,sources),findDraft=sourceDrafts(s);
- const items=sources.map((source):IeSourceSummary=>{
+ const candidates=candidateLines(s,sources);
+ const items=sources.map((source):DeskList['items'][number]=>{
   const {id,version,customerAccountId,customerCode,customerName,model,color,drawingNo,drawingVersion,quantity,basisOnly}=source;
-  const draft=findDraft(source);
+  const draft=findDraft(source),art=artworkFor(s,source),profile=customers.profiles.get(id);
   return {id,version,customerAccountId,customerCode,customerName,model,color,drawingNo,drawingVersion,quantity,basisOnly,
+   ...(art?{description:art.description,rfq:art.rfq,artworkBox:art.artworkBox}:{}),
+   ...(profile?{description:profile.fields.description,rfq:profile.fields.rfq,profileVersion:profile.version}:{}),
    draftVersion:draft?.version??null,pendingUnits:draft?.pendingUnits??source.materials.filter(row=>row.unitStatus!=='confirmed').length,
    candidateCount:candidates.get(styleKey(customerAccountId,model))?.length??0,
    filenameMismatch:!!source.sourceFilename&&source.filename!==source.sourceFilename};
  });
- return response({items});
+ return response({items,...(canManage?{canManage,deleted}:{})});
 }
 
 export async function previewIeQuoteSource(req:Request,s:State,m:Member,input:unknown){
  const customers=visibleCustomers(req,s,m);
  const source=await requireSource(customers,input&&typeof input==='object'&&'id' in input?input.id:undefined);
- const review=normalizeSourceTrial(source,input);
+ const excluded=input&&typeof input==='object'&&'rfq' in input?inquiryExcluded(await readSourceExtras(source)):undefined;
+ const review=normalizeSourceTrial(source,input,excluded);
  if(review.input.materialEdits.some(edit=>edit.offer)){
   const prices=await snapshot(['ie_quote_source_draft','ie_quote_catalog','ie_quote_catalog_revision']);
   const draft=sourceDrafts(prices)(source);
-  verifySourcePrices(prices,source,review.input,draft?(await readSourceDraft(draft)).input:undefined);
+  verifySourcePrices(prices,deskSource(source,review.input),review.input,draft?(await readSourceDraft(draft)).input:undefined);
  }
  return response(review.trial);
 }

@@ -1,7 +1,10 @@
 'use client';
 
 import {useEffect,useId,useRef,useState,type MouseEvent as ReactMouseEvent} from 'react';
-import {Bot,ChevronDown,FolderOpen,type LucideIcon} from 'lucide-react';
+import {Bot,ChevronDown,Copy,ExternalLink,FolderOpen,type LucideIcon} from 'lucide-react';
+import {Button} from '@/components/ui/button';
+import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
+import {Input} from '@/components/ui/input';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '@/components/ui/sidebar';
 import type {Member} from '@/lib/domain';
@@ -13,8 +16,39 @@ import './styles/department-workspace-navigation.css';
 type Props={items:readonly PlanningNavigationItem[];member?:Member;view:string;activeView:string;icons:Record<string,LucideIcon>;onNavigate:WorkspaceNavigate;context?:WorkspaceNavigationContext;collapsed?:boolean;agentStudioUrl?:string};
 
 const HOVER_OPEN_DELAY=120,HOVER_CLOSE_DELAY=360;
+const quoteDeskLink={href:'/ie-quotes?tab=desk',target:'_blank',rel:'noopener noreferrer',title:'报价工作台（新标签页）'};
+
+function QuoteDeskLinkDialog({close}:{close:()=>void}){
+ const address=new URL(quoteDeskLink.href,window.location.origin).href;
+ const field=useRef<HTMLInputElement>(null);
+ const [message,setMessage]=useState('');
+ const copy=async()=>{
+  try{
+   await navigator.clipboard.writeText(address);
+   setMessage('网址已复制');
+  }catch{
+   field.current?.select();
+   setMessage('已选中网址，请手动复制。');
+  }
+ };
+ return <Dialog open onOpenChange={open=>{if(!open)close();}}>
+  <DialogContent>
+   <DialogHeader>
+    <DialogTitle>报价工作台</DialogTitle>
+    <DialogDescription>工作台将在新标签页打开。如果没有自动打开，请点击下方按钮，或复制网址到浏览器。</DialogDescription>
+   </DialogHeader>
+   <Input aria-label="报价工作台网址" ref={field} readOnly value={address} onFocus={e=>e.target.select()}/>
+   <div className="flex flex-wrap items-center gap-2">
+    <Button asChild><a {...quoteDeskLink}><ExternalLink/>打开报价工作台</a></Button>
+    <Button variant="outline" onClick={copy}><Copy/>复制网址</Button>
+    <span className="muted" role="status">{message}</span>
+   </div>
+  </DialogContent>
+ </Dialog>;
+}
 
 export function DepartmentWorkspaceNavigation({items,member,view,activeView,icons,onNavigate,context={},collapsed=false,agentStudioUrl}:Props){
+ const [showQuoteLink,setShowQuoteLink]=useState(false);
  const groups=departmentWorkspaceNavigation(items,member).filter(group=>group.id!=='management'||member?.role==='admin').map(group=>({...group,children:group.children.filter(item=>!['process-rfq','sales'].includes(item.id)).map(item=>item.id==='communications'?{...item,label:'微信'}:item)})).filter(group=>group.children.length>0);
  const active=matchDepartmentWorkspaceNavigation(groups,view,context,activeView),activeDepartment=active?.department.id,activeItem=active?.item.id;
  const [expanded,setExpanded]=useState<Record<string,boolean>>(()=>({overview:true,...(activeDepartment?{[activeDepartment]:true}:{})}));
@@ -38,7 +72,7 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
  const isInsidePanel=(target:EventTarget|null)=>{if(!(target instanceof Node))return false;return Object.values(flyoutRefs.current).some(element=>element?.contains(target));};
  const focusFirstItem=(groupId:string)=>{setOpenDepartment(groupId);setTimeout(()=>{flyoutRefs.current[groupId]?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();},0);};
  const leaveRail=(event:ReactMouseEvent)=>{if(isInsidePanel(event.relatedTarget))return;if(hoverTimer.current){clearTimeout(hoverTimer.current);hoverTimer.current=null;}scheduleClose(HOVER_CLOSE_DELAY);};
- return <nav className="department-workspace-navigation" aria-label="部门与工序导航" ref={navigationRef}
+ return <><nav className="department-workspace-navigation" aria-label="部门与工序导航" ref={navigationRef}
   onMouseLeave={collapsed?leaveRail:undefined}
   onMouseEnter={collapsed?()=>cancelClose():undefined}>
   <div className="department-navigation-intro"><span>部门与工序</span><small>按业务流转顺序</small></div>
@@ -58,9 +92,11 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
    </button>;
    const children=<div id={contentId} className="department-navigation-children" hidden={!isExpanded}>
     <SidebarMenu>{group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;return <SidebarMenuItem className="nav-child" key={item.id}>
-     <SidebarMenuButton className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab} onClick={()=>onNavigate(item.view,departmentWorkspaceNavigationContext(item,context))}>
+     {item.view==='ie-quotes'?<SidebarMenuButton asChild className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view}>
+      <a {...quoteDeskLink} onClick={()=>setShowQuoteLink(true)}>{isExpanded&&<ChildIcon size={15} aria-hidden="true"/>}<span>{item.label}</span></a>
+     </SidebarMenuButton>:<SidebarMenuButton className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab} onClick={()=>onNavigate(item.view,departmentWorkspaceNavigationContext(item,context))}>
       {isExpanded&&<ChildIcon size={15} aria-hidden="true"/>}<span>{item.label}</span>
-     </SidebarMenuButton>
+     </SidebarMenuButton>}
     </SidebarMenuItem>;})}</SidebarMenu>
    </div>;
    if(!collapsed)return <SidebarMenuItem key={group.id} className="department-navigation-group" data-department-id={group.id}>{toggle}{children}</SidebarMenuItem>;
@@ -74,7 +110,11 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
       onMouseEnter={()=>{cancelClose();if(hoverTimer.current){clearTimeout(hoverTimer.current);hoverTimer.current=null;}}}
       onMouseLeave={(event:ReactMouseEvent)=>{if(isInsidePanel(event.relatedTarget))return;if(navigationRef.current?.contains(event.relatedTarget as Node))return;scheduleClose(HOVER_CLOSE_DELAY,group.id);}}>
       <div className="department-navigation-flyout-head">{group.label}</div>
-      {group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;return <button key={item.id} type="button" role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab}
+      {group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;
+       if(item.view==='ie-quotes')return <a key={item.id} {...quoteDeskLink} role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} onClick={()=>{setOpenDepartment(null);setShowQuoteLink(true);}}>
+        <ChildIcon size={15} aria-hidden="true"/><span>{item.label}</span>
+       </a>;
+       return <button key={item.id} type="button" role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab}
         onClick={()=>{setOpenDepartment(null);onNavigate(item.view,departmentWorkspaceNavigationContext(item,context));}}>
        <ChildIcon size={15} aria-hidden="true"/><span>{item.label}</span>
       </button>;})}
@@ -82,5 +122,7 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
     </Popover>
    </SidebarMenuItem>;
   })}</SidebarMenu>
- </nav>;
+ </nav>
+ {showQuoteLink&&items.some(item=>item.id==='ie-quotes')&&<QuoteDeskLinkDialog close={()=>setShowQuoteLink(false)}/>}
+ </>;
 }

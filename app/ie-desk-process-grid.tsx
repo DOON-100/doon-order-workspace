@@ -1,0 +1,260 @@
+'use client';
+
+import {useMemo,useState} from 'react';
+import {List,Plus,Settings2,Trash2} from 'lucide-react';
+import {clientId} from '@/lib/client-id';
+import {ieIndirectCosts} from '@/lib/ie-quote-calculation';
+import {ieProcessAmount,ieProcessTotal,type IeProcessGroup,type IeProcessKey,type IeProcessRow} from '@/lib/ie-source-process';
+import type {DeskEditorProps} from './ie-desk-types';
+import {ProcessPicker,HistoryPicker,processOptions,type PickerMode,type ProcessOption} from './ie-desk-process-picker';
+import {entryKey,rateEntry,processLabels,type ProcessEntry,type ProcessKind} from '@/lib/ie-process-settings';
+import {platingNet} from '@/lib/ie-plating-plan';
+import {ProcessManager,type SettingsEditor} from './ie-desk-process-settings';
+import {DeskFiles} from './ie-desk-files';
+import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
+import {formatIeAmount,IeCellNumber} from './ie-manual-cost-cell';
+import {pageSize,useSourcePage} from './ie-quote-source-shared';
+import {Field,Input} from './ui';
+import './styles/ie-desk-process.css';
+
+const tables={
+ labor:{title:'直接人工',pick:'选择工序',hint:'选择工序后自动填入基准人工。难度按实际倍数计费，可逐行选档、填次数。'},
+ outsourcing:{title:'外发工序',pick:'选择外发项目',hint:'选择外发项目后带入货物名称、计数单位和一般报价。用量按计数单位填写，实际单价可以调整。'},
+ plating:{title:'电镀工序',pick:'批量选部位',hint:'按部位填写首镀单价。含税原价留作核对，按未税单价和电镀条件计费。'},
+ fixed:{title:'固定成本',pick:'添加项目',hint:'挂具费在下方单列，按当前配色的计价依据计入。'}
+};
+type Column=[keyof IeProcessRow|'amount',string];
+const columns:Record<IeProcessKey,Column[]>={
+ labor:[['name','工序 / 工艺路线'],['remark','工艺分析 / 难度说明'],['price','基准人工'],['factor','难度系数'],['quantity','次数'],['amount','金额 / 副']],
+ outsourcing:[['name','加工项目'],['unit','计数单位'],['part','货物名称'],['vendor','供应商'],['quantity','用量'],['price','未税单价'],['amount','金额 / 副']],
+ fixed:[['name','费用项目'],['price','金额 / 副']],
+ plating:[['colorCode','颜色编号'],['name','电镀部位'],['vendor','供应商'],['finish','颜色 / 工艺要求'],['condition','电镀条件'],['unit','报价单位'],
+  ['gross','含税原价'],['price','未税单价'],['quantity','用量 / 副'],['amount','金额 / 副']]
+};
+const currency=(n:number|null)=>n===null?'—':'¥'+formatIeAmount(n);
+function newRow(kind:IeProcessKey,values:Partial<IeProcessRow>={}):IeProcessRow{
+ return {name:'',price:null,...(kind==='fixed'?{}:{quantity:1}),...(kind==='labor'?{factor:1}:{}),...values,id:clientId()};
+}
+type Picker={mode:PickerMode;row?:string};
+
+function VendorCell({label,value,onChange}:{label:string;value:string;onChange:(name:string)=>boolean}){
+ const [draft,setDraft]=useState(value);
+ return <Input aria-label={label} maxLength={240} value={draft} placeholder="供应商"
+  onChange={e=>setDraft(e.target.value)} onBlur={()=>{
+   const next=draft.trim();
+   if(next===value||!onChange(next))setDraft(value);
+  }} onKeyDown={e=>{
+   if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.blur();}
+   if(e.key==='Escape')setDraft(value);
+  }}/>;
+}
+
+export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor:DeskEditorProps;settings:SettingsEditor}){
+ const {input,detail,patch,openProcessCatalog}=editor;
+ const saved=input.processes?.[kind],original=detail.processes?.[kind],initial=detail.initial.input.fees;
+ const group=saved??original,rows=group?.rows??[];
+ const total=ieProcessTotal(kind,rows),fee=input.fees[kind];
+ const labor=kind==='labor',plate=kind==='plating',fixed=kind==='fixed';
+ const manual=saved?saved.manual===true:!!original?.manual||fee!==initial[kind]||!!original&&fee!==total||
+  plate&&!original&&input.plating.mode==='net';
+ const mode=plate?'part':'name';
+ const {title,pick,hint}=tables[kind],cols=columns[kind];
+ const [picker,setPicker]=useState<Picker|null>(null);
+ const [custom,setCustom]=useState('');
+ const [manager,setManager]=useState<{kind:ProcessKind;add?:boolean;initial?:ProcessEntry[]}>();
+ const [feedback,setFeedback]=useState('');
+ const listKind=plate?'plate':labor?'labor':fixed?'fixed':'out';
+ const {entries}=settings;
+ const options=useMemo(()=>processOptions(editor,kind,mode,entries),[editor.catalog,detail.source,input.quantity,entries,kind,mode]);
+ const grades=useMemo(()=>labor?processOptions(editor,kind,'grade',entries):[],[labor,kind,entries]);
+ const pickerOptions=picker?.mode==='vendor'?processOptions(editor,kind,'vendor',entries):picker?.mode==='grade'?grades:options;
+ const manage=()=>setManager({kind:picker?.mode==='grade'?'difficulty':picker?.mode==='vendor'?'rate':listKind});
+ const model=useSortedExcelColumnFilters(rows,r=>cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key]));
+ const {visible,pager}=useSourcePage(model);
+ function change(values:Partial<IeProcessGroup>){
+  const override=plate&&manual?{override:fee}:{};
+  patch({processes:{...input.processes,[kind]:{rows,...group,manual,...override,...values}}});
+ }
+ function update(id:string,values:Partial<IeProcessRow>){
+  change({rows:rows.map(row=>row.id===id?{...row,...values}:row)});
+ }
+ function append(items:Partial<IeProcessRow>[]){
+  if(rows.length+items.length>500){setFeedback('单类工序最多 500 行，请减少所选项目。');return;}
+  model.clearFilters();
+  change({rows:[...rows,...items.map(item=>newRow(kind,item))]});
+ }
+ function choose(items:ProcessOption[]){
+  if(picker?.row){
+   const old=rows.find(r=>r.id===picker.row);
+   if(plate&&picker.mode==='vendor'&&(old?.price!=null||old?.name&&items[0].values.name&&items[0].values.name!==old.name)&&
+     !window.confirm('更换电镀报价后需重新核对单位和用量，确认切换？'))return;
+   const values=items[0].values;
+   update(picker.row,plate&&picker.mode==='vendor'&&values.name&&values.name!==old?.name?
+    {...values,colorCode:''}:values);
+  }
+  else append(items.map(item=>item.values));
+  setPicker(null);
+ }
+ function reviewRates(){
+  const next=new Map<string,ProcessEntry>();
+  for(const row of rows){
+   const entry=rateEntry(row);
+   if(!entry||!row.name.trim()||ieProcessAmount('plating',row)===null)continue;
+   const key=entryKey(entry),previous=next.get(key);
+   if(previous&&(previous.tax!==entry.tax||previous.price!==entry.price)){
+    setFeedback('同一供应商、部位、工艺及单位的报价不一致，请先复核。');return;
+   }
+   next.set(key,entry);
+  }
+  if(!next.size){setFeedback('请先补全供应商、工艺、单位、用量及单价。按款询价仅保留在当前配色。');return;}
+  setFeedback('');setManager({kind:'rate',initial:[...next.values()]});
+ }
+ function restore(){
+  const processes={...input.processes};
+  delete processes[kind];
+  patch({processes:Object.keys(processes).length?processes:undefined,
+   fees:{...input.fees,[kind]:initial[kind],...(fixed?{rack:initial.rack}:{})},
+   ...(fixed?{includeRack:detail.initial.input.includeRack}:{})});
+ }
+ function standardFixed(){
+  if((rows.length||fee!==null)&&!window.confirm('用中台六项标准替换当前固定明细和核定合计？挂具费仍单列，保留当前选择。'))return;
+  model.clearFilters();
+  change({rows:ieIndirectCosts.map(([,name,price])=>newRow('fixed',{name,price})),manual:false});
+ }
+ const add=<button type="button" className="small" disabled={rows.length>=500} onClick={()=>append([{}])}>
+  <Plus size={15}/>{fixed?'添加项目':'新增一行'}</button>;
+ const select=<button type="button" className="small soft" onClick={()=>setPicker({mode})}><List size={15}/>{pick}</button>;
+ function cell(row:IeProcessRow,[key,label]:Column,index:number){
+  const title=label+'，第 '+(index+1)+' 行',edit=(values:Partial<IeProcessRow>)=>update(row.id,values);
+  if(key==='amount')return <b>{currency(ieProcessAmount(kind,row))}</b>;
+  if(key==='price'||key==='quantity'||key==='gross'||key==='factor'){
+   const numeric=<IeCellNumber label={title} value={row[key]??null} placeholder="待填" onChange={v=>{
+    const value=v===''?null:Number(v);
+    if(plate&&key==='gross')edit({gross:value,tax:value===null?0:13,price:platingNet(value,13)});
+    else if(plate&&key==='price')edit({price:value,tax:0,gross:null});
+    else edit({[key]:value});
+   }}/>;
+   if(plate&&key==='gross')return <>{numeric}<small>含税 13% 自动折算</small></>;
+   if(plate&&key==='price')return <>{numeric}{row.bespoke&&<small>按款询价 · 仅本行</small>}</>;
+   if(key!=='factor'||!grades.length)return numeric;
+   const matched=grades.findIndex(g=>g.values.factor===row.factor&&(!row.grade||row.grade===g.values.grade));
+   if(custom===row.id||matched<0)return <div className="row tight">{numeric}
+    <button type="button" aria-label={'选择难度系数，第 '+(index+1)+' 行'} onClick={()=>{setCustom('');setPicker({mode:'grade',row:row.id});}}><List size={15}/></button></div>;
+   return <select aria-label={title} value={matched} onChange={e=>{
+    if(e.target.value==='custom'){setCustom(row.id);edit({grade:''});}
+    else edit(grades[Number(e.target.value)].values);
+   }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></select>;
+  }
+  const reset={condition:'',conditionRule:undefined,conditionVendor:undefined,defaultSurcharge:undefined,surchargePercent:null};
+  const text=plate&&key==='vendor'?<VendorCell key={row.vendor} label={title} value={row.vendor??''} onChange={value=>{
+   if(row.vendor&&(row.price!=null||row.condition||row.finish)){
+    if(!window.confirm('供应商变更会清除原工艺、单价、单位、用量和条件。确认更换？'))return false;
+    edit({...reset,vendor:value,finish:'',price:null,unit:'',gross:null,quantity:null,tax:0,bespoke:false});
+   }else edit({vendor:value});
+   return true;
+  }}/>:<Input aria-label={title} maxLength={key==='remark'||key==='part'||key==='finish'?1000:240}
+   value={String(row[key]??'')} placeholder={label} onChange={e=>{
+    const value=e.target.value;
+    edit({[key]:value,...(key==='condition'&&!value.trim()?reset:{})});
+   }}/>;
+  if(key==='condition'){
+   const rules=entries.filter(x=>x.kind==='condition'&&!x.disabled&&x.vendor===row.vendor);
+   const current=rules.findIndex(x=>x.name===row.condition);
+   return <>{rules.length&&custom!=='cond-'+row.id?<select aria-label={title} value={current<0?'':current}
+    onChange={e=>{
+     if(!e.target.value)return edit(reset);
+     if(e.target.value==='custom'){setCustom('cond-'+row.id);edit(reset);return;}
+     const rule=rules[Number(e.target.value)];
+     edit({condition:rule.name,conditionVendor:rule.vendor,conditionRule:rule.remark,defaultSurcharge:rule.factor,surchargePercent:rule.factor});
+    }}>
+    <option value="">{current<0&&row.condition?row.condition:'不加价'}</option>
+    {rules.map((rule,i)=><option key={i} value={i}>{rule.name} +{rule.factor}% · {rule.remark}</option>)}
+    <option value="custom">手动录入…</option>
+   </select>:text}
+   {row.conditionRule&&<small>{row.conditionRule}</small>}
+   {row.condition?.trim()&&<><IeCellNumber label={'加价率 %，第 '+(index+1)+' 行'}
+    placeholder="加价 %" value={row.surchargePercent??null} onChange={v=>edit({surchargePercent:v===''?null:Number(v)})}/>
+    {row.defaultSurcharge!=null&&row.defaultSurcharge!==row.surchargePercent&&<button type="button" className="link small"
+     onClick={()=>edit({surchargePercent:row.defaultSurcharge})}>恢复 {row.defaultSurcharge}%</button>}</>}</>;
+  }
+  if(fixed||!(plate?key==='colorCode'||key==='vendor':key==='name'))return text;
+  const pickMode=key==='vendor'?'vendor':mode;
+  const hit=options.findIndex(o=>o.values.name===row.name&&(labor||o.values.unit===row.unit&&o.values.part===row.part));
+  return <div className="row tight">
+   {plate||!options.length||custom==='name-'+row.id?text:<select aria-label={title} value={hit<0?'':hit}
+    onChange={e=>e.target.value==='custom'?setCustom('name-'+row.id):edit(options[Number(e.target.value)].values)}>
+    {hit<0&&<option value="" disabled>{row.name||pick}</option>}
+    {options.map((o,i)=><option key={i} value={i}>{o.label}</option>)}
+    <option value="custom">手动录入…</option>
+   </select>}
+   <button type="button" aria-label={'选择'+title} onClick={()=>setPicker({mode:pickMode,row:row.id})}><List size={15}/></button>
+  </div>;
+ }
+ return <>
+  {labor&&<section className="card sp stack"><div><h2>工艺与难度核算</h2>
+   <p className="muted sm">工序人工 = 基准人工 × 难度系数 × 次数。原表金额已包含工序系数。</p></div>
+   <Field label="生产工艺及难点说明"><Input aria-label="生产工艺及难点说明" placeholder="填写焊点、精度、打磨与装配要求等"
+    maxLength={2000} value={group?.description??''} onChange={e=>change({description:e.target.value,manual:manual||!rows.length})}/></Field>
+  </section>}
+  <section className="card desk-process">
+   <div className="sp wrap"><div className="row tight"><h2>{title}</h2><span className="tag">{rows.length} 项</span></div>
+    <div className="btnrow">
+     {plate&&<button type="button" className="small soft" onClick={()=>setPicker({mode:'vendor'})}>电镀供应商报价库</button>}
+     {!fixed&&<DeskFiles detail={detail} area={plate?'plate':labor?'labor':'out'}/>}
+     {labor&&<><button type="button" className="small" onClick={()=>setManager({kind:'difficulty'})}>难度系数 · {grades.length}</button>
+      {settings.value?.canEdit&&<button type="button" className="small" onClick={()=>setManager({kind:'difficulty',add:true})}>新增难度系数</button>}</>}
+     {plate&&<button type="button" className="small" onClick={()=>setManager({kind:'condition'})}>电镀条件</button>}
+     {settings.value?.canEdit&&!plate&&<button type="button" className="small" onClick={()=>setManager({kind:listKind,add:true})}>新增{processLabels[listKind]}</button>}
+     <button type="button" className="small" onClick={()=>setManager({kind:listKind})}><Settings2 size={15}/>清单管理 · {options.length}</button>
+     {!fixed?select:!!options.length&&<button type="button" className="small" onClick={()=>setPicker({mode})}>选择固定项目</button>}
+     {fixed&&(original?<button type="button" className="small" onClick={restore}>{initial.rack!==null?'恢复七项标准':'恢复原表标准'}</button>:
+      <button type="button" className="small" onClick={standardFixed}>带入中台六项标准</button>)}
+     {add}
+    </div>
+   </div>
+   <p className="desk-tip">{hint}</p>
+   {plate&&!!options.length&&<div className="desk-foot wrap"><label>从颜色编号添加电镀部位
+    <select aria-label="从颜色编号添加电镀部位" value="" onChange={e=>append([options[Number(e.target.value)].values])}>
+     <option value="" disabled>选择电镀部位（{options.length} 项）</option>
+     {options.map((o,i)=><option value={i} key={i}>{o.label}</option>)}
+    </select></label></div>}
+   <div className="ieq-source-scroll scroll">
+    <ExcelTable aria-label={title+'明细'} filterModel={model}>
+     <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
+     <tbody>{visible.map(row=>{
+      const index=rows.indexOf(row);
+      return <tr key={row.id}>{cols.map(col=><td key={col[0]} data-field={col[0]}>{cell(row,col,index)}</td>)}
+       <td><button type="button" aria-label={'删除'+title+'，第 '+(index+1)+' 行'} title="删除此项"
+        onClick={()=>change({rows:rows.filter(r=>r.id!==row.id)})}><Trash2 size={15}/></button></td>
+      </tr>;
+     })}
+     {!visible.length&&<tr><td colSpan={cols.length+1} className="muted">{rows.length?'没有符合条件的明细。':group?'还没有项目，可新增一行。':'原表只提供合计，可新增明细或保留原金额。'}</td></tr>}
+     </tbody>
+    </ExcelTable>
+   </div>
+   {model.rows.length>pageSize&&pager}
+   <div className="desk-foot wrap"><div className="btnrow">{fixed?add:select}
+    {(!fixed||!original)&&(saved||fee!==initial[kind])&&<button type="button" className="link small" onClick={restore}>恢复原明细及金额</button>}
+   </div><div>明细合计　<b>{group?currency(total):'—'}</b></div></div>
+   <div className="desk-foot wrap">
+    <span>{manual?'已手动核定':group?'按明细计入':'沿用原合计'} · {currency(fee)} / 副</span>
+    {manual&&group&&<button type="button" className="small soft" disabled={total===null}
+     onClick={()=>change({manual:false})}>{plate?'按部位明细合计':'按明细合计'}</button>}
+   </div>
+   {group&&total===null&&<p className="desk-tip" role="status">明细待补，请核对名称、单价、用量和系数。{manual?'当前保留手动金额。':''}</p>}
+   <div className="desk-foot wrap"><div className="btnrow">
+    <button type="button" className="small" onClick={()=>setPicker({mode:'history'})}>{plate?'历史单价':'历史参考'}</button>
+    {plate&&settings.value?.canEdit&&<button type="button" className="small soft" onClick={reviewRates}>IE 审核保存</button>}
+    {!fixed&&<button type="button" className="link small" onClick={openProcessCatalog}>价格与工艺目录</button>}
+   </div><span className="hint">{plate?'审核后仅将通用原价保存至本客户清单，按款询价与条件加价留在本单。':'价格修改只影响本配色。'}</span></div>
+   {feedback&&<p role="alert" className="desk-tip">{feedback}</p>}
+   {!plate&&settings.status}
+  </section>
+  {manager&&<ProcessManager {...manager} settings={settings} close={()=>setManager(undefined)}/>}
+  {picker&&(picker.mode==='history'?<HistoryPicker sourceId={detail.source.id} kind={kind} multiple={!picker.row}
+   close={()=>setPicker(null)} manage={manage} choose={choose}/>:
+   <ProcessPicker title={picker.mode==='vendor'?'电镀供应商报价库':picker.mode==='grade'?'选择难度系数':pick}
+    multiple={!picker.row} close={()=>setPicker(null)} manage={manage} options={pickerOptions} choose={choose}
+    history={picker.mode==='grade'?undefined:()=>setPicker({...picker,mode:'history'})}/>)}
+ </>;
+}

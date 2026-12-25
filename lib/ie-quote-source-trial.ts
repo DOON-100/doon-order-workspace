@@ -1,7 +1,12 @@
 import {z} from 'zod';
 import {AppError} from './store';
-import {hasIeCostPrecision,ieCostSum} from './ie-quote-calculation';
+import {hasIeCostPrecision,ieCostSum,ieCostRoundCents} from './ie-quote-calculation';
+import {deskBomSchema,deskSource,deskLinePrice,excludedFor} from './ie-desk-materials';
+import {rfqToolByMaterial} from './ie-source-rfq';
 import {ieSourceMaterialBreakdown,ieSourcePlating,ieSourceSale} from './ie-quote-source-costs';
+import {ieProcessFees,ieSourceProcessesSchema,linkedPlating} from './ie-source-process';
+import {iePlatingPlanSchema} from './ie-plating-plan';
+import {ieSourceRfqSchema,normalizeRfq} from './ie-source-rfq';
 import type {IeQuoteSource,IeSourceFees,IeSourceInput,IeSourceMaterialEdit,IeSourceTrial} from './ie-quote-source';
 
 const id=z.string().trim().min(1).max(120);
@@ -52,16 +57,20 @@ const materialEdit=z.object({
 const trialFees=z.object({labor:fee,outsourcing:fee,fixed:fee,rack:fee,lossPercent:amount,plating:amount}).strict();
 const priceOverride=price.extend({stage:z.literal('final').optional()}).strict().nullable();
 const trialInput=z.object({
+ bom:deskBomSchema.optional(),toolMode:z.enum(['off','share','separate']).optional(),
+ business:z.object({reference:text,customerModel:text,title:text,terms:text.max(4000),sales:text,currency:z.enum(['CNY','USD'])}).strict().optional(),
  id,version,units:z.array(z.object({id,unit:unit.min(1),reason:z.string().trim().max(500).default('')}).strict()).max(1000),
- plating:plating.strict(),quantity,includeRack:z.boolean().nullable(),fx,marginPercent,
+ plating:plating.extend({reworkFollowsFirst:z.boolean().optional(),plan:iePlatingPlanSchema.optional()}).strict(),quantity,includeRack:z.boolean().nullable(),fx,marginPercent,
  materialEdits:z.array(materialEdit).max(1000).default([]),fees:trialFees.optional(),priceOverride:priceOverride.default(null),
  pricingBasis:z.enum(['margin','markup']).default('margin'),markupPercent:fee.default(null),
- discountPercent:z.number().min(0).max(100).nullable().default(0),toolingCny:fee.optional()
+ discountPercent:z.number().min(0).max(100).nullable().default(0),toolingCny:fee.optional(),
+ processes:ieSourceProcessesSchema.optional(),rfq:ieSourceRfqSchema.optional()
 }).strict();
 
 // 只复用同一来源版本的数值运算。每次请求仍先重读授权与来源，不缓存档案或确认信息。
 const materialResults=new Map<string,{basis:string;result:ReturnType<typeof ieSourceMaterialBreakdown>;expires:number}>();
-function materialBreakdown(source:IeQuoteSource,edits:IeSourceMaterialEdit[],lossPercent:number|null){
+function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:number|null){
+ const edits=input.materialEdits;
  const {id,version,precision}=source;
  let materials=source.materials;
  if(edits.length){
@@ -75,12 +84,18 @@ function materialBreakdown(source:IeQuoteSource,edits:IeSourceMaterialEdit[],los
   });
   if(byId.size)throw new AppError('材料不属于本次核对的来源。');
  }
- const basis=JSON.stringify([version,precision,lossPercent,materials.map(row=>[row.usage,row.basePrice,row.coefficient])]);
+ const active=new Set(input.rfq?.applied.map(row=>row.id));
+ const values=materials.map(row=>{
+  const choice=deskLinePrice(input,row,row.basePrice);
+  return {usage:row.usage,basePrice:choice.price,coefficient:row.coefficient,
+   perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair',skip:choice.picked==='skip'};
+ });
+ const basis=JSON.stringify([version,precision,lossPercent,values]);
  const now=Date.now();
  for(const [key,entry] of materialResults)if(entry.expires<=now)materialResults.delete(key);
  const cached=materialResults.get(id);
  if(cached?.basis===basis)return cached.result;
- const result=ieSourceMaterialBreakdown(materials,lossPercent,precision);
+ const result=ieSourceMaterialBreakdown(values,lossPercent,precision);
  if(materialResults.size>=32)materialResults.delete(materialResults.keys().next().value!);
  materialResults.set(id,{basis,result,expires:now+300_000});
  return result;
@@ -125,32 +140,40 @@ export function initialSourceReview(source:IeQuoteSource){
  return {derived,...normalizeSourceTrial(source,{id,version,plating,quantity,fx,marginPercent,includeRack,units:[]})};
 }
 
-export function normalizeSourceTrial(source:IeQuoteSource,input:unknown):{input:IeSourceInput;trial:IeSourceTrial}{
+export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded?:string[]):{input:IeSourceInput;trial:IeSourceTrial}{
  const parsed=trialInput.safeParse(input);
  if(!parsed.success){
   const field=parsed.error.issues[0]?.path[0];
   if(field==='discountPercent')throw new AppError('折扣优惠须在 0% 至 100% 之间。');
+  if(field==='plating')throw new AppError('请核对电镀费率、合格率和单报毛利率。毛利率须小于 100%。');
   if(field==='marginPercent')throw new AppError('目标毛利率须大于等于 0% 且小于 100%。');
   if(field==='fx')throw new AppError('美元汇率须大于 0 且不超过 1,000,000。');
   if(field==='quantity')throw new AppError('数量须为正整数。');
   if(field==='toolingCny')throw new AppError('单列模具费应为非负数，最多保留 6 位小数。');
+  if(field==='processes')throw new AppError('请核对工序明细。次数、用量和系数须大于零，单价须非负，最多保留 6 位小数。挂具费请单列。');
+  if(field==='rfq')throw new AppError('请核对供应商回价明细和报价文件信息。');
   throw new AppError('请核对试算参数，材料、费用、加价率和手填单价应为非负数，最多保留 6 位小数。');
  }
  const data=parsed.data;
  if(data.id!==source.id||data.version!==source.version)throw new AppError('来源版本已变化，请重新读取后核对。',409);
  const {tooling}=source;
- const separate=tooling?.mode==='separate';
+ const mode=data.toolMode??tooling?.mode??'off';
+ const separate=mode==='separate';
  // 旧客户端未传单列费用时沿用原值，手动清空则保持待核。
  const {fees:overrideFees,toolingCny:enteredTooling,...params}=data;
- const toolingCny=enteredTooling===undefined?(separate?tooling.amountCny:null):enteredTooling;
- if(!separate&&toolingCny!==null)throw new AppError('来源未单列模具费，不能另行计费。');
- const trial:IeSourceInput={...params,fees:overrideFees??sourceFees(source),toolingCny};
+ const toolingCny=enteredTooling===undefined?(tooling?.mode==='separate'?tooling.amountCny:null):enteredTooling;
+ if(!data.toolMode&&!separate&&toolingCny!==null)throw new AppError('来源未单列模具费，不能另行计费。');
+ const trial:IeSourceInput={...params,fees:ieProcessFees(overrideFees??sourceFees(source),params.processes),toolingCny};
+ source=deskSource(source,trial);
+ try{normalizeRfq(source,trial,excludedFor(trial,excluded));}
+ catch(error){throw new AppError(error instanceof Error?error.message:'供应商回价明细有误。');}
  const available=new Set(source.materials.map(row=>row.id));
  const unresolved=new Set(source.materials.filter(row=>row.unitStatus!=='confirmed').map(row=>row.id));
  for(const unit of trial.units){
   if(!available.delete(unit.id))throw new AppError('单位只能确认一次，且必须属于当前来源的材料。');
   unresolved.delete(unit.id);
  }
+ trial.plating=linkedPlating(trial.plating,trial.fees.plating);
  const p=trial.plating;
  const fees=trial.fees;
  const {lossPercent,plating:first,labor,outsourcing,fixed}=fees;
@@ -159,15 +182,15 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown):{input:
   throw new AppError('手填电镀单价和损耗率最多保留 6 位小数。');
  if(trial.priceOverride?.stage==='final'&&trial.discountPercent===100&&trial.priceOverride.unitPrice>0)
   throw new AppError('优惠 100% 时，最终报价只能为零。请调整优惠或恢复按比例报价。');
- if((p.mode==='net')!==(source.plating.mode==='net')||p.first!==source.plating.first)
+ if(((p.mode==='net')!==(source.plating.mode==='net')&&p.plan?.model!==p.mode)||p.first!==source.plating.first)
   throw new AppError('请保留来源电镀记录，通过费用栏调整本轮单价。');
 
  const issues:string[]=[];
- const materials=materialBreakdown(source,trial.materialEdits,lossPercent);
+ const materials=materialBreakdown(source,trial,lossPercent);
  if(materials.raw===null)issues.push('请核对材料清单、用量、基价和系数，数值最多保留 6 位小数。');
  if(lossPercent===null)issues.push('缺少材料损耗率。');
  else if(!hasIeCostPrecision(lossPercent))issues.push('材料损耗率最多保留 6 位小数。');
- const plate=p.mode==='net'?ieSourcePlating({mode:'net',amount:first}):
+ const plate=trial.processes?.plating?.excluded?0:p.mode==='net'?ieSourcePlating({mode:'net',amount:first}):
   p.mode==='pending'?null:ieSourcePlating({
    mode:p.mode,first,quantity:trial.quantity,yieldPercent:p.yieldPercent,rework:[p.rework],extra:p.extra,scrap:p.scrap
   });
@@ -176,10 +199,20 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown):{input:
  if(rack===null)issues.push(trial.includeRack===true?'请填写计入成本的挂具费。':'请确认是否计入挂具费。');
  if(labor===null||outsourcing===null||fixed===null)issues.push('人工、一般外发或固定费用缺少计价依据。');
  // 返电分摊和换汇使用未舍入值，避免把展示金额重新作为计算输入。
- const cost=materials.mat!==null&&plate!==null&&rack!==null&&labor!==null&&outsourcing!==null&&fixed!==null
-  ?ieCostSum([materials.mat,labor,outsourcing,fixed,rack])+plate:null;
- const {cny,usd,sale}=ieSourceSale(cost,trial,separate);
- if(separate&&toolingCny===null)issues.push('单列模具费待核，对客总额暂不能确认。');
+ const tools=rfqToolByMaterial(trial);
+ const lineTools=(trial.bom?.rows??source.materials).map(row=>tools.has(row.id)?tools.get(row.id):'tool' in row?row.tool:null);
+ const charges=lineTools.filter((v):v is number=>typeof v==='number').map(ieCostRoundCents);
+ const toolTotal=toolingCny??(charges.length?ieCostSum(charges):null);
+ const share=mode!=='share'?0:toolTotal!==null&&trial.quantity?ieCostRoundCents(toolTotal/trial.quantity):null;
+ const cost=materials.mat!==null&&plate!==null&&rack!==null&&labor!==null&&outsourcing!==null&&fixed!==null&&share!==null
+  ?ieCostSum([materials.mat,labor,outsourcing,fixed,rack,share])+plate:null;
+ const {cny,usd,sale}=ieSourceSale(cost,{...trial,toolingCny:toolTotal},separate);
+ if(trial.toolMode||charges.length){
+  sale.toolingShareCny=share;
+  sale.toolTotalCny=toolTotal;
+ }
+ if(share===null)issues.push('请核对模具费和分摊数量。');
+ if(separate&&toolTotal===null)issues.push('单列模具费待核，对客总额暂不能确认。');
  if(sale.targetMarginPercent===null)issues.push('请填写核算比例以计算建议单价。');
  if(trial.fx===null)issues.push('缺少汇率，暂不能换算另一币种。');
  if(trial.discountPercent===null)issues.push('请填写折扣优惠比例，无优惠填 0。');

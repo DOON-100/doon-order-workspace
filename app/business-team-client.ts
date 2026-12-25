@@ -24,7 +24,8 @@ export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,option
   if(teamId)headers.set('X-Workspace-Team',teamId);
   return fetch(input,{...init,headers});
  }
- const quoteWrite=method==='POST'&&['ie-quote-source-save','ie-quote-source-import','ie-quote-price-import','ie-quote-catalog-save','ie-quote-save']
+ const quoteWrite=method==='POST'&&['ie-quote-source-save','ie-quote-source-import','ie-quote-price-import','ie-quote-catalog-save','ie-quote-save','ie-production-bom-save',
+  'ie-desk-manage','ie-desk-files','ie-desk-flow','ie-desk-output','ie-desk-catalog','ie-process-settings-save','ie-quote-catalog-import-preview','ie-quote-catalog-import-commit','supplier-save']
   .some(action=>url.pathname==='/api/workspace/'+action);
  if(!teamId||url.origin!==window.location.origin||!url.pathname.startsWith('/api/workspace/')||
     (!quoteWrite&&!isWorkspaceRead(method,url)))return workspaceFetch(input,init,options);

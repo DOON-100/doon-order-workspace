@@ -2,11 +2,12 @@
 
 import {useMemo,useState} from 'react';
 import {Button} from '@/components/ui/button';
+import {rfqVendorByMaterial} from '@/lib/ie-source-rfq';
 import type {IeSourceInput,IeSourceMaterial,IeSourceMaterialEdit} from '@/lib/ie-quote-source';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {handleIeGridKeyDown} from './ie-quote-grid';
 import {pageSize,show,SourceNumber,useSourcePage} from './ie-quote-source-shared';
-import {SupplierPricePicker,type LookupSelection} from './ie-supplier-price-picker';
+import {adoptSourceOffers,SupplierPricePicker,type LookupSelection} from './ie-supplier-price-picker';
 import type {SupplierOfferChoice} from '@/lib/ie-supplier-price-api';
 import {Empty,Field,Input} from './ui';
 
@@ -20,7 +21,13 @@ export function suggestion(m:IeSourceMaterial){
  return m.unitStatus==='confirmed'?m.unit:m.unitStatus==='candidate'?m.candidateUnit:'';
 }
 
-export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits}:{
+export function suggestedUnits(materials:IeSourceMaterial[],changes:Map<string,UnitChange>){
+ return materials.filter(m=>m.unitStatus==='candidate'&&!changes.has(m.id)&&suggestion(m))
+  .map(m=>({id:m.id,unit:suggestion(m),reason:'沿用来源单位建议'}));
+}
+
+export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits,rfq}:{
+ rfq?:IeSourceInput['rfq'];
  customerAccountId:string;quantity:number|null;materials:IeSourceMaterial[];changes:Map<string,UnitChange>;amounts?:(number|null)[];
  editing:UnitChange|null;edit:(unit:UnitChange|null)=>void;onChange:(units:UnitChange[])=>void;
  edits:IeSourceMaterialEdit[];onEdits:(edits:IeSourceMaterialEdit[])=>void;
@@ -28,7 +35,7 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
  const [lookup,setLookup]=useState<LookupSelection|null>(null);
  const [repeat,setRepeat]=useState(false);
  const pending=materials.filter(m=>m.unitStatus!=='confirmed'&&!changes.has(m.id));
- const suggested=pending.filter(m=>suggestion(m));
+ const suggested=suggestedUnits(materials,changes);
  const selected=editing?materials.find(m=>m.id===editing.id):undefined;
  const related=selected?pending.filter(m=>m.unitStatus==='unknown'&&m.id!==selected.id&&m.name===selected.name&&m.specification===selected.specification):[];
  const options=selected?Array.from(new Set([
@@ -37,14 +44,15 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
    .map(m=>changes.get(m.id)?.unit??suggestion(m)),
  ].filter(Boolean))):[];
  const byId=useMemo(()=>new Map(edits.map(row=>[row.id,row])),[edits]);
+ const vendors=useMemo(()=>rfqVendorByMaterial({materialEdits:edits,rfq}),[edits,rfq]);
  const rows=useMemo(()=>materials.map((item,index)=>{
   const unit=changes.get(item.id),override=byId.get(item.id);
   const values=override?{...item,...override}:item;
   const identity=[index+1,item.name,item.specification,unit?'本轮已确认':unitLabels[item.unitStatus],item.unit,unit?.unit];
   const detail=[amounts?.[index],item.candidateUnit,item.alternateUnit,unit?.reason,override?.offer?.code??item.materialCode,
-   override?.offer?.priceSource??(override?.basePrice!==undefined?'人工调整':'')];
+   vendors.get(item.id)??override?.offer?.priceSource??(override?.basePrice!==undefined?'人工调整':'')];
   return {index,item,unit,identity,detail,values};
- }),[materials,changes,byId,amounts]);
+ }),[materials,changes,byId,amounts,vendors]);
  // 在筛选或排序的数值列中连续输入时，离开编辑区后再移动行。
  const [editingRows,setEditingRows]=useState<typeof rows|null>(null);
  const model=useSortedExcelColumnFilters(editingRows??rows,row=>[
@@ -58,13 +66,7 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
  const targets=rows.flatMap(({item,index})=>item.materialCode&&priceLines[index].unit&&item.basePrice===null&&
   byId.get(item.id)?.basePrice===undefined?[index]:[]);
  function adopt(choices:SupplierOfferChoice[]){
-  const next=new Map(byId);
-  for(const {index,id,version,code,priceSource,netPrice} of choices){
-   if(netPrice===null||lookup?.targets&&!targets.includes(index))continue;
-   const item=materials[index];
-   next.set(item.id,{id:item.id,...next.get(item.id),basePrice:netPrice,offer:{id,version,code,priceSource}});
-  }
-  onEdits([...next.values()]);
+  onEdits(adoptSourceOffers(materials,edits,choices,lookup?.targets?targets:undefined));
  }
  function changeFactor(item:IeSourceMaterial,key:Factor,value:number|null){
   const next={id:item.id,...byId.get(item.id)};
@@ -92,7 +94,7 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
     批量补齐空价（{targets.length}）
    </Button>}
    <Button variant="outline" size="sm" disabled={!!editing||!suggested.length} onClick={()=>onChange([
-    ...changes.values(),...suggested.map(m=>({id:m.id,unit:suggestion(m),reason:'沿用来源单位建议'})),
+    ...changes.values(),...suggested,
    ])}>确认建议单位</Button>
    <span className="muted">全部材料中有 {suggested.length} 行唯一建议，冲突或缺失项需核对。保存核价草稿后可保留单位确认。</span>
   </div>
@@ -130,7 +132,7 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
        {fields.map(([key,label])=><td key={key} data-filter-value={values[key]??''}>
         <div className="min-w-28">
          <SourceNumber label={'第'+(index+1)+'行材料'+label} value={values[key]} original={item[key]} onChange={value=>changeFactor(item,key,value)}/>
-         {key==='basePrice'&&byId.get(item.id)?.offer&&<small>{byId.get(item.id)?.offer?.priceSource}</small>}
+         {key==='basePrice'&&(vendors.has(item.id)||byId.get(item.id)?.offer)&&<small>{vendors.get(item.id)??byId.get(item.id)?.offer?.priceSource}</small>}
         </div>
        </td>)}
        {detail.map((value,i)=><td key={i}>{show(value)}</td>)}

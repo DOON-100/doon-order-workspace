@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
 
-export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
+export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawUpdate,files}){
  const initial=rawRecords();
  const actor=id=>{
   const {userId,email,name}=initial.find(row=>row.kind==='member'&&row.id===id);
@@ -374,7 +375,7 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
  assert.deepEqual(updates.map(r=>r.kind).sort(),['audit','ie_quote_source_draft','ie_quote_source_revision']);
  assert.deepEqual(afterSave.filter(r=>untouched.some(before=>before.id===r.id)),untouched);
  const v1=updates.find(row=>row.kind==='ie_quote_source_revision');
- assert.equal(v1.formula,'ie-source-cost-v1');
+ assert.equal(v1.formula,'ie-source-cost-v2');
  assert.equal(v1.source.customerAccountId,a.id);
  assert.equal(v1.updatedById,policy.engineerMemberId);
  assert.deepEqual(await ok(save,attempt,engineer),stored);
@@ -419,7 +420,28 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
  assert.equal((await call(libraryUrl('engineering',quote.id,old.version,'exact'),undefined,engineer)).status,403);
  const revisions=rows.filter(r=>r.kind==='draft'&&r.id===v1.draftId).sort((a,b)=>a.version-b.version);
  assert.deepEqual(revisions.map(r=>r.cny),[28,null,25]);
+ const originalRow=rows.find(r=>r.kind==='source'&&r.id===imported.id);
+ assert.equal(originalRow.sourceId,imported.id);
+ assert.equal(originalRow.breakdown.material,10);
+ assert.equal(originalRow.breakdown.loss,1);
+ assert.equal(originalRow.breakdown.unitPrice,4);
+ assert.equal(originalRow.breakdown.currency,'USD');
+ assert.equal(originalRow.breakdown.fx,7);
+ assert(revisions.every(r=>r.sourceId===imported.id));
+ assert.equal(revisions[0].breakdown.material,12);
+ assert.equal(revisions[0].breakdown.loss,1.2);
+ assert.equal(revisions[0].breakdown.plating,3);
+ assert.equal(revisions[0].breakdown.fixed,2);
+ assert.equal(revisions[0].breakdown.labor,3);
+ assert.equal(revisions[0].breakdown.outsourcing,1);
+ assert.equal(revisions[0].breakdown.unitPrice,calculated.amounts.usd);
+ assert.equal(revisions[1].breakdown.material,null);
+ assert.equal(revisions[1].breakdown.unitPrice,null);
+ assert.equal(revisions[2].breakdown.material,originalRow.breakdown.material);
+ assert.equal(revisions[2].breakdown.marginPercent,fresh.trial.sale.targetMarginPercent);
+ assert(engineering.every(r=>!r.sourceId&&!r.breakdown));
  const first=await ok(libraryUrl('draft',v1.draftId,1),undefined,engineer);
+ assert.deepEqual(first.row,revisions[0]);
  assert.equal(first.materials[0].basePrice,8);
  assert.equal(first.materials[1].unit,'个');
  assert.equal(first.fields.find(f=>f.label==='总额（元）').value,2940);
@@ -594,5 +616,62 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
   assert.equal((await call(priceImport,{...changed,previewKey:conflict.previewKey})).status,409);
   assert.deepEqual(rawRecords(),afterImport);
   pass('供应商价格接收先预检，按唯一客户增量写入目录及版本，跳过未匹配资料，重传幂等且同源冲突不覆盖');
+ }
+ {
+  const url=detail(source.id)+'&artwork=1';
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=','base64');
+  const hash=createHash('sha256').update(png).digest('hex');
+  const art={kind:'ie_quote_source_artwork',id:'ie_art_'+source.id,sourceId:source.id,
+   sourceVersion:source.version,sourceSha256:source.sha256,sheetIndex:source.sheetIndex,
+   customerAccountId:a.id,box:[0,0,1,1,1,1],description:'合成图片说明',rfq:'SYN-RFQ-ART',
+   fileKey:'ie-quote-artwork/'+source.id+'/'+hash+'.png',sha256:hash};
+  assert.equal((await scoped(url)).status,404);
+  rawInsert(art);
+  assert.equal((await scoped(url)).status,404,'索引存在但原件不存在时不返回来源明细');
+  files.set(art.fileKey,png);
+  const snapshot=rawRecords();
+  const summary=(await (await scoped(list)).json()).items.find(r=>r.id===source.id);
+  assert.deepEqual(summary.artworkBox,art.box);
+  assert.equal(summary.description,art.description);
+  assert.equal(summary.rfq,art.rfq);
+  for(const data of [summary,await ok(detail(source.id),undefined,engineer),await ok(library,undefined,engineer)]){
+   assert(!JSON.stringify(data).includes('fileKey'));
+   assert(!JSON.stringify(data).includes(hash));
+  }
+  const picture=await scoped(url);
+  assert.equal(picture.status,200);
+  assert.equal(picture.headers.get('Content-Type'),'image/png');
+  assert.equal(picture.headers.get('X-Content-Type-Options'),'nosniff');
+  assert.equal(picture.headers.get('Cross-Origin-Resource-Policy'),'same-origin');
+  assert.match(picture.headers.get('Cache-Control'),/no-store/);
+  assert.match(picture.headers.get('Vary'),/X-Workspace-Team/i);
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()),png);
+  assert.equal((await call(url,undefined,other)).status,403);
+  assert.equal((await scoped(url,undefined,'__ungrouped')).status,403);
+  assert.equal((await scoped(detail(second.id)+'&artwork=1')).status,403);
+  assert.equal((await scoped(url+'&id='+second.id)).status,400);
+  assert.deepEqual(rawRecords(),snapshot);
+  for(const mismatch of [{customerAccountId:b.id},{sourceId:second.id},{sourceVersion:source.version+1},
+   {sheetIndex:source.sheetIndex+1},{sourceSha256:'9'.repeat(64)}]){
+   rawUpdate({...art,...mismatch});
+   assert.equal((await scoped(url)).status,404);
+   const item=(await (await scoped(list)).json()).items.find(r=>r.id===source.id);
+   assert.equal(item.artworkBox,undefined);
+   assert.equal(item.description,undefined);
+   assert.equal(item.rfq,undefined);
+  }
+  for(const invalid of [{box:[0,0,1,1,0,0]},{fileKey:'unrelated/'+hash+'.png'}]){
+   rawUpdate({...art,...invalid});
+   assert.equal((await scoped(url)).status,404);
+   assert.equal((await (await scoped(list)).json()).items.find(r=>r.id===source.id).artworkBox,undefined);
+  }
+  rawUpdate(art);
+  const corrupt=Buffer.from(png);
+  corrupt[corrupt.length-1]^=1;
+  files.set(art.fileKey,corrupt);
+  assert.equal((await scoped(url)).status,409);
+  files.set(art.fileKey,png);
+  assert.deepEqual(rawRecords(),snapshot);
+  pass('来源彩图按授权客户、工作组、原件摘要、工作表与版本隔离，清单不泄露存储键，拦截缺图与损坏原件');
  }
 }

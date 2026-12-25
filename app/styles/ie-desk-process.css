@@ -1,0 +1,22 @@
+.ie-desk .desk-process .ieq-source-scroll td {padding:8px;min-width:80px}
+.ie-desk .desk-process td:is([data-field=name],[data-field=remark],[data-field=finish],[data-field=vendor],[data-field=factor]) {min-width:164px}
+.ie-desk .desk-process td:is([data-field=colorCode],[data-field=condition],[data-field=part]) {min-width:136px}
+.ie-desk .desk-process td[data-field=name] {width:25%;min-width:206px}
+.ie-desk .desk-process td[data-field=condition] input+input {margin-top:4px}
+.ie-desk .desk-process td .row>button {flex:none}
+.ie-desk .desk-process td .row :is(input,select) {min-width:0}
+.ie-desk .desk-process td[data-field=amount] {text-align:right}
+.ie-desk-process-options {overflow:auto;max-height:min(45vh,440px);border:1px solid var(--border);border-radius:var(--r-md)}
+.ie-desk-process-options button {width:100%;padding:10px 12px;display:flex;justify-content:space-between;gap:12px;text-align:left;align-items:center;overflow-wrap:anywhere}
+.ie-desk-process-options button+button {border-top:1px solid var(--border)}
+.ie-desk-process-options :is(button:hover,button[aria-pressed=true]) {background:var(--subtle);color:var(--brand)}
+.ie-desk-process-options button[aria-pressed=true] {box-shadow:inset 3px 0 var(--brand)}
+.ie-desk-process-options small {display:block;color:var(--text-2)}
+.ie-desk-process-options p {padding:20px;text-align:center;color:var(--text-2)}
+.ie-desk.desk-dialog.desk-process-manager {width:min(1040px,94vw)}
+.ie-desk .desk-process-manager :is(td,th),.ie-desk.desk-process-manager :is(td,th) {padding:8px 12px;white-space:nowrap}
+.ie-desk.desk-process-manager .scroll {overflow:auto;max-height:46dvh}
+.ie-desk.desk-process-manager .btnrow input[type=search] {width:min(250px,100%)}
+.ie-desk.desk-process-manager input[type=file] {max-width:210px}
+.ie-desk .desk-process .desk-foot label {max-width:100%}
+.ie-desk .desk-process .desk-foot select {max-width:min(460px,100%)}

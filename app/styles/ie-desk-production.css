@@ -1,0 +1,31 @@
+.ie-desk .desk-production {min-width:0;grid-template-columns:minmax(0,1fr)}
+.ie-desk .desk-production .hint {font-size:14px}
+.ie-desk .desk-production .scroll,.ie-desk.desk-production .scroll {max-height:52vh}
+.ie-desk .desk-production .scroll :is(th,td) {font-size:14px;padding:9px 10px}
+.ie-desk .desk-production .scroll th {position:sticky;top:0;z-index:1}
+.ie-desk .desk-production .scroll input {width:142px;padding:8px}
+.ie-desk .desk-production input.bom-number {width:76px}
+.ie-desk .desk-production label input.bom-number {width:120px}
+.ie-desk .desk-production .scroll select {min-width:157px}
+.ie-desk .desk-production .scroll td small {display:block;max-width:156px;white-space:normal;overflow-wrap:anywhere}
+.ie-desk .desk-production :is(.bom-unknown select,input:placeholder-shown:not([placeholder="选填"])) {background-color:#fffaee}
+.ie-desk .desk-production .bom-direct {background:#eff9f5;color:#15584c}
+.ie-desk .desk-production .bom-versions button[aria-pressed=true] {color:white;background:#116c60;border-color:#116c60}
+.ie-desk .desk-production .bom-steps {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ie-desk .desk-production .bom-steps>div {display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px;
+ padding:12px 16px;background:#f1f6f7;color:#385356;border-radius:9px;border:1px solid #dce8e7;font-size:14px;font-weight:600}
+.ie-desk .desk-production .bom-steps>div:nth-child(3) {background:#eef9f4;border-color:#b8dfcd}
+.ie-desk .desk-production .bom-steps b {color:#105f54;font-size:22px}
+.ie-desk .desk-production .bom-steps small {grid-column:span 2;font-weight:400;color:#466862;overflow-wrap:anywhere}
+.ie-desk .desk-production .bom-steps>div:last-child {background:#113f43;color:white;border-color:#113f43}
+.ie-desk .desk-production .bom-steps>div:last-child :is(b,small) {color:inherit}
+.ie-desk :is(.bom-alert,.bom-info),.ie-desk .desk-production details {padding:10px 14px;line-height:1.75;border-radius:9px;overflow-wrap:anywhere}
+.ie-desk .desk-production summary {font-weight:600;cursor:pointer}
+.ie-desk .bom-alert {background:#fff5e3;color:var(--warn)}
+.ie-desk .bom-info {background:var(--aqua);color:#15584c}
+.ie-desk.desk-dialog.desk-production {width:min(780px,94vw);grid-template-columns:minmax(0,1fr)}
+.ie-desk.desk-dialog.desk-production ul {max-height:52vh;overflow:auto}
+@media(max-width:760px) {
+ .ie-desk .desk-production .bom-steps {grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .ie-desk .desk-production .bom-steps>div {padding:10px}
+}

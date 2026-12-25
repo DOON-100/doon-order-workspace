@@ -49,9 +49,17 @@ export async function supplierPost(action:string,req:Request,s:State,m:Member){
  }
  pmc(m);const body=z.record(z.unknown()).parse(await req.json());
  if(action==='supplier-save'){
-  const p=z.object({id:z.string().optional(),version:z.number().int().optional(),name:z.string().trim().min(1).max(100),contact:z.string().trim().max(100).default(''),phone:z.string().trim().max(100).default(''),notes:z.string().max(2000).default(''),active:z.boolean().default(true)}).parse(body);
+  const p=z.object({
+   id:z.string().optional(),version:z.number().int().optional(),name:z.string().trim().min(1).max(100),
+   contact:z.string().trim().max(100).default(''),phone:z.string().trim().max(100).default(''),notes:z.string().max(2000).default(''),
+   active:z.boolean().default(true),quoteCode:z.string().trim().max(100).optional(),quoteAlias:z.string().trim().max(100).optional(),
+   quoteCategory:z.string().trim().max(100).optional(),quoteTax:z.union([z.literal(0),z.literal(13)]).nullable().optional()
+  }).parse(body);
   const prior=p.id?recordOfKind(s,'supplier',p.id):undefined;if(p.id&&!prior)throw new AppError('供应商不存在，请刷新。',404);if(prior&&prior.version!==p.version)throw new AppError('供应商资料已由另一位同事更新，请刷新后核对。',409);
   if(all(s,'supplier').some(x=>x.id!==p.id&&key(x.name)===key(p.name)))throw new AppError('此供应商已存在，请直接编辑现有资料。');
+  if(p.quoteCode!==undefined&&prior?.kingdeeImportCode&&key(p.quoteCode)!==key(prior.kingdeeImportCode))throw new AppError('金蝶供应商编号不可在报价中修改。');
+  if(p.quoteCode&&all(s,'supplier').some(x=>x.id!==p.id&&key(x.kingdeeImportCode||x.quoteCode)===key(p.quoteCode!)))
+   throw new AppError('此供应商编号已存在，请核对名称。');
   if(prior&&p.name!==prior.name&&all(s,'outsource').some(x=>key(x.supplier)===key(prior.name)))throw new AppError('此名称已有外发凭证，请保留名称以便追溯；联系人、电话和备注仍可修改。');
   if(prior&&p.name!==prior.name&&all(s,'finished_supplier_task').some(x=>x.supplierId===prior.id))throw new AppError('此供应商已有成品协作任务，请保留名称以便对账追溯；联系人、电话和备注仍可修改。');
   const item={...prior,...p,id:prior?.id||newId('supplier'),kind:'supplier',version:(prior?.version||0)+1,createdAt:prior?.createdAt||now(),updatedAt:now(),updatedBy:m.name};await commit(s.revision,[item,audit(m,item,prior||null,'维护供应商资料')]);return json(item);

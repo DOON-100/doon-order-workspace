@@ -1,6 +1,9 @@
 'use client';
+import {deskSource} from '@/lib/ie-desk-materials';
+import {patchProcessFees} from '@/lib/ie-source-process';
+import type {IeRfqTarget} from '@/lib/ie-quote-source';
 
-import {useCallback,useEffect,useMemo,useRef,useState,type MouseEvent} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type MouseEvent,type ReactNode} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {Tabs,TabsContent,TabsList,TabsTrigger} from '@/components/ui/tabs';
@@ -157,7 +160,7 @@ function pricingKey(input:IeSourceInput){
  return JSON.stringify(pricing);
 }
 
-function useSourceTrial(input:IeSourceInput,detail:IeSourceDetail,team:string,reject:RejectSource){
+export function useSourceTrial(input:IeSourceInput,detail:IeSourceDetail,team:string,reject:RejectSource){
  const [attempt,setAttempt]=useState(0);
  const [result,setResult]=useState<{key:string;trial?:IeSourceTrial;error?:string}|null>(null);
  const latest=useRef(input);
@@ -187,11 +190,20 @@ function useSourceTrial(input:IeSourceInput,detail:IeSourceDetail,team:string,re
  return {trial:known??current?.trial,error:known?undefined:current?.error,retry:()=>setAttempt(n=>n+1)};
 }
 
-function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,accept,reload}:DetailProps&{
+export type SourceEditor={
+ saveRfq:(next:IeSourceInput,file?:File,targets?:IeRfqTarget[])=>Promise<boolean>;
+ input:IeSourceInput;trial?:IeSourceTrial;patch:(fields:Partial<IeSourceInput>)=>void;
+ editing:UnitChange|null;edit:(value:UnitChange|null)=>void;
+ dirty:boolean;canSave:boolean;save:()=>Promise<void>;saved:boolean;
+ trialError?:string;retry:()=>void;failure?:string;reset:()=>void;restore:()=>void;
+};
+export function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,accept,reload,children}:DetailProps&{
  detail:IeSourceDetail;accept:(value:IeSourceDetail)=>void;reload:()=>void;
+ children?:(editor:SourceEditor)=>ReactNode;
 }){
- const {source:s,input:baseline,draft}=detail;
+ const {input:baseline,draft}=detail;
  const [input,setInput]=useState(baseline);
+ const s=useMemo(()=>deskSource(detail.source,input),[detail.source,input]);
  const [editing,setEditing]=useState<UnitChange|null>(null);
  const [failure,setFailure]=useState<{message:string;conflict:boolean}|null>(null);
  const [saved,setSaved]=useState(false);
@@ -212,33 +224,43 @@ function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,accept,
   setInput(next);setSaved(false);
   setFailure(previous=>previous?.conflict?previous:null);
  };
- const patch=(fields:Partial<IeSourceInput>)=>replace({...input,...fields});
- const canSave=!!detail.basisKey&&!!trial.trial&&!editing&&!failure?.conflict&&(!draft||different);
- const save=async()=>{
-  if(!canSave||saving||lock.current||getBusinessTeamScope()!==team)return;
+ const patch=(fields:Partial<IeSourceInput>)=>replace({...input,...patchProcessFees(input,fields)});
+ const canSave=!!detail.basisKey&&!!trial.trial&&!editing&&!failure?.conflict&&(!draft||different||detail.needsReview===true);
+ const persist=async(next:IeSourceInput,file?:File,targets?:IeRfqTarget[])=>{
+  if(!detail.basisKey||editing||failure?.conflict||saving||lock.current||getBusinessTeamScope()!==team)return false;
   const active=()=>alive.current&&getBusinessTeamScope()===team;
   lock.current=true;setSaving(true);setFailure(null);setSaved(false);
   try{
-   const result:IeSourceDetail=await request('ie-quote-source-save',{
-    input,basisKey:detail.basisKey,draftVersion:draft?.version??0
-   });
-   if(!active())return;
+   const payload={input:next,basisKey:detail.basisKey,draftVersion:draft?.version??0,targets};
+   const form=file?new FormData():undefined;
+   if(form&&file){form.set('payload',JSON.stringify(payload));form.set('file',file);}
+   const result:IeSourceDetail=await request('ie-quote-source-save',form??payload);
+   if(!active())return false;
    if(result?.source?.id!==s.id||result.source.customerAccountId!==s.customerAccountId||
       result.source.version!==s.version||!result.draft?.version||result.basisKey!==detail.basisKey||
       !result.initial?.input||!result.initial.trial||!result.trial||result.input?.id!==s.id||result.input.version!==s.version)
     throw new Error('未收到完整的草稿回执，请重新读取核对。');
-   accept(result);setInput(result.input);setSaved(true);
+   accept(result);setInput(result.input);setSaved(true);return true;
   }catch(cause){
-   if(!active())return;
+   if(!active())return false;
    const status=(cause as {status?:number}).status;
    const message=cause instanceof Error?cause.message:'未能确认保存结果，请重新读取核对。';
    if(status===401||status===403)reject(message);
    else setFailure({message,conflict:status===409});
+   return false;
   }finally{
    lock.current=false;
    if(active())setSaving(false);
   }
  };
+ const save=async()=>{if(canSave)await persist(input);};
+ const restored=baseline.rfq?{...detail.initial.input,rfq:{...baseline.rfq,applied:[]}}:detail.initial.input;
+ if(children)return children({
+  saveRfq:persist,
+  input,trial:trial.trial,patch,editing,edit:setEditing,dirty,canSave,save,saved,trialError:trial.error,
+  retry:trial.retry,failure:failure?.message,reset:()=>{replace(baseline);setEditing(null);},
+  restore:()=>{replace(restored);setEditing(null);}
+ });
  return <fieldset className="ieq-source-editor" disabled={saving} aria-busy={saving}>
  <Tabs defaultValue="source" className="ieq-source-tabs">
   <TabsList aria-label="来源核对内容">
@@ -255,7 +277,7 @@ function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,accept,
    {draft&&<Button size="sm" variant="ghost" disabled={!detail.initial||(!editing&&inputKey===sourceKey)}
     onClick={()=>{
      if(window.confirm('恢复本来源的初始试算参数和材料单位？再次保存后才会更新草稿。')){
-      replace(detail.initial.input);setEditing(null);
+      replace(restored);setEditing(null);
      }
     }}>恢复来源参数</Button>}
   </div>
@@ -272,7 +294,7 @@ function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,accept,
   <TabsContent value="source"><SourceIdentity {...detail}/></TabsContent>
   <TabsContent value="units">
    {!!s.unpricedCount&&<p className="ieq-alert warning">原表另有 {s.unpricedCount} 行未定价参考材料，未计入本轮金额。请按来源工作表核对。</p>}
-   <MaterialUnits customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={changes} editing={editing} edit={setEditing}
+   <MaterialUnits customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={changes} editing={editing} edit={setEditing} rfq={input.rfq}
     edits={input.materialEdits} onEdits={materialEdits=>patch({materialEdits})}
     amounts={trial.trial?.materialAmounts} onChange={units=>patch({units})}/>
   </TabsContent>

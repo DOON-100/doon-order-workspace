@@ -13,7 +13,7 @@ type TrialProps={
 const display=(value:number|null|undefined)=>value==null?null:Number(value.toFixed(6));
 const displayAmount=(value:number|null|undefined,suffix='')=>value==null?'待核':money.format(value)+suffix;
 
-function PriceField({label,currency,stage,price,calculated,onChange}:{
+export function PriceField({label,currency,stage,price,calculated,onChange}:{
  label:string;currency:IeSourcePrice['currency'];stage?:'final';price:IeSourcePrice|null;
  calculated:number|null|undefined;onChange:(value:IeSourcePrice|null)=>void;
 }){

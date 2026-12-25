@@ -1,0 +1,11 @@
+.ie-desk.desk-dialog.desk-rfq-wide {width:min(1080px,94vw)}
+.ie-desk .desk-rfq-empty {padding:29px 22px;text-align:center;color:var(--muted);border-top:1px solid var(--line)}
+.ie-desk .desk-rfq .ieq-source-scroll td small,.ie-desk.desk-rfq td small {display:block;font-size:12px;color:var(--muted)}
+.ie-desk .desk-rfq .desk-rfq-high {background:var(--aqua);color:var(--accent)}
+.ie-desk .desk-rfq button.desk-rfq-remove {color:var(--danger)}
+.ie-desk.desk-rfq .desk-note {white-space:pre-line}
+.ie-desk.desk-rfq .ieq-source-scroll {max-height:40dvh}
+.ie-desk.desk-rfq :is(select,input:not([type=checkbox])) {width:100%}
+.ie-desk.desk-rfq td :is(select,input) {min-width:110px}
+.ie-desk.desk-rfq td:last-child {white-space:normal;overflow-wrap:anywhere;max-width:280px}
+.ie-desk.desk-rfq input[type=checkbox] {accent-color:var(--accent);vertical-align:middle}

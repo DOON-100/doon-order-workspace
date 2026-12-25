@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+
+export async function checkDeskBom({page,button,pass,capture}){
+ const bom=page.locator('fieldset.desk-production');
+ const tabs=page.locator('.desk-tabs');
+ const nav=page.locator('.desk-bom-nav');
+ await button(tabs,'BOM 材料').click();
+ await button(nav,'生产 BOM').click();
+ const lock=button(bom,'审核并锁定投产版');
+ const form=page.getByRole('dialog');
+ await lock.click();
+ await form.getByRole('heading',{name:/还需复核/}).waitFor();
+ assert.match(await form.innerText(),/成品缺少编号/);
+ await page.keyboard.press('Escape');
+ await form.waitFor({state:'hidden'});
+
+ const file=bom.locator('input[type=file]');
+ const csv='行标识,物料编码,层级,半成品分类,单位,材料用量,产品产量,损耗率(%)\nm1,RAW-01,第一层,胶圈,件,2,2,5\nm2,PACK-02,第二层,直发包装,个,2,1,0';
+ const upload=()=>file.setInputFiles({name:'demo-production.csv',mimeType:'text/csv',buffer:Buffer.from(csv,'utf8')});
+ await upload();
+ await button(form,'取消').click();
+ assert.equal(await bom.getByLabel('合成材料甲编码',{exact:true}).inputValue(),'');
+ await upload();
+ await button(form,'确认导入草稿').click();
+ const fill=(name,text)=>bom.getByLabel(name,{exact:true}).fill(text);
+ await fill('成品编号','FG-01');
+ await fill('成品 BOM 单编号','BOM-FG-01');
+ await fill('胶圈半成品编号','FRAME-01');
+ await fill('胶圈半成品 BOM 单编号','BOM-FRAME-01');
+ await fill('本色投产副数','125');
+ await bom.getByText('已通过层级、编号、用量和重复领料检查。',{exact:true}).waitFor();
+ const pack=bom.locator('section').last();
+ assert.equal(await pack.getByRole('row').filter({hasText:'PACK-02'}).getByRole('cell').last().innerText(),'250');
+ assert.equal(await pack.getByText('RAW-01',{exact:true}).count(),0);
+ await button(bom,'保存生产草稿').first().click();
+ await bom.getByText('生产草稿已保存',{exact:true}).waitFor();
+ await button(nav,'报价 BOM').click();
+ await button(nav,'生产 BOM').click();
+ await lock.waitFor();
+ assert.equal(await bom.getByLabel('本色投产副数').inputValue(),'125');
+ await capture(page,'desk-bom');
+ pass('生产 BOM 缺少编号时阻止锁定，上传可取消，正式清单确认后独立保存并回读，包装净需求按投产副数联动。');
+
+ await lock.click();
+ await button(form,'确认已核对并锁定').dblclick();
+ await bom.getByText('已锁定 V1',{exact:true}).waitFor();
+ assert.equal(await lock.count(),0);
+ assert.equal(await button(bom,'移除').count(),0);
+ assert.equal(await button(bom,'保存生产草稿').count(),0);
+ assert.equal(await bom.getByRole('button',{name:/^投产 V/}).count(),1);
+ assert.equal(await bom.getByLabel('合成材料甲生产层级').isDisabled(),true);
+ assert.equal(await bom.getByLabel('成品编号',{exact:true}).isEditable(),false);
+ const writes=[];
+ const recordSave=request=>{
+  if(request.method()==='POST'&&/\/(ie-quote-source|ie-production-bom)-save$/.test(request.url()))writes.push(request.url());
+ };
+ page.on('request',recordSave);
+ await bom.getByLabel('成品编号',{exact:true}).press('Control+s');
+ await pack.scrollIntoViewIfNeeded();
+ await capture(page,'desk-bom-locked');
+ const [download]=await Promise.all([page.waitForEvent('download'),button(bom,'导出金蝶 BOM').first().click()]);
+ assert.match(download.suggestedFilename(),/金蝶BOM_V1\.xlsx$/);
+ assert.equal(await download.failure(),null);
+ page.off('request',recordSave);
+ assert.deepEqual(writes,[]);
+ await button(bom,'当前草稿').click();
+ await fill('本色投产副数','140');
+ await lock.click();
+ await button(form,'确认已核对并锁定').click();
+ await bom.getByText('已锁定 V2',{exact:true}).waitFor();
+ await bom.getByRole('button',{name:/^投产 V1/}).click();
+ await bom.getByText('已锁定 V1',{exact:true}).waitFor();
+ assert.equal(await bom.getByLabel('本色投产副数').inputValue(),'125');
+ await button(bom,'当前草稿').click();
+ assert.equal(await bom.getByLabel('本色投产副数').inputValue(),'140');
+ pass('双击确认只生成一份只读投产快照，可下载金蝶表，锁定 V2 仍保留 V1 及其投产副数。');
+
+ // 模拟旧草稿保存后，报价新增了可核验的领料去向。
+ await button(nav,'报价 BOM').click();
+ await page.route(url=>url.pathname==='/api/workspace/ie-production-bom'&&!url.searchParams.has('version'),async route=>{
+  const response=await route.fetch(),view=await response.json();
+  const [first,second]=view.data.rows;
+  const lines=[first,second,...['编码变化','单位变化','部位变化','名称变化'].map(name=>({...second,id:name,name}))];
+  view.quote.rows=lines.map(row=>({...row,qty:1}));
+  view.routing={[first.id]:{slot:first.slot,reason:'合成主档匹配'}};
+  view.originChanged=true;
+  view.data.rows=lines.map((row,i)=>i===1?{...row,slot:'semi'}:{...row,slot:''});
+  view.data.rows[2].code='REPLACED';
+  view.data.rows[3].unit='盒';
+  view.data.rows[4].pos='新部位';
+  view.data.rows[5].name='已改名';
+  await route.fulfill({response,json:view});
+ },{times:1});
+ page.on('request',recordSave);
+ await button(nav,'生产 BOM').click();
+ const complete=button(bom,'补齐空白去向');
+ await complete.click();
+ await bom.getByText('合成主档匹配',{exact:true}).waitFor();
+ assert.match(await bom.innerText(),/去向已带出 1 行 · 另行指定 1 行 · 待核对 4 行/);
+ assert.deepEqual(await bom.getByRole('combobox',{name:/生产层级$/}).evaluateAll(rows=>rows.map(row=>row.value)),
+  ['胶圈','semi','','','','']);
+ assert.equal(await bom.getByLabel('合成材料甲用量',{exact:true}).inputValue(),'2');
+ assert.equal(await complete.count(),0);
+ await bom.getByLabel('合成材料甲生产层级').selectOption('pack');
+ assert.equal(await bom.getByText('合成主档匹配',{exact:true}).count(),0);
+ await bom.getByRole('button',{name:/^投产 V1/}).click();
+ await bom.getByText('已锁定 V1',{exact:true}).waitFor();
+ assert.equal(await complete.count(),0);
+ assert.equal(await bom.getByLabel('合成材料甲生产层级').inputValue(),'胶圈');
+ page.off('request',recordSave);
+ assert.deepEqual(writes,[]);
+ pass('旧草稿只补唯一匹配的空白去向，跳过冲突及已选行，改选后撤回依据，查看旧版不保存。');
+}

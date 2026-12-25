@@ -12,6 +12,7 @@ import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {businessTeamFetch,downloadBusinessTeamFile} from './business-team-client';
 import './styles/ie-price-library.css';
 import {IeSupplierEvidencePanel,type SupplierEvidence} from './ie-supplier-evidence-panel';
+import {DeskPriceVendor} from './ie-desk-rfq-suppliers';
 
 const labels={material:'BOM 材料',plating:'电镀价格',general:'外发工艺',process:'标准人工单价'};
 
@@ -19,13 +20,18 @@ const numeric=(value:unknown)=>value===null||value===undefined||String(value).tr
 type Preview={id:string;filename:string;sha256:string;issues:string[];sheets:string[];rows:{rowId:number;sheetName:string;sourceRow:number;status:'new'|'duplicate'|'error';issues:string[];entry:Catalog}[]};
 async function request(action:string,body:object|FormData){const r=await businessTeamFetch('/api/workspace/'+action,{method:'POST',headers:body instanceof FormData?undefined:{'Content-Type':'application/json'},body:body instanceof FormData?body:JSON.stringify(body)});const result=await r.json() as {error?:string} & Record<string,unknown>;if(!r.ok)throw Object.assign(new Error(result.error||'操作未完成，请重试。'),{status:r.status});return result;}
 type Customer={id:string;customer:string;customerCode:string};
+export type DeskPriceActions={
+ rows:ReturnType<typeof priceRow>[];open:(item?:Catalog)=>void;showDetails:(item:Catalog,event:React.MouseEvent<HTMLButtonElement>)=>void;
+ openImport:()=>void;busy:boolean;
+};
 type PanelProps={
  catalog:Catalog[];customers?:Customer[];canEdit:boolean;active?:boolean;
  onDirtyChange:(dirty:boolean)=>void;onSaved:()=>Promise<void>;onError:(cause:unknown)=>void;
+ renderDesk?:(actions:DeskPriceActions)=>React.ReactNode;
 };
 const customerLabel=(customer:Customer)=>[customer.customerCode,customer.customer].filter(Boolean).join(' · ');
 const codeOf=(value:string)=>value.trim().normalize('NFKC').toUpperCase();
-const columns=['名称','物料编码','规格','供应商','基价','单位','币种','税价口径','适用客户','起订量','状态','生效日期','到期日期','类别','税点（比例）','汇率（人民币）','供应商编码','适用架型','工艺类别','颜色','标准秒数','价格来源','版本','核实标记','备注','原表工作表','原表行号'] as const;
+const columns=['名称','物料编码','规格','供应商','基价','单位','币种','税价口径','适用客户','起订量','状态','生效日期','到期日期','类别','税点（比例）','汇率（人民币）','供应商编码','适用架型','工艺类别','颜色','标准秒数','价格来源','版本','核实标记','备注','原表工作表','原表行号','原币模具费'] as const;
 
 function priceRow(item:Catalog,names:Map<string,string>,status:string){
  const scope=item.customerAccountId?'专属价 · '+(names.get(item.customerAccountId)||'客户待核实'):'通用价';
@@ -33,7 +39,7 @@ function priceRow(item:Catalog,names:Map<string,string>,status:string){
   item.name,item.materialCode,item.specification,item.supplier,item.basePrice,item.unit,item.currency||'CNY',
   item.taxBasis==='inclusive'?'含税':'未税',scope,item.minimumQuantity,status,item.effectiveDate,item.expiresAt,
   labels[item.category],item.taxRate,item.exchangeRateCnyPerUnit,item.supplierCode,item.frameType,item.processType,
-  item.color,item.standardSeconds,item.priceSource,item.version,item.hold?'待核实':'',item.notes,item.sourceSheet,item.sourceRow,
+  item.color,item.standardSeconds,item.priceSource,item.version,item.hold?'待核实':'',item.notes,item.sourceSheet,item.sourceRow,item.toolPrice,
  ];
  const search=codeOf(values.join(' '));
  return {item,values,status,search,code:normalizeOfferCode(item.materialCode)};
@@ -49,14 +55,14 @@ function pricePayload(draft:Catalog){
  const fields={id,version,category,name,specification,unit,basePrice:price,standardSeconds:numeric(standardSeconds),
   priceSource,effectiveDate,active,supplier,frameType,processType,color,currency,taxBasis,taxRate:taxRate??undefined,notes,evidenceId};
  if(category!=='material')return fields;
- const {materialCode,customerAccountId,supplierCode,minimumQuantity,expiresAt,hold,exchangeRateCnyPerUnit}=draft;
- const hasConditions=['materialCode','customerAccountId','supplierCode','minimumQuantity','expiresAt','hold','exchangeRateCnyPerUnit']
+ const {materialCode,customerAccountId,supplierCode,minimumQuantity,expiresAt,hold,exchangeRateCnyPerUnit,toolPrice}=draft;
+ const hasConditions=['materialCode','customerAccountId','supplierCode','minimumQuantity','expiresAt','hold','exchangeRateCnyPerUnit','toolPrice']
   .some(field=>Object.hasOwn(draft,field));
  if(expiresAt&&expiresAt<effectiveDate)throw new Error('到期日期不能早于生效日期。');
  if(minimumQuantity!==undefined&&minimumQuantity<0)throw new Error('起订量不能为负数。');
  if(exchangeRateCnyPerUnit!==undefined&&exchangeRateCnyPerUnit<=0)throw new Error('请填写大于零的汇率。');
  return {...fields,materialCode:materialCode?.trim()||undefined,customerAccountId:customerAccountId||undefined,
-  supplierCode:supplierCode?.trim()||undefined,minimumQuantity,expiresAt:expiresAt||undefined,hold:hasConditions?!!hold:undefined,exchangeRateCnyPerUnit};
+  supplierCode:supplierCode?.trim()||undefined,minimumQuantity,toolPrice,expiresAt:expiresAt||undefined,hold:hasConditions?!!hold:undefined,exchangeRateCnyPerUnit};
 }
 
 function PriceFields({item,customers,customerLocked,patch}:{item:Catalog;customers:Customer[];customerLocked:boolean;patch:(v:Partial<Catalog>)=>void}){
@@ -70,6 +76,10 @@ function PriceFields({item,customers,customerLocked,patch}:{item:Catalog;custome
   <Field label="适用客户">
    <Choice label="适用客户" disabled={customerLocked} value={item.customerAccountId||''} onChange={customerAccountId=>patch({customerAccountId})}
     options={[{value:'',label:'通用价'},...customers.map(c=>({value:c.id,label:customerLabel(c)}))]}/>
+  </Field>
+  <Field wrapLabel label="模具费（原币单列）">
+   <Input type="number" min="0" step="any" placeholder="未知留空，免收填 0" value={item.toolPrice??''}
+    onChange={e=>patch({toolPrice:numeric(e.target.value)??undefined})}/>
   </Field>
   <Field wrapLabel label="起订量（按计价单位）">
    <Input type="number" min="0" step="any" value={item.minimumQuantity??''} onChange={e=>patch({minimumQuantity:numeric(e.target.value)??undefined})}/>
@@ -98,10 +108,18 @@ function PriceFields({item,customers,customerLocked,patch}:{item:Catalog;custome
  <Field wrapLabel label="生效日期"><Input type="date" value={item.effectiveDate} onChange={e=>patch({effectiveDate:e.target.value})}/></Field>
  <Field wrapLabel label="状态"><select value={item.active?'active':'inactive'} onChange={e=>patch({active:e.target.value==='active'})}><option value="active">启用</option><option value="inactive">停用（历史引用保留）</option></select></Field>
  </>;}
-export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,onDirtyChange,onSaved,onError}:PanelProps){
+export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,onDirtyChange,onSaved,onError,renderDesk}:PanelProps){
  const [viewing,setViewing]=useState<Catalog|null>(null),detailTrigger=useRef<HTMLElement|null>(null);
  const [draft,setDraft]=useState<Catalog|null>(null),[base,setBase]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[category,setCategory]=useState('all'),[search,setSearch]=useState('');
- const [file,setFile]=useState<File|null>(null),[importCategory,setImportCategory]=useState<Catalog['category']>('plating'),[supplier,setSupplier]=useState(''),[effectiveDate,setDate]=useState(today),[sheetName,setSheetName]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<number[]>([]);
+ const [file,setFile]=useState<File|null>(null),[importCategory,setImportCategory]=useState<Catalog['category']>(renderDesk?'material':'plating'),[supplier,setSupplier]=useState(''),[effectiveDate,setDate]=useState(today),[sheetName,setSheetName]=useState(''),[preview,setPreview]=useState<Preview|null>(null),[selected,setSelected]=useState<number[]>([]);
+ const editor=useRef<HTMLElement>(null);
+ const openImport=()=>{
+  const panel=input.current?.closest('details');
+  if(!panel)return;
+  panel.open=true;
+  panel.querySelector('summary')?.focus();
+  panel.scrollIntoView({block:'start'});
+ };
  const [evidence,setEvidence]=useState<SupplierEvidence[]>([]),[evidenceDirty,setEvidenceDirty]=useState(false);
  const input=useRef<HTMLInputElement>(null),alive=useRef(true),running=useRef(false),access=useRef(canEdit);access.current=canEdit;
  const dirty=evidenceDirty||!!file||!!preview||!!draft&&JSON.stringify(draft)!==base;
@@ -116,6 +134,7 @@ export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,on
    priceSource:'',effectiveDate:today(),active:true,currency:'CNY',taxBasis:'exclusive',
   };
   setDraft(next);setBase(item?JSON.stringify(next):'');setError('');setNotice('');
+  if(renderDesk)requestAnimationFrame(()=>editor.current?.focus());
  };
  const names=useMemo(()=>new Map(customers.map(c=>[c.id,customerLabel(c)])),[customers]);
  const existing=draft?.id?catalog.find(item=>item.id===draft.id):undefined;
@@ -162,15 +181,16 @@ export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,on
  useEffect(()=>{if(viewing&&!selectedRow)setViewing(null);},[viewing,selectedRow]);
  useEffect(()=>{if(active&&scope&&!customerOptions.some(c=>c.value===scope))setScope('');},[customerOptions,scope,active]);
  const clear=()=>{setCategory('all');setState('');setSearch('');setScope('');model.clearFilters();};
- return <section className="panel section-pad ieq-card ieq-price-library">
-  <div className="ieq-section-title">
+ return <section className={renderDesk?'ieq-price-library desk-prices':'panel section-pad ieq-card ieq-price-library'}>
+  {!renderDesk&&<div className="ieq-section-title">
    <div><h2>供应商价格速查</h2><p className="ieq-help">查材料、电镀、外发与人工单价。表中为原币基价，按标注的单位和税价口径显示。</p></div>
    {canEdit&&<Button disabled={busy} variant="outline" onClick={()=>open()}>＋ 新增价格 / 工艺</Button>}
-  </div>
+  </div>}
  {error&&<p className="ieq-alert error" role="alert">{error}</p>}{notice&&<p className="ieq-alert success" role="status">{notice}</p>}
- {draft&&canEdit&&!customerMissing&&<section className="ieq-row-card">
+ {draft&&canEdit&&!customerMissing&&<section className="ieq-row-card" ref={editor} tabIndex={-1}>
   <h3>{draft.id?'修改并保存新版本':'新增价格 / 工艺'}</h3>
   <fieldset disabled={busy}><div className="ieq-form-grid">
+   {renderDesk&&draft.category==='material'&&<DeskPriceVendor catalog={catalog} item={draft} patch={v=>setDraft({...draft,...v})}/>}
    <PriceFields item={draft} customers={customers} customerLocked={customerLocked} patch={v=>setDraft({...draft,...v})}/>
    <Field wrapLabel label="关联供应商手写 / 扫描报价原件">
     <select value={draft.evidenceId||''} onChange={e=>setDraft({...draft,evidenceId:e.target.value})}>
@@ -184,7 +204,8 @@ export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,on
    <Button variant="outline" disabled={busy} onClick={()=>{if(JSON.stringify(draft)===base||window.confirm('放弃未保存的目录修改？'))setDraft(null);}}>关闭编辑</Button>
   </div>
  </section>}
- {active&&<>
+ {active&&renderDesk?.({rows:allRows,open,showDetails,openImport,busy})}
+ {active&&!renderDesk&&<>
   <div className="ieq-catalog-filter">
    <Input aria-label="搜索价格与工艺库" type="search" value={search} placeholder="物料编码、名称、规格、供应商或工艺" onChange={e=>setSearch(e.target.value)}/>
    <Choice label="价格库类别" value={category} onChange={setCategory}
@@ -220,8 +241,8 @@ export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,on
   {pager}
  </>}
  <IeSupplierEvidencePanel canEdit={canEdit} onChanged={setEvidence} onDirtyChange={setEvidenceDirty} onError={onError}/>
- {canEdit&&<details className="ieq-price-import" open={!!preview||!!file}><summary>上传供应商报价表 / 标准人工单价表</summary><p className="ieq-help">支持 .xlsx。先读取预览，再确认选中行入库。可选择“5、电镀基础报价表”或“4、标准单位人工成本”等原子表；供应商留空时使用表内名称。不同原表格式可按列名识别，无法识别的行会提示。</p><fieldset disabled={busy}><div className="ieq-form-grid"><Field wrapLabel label="报价类别"><select value={importCategory} onChange={e=>{setImportCategory(e.target.value as Catalog['category']);resetPreview();}}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field><Field wrapLabel label="供应商（表内没有时填写）"><Input value={supplier} onChange={e=>{setSupplier(e.target.value);resetPreview();}}/></Field><Field wrapLabel label="报价生效日期"><Input type="date" value={effectiveDate} onChange={e=>{setDate(e.target.value);resetPreview();}}/></Field><Field wrapLabel label="工作表名称（空白自动识别）"><Input list="ie-price-import-sheets" value={sheetName} onChange={e=>{setSheetName(e.target.value);resetPreview();}}/><datalist id="ie-price-import-sheets">{preview?.sheets.map(s=><option key={s}>{s}</option>)}</datalist></Field><Field wrapLabel label="供应商原始 Excel 报价表"><Input ref={input} type="file" accept=".xlsx" onChange={e=>{setFile(e.target.files?.[0]||null);resetPreview();}}/></Field></div><div className="row-actions ieq-actions"><Button disabled={!file||!effectiveDate} onClick={analyze}>读取并预览</Button>{(file||preview)&&<Button variant="outline" onClick={()=>{setFile(null);resetPreview();if(input.current)input.current.value='';}}>取消本次上传</Button>}</div></fieldset>
- {preview&&<><p>原件：{preview.filename} · 待导入 {selected.length} 行 <Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>downloadBusinessTeamFile('/api/workspace/ie-quote-catalog-source?id='+encodeURIComponent(preview.id),preview.filename))}>下载原件</Button></p>{preview.issues.length>0&&<ul>{preview.issues.map((v,i)=><li key={i}>{v}</li>)}</ul>}<div className="ieq-price-scroll"><ExcelTable aria-label="供应商价格导入预览"><thead><tr><th data-excel-no-filter><input aria-label="选择全部可导入行" type="checkbox" disabled={busy} checked={selected.length>0&&selected.length===preview.rows.filter(r=>r.status==='new').length} onChange={e=>setSelected(e.target.checked?preview.rows.filter(r=>r.status==='new').map(r=>r.rowId):[])}/></th>{['工作表','原行号','状态','供应商','名称','规格','单位','基价','币种','税价口径','税点','架型','工艺类别','颜色','标准秒数','生效日期','价格来源','备注','问题'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{preview.rows.map(r=><tr key={r.rowId}><td><input aria-label={'选择原表第'+r.sourceRow+'行'} type="checkbox" disabled={busy||r.status!=='new'} checked={selected.includes(r.rowId)} onChange={e=>setSelected(old=>e.target.checked?[...old,r.rowId]:old.filter(n=>n!==r.rowId))}/></td>{[r.sheetName,r.sourceRow,{new:'可导入',duplicate:'已存在',error:'需核对'}[r.status],r.entry.supplier,r.entry.name,r.entry.specification,r.entry.unit,r.entry.basePrice,r.entry.currency,r.entry.taxBasis==='inclusive'?'含税':'未税',r.entry.taxRate,r.entry.frameType,r.entry.processType,r.entry.color,r.entry.standardSeconds,r.entry.effectiveDate,r.entry.priceSource,r.entry.notes,r.issues.join('；')].map((v,i)=><td key={i}>{v??''}</td>)}</tr>)}</tbody></ExcelTable></div><Button disabled={busy||!selected.length} onClick={commit}>确认导入选中 {selected.length} 行</Button></>}
+ {canEdit&&<details className="ieq-price-import" open={!!preview||!!file}><summary>上传供应商报价表 / 标准人工单价表</summary><p className="ieq-help">支持 .xlsx，BOM 材料也可导入 .csv。先读取预览，再确认选中行入库。可选择“5、电镀基础报价表”或“4、标准单位人工成本”等原子表；供应商留空时使用表内名称。不同原表格式可按列名识别，无法识别的行会提示。</p><fieldset disabled={busy}><div className="ieq-form-grid"><Field wrapLabel label="报价类别"><select value={importCategory} onChange={e=>{setImportCategory(e.target.value as Catalog['category']);resetPreview();}}>{Object.entries(labels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></Field><Field wrapLabel label="供应商（表内没有时填写）"><Input value={supplier} onChange={e=>{setSupplier(e.target.value);resetPreview();}}/></Field><Field wrapLabel label="报价生效日期"><Input type="date" value={effectiveDate} onChange={e=>{setDate(e.target.value);resetPreview();}}/></Field><Field wrapLabel label="工作表名称（空白自动识别）"><Input list="ie-price-import-sheets" value={sheetName} onChange={e=>{setSheetName(e.target.value);resetPreview();}}/><datalist id="ie-price-import-sheets">{preview?.sheets.map(s=><option key={s}>{s}</option>)}</datalist></Field><Field wrapLabel label="供应商原始 Excel 报价表"><Input ref={input} type="file" accept={importCategory==='material'?'.xlsx,.csv':'.xlsx'} onChange={e=>{setFile(e.target.files?.[0]||null);resetPreview();}}/></Field></div><div className="row-actions ieq-actions"><Button disabled={!file||!effectiveDate} onClick={analyze}>读取并预览</Button>{(file||preview)&&<Button variant="outline" onClick={()=>{setFile(null);resetPreview();if(input.current)input.current.value='';}}>取消本次上传</Button>}</div></fieldset>
+ {preview&&<><p>原件：{preview.filename} · 待导入 {selected.length} 行 <Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(()=>downloadBusinessTeamFile('/api/workspace/ie-quote-catalog-source?id='+encodeURIComponent(preview.id),preview.filename))}>下载原件</Button></p>{preview.issues.length>0&&<ul>{preview.issues.map((v,i)=><li key={i}>{v}</li>)}</ul>}<div className="ieq-price-scroll"><ExcelTable aria-label="供应商价格导入预览"><thead><tr><th data-excel-no-filter><input aria-label="选择全部可导入行" type="checkbox" disabled={busy} checked={selected.length>0&&selected.length===preview.rows.filter(r=>r.status==='new').length} onChange={e=>setSelected(e.target.checked?preview.rows.filter(r=>r.status==='new').map(r=>r.rowId):[])}/></th>{['工作表','原行号','状态','供应商','名称','规格','单位','基价','币种','税价口径','税点','架型','工艺类别','颜色','标准秒数','生效日期','价格来源','备注','物料编码','供应商编号','适用客户','汇率','模具费','起订量','有效期至','问题'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{preview.rows.map(r=><tr key={r.rowId}><td><input aria-label={'选择原表第'+r.sourceRow+'行'} type="checkbox" disabled={busy||r.status!=='new'} checked={selected.includes(r.rowId)} onChange={e=>setSelected(old=>e.target.checked?[...old,r.rowId]:old.filter(n=>n!==r.rowId))}/></td>{[r.sheetName,r.sourceRow,{new:'可导入',duplicate:'已存在',error:'需核对'}[r.status],r.entry.supplier,r.entry.name,r.entry.specification,r.entry.unit,r.entry.basePrice===-1?null:r.entry.basePrice,r.entry.currency,r.entry.taxBasis==='inclusive'?'含税':'未税',r.entry.taxRate,r.entry.frameType,r.entry.processType,r.entry.color,r.entry.standardSeconds,r.entry.effectiveDate,r.entry.priceSource,r.entry.notes,r.entry.materialCode,r.entry.supplierCode,r.entry.customerAccountId?names.get(r.entry.customerAccountId):'通用',r.entry.exchangeRateCnyPerUnit,r.entry.toolPrice,r.entry.minimumQuantity,r.entry.expiresAt,r.issues.join('；')].map((v,i)=><td key={i}>{v??''}</td>)}</tr>)}</tbody></ExcelTable></div><Button disabled={busy||!selected.length} onClick={commit}>确认导入选中 {selected.length} 行</Button></>}
  </details>}
  <Dialog open={!!selectedRow} onOpenChange={open=>{if(!open)setViewing(null);}}>
   <DialogContent className="ieq-price-detail-dialog" onCloseAutoFocus={event=>{event.preventDefault();detailTrigger.current?.focus();}}>

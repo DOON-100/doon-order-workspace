@@ -51,6 +51,8 @@ const additional=Array.from({length:37},(_,i)=>sourceFixture(account,{
  quantity:[100,200,300,500][i%4],sheetIndex:i+3,basisOnly:i<18,precision:i<18?6:2,
  sourceFilename:i<18?'synthetic-original.xlsx':''
 }));
+additional[11].quantity=additional[8].quantity;
+Object.assign(additional[8].materials[0],{unitStatus:'candidate',candidateUnit:'件',unit:''});
 const draftSource=additional[0];
 Object.assign(draftSource,{
  model:'SYN-DRAFT',basisOnly:false,customerAccountId:'',sourceFilename:'synthetic-source.xlsx',
@@ -135,6 +137,34 @@ async function login(browser,username){
  await post('password',{currentPassword:firstPassword,password:randomUUID()});
  return context;
 }
+async function checkDeskTab(launcher,engineer){
+ const entry=launcher.locator('a[data-nav-view="ie-quotes"]:visible');
+ await entry.waitFor();
+ assert.equal(await entry.getAttribute('target'),'_blank');
+ assert.match(await entry.getAttribute('rel'),/noopener/);
+ const original=launcher.url(),before=snapshot();
+ const [page]=await Promise.all([engineer.waitForEvent('page'),entry.click()]);
+ try{
+  await page.waitForURL(origin+'/ie-quotes?tab=desk');
+  const fallback=launcher.getByRole('dialog',{name:'报价工作台'});
+  await fallback.waitFor();
+  assert.equal(await fallback.getByLabel('报价工作台网址').inputValue(),page.url());
+  assert.equal(await fallback.getByRole('link',{name:'打开报价工作台'}).getAttribute('href'),'/ie-quotes?tab=desk');
+  await launcher.keyboard.press('Escape');
+  await fallback.waitFor({state:'hidden'});
+  const desk=page.locator('.ie-desk');
+  await desk.locator('.desk-product').waitFor();
+  assert.equal(launcher.url(),original);
+  assert.equal(await page.locator('#workspace-navigation').count(),0);
+  await button(desk.locator('.desk-tabs'),'业务报价').click();
+  await desk.getByRole('heading',{name:'业务定价',exact:true}).waitFor();
+  await button(desk.locator('.desk-nav'),'报价台账').click();
+  await desk.locator('.desk-register table').first().waitFor();
+  assert.deepEqual(snapshot(),before);
+ }finally{await page.close();}
+ pass('侧栏报价工作台打开独立标签页，原工作区不跳转，查看业务报价和台账不写入');
+}
+
 async function checkAccess(outsider){
  const requests=[
   outsider.request.get(origin+listPath),
@@ -1010,6 +1040,29 @@ async function checkEngineeringPrices(page){
  pass('工程材料手改基价仅解除当前行的目录引用，旧手填价和其他已选价格保留，再次保存后回读一致。');
 }
 
+async function checkDeskOperations(engineer){
+ const {checkDeskProcess}=await import('../tests/helpers/ie-desk-process-browser.mjs');
+ const {checkDeskRfq}=await import('../tests/helpers/ie-desk-rfq-browser.mjs');
+ const {checkDeskBom}=await import('../tests/helpers/ie-desk-bom-browser.mjs');
+ const scenarios=[[8,checkDeskRfq],[12,checkDeskProcess],[16,checkDeskBom]];
+ for(const [index,run] of scenarios){
+  const page=await engineer.newPage();
+  page.on('pageerror',error=>errors.push(error.message));
+  try{
+   await page.goto(origin+'/ie-quotes?tab=desk');
+   await page.locator('.desk-product').waitFor();
+   const model=additional[index].model;
+   await page.locator('.desk-model').selectOption(model);
+   await page.locator('.desk-product').waitFor();
+   assert.equal(await page.locator('.desk-model').inputValue(),model);
+   await run({page,button,pass,capture});
+  }catch(error){
+   await capture(page,'desk-failure-'+index).catch(()=>{});
+   throw error;
+  }finally{await page.close();}
+ }
+}
+
 let server,browser;
 try{
  await seed();
@@ -1036,6 +1089,7 @@ try{
  await page.goto(origin+'/ie-quotes');
  await tab(page,'来源核对').waitFor();
  assert.match(await page.evaluate(()=>navigator.userAgent),/Edg\//,'请使用 Microsoft Edge。');
+ await checkDeskTab(page,engineer);
  const before=snapshot();
  await checkAccess(outsider);
  await checkList(page);
@@ -1058,6 +1112,7 @@ try{
  await checkLibrary(page,outsider,writes);
  await checkSupplierPrices(page,outsider,before,writes);
  await checkEngineeringPrices(page);
+ await checkDeskOperations(engineer);
  assert.deepEqual(errors,[]);
  console.log(JSON.stringify({passed:checks.length,shots:views,browser:browser.version(),details:detailIds.length,previewPosts:trials.length}));
 }catch(error){

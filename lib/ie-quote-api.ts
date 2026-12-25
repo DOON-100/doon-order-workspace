@@ -18,6 +18,8 @@ import {ieHandoffGet,ieHandoffPost} from './ie-quote-handoff-api';
 import {ieCatalogInput,publicIeCatalog,ieCatalogIsCnyExclusive,isSupplierOffer} from './ie-price-catalog';
 import {engineeringPriceCheck,requirePriceCustomer} from './ie-supplier-price-api';
 import {iePriceImportGet,iePriceImportPost} from './ie-price-import-api';
+import {supplierIdentities} from './ie-supplier-directory';
+import {supplierMatcher} from './ie-source-rfq-suppliers';
 import {ieSupplierEvidenceGet,ieSupplierEvidencePost,requireIeSupplierEvidence} from './ie-supplier-evidence';
 import {validateIeMaterialNameReferences,latestIeMaterialNameCatalog,materialPartChecklist} from './ie-material-names';
 import {canConfigureIeQuotes,canFillIeQuote,canReadIeAccount,canReadIeQuote,canUseIeQuotes,ieCapabilities,iePolicyInput,iePolicyMember,ieQuotePolicy,isIeApprover,publicIePolicy,type IeQuotePolicy} from './ie-quote-access';
@@ -173,7 +175,7 @@ function publicTooling(t:IeTooling){const {id,version,customerAccountId,name,ref
 
 export async function ieQuoteGet(action:string,url:URL,s:State,m:Member,req?:Request):Promise<Response|null>{
  const supplierEvidence=await ieSupplierEvidenceGet(action,url,s,m);if(supplierEvidence)return supplierEvidence;
- const priceImport=await iePriceImportGet(action,url,s,m);if(priceImport)return priceImport;
+ const priceImport=await iePriceImportGet(action,url,s,m,req);if(priceImport)return priceImport;
  const handoff=ieHandoffGet(action,url,s,m);if(handoff)return handoff;
  const attachment=await ieAttachmentGet(action,url,s,m);if(attachment)return attachment;
  const memberMailbox=memberNotificationMailboxGet(action,s,m);if(memberMailbox)return memberMailbox;
@@ -297,10 +299,14 @@ async function saveCatalog(req:Request,s:State,m:Member){
  if(input.evidenceId)requireIeSupplierEvidence(s,m,input.evidenceId);
  const c:IeCatalog={...before,...input,id:before?.id||newId('ie_quote_catalog'),kind:'ie_quote_catalog',version:(before?.version||0)+1,updatedAt:now(),updatedBy:m.name};
  if(fullOffer){
-  for(const field of ['materialCode','supplierCode','minimumQuantity','expiresAt','exchangeRateCnyPerUnit','hold'] as const)
+  for(const field of ['materialCode','supplierCode','minimumQuantity','expiresAt','exchangeRateCnyPerUnit','hold','toolPrice'] as const)
    if(input[field]===undefined)delete c[field];
  }
  if(before?.customerAccountId&&c.customerAccountId!==before.customerAccountId)throw new AppError('请为其他客户新建价格。');
+ if(c.active&&c.category==='material'&&isSupplierOffer(c)){
+  const {issue}=supplierMatcher(supplierIdentities(s))(c.supplier,c.supplierCode);
+  if(issue)throw new AppError(issue);
+ }
  if(isSupplierOffer(c)&&!ieCatalogInput.safeParse({...input,expiresAt:c.expiresAt,exchangeRateCnyPerUnit:c.exchangeRateCnyPerUnit}).success)
   throw new AppError('请核对有效期、币种和汇率。');
  await commit(s.revision,[c,{id:newId('ie_quote_catalog_revision'),kind:'ie_quote_catalog_revision',catalogId:c.id,version:c.version,snapshot:structuredClone(c)},audit(m,c,before||null,'维护工程报价基价及工艺目录','IE 工程报价',c)]);return json({ok:true,catalog:c});

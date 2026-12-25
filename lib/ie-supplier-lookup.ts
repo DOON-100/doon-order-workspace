@@ -86,7 +86,7 @@ function orderQuantity(ctx:SupplierPriceContext,code:string,unit:string,factor:n
  return ieCostMultiply([usage,ctx.quantity,factor],7);
 }
 
-function convertedPrice(item:IeCatalog,factor:number):number|string{
+export function convertedPrice(item:Pick<IeCatalog,'basePrice'|'currency'|'exchangeRateCnyPerUnit'|'taxBasis'|'taxRate'>,factor:number):number|string{
  const price=item.basePrice;
  if(!Number.isFinite(price)||price<0||!hasIeCostPrecision(price))return '未报价';
  const fx=!item.currency||item.currency==='CNY'?1:item.exchangeRateCnyPerUnit;

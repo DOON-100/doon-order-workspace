@@ -38,6 +38,8 @@ import {importIeQuoteSources} from '@/lib/ie-quote-source-import';
 import {supplierPriceLookup} from '@/lib/ie-supplier-price-api';
 import {importSupplierPrices} from '@/lib/ie-supplier-price-import';
 import {ieQuoteSources,previewIeQuoteSource,saveIeQuoteSource} from '@/lib/ie-quote-source-api';
+import {ieProductionBom,saveIeProductionBom} from '@/lib/ie-production-bom-api';
+import {deskReads,deskWrites,deskKinds} from '@/lib/ie-desk-api';
 import {ieMaterialNamesGet,ieMaterialNamesPost} from '@/lib/ie-material-names-api';
 import {acetateMaterialsGet,acetateMaterialsPost} from '@/lib/acetate-materials-api';
 import {acetateBomGet,acetateBomPost} from '@/lib/acetate-bom-api';
@@ -364,13 +366,19 @@ export async function GET(req:Request,ctx:Context){try{
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
  if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
+ const deskRead=deskReads.get(action);
+ if(deskRead)return await readAtWorkspaceRevision(()=>snapshot(deskKinds(action,team?teamDirectoryReadKinds:directoryContextReadKinds)),(s,m)=>deskRead(req,s,m));
  if(action==='ie-quote-library'){
-  const kinds=ieQuoteLibraryKinds(req,team?teamDirectoryReadKinds:directoryContextReadKinds);
+  const kinds=ieQuoteLibraryKinds(req,[...(team?teamDirectoryReadKinds:directoryContextReadKinds),'ie_quote_source_profile']);
   return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteLibrary(req,s,m));
+ }
+ if(action==='ie-production-bom'){
+  const directory=team?teamDirectoryReadKinds:directoryContextReadKinds;
+  return await readAtWorkspaceRevision(()=>snapshot([...directory,'ie_production_bom','ie_quote_source_draft','ie_quote_source_profile']),(s,m)=>ieProductionBom(req,s,m));
  }
  if(action==='ie-quote-sources'){
   const directory=team?teamDirectoryReadKinds:directoryContextReadKinds;
-  const kinds=[...directory,'ie_quote','ie_quote_source_draft'];
+  const kinds=[...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_source_profile'];
   if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source');
   return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m));
  }
@@ -447,6 +455,12 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ const deskWrite=deskWrites.get(action);
+ if(deskWrite){
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const s=await snapshot(deskKinds(action,directory,true));
+  return await deskWrite(req,s,await actor(s));
+ }
  if(action==='ie-quote-price-lookup'||action==='ie-quote-price-import'){
   const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
   const kinds=[...directory,'ie_quote_catalog'];
@@ -462,15 +476,20 @@ export async function POST(req:Request,ctx:Context){try{
   const s=await snapshot([...directory,'ie_quote_source']);
   return await importIeQuoteSources(req,s,await actor(s));
  }
+ if(action==='ie-production-bom-save'){
+  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const s=await snapshot([...directory,'ie_production_bom','ie_quote_source_draft','ie_quote_source_profile']);
+  return await saveIeProductionBom(req,s,await actor(s));
+ }
  if(action==='ie-quote-source-save'){
   const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
-  const s=await snapshot([...directory,'ie_quote','ie_quote_source_draft','ie_quote_catalog','ie_quote_catalog_revision']);
+  const s=await snapshot([...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_catalog','ie_quote_catalog_revision','ie_quote_source_profile','supplier']);
   return await saveIeQuoteSource(req,s,await actor(s));
  }
  if(action==='ie-quote-source-preview'){
   const input:unknown=await req.json().catch(()=>{throw new AppError('来源试算输入格式无效。');});
   const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
-  return await readAtWorkspaceRevision(()=>snapshot(directory),(s,m)=>previewIeQuoteSource(req,s,m,input));
+  return await readAtWorkspaceRevision(()=>snapshot([...directory,'ie_quote_source_profile']),(s,m)=>previewIeQuoteSource(req,s,m,input));
  }
  if(action==='ie-quote-preview'){
   const input:unknown=await req.json().catch(()=>{throw new AppError('试算输入格式无效。');});

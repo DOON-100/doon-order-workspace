@@ -1,0 +1,58 @@
+.ie-desk .desk-register{
+ --tbl-head-bg:var(--bg);
+ --tbl-head-fg:var(--muted);
+ --tbl-border:var(--line);
+ --tbl-border-strong:var(--line);
+ --tbl-hover:var(--aqua);
+ --tbl-radius:0px;
+ min-width:0;
+}
+.ie-desk .desk-register .desk-reg-head{padding:18px 22px}
+.ie-desk .desk-client-head{gap:10px;padding:14px 18px}
+.ie-desk .desk-register .tools{flex-wrap:wrap;min-width:0;max-width:100%}
+.ie-desk .desk-register .tools select{width:auto;max-width:100%}
+.ie-desk .desk-reg-head input[type="search"]{width:min(240px,100%)}
+.ie-desk .desk-reg-head input.desk-offer-search{width:min(235px,100%)}
+.ie-desk .desk-client-head input[type="search"]{max-width:min(360px,100%);flex:1 1 260px}
+.ie-desk .desk-reg-scroll{min-width:0;max-width:100%;overflow:auto;scrollbar-width:thin;max-height:65vh}
+.ie-desk .desk-reg-scroll table.excel-table{
+ width:100%;border-collapse:separate;border-spacing:0;white-space:nowrap;
+ text-align:left;font-size:14px;font-variant-numeric:tabular-nums;color:var(--ink);
+}
+.ie-desk .desk-reg-scroll table.excel-table:not(.pmc-sheet)>:is(thead,tbody)>tr>:is(th,td){
+ padding:12px 14px;border-width:0 0 1px;border-radius:0;vertical-align:middle;
+}
+.ie-desk .desk-reg-scroll table.excel-table:not(.pmc-sheet)>thead>tr>th{
+ position:sticky;top:0;z-index:1;color:var(--tbl-head-fg);background:var(--tbl-head-bg);
+ font-size:14px;font-weight:500;
+}
+.ie-desk .desk-reg-scroll table.excel-table>tbody>tr.desk-reg-current>td{background-color:var(--aqua)}
+.ie-desk .desk-reg-scroll :is(th,td).num{text-align:right}
+.ie-desk .desk-reg-scroll td.desk-reg-desc{white-space:normal;min-width:170px;max-width:300px;overflow-wrap:anywhere;font-size:13px;color:var(--muted)}
+.ie-desk .desk-reg-scroll td.desk-reg-desc small{display:block}
+.ie-desk .desk-reg-scroll td.desk-reg-desc button{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ie-desk .desk-reg-scroll td button.link:not(.small){padding:0;border:none;background:none;text-align:left;font-size:inherit}
+.ie-desk .desk-reg-scroll td button.link:not(.small):hover{text-decoration:underline}
+.ie-desk .desk-reg-scroll td button.small{padding:5px 8px}
+.ie-desk .desk-reg-empty{padding:35px;text-align:center;color:var(--muted)}
+.ie-desk .desk-reg-foot{padding:15px 22px;border-top:1px solid var(--line);background:var(--bg)}
+.ie-desk .desk-register .table-footer{
+ display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;
+ padding:14px 18px;font-size:13px;color:var(--muted);gap:8px;
+}
+.ie-desk .desk-register .table-footer button{font-size:13px;height:auto;padding:6px 11px}
+.ie-desk .desk-reg-info{border-radius:var(--r-md);padding:14px 18px;background:var(--aqua);color:var(--deep);font-size:14px}
+.ie-desk .desk-prices .ieq-row-card{background:var(--surface);padding:18px 22px;border:1px solid var(--line);border-radius:var(--rad);scroll-margin-block:30px}
+.ie-desk .desk-prices .ieq-price-import{scroll-margin-block:25px}
+.desk-supplier-dialog{max-height:85dvh;overflow:auto}
+.desk-supplier-dialog>button:not([data-slot]){display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;text-align:left;border:1px solid var(--border);border-radius:var(--r-md)}
+.desk-supplier-dialog>button:not([data-slot]):hover{background:var(--subtle)}
+@media(max-width:650px){
+ .ie-desk .desk-register .desk-reg-head,.ie-desk .desk-client-head{padding:15px}
+ .ie-desk .desk-register .chips{max-width:100%;overflow-x:auto}
+ .ie-desk .desk-register .tools select{flex:1 0 auto}
+ .ie-desk .desk-register .tools input[type="search"]{width:100%}
+ .ie-desk .desk-register .tools{width:100%}
+ .ie-desk .desk-prices .btnrow{gap:6px}
+ .ie-desk .desk-register .btnrow button{font-size:13px;padding:8px}
+}

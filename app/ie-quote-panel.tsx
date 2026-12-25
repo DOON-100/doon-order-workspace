@@ -32,6 +32,7 @@ import type {IeDraftAdjustment,IeAdjustmentChange} from './ie-manual-cost-cell';
 
 const IeQuoteLibrary=lazy(()=>import('./ie-quote-library'));
 const IeQuoteSourcePanel=lazy(()=>import('./ie-quote-source-panel'));
+const IeDesk=lazy(()=>import('./ie-desk'));
 
 export type NumberValue=number|string|null;
 type SourceNumericKey='costExchangeRateCnyPerUsd'|'quoteExchangeRateCnyPerUsd'|'finalExchangeRateCnyPerUsd'|'factoryMarkupRate';
@@ -50,6 +51,7 @@ type Customer={id:string;customer:string;customerCode:string};
 type Policy={version:number;engineerMemberId:string;reviewerMemberId:string;finalApproverMemberId:string;members?:{id:string;name:string;role:string}[];labels?:Record<string,string>;boundMembers?:{role:string;id:string;name:string}[]};
 type Registry={id:string;version:number;customerAccountId:string;name:string;reference:string;chargeStatus:'uncollected'|'collected';evidence:string;updatedAt?:string};
 export type Catalog={
+ toolPrice?:number;
  materialCode?:string;customerAccountId?:string;supplierCode?:string;minimumQuantity?:number;expiresAt?:string;hold?:boolean;exchangeRateCnyPerUnit?:number;
  supplier?:string;frameType?:string;processType?:string;color?:string;currency?:string;taxBasis?:'exclusive'|'inclusive';taxRate?:number|null;notes?:string;sourceImportId?:string;sourceSheet?:string;sourceRow?:number;evidenceId?:string;id?:string;version?:number;category:'material'|'process'|'plating'|'general';name:string;specification:string;unit:string;basePrice:NumberValue;standardSeconds:NumberValue;priceSource:string;effectiveDate:string;active:boolean};
 type Index={materialChecklist?:IeMaterialNameItem[];canUse:boolean;quotes:Quote[];toolingChargeSources:Quote[];customers:Customer[];policy:Policy;capabilities:{canCreate?:boolean;canConfigure?:boolean;canReview?:boolean;canFinalApprove?:boolean};toolingRegistry:Registry[];catalog:Catalog[];processPresets:Preset[]};
@@ -82,6 +84,9 @@ function IeTemplatePanel({quote,quoteDirty,historical,busy,onDirtyChange,onSaved
 export function IeQuotePanel({data,onDirtyChange,initialContext={},onNavigate}:{data:Data;onDirtyChange?:(dirty:boolean)=>void;initialContext?:WorkspaceNavigationContext;onNavigate?:WorkspaceNavigate}){
  const [index,setIndex]=useState<Index|null>(null),[draft,setDraft]=useState<Quote|null>(null),[baseline,setBaseline]=useState<Quote|null>(null),[authorized,setAuthorized]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[search,setSearch]=useState(''),[status,setStatus]=useState('all'),[customerFilter,setCustomerFilter]=useState('all'),[tab,setTab]=useState<'work'|'library'|'sources'|'flow'|'roles'|'catalog'|'acetate'>('work'),[lineId,setLineId]=useState(''),[section,setSection]=useState<'sheet'|'documents'|'tooling'|'history'>('sheet'),[historical,setHistorical]=useState(false),[reviewReason,setReviewReason]=useState(''),[policyDraft,setPolicyDraft]=useState<Policy|null>(null),[presetId,setPresetId]=useState(''),[presetName,setPresetName]=useState(''),[presetDescription,setPresetDescription]=useState(''),[documentsDirty,setDocumentsDirty]=useState(false),[handoffDirty,setHandoffDirty]=useState(false),[notificationDirty,setNotificationDirty]=useState(false),[templateDirty,setTemplateDirty]=useState(false),[catalogDirty,setCatalogDirty]=useState(false),[acetateDirty,setAcetateDirty]=useState(false),[draftImportDirty,setDraftImportDirty]=useState(false),[offlineConfirmationDirty,setOfflineConfirmationDirty]=useState(false),[toolingEvidence,setToolingEvidence]=useState<Record<string,string>>({}),[registering,setRegistering]=useState(false),[registryDraft,setRegistryDraft]=useState({name:'',reference:'',evidence:''});
  const [sourceDirty,setSourceDirty]=useState(false);
+ const [tools,setTools]=useState(false);
+ const [deskSelection,setDeskSelection]=useState('');
+ const standalone=initialContext.tab==='desk';
  const draftFields=useMemo(()=>draft?payload(draft):null,[draft]);
  const savedFields=useMemo(()=>baseline?payload(baseline):null,[baseline]);
  const savedText=useMemo(()=>JSON.stringify(savedFields),[savedFields]);
@@ -205,7 +210,28 @@ export function IeQuotePanel({data,onDirtyChange,initialContext={},onNavigate}:{
  const displayIssues=trial.preview?.issues??(checklistUpgrade?draft?.checklistIssues:draft?.issues);
  const approverId=draft?.nextReviewMemberId||draft?.requiredReviewMemberId||((draft?.preparedByIds||[]).includes(index?.policy.reviewerMemberId||'')||data.me.id===index?.policy.reviewerMemberId?index?.policy.finalApproverMemberId:index?.policy.reviewerMemberId),approverName=index?.policy.boundMembers?.find(member=>member.id===approverId)?.name||'工程复核人';
  const registry=(index?.toolingRegistry||[]).filter(t=>t.customerAccountId===draft?.customerAccountId);
+ if(standalone&&!tools&&canCreate&&index){
+  const openTools=(page:'engineering'|'library'|'catalog')=>{
+   setTab(page==='engineering'?'work':page);
+   setTools(true);
+  };
+  return <Suspense fallback={<p role="status">正在打开报价工作台…</p>}>
+   <IeDesk key={JSON.stringify([data.me.id,getBusinessTeamScope()])} revision={data.revision}
+    customers={index.customers} accounts={data.customerAccounts} catalog={index.catalog??[]}
+    selection={deskSelection} onSelect={setDeskSelection} onDirtyChange={setSourceDirty}
+    onSaved={load} onError={actionError} openTools={openTools}
+    openCustomers={()=>onNavigate?.('customers')}/>
+  </Suspense>;
+ }
  return <div className="ieq-workspace" onKeyDown={event=>{if(tab==='work'&&!event.nativeEvent.isComposing&&!(event.target as HTMLElement).closest('[data-ieq-grid-popover]')&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();if(editable&&quoteDirty)save();}}}>
+  {standalone&&<div className="row-actions">
+   {tools&&canCreate&&<Button variant="outline" disabled={busy||dirty} onClick={()=>{setTools(false);setTab('work');}}>返回报价工作台</Button>}
+   {tools&&tab==='work'&&draft&&!draft.id&&!busy&&<Button variant="outline" onClick={()=>{
+    if(open(null))setTools(false);
+   }}>取消新建</Button>}
+   <Button variant="ghost" disabled={busy||dirty} onClick={()=>onNavigate?.('workbench')}>返回中台</Button>
+   {dirty&&<span className="muted">请先保存或撤销修改。</span>}
+  </div>}
   <header className="ieq-header"><Workflow/>{tab!=='sources'&&<div className="row-actions ieq-header-actions"><Button variant="outline" disabled={busy||loading} onClick={()=>void load()}><RefreshCw size={15}/>重新读取</Button>{canCreate&&<><IeQuoteDraftImportPanel key={data.me.id+':'+getBusinessTeamScope()} customers={index?.customers||[]} disabled={busy||loading} onDirtyChange={setDraftImportDirty} onApply={(fields,customer)=>{if(!authorized||!index?.capabilities.canCreate||busy||loading)return false;if(!open({...newQuote(customer.id),...fields,customerName:customer.customer,customerCode:customer.customerCode,status:'draft',canEdit:true}))return false;setBaseline(null);setTab('work');setNotice('报价草稿已载入，尚未保存。请核对待确认项目并点击“保存草稿”，实际操作人和成本由服务器登记。');return true;}}/><Button disabled={busy} onClick={()=>open(newQuote(initialContext.customerId||'',index?.materialChecklist||[]))}><Plus size={16}/>新建工程报价</Button></>}</div>}</header>
   {authorized&&index?.policy.boundMembers&&<p className="ieq-role-line">{index.policy.boundMembers.map(member=><span key={member.role}>{({engineer:"工程主填",reviewer:"复核与替补",finalApprover:"最终批准"} as Record<string,string>)[member.role]}：<b>{member.name||"尚未绑定"}</b></span>)}</p>}
   <Tabs value={tab} onValueChange={selectTab}>

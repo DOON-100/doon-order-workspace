@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import * as XLSX from 'xlsx';
+import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
+
+export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
+ const api='ie-quote-sources',save='ie-quote-source-save';
+ const records=rawRecords(),policy=records.find(row=>row.kind==='ie_quote_policy');
+ const {userId,email,name}=records.find(row=>row.kind==='member'&&row.id===policy.engineerMemberId);
+ const engineer={userId,email,displayName:name,fullName:name};
+ const customer={id:'synthetic-rfq-account',kind:'customer_account',customer:'合成询价客户',customerCode:'SYN-RFQ',
+  active:true,salesName:'',serviceName:'',pmcName:'',quoteMemberIds:[],version:1};
+ const source=sourceFixture(customer,{id:'synthetic-rfq-source'});
+ rawInsert(customer);rawInsert(source);
+ const detail=api+'?id='+source.id;
+ const {input,basisKey}=await ok(detail,undefined,engineer);
+ const outfile='test-output/ie-source-rfq-test.mjs';
+ await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';",resolveDir:process.cwd()},
+  outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
+ const {readRfqWorkbook,rfqTemplate,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
+  normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom}=await import('../../../'+outfile);
+ const date='2026-01-01';
+ await assert.rejects(rfqTemplate(source,input,['m2'],date),/单位/);
+ await assert.rejects(rfqTemplate(source,input,['m1'],date,['m1']),/选择/);
+ const template=await rfqTemplate(source,input,['m1'],date);
+ const prefilled=await rfqTemplate(source,input,['m1'],date,[],{vendor:'合成甲',vendorCode:'A'});
+ const prefilledSheet=XLSX.read(prefilled,{type:'array'}).Sheets['配件询价单'];
+ assert.equal(prefilledSheet.H4.v,'合成甲');assert.equal(prefilledSheet.M4.v,'A');assert.equal(prefilledSheet.I4.v,'');
+ const book=XLSX.read(template,{type:'array'}),sheet=book.Sheets[book.SheetNames[0]];
+ assert.equal(sheet.B4.v,'R1');assert.equal(sheet.I4.v,'');assert.equal(sheet.B5,undefined);
+ assert.ok(!JSON.stringify(sheet).includes(customer.customer));
+ XLSX.utils.sheet_add_aoa(sheet,[['合成甲',11.3,'是',0,'回价备注','A']],{origin:'H4'});
+ const bytes=new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'}));
+ const filename='reply.xlsx',file=await readRfqWorkbook(bytes,filename);
+ const reply=file.preview(file.names[0],source,input,['m1']).sheet;
+ reply.date=date;
+ const next=applyRfqSheet(source,input,reply);
+ const converted={...source.materials[0],id:'mapped'};
+ const otherColor={...source,id:'synthetic-other-color',color:'C02',materials:[converted]};
+ const candidate={source:otherColor,input:{...input,id:otherColor.id}};
+ const mapped=mapRfqSibling(source,input,reply,candidate);
+ assert.deepEqual(mapped.items,[{...reply.items[0],id:'mapped'}]);
+ assert.equal(mapRfqSibling(source,input,reply,{...candidate,inquiryExcluded:['mapped']}),undefined);
+ assert.equal(mapRfqSibling(source,input,reply,candidate,['m1']),undefined);
+ for(const conflict of [
+  {customerAccountId:'other-customer'},{drawingVersion:'other-version'},{model:'other-style'},{color:source.color},
+  {historyPrice:{unitPrice:1,currency:'CNY'}},{tooling:{mode:'separate',amountCny:12}},
+  {materials:[converted,{...converted,id:'duplicate'}]},{materials:[{...converted,materialCode:'OTHER'}]},
+  {materials:[{...converted,specification:'OTHER'}]},{materials:[{...converted,unitStatus:'candidate'}]}
+ ])assert.equal(mapRfqSibling(source,input,reply,{...candidate,source:{...otherColor,...conflict}}),undefined);
+ for(const conflict of [
+  {quantity:1},{toolMode:'separate'},{priceOverride:{currency:'CNY',unitPrice:1}},{materialEdits:[{id:'mapped',basePrice:12}]}
+ ])assert.equal(mapRfqSibling(source,input,reply,{...candidate,input:{...candidate.input,...conflict}}),undefined);
+ pass('同款配色仅映射唯一匹配的已确认外购材料，排除异客户、重复配件、单位冲突、已定价、单列模具及人工价');
+ assert.deepEqual(next.materialEdits,[{id:'m1',basePrice:10}]);
+ assert.equal(next.rfq.sheets[0].items[0].tool,0);
+ assert.equal(rfqVendorByMaterial(next).get('m1'),'A · 合成甲');
+ await verifyRfqUpload(bytes,filename,source,next);
+ await assert.rejects(verifyRfqUpload(bytes,filename,source,next,['m1']),/匹配/);
+ const wrongPrice=structuredClone(next);
+ wrongPrice.rfq.applied[0].price=8;
+ assert.throws(()=>normalizeRfq(source,wrongPrice),/最高未税价/);
+ const checkText=async(text,extension='csv')=>{
+  const data=new TextEncoder().encode(text);
+  const loaded=await readRfqWorkbook(data,'reply.'+extension);
+  return loaded.preview(loaded.names[0],source,input,['m1']);
+ };
+ const part=source.materials[0].name;
+ const blank=await checkText('名称,单价,供应商\n'+part+',,甲');
+ assert.equal(blank.sheet.items[0].price,null);
+ assert.throws(()=>applyRfqSheet(source,input,{...blank.sheet,date}),/有效单价/);
+ const zero=await checkText('名称\t未税单价\t供应商\n'+part+'\t0\t甲','tsv');
+ assert.equal(zero.sheet.items[0].price,0);assert.equal(zero.missing,true);
+ const free=applyRfqSheet(source,input,{...zero.sheet,date});
+ assert.equal(free.materialEdits[0].basePrice,0);
+ await assert.rejects(verifyRfqUpload(new TextEncoder().encode('名称\t未税单价\t供应商\n'+part+'\t0\t甲'),'reply.tsv',source,free),/核实/);
+ await assert.rejects(checkText('名称,单价,税率\n'+part+',1,9%'),/税别/);
+ await assert.rejects(checkText('名称,单价,单价\n'+part+',9,8'),/多个单价/);
+ await assert.rejects(checkText('名称,含税单价,是否含税\n'+part+',9,否'),/不一致/);
+ await assert.rejects(checkText('名称,单价\n'+part+',-1'),/非负/);
+ await assert.rejects(checkText('名称,币种,单价\n'+part+',USD,1'),/人民币/);
+ await assert.rejects(checkText('名称,单价\n'+part+',1\n'+part+',2'),/重复/);
+ await assert.rejects(checkText('名称,单位,单价\n'+part+',副,1'),/匹配/);
+ await assert.rejects(checkText('名称,单价,供应商\n'+part+',1,甲\n'+part+',2,乙'),/不同供应商/);
+ pass('回价 XLSX、CSV 和 TSV 预检区分空值与零价，拒绝重复配件、混厂商、异常金额、错税别和单位冲突');
+ const form=(data,version=0)=>{
+  const body=new FormData();
+  body.append('file',new File([bytes],filename));
+  body.append('payload',JSON.stringify({input:data,basisKey,draftVersion:version}));
+  return body;
+ };
+ const altered=structuredClone(next);
+ altered.rfq.sheets[0].items[0].note='未授权改动';
+ assert.equal((await call(save,form(altered),engineer)).status,400);
+ assert.equal((await call(save,{input:next,basisKey,draftVersion:0},engineer)).status,400);
+ const stored=await ok(save,form(next),engineer);
+ assert.equal(stored.draft.version,1);
+ assert.equal(stored.trial.materialAmounts[0],10);
+ assert.equal((await ok(save,form(next),engineer)).draft.version,1);
+ const original=await call(detail+'&reply='+reply.sha256,undefined,engineer);
+ assert.equal(original.status,200);assert.deepEqual(new Uint8Array(await original.arrayBuffer()),bytes);
+ assert.equal((await call(save,{input:altered,basisKey,draftVersion:1},engineer)).status,400);
+ const manual={...reply,vendor:'合成乙',vendorCode:'B',filename:'',sheet:'',sha256:'',
+  items:[{...reply.items[0],price:8,tax:0,tool:1}]};
+ const compared=applyRfqSheet(source,stored.input,manual);
+ const [row]=rfqComparison(rfqMaterials(source,input),compared.rfq.sheets);
+ assert.equal(row.best.net,10);assert.equal(row.low.net,8);assert.equal(row.gap,2);
+ const [automatic]=rfqPurchase(source,compared,200);
+ assert.equal(automatic.chosen.net,8);assert.equal(automatic.required,200);assert.equal(automatic.total,1600);
+ assert.equal(rfqPurchase(source,compared,null)[0].total,null);
+ assert.equal(rfqToolByMaterial(compared).get('m1'),0);
+ const invalid={...compared.rfq,purchase:[{id:'m1',vendorKey:'#MISSING'}]};
+ assert.throws(()=>verifyRfqChange(compared.rfq,invalid),/采购/);
+ assert.equal((await call(save,{input:{...compared,rfq:invalid},draftVersion:1,basisKey},engineer)).status,400);
+ const chosen={...compared,rfq:{...compared.rfq,purchase:[{id:'m1',vendorKey:'#A'}]}};
+ const second=await ok(save,{input:chosen,draftVersion:1,basisKey},engineer);
+ assert.equal(rfqPurchase(source,second.input,200)[0].total,2000);
+ assert.equal(second.input.materialEdits[0].basePrice,10);
+ const increased=applyRfqSheet(source,second.input,{...manual,items:[{...manual.items[0],price:11}]});
+ assert.equal(increased.rfq.sheets.length,2);
+ assert.equal(increased.materialEdits[0].basePrice,11);
+ const removed=applyRfqSheet(source,second.input,reply,true);
+ assert.equal(removed.materialEdits[0].basePrice,8);
+ assert.equal(rfqToolByMaterial(removed).get('m1'),1);
+ const pending=rfqPurchase(source,removed,200)[0];
+ assert.ok(pending.stale);assert.equal(pending.total,null);
+ pass('预填供应商，不回填单价。采购按订单副数 × 用量取最低未税价，手选价独立保存，被移除后需重选，报价模具费随最高价联动');
+ const third=await ok(save,{input:removed,draftVersion:2,basisKey},engineer);
+ const reverted=applyRfqSheet(source,third.input,manual,true);
+ assert.deepEqual(reverted.materialEdits,[]);
+ const edited=applyRfqSheet(source,{...compared,materialEdits:[{id:'m1',basePrice:12}]},reply,true);
+ assert.equal(edited.materialEdits[0].basePrice,12);
+ assert.equal(rfqVendorByMaterial(edited).size,0);
+ pass('回价模板仅含勾选材料，原件复核、按最高未税价回填、移除还原与人工价保护通过');
+
+ {
+  const custom=sourceFixture(customer,{id:'synthetic-edited-bom',model:'SYN-EDITED'});
+  rawInsert(custom);
+  const url=api+'?id='+custom.id;
+  const start=await ok(url,undefined,engineer);
+  const base=editableBom(custom,start.input,start.bomRouting);
+  const component={...base.rows[0],id:'new-row',materialCode:'SYN-NEW',name:'合成采购件',usage:2,coefficient:1.5,
+   basePrice:.8,bidA:1.13,bidB:.8,pick:'high',tool:70};
+  const ignored={...component,id:'excluded-row',materialCode:'SYN-EX',tool:null,pick:'skip',name:'合成排除件',usage:1};
+  const routes=[routeFor(component),routeFor(ignored)];
+  const pair={...base,mode:'pair',supplierA:'甲',supplierB:'乙',taxA:13,taxB:0,rows:[component,ignored],routes};
+  const newInput={...start.input,bom:pair};
+  const preview=data=>ok('ie-quote-source-preview',data,engineer);
+  const high=await preview(newInput);
+  assert.deepEqual(high.materialAmounts,[2,0]);
+  assert.equal(high.pendingUnits,0);
+  const low=await preview({...newInput,bom:{...pair,rows:[{...component,pick:'low'},ignored]}});
+  assert.deepEqual(low.materialAmounts,[1.6,0]);
+  const library=await preview({...newInput,bom:{...pair,mode:'library'}});
+  assert.deepEqual(library.materialAmounts,[1.6,0]);
+  assert.equal((await call('ie-quote-source-preview',{...newInput,bom:{...pair,routes:[...routes].reverse()}},engineer)).status,400);
+  const ie={...newInput,bom:{...pair,mode:'ie',rows:[component],routes:[routes[0]]}};
+  assert.deepEqual((await preview(ie)).materialAmounts,[2.4]);
+  const response={...manual,items:[{...manual.items[0],id:component.id,price:.8,tool:35}]};
+  const receiving=applyRfqSheet(custom,ie,response);
+  const replyTrial=await preview(receiving);
+  assert.deepEqual(replyTrial.materialAmounts,[1.6]);
+  assert.equal(replyTrial.sale.toolTotalCny,35);
+  assert.equal(replyTrial.sale.toolingShareCny,0);
+  assert.equal(replyTrial.sale.toolingCny,null);
+  const share=await preview({...receiving,toolMode:'share'});
+  assert.equal(share.sale.toolingShareCny,.35);
+  assert.equal(share.sale.toolingCny,null);
+  assert.equal(share.amounts.cost,Number((replyTrial.amounts.cost+.35).toFixed(2)));
+  const separate=await preview({...receiving,toolMode:'separate'});
+  assert.equal(separate.sale.toolingCny,35);
+  assert.equal(separate.sale.toolingShareCny,0);
+  assert.equal(separate.amounts.cost,replyTrial.amounts.cost);
+  assert.equal(separate.sale.totalCny,separate.sale.productCny+35);
+  const override=await preview({...receiving,toolMode:'share',toolingCny:50});
+  assert.equal(override.sale.toolingShareCny,.5);
+  const result=await ok(save,{input:{...receiving,toolMode:'share'},draftVersion:0,basisKey:start.basisKey},engineer);
+  assert.deepEqual(result.trial.materialAmounts,[1.6]);
+  const reloaded=await ok(url,undefined,engineer);
+  assert.deepEqual(reloaded.input.bom.rows.map(row=>row.id),[component.id]);
+  assert.equal(reloaded.trial.sale.toolingShareCny,.35);
+  assert.equal(reloaded.source.materials.length,custom.materials.length);
+  const index=(await ok('ie-quote-library',undefined,engineer)).items;
+  const row=index.find(r=>r.kind==='draft'&&r.sourceId===custom.id);
+  assert.equal(row.sourceVersion,custom.version);
+  assert.equal(row.breakdown.toolingShareCny,.35);
+  assert.equal(row.breakdown.targetCny,share.sale.targetCny);
+  assert.equal(row.breakdown.plate.first,start.input.fees.plating);
+  assert.equal(row.breakdown.plate.total,share.amounts.plating*start.input.quantity);
+  assert.equal(row.breakdown.plate.model,'整体核定');
+  assert.equal(row.breakdown.total,share.sale.totalUsd);
+  assert.equal(row.breakdown.tooling,null);
+  assert.equal(row.breakdown.grossMarginPercent,share.sale.grossMarginPercent);
+  pass('新增材料清单与两厂比价、跳过计价、RFQ 单价按件不重乘系数、模具随最高价覆盖并可分摊或另计，保存回读保留原始清单');
+ }
+
+ {
+  const master={name:'合成询价供应商',quoteCode:'SYN-RFQ-1',quoteAlias:'询价简称',quoteCategory:'合成配件',quoteTax:13,phone:'synthetic'};
+  const partner=await ok('supplier-save',master);
+  assert.equal((await call('supplier-save',{...master,name:'重复编码'})).status,400);
+  const list=await ok('ie-supplier-directory',undefined,engineer);
+  const found=list.items.find(item=>item.id===partner.id);
+  assert.equal(found.tax,13);assert.equal(found.vendorCode,master.quoteCode);assert.equal(found.alias,master.quoteAlias);
+  assert.equal(found.phone,undefined);assert.equal(list.canManage,false);
+  const admin=await ok('ie-supplier-directory');
+  assert.equal(admin.items.find(item=>item.id===partner.id).phone,master.phone);
+  const header=['供应商','供应商编号','物料编码','配件名称','规格','单位','单价','含税率%','汇率','币种','模具费','适用客户','起订量','生效日期','有效期至','备注'];
+  const first=[master.quoteAlias,master.quoteCode,'000001','合成件','规格一','件',11.3,13,7,'USD',0,customer.customerCode,20,'2026/1/1','2099-01-01','说明'];
+  const asRow=(code,price,tax,fx,client)=>[...first.slice(0,2),code,...first.slice(3,6),price,tax,fx,'USD',5,client];
+  const contents=[header,first,asRow('000002','','13%',7,''),asRow('000003',0,'0',7,''),asRow('000004',5,'13%','',''),
+   asRow('000005',5,'13%',7,'SYN-NOACCOUNT'),asRow('000006',5,'13%',7,''),asRow('000006',6,13,7,'')];
+  const upload=(file,name)=>{
+   const data=new FormData();data.set('category','material');data.set('file',new File([file],name));data.set('effectiveDate',date);
+   return ok('ie-quote-catalog-import-preview',data,engineer);
+  };
+  const csv=Buffer.from(contents.map(row=>row.join(',')).join('\r\n'));
+  const preview=await upload(csv,'mock.csv');
+  assert.deepEqual(preview.rows.map(row=>row.status),['new','error','new','error','error','error','error']);
+  const original=await call('ie-quote-catalog-source?id='+preview.id,undefined,engineer);
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()),csv);
+  const data=preview.rows[0].entry;
+  assert.equal(data.supplier,master.name);assert.equal(data.materialCode,'000001');assert.equal(data.customerAccountId,customer.id);
+  assert.equal(data.taxRate,.13);assert.equal(data.taxBasis,'inclusive');assert.equal(data.exchangeRateCnyPerUnit,7);
+  assert.equal(data.toolPrice,0);assert.equal(data.minimumQuantity,20);assert.equal(data.effectiveDate,'2026-01-01');
+  const imported=await ok('ie-quote-catalog-import-commit',{id:preview.id,selected:[1,3]},engineer);
+  assert.equal(imported.inserted,2);
+  const originalPrice=rawRecords().find(r=>r.id===imported.ids[0]);
+  assert.equal(originalPrice.toolPrice,0);assert.equal(originalPrice.sourceImportId,preview.id);
+  {
+   const {materialCode:code,name,specification,unit}=originalPrice;
+   const line={...source.materials[0],materialCode:code,name,specification,unit};
+   const {items}=await ok('ie-quote-price-lookup',{customerAccountId:customer.id,quantity:100,index:0,
+    lines:[{code,name,specification,unit,usage:line.usage}]},engineer);
+   const selected=items.find(item=>item.id===originalPrice.id);
+   assert.equal(selected.netPrice,70);
+   const {id,version,priceSource}=selected;
+   const materialEdits=[{id:line.id,basePrice:selected.netPrice,offer:{id,version,code,priceSource}}];
+   const targets=[];
+   for(const color of ['C01','C02']){
+    const batchSource=sourceFixture(customer,{id:'synthetic-rfq-batch-'+color,model:'SYN-BATCH',color,materials:[line]});
+    rawInsert(batchSource);
+    const detail=await ok(api+'?id='+batchSource.id,undefined,engineer);
+    await ok(save,{input:{...detail.input,materialEdits},draftVersion:0,basisKey:detail.basisKey},engineer);
+    const flow=await ok('ie-desk-flow?id='+batchSource.id,undefined,engineer);
+    targets.push({id:flow.id,version:flow.version,draftVersion:flow.draftVersion,basisKey:flow.basisKey});
+   }
+   const pricing={action:'batch',targets,currency:'CNY',unitPrice:125};
+   await ok('ie-desk-flow',pricing,engineer);
+   await ok('ie-desk-flow',pricing,engineer);
+   for(const target of targets){
+    const updated=await ok(api+'?id='+target.id,undefined,engineer);
+    assert.equal(updated.draft.version,2);
+    assert.equal(updated.trial.amounts.cny,125);
+    assert.deepEqual(updated.input.materialEdits,materialEdits);
+    assert.deepEqual(updated.trial.materialAmounts,[70]);
+   }
+   pass('价格库选价后批量定价，复核两个配色的未税价及目录版本，重复提交不增加草稿版本');
+  }
+  const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([header,first,asRow('000007',9,'13%',7,'')]);
+  ws.H2={t:'n',z:'0%',v:.13};ws.G3={t:'n',f:'3*3',v:9};
+  XLSX.utils.book_append_sheet(wb,ws,'供应商价格库');
+  const priceSheet=await upload(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}),'mock.xlsx');
+  assert.equal(priceSheet.rows[0].status,'duplicate');assert.equal(priceSheet.rows[1].status,'error');
+  assert.match(priceSheet.rows[1].issues.join(''),/公式/);
+  const offer={id:originalPrice.id,version:originalPrice.version};
+  const adopted={materialEdits:[{id:'left',offer},{id:'right',offer}]};
+  const adoptedTools=rfqCatalogTools(adopted,[{...originalPrice,toolPrice:11.3}]);
+  assert.equal(adoptedTools.total,70);assert.equal(adoptedTools.items.length,1);
+  assert.equal(rfqCatalogTools(adopted,[{...originalPrice,version:2,toolPrice:18}]).pending,1);
+  const pending=await upload(Buffer.from([header,asRow('000008',1,13,7,'')].map(row=>row.join(',')).join('\n')),'late.csv');
+  await ok('supplier-save',{...master,id:partner.id,version:partner.version,active:false});
+  assert.equal((await call('ie-quote-catalog-import-commit',{id:pending.id,selected:[1]},engineer)).status,409);
+  const expiredBid=applyRfqSheet(source,third.input,{...manual,vendor:master.name,vendorCode:master.quoteCode});
+  assert.equal((await call(save,{input:expiredBid,basisKey,draftVersion:3},engineer)).status,400);
+  pass('供应商档案税别与别名复用、联系方式权限，V21 CSV / XLSX 价格预览、客户映射、外币汇率、模具费、空价与明确零价、去重及原件回读');
+  pass('模具费同一选价只收一次，折算税率和汇率，旧版价格待核，供应商停用后服务端阻止新回价及过期导入');
+ }
+
+ const other=sourceFixture(customer,{id:'synthetic-sibling',color:'C05',sheetIndex:5});
+ const blocked=sourceFixture(customer,{id:'synthetic-priced',color:'C06',sheetIndex:6,historyPrice:{currency:'CNY',unitPrice:20}});
+ const wrong=sourceFixture(customer,{id:'synthetic-other-rfq',color:'C07',sheetIndex:7});
+ for(const row of [other,blocked,wrong])rawInsert(row);
+ rawInsert({id:'ie_art_'+wrong.id,kind:'ie_quote_source_artwork',sourceId:wrong.id,sourceVersion:wrong.version,
+  customerAccountId:customer.id,sourceSha256:wrong.sha256,sheetIndex:wrong.sheetIndex,rfq:'OTHER'});
+ const ref=async row=>({id:row.id,version:row.version,draftVersion:0,basisKey:(await ok(api+'?id='+row.id,undefined,engineer)).basisKey});
+ const target=await ref(other);
+ const reupload=applyRfqSheet(source,third.input,reply);
+ const batch=targets=>{
+  const result=form(reupload,3);
+  const payload=JSON.parse(result.get('payload'));
+  payload.input.rfq.sheets.at(-1).sha256='0'.repeat(64);
+  result.set('payload',JSON.stringify({...payload,targets}));
+  return result;
+ };
+ assert.equal((await call(save,batch([target,target]),engineer)).status,400);
+ assert.equal((await call(save,batch([target,await ref(wrong)]),engineer)).status,409);
+ assert.equal((await call(save,batch([target,await ref(blocked)]),engineer)).status,409);
+ assert.equal((await call(save,batch([{...target,draftVersion:1}]),engineer)).status,409);
+ const otherUrl=api+'?id='+other.id;
+ assert.equal((await ok(otherUrl,undefined,engineer)).draft,null);
+ assert.equal((await ok(detail,undefined,engineer)).draft.version,3);
+ assert.equal((await call(otherUrl+'&reply='+reply.sha256,undefined,engineer)).status,404);
+ const batchSaved=await ok(save,batch([target]),engineer);
+ assert.equal(batchSaved.draft.version,4);
+ assert.equal(batchSaved.updatedTargets[0].draftVersion,1);
+ assert.equal((await ok(save,batch([target]),engineer)).draft.version,4);
+ const match=await ok(otherUrl,undefined,engineer);
+ assert.equal(match.draft.version,1);
+ assert.equal(match.trial.materialAmounts[0],10);
+ assert.equal(match.input.rfq.sheets[0].sha256,reply.sha256);
+ assert.equal((await call(otherUrl+'&reply='+reply.sha256,undefined,engineer)).status,200);
+ assert.equal((await call(api+'?id='+wrong.id+'&reply='+reply.sha256,undefined,engineer)).status,404);
+ pass('同款回价只更新明确勾选的匹配配色，错单、已定价、重复和过期目标整批不写，重试不增版且原件按来源隔离');
+}

@@ -1,0 +1,302 @@
+import {z} from 'zod';
+import {hasIeCostPrecision,ieCostMultiply,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
+import type {IeQuoteSource,IeSourceDetail,IeSourceInput} from './ie-quote-source';
+import {convertedPrice,normalizeOfferCode} from './ie-supplier-lookup';
+import {deskRoutes,deskSource} from './ie-desk-materials';
+
+const id=z.string().trim().min(1).max(120);
+const amount=z.number().finite().nonnegative().max(1e8).refine(hasIeCostPrecision);
+const itemSchema=z.object({
+ id,unit:z.string().trim().min(1).max(40),row:z.number().int().positive().max(5000),
+ price:amount.nullable(),tax:z.union([z.literal(0),z.literal(13)]).nullable(),
+ tool:amount.nullable(),note:z.string().trim().max(1000)
+}).strict();
+const sheetSchema=z.object({
+ vendor:z.string().trim().min(1).max(240),vendorCode:z.string().trim().max(120),
+ filename:z.string().trim().max(255).regex(/^[^\\/\u0000-\u001f]*$/),
+ sha256:z.union([z.literal(''),z.string().regex(/^[a-f0-9]{64}$/)]),
+ sheet:z.string().trim().max(120),date:z.string().date(),
+ acknowledged:z.boolean(),items:z.array(itemSchema).min(1).max(1000)
+}).strict();
+export const ieSourceRfqSchema=z.object({
+ sheets:z.array(sheetSchema).max(64),
+ purchase:z.array(z.object({id,vendorKey:z.string().min(2).max(500)}).strict()).max(1000).optional(),
+ applied:z.array(z.object({id,price:amount}).strict()).max(1000)
+}).strict();
+export type IeSourceRfq=z.infer<typeof ieSourceRfqSchema>;
+export type RfqSheet=z.infer<typeof sheetSchema>;
+export type RfqItem=z.infer<typeof itemSchema>;
+type Vendor=Pick<RfqSheet,'vendor'|'vendorCode'>;
+export const rfqKey=(s:string)=>s.normalize('NFKC').trim().toUpperCase().replace(/\s+/g,'');
+export const rfqVendorKey=(s:Vendor)=>s.vendorCode?'#'+rfqKey(s.vendorCode):'@'+rfqKey(s.vendor);
+export const rfqVendorLabel=(s:Vendor)=>[s.vendorCode,s.vendor].filter(Boolean).join(' · ');
+export const rfqCanAsk=({name}:{name:string})=>!/板料|客供|委外|自制|半成品/.test(name);
+
+export function rfqMaterials(source:IeQuoteSource,input:IeSourceInput,excluded?:readonly string[]){
+ const skipped=new Set(excluded);
+ for(const route of deskRoutes(input)){
+  if(route.supply==='外购'&&route.slot!=='semi')skipped.delete(route.id);
+  else skipped.add(route.id);
+ }
+ const units=new Map(input.units.map(row=>[row.id,row.unit]));
+ const edits=new Map(input.materialEdits.map(row=>[row.id,row]));
+ return deskSource(source,input).materials.map((m,index)=>{
+  const edit=edits.get(m.id);
+  return {id:m.id,index,name:m.name,code:edit?.offer?.code||m.materialCode||'',spec:m.specification,
+   unit:units.get(m.id)??(m.unitStatus==='confirmed'?m.unit:''),
+   usage:edit?.usage===undefined?m.usage:edit.usage};
+ }).filter(row=>!skipped.has(row.id)&&rfqCanAsk(row));
+}
+export type RfqMaterial=ReturnType<typeof rfqMaterials>[number];
+
+function materialKey(row:RfqMaterial){
+ return JSON.stringify([normalizeOfferCode(row.code),rfqKey(row.name),rfqKey(row.spec),rfqKey(row.unit)]);
+}
+
+export function rfqSelection(materials:RfqMaterial[],selected:readonly string[]){
+ const ids=new Set(selected),rows=materials.filter(row=>ids.has(row.id));
+ if(!rows.length)throw Error('请先选择需要询价的配件。');
+ if(rows.length!==ids.size)throw Error('询价配件已变化，请重新勾选。');
+ const counts=new Map<string,number>();
+ for(const row of materials){
+  const key=materialKey(row);
+  counts.set(key,(counts.get(key)??0)+1);
+ }
+ for(const row of rows){
+  if(!row.name||!row.unit||!row.usage||row.usage<0)throw Error('请补齐所选行的名称、单位和用量，或取消该行勾选。');
+  if(counts.get(materialKey(row))!==1)throw Error('有重复配件，请核对物料编码、名称、规格和单位。');
+ }
+ return rows;
+}
+
+export function rfqNet({price,tax}:Pick<RfqItem,'price'|'tax'>){
+ if(price===null||tax===null)return null;
+ const net=convertedPrice({basePrice:price,currency:'CNY',taxBasis:tax===13?'inclusive':'exclusive',taxRate:tax/100},1);
+ return typeof net==='number'?net:null;
+}
+
+type Quote={sheet:RfqSheet;item:RfqItem;net:number};
+function indexedQuotes(sheets:RfqSheet[],verify=false){
+ const index=new Map<string,Quote[]>();
+ for(const sheet of sheets)for(const item of sheet.items){
+  const net=rfqNet(item);
+  if(net===null){
+   if(verify&&item.price!==null)throw Error('请核对回价单价和税别，仅支持未税或含税 13%。');
+   continue;
+  }
+  const list=index.get(item.id)??[];
+  list.push({sheet,item,net});
+  index.set(item.id,list);
+ }
+ return index;
+}
+
+function extremes(list:Quote[]){
+ let best:Quote|undefined,low:Quote|undefined;
+ for(const row of list){
+  if(!best||row.net>best.net)best=row;
+  if(!low||row.net<low.net)low=row;
+ }
+ return {best,low};
+}
+
+export function rfqComparison(materials:RfqMaterial[],sheets:RfqSheet[]){
+ const index=indexedQuotes(sheets);
+ return materials.map(row=>{
+  const quotes=index.get(row.id)??[],{best,low}=extremes(quotes);
+  const gap=best&&low&&row.usage!=null?ieCostMultiply([ieCostSum([best.net,-low.net]),row.usage],2):null;
+  return {row,quotes,best,low,gap};
+ });
+}
+
+// 手调价、清空单价及从价格库选用的价格优先于自动回填。原 IE 价格始终留在来源行。
+function autoPrices(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+ const edits=new Map(input.materialEdits.map(edit=>[edit.id,edit]));
+ return new Map((input.rfq?.applied??[]).filter(({id,price})=>{
+  const edit=edits.get(id);
+  return edit?.basePrice===price&&!edit.offer;
+ }).map(row=>[row.id,row.price]));
+}
+
+export function mapRfqSibling(source:IeQuoteSource,input:IeSourceInput,sheet:RfqSheet,
+ target:Pick<IeSourceDetail,'source'|'input'|'inquiryExcluded'>,excluded?:readonly string[]):RfqSheet|undefined{
+ const other=target.source;
+ if(!source.customerAccountId||other.customerAccountId!==source.customerAccountId||source.id===other.id||
+    !source.model||source.model!==other.model||!other.color||rfqKey(source.color)===rfqKey(other.color)||
+    source.drawingVersion!==other.drawingVersion||!input.quantity||input.quantity!==target.input.quantity||
+    other.historyPrice||other.tooling?.mode==='separate'||target.input.toolMode==='separate'||target.input.priceOverride||
+    input.id!==source.id||input.version!==source.version||target.input.id!==other.id||target.input.version!==other.version)return;
+ const sourceRows=rfqMaterials(source,input,excluded),byId=new Map(sourceRows.map(m=>[m.id,m]));
+ const targetRows=rfqMaterials(other,target.input,target.inquiryExcluded);
+ function unique(rows:RfqMaterial[]){
+  const matches=new Map<string,RfqMaterial|null>();
+  for(const row of rows){
+   const key=materialKey(row);
+   matches.set(key,matches.has(key)?null:row);
+  }
+  return matches;
+ }
+ const from=unique(sourceRows),to=unique(targetRows);
+ const auto=autoPrices(target.input),protectedIds=new Set(target.input.materialEdits
+  .filter(edit=>edit.offer||edit.basePrice!==undefined&&!auto.has(edit.id)).map(edit=>edit.id));
+ const items:RfqItem[]=[];
+ for(const item of sheet.items){
+  const row=byId.get(item.id);
+  if(!row||!row.unit||item.unit!==row.unit||!row.usage)continue;
+  const key=materialKey(row),match=to.get(key);
+  if(from.get(key)!==row||!match?.unit||!match.usage||protectedIds.has(match.id))continue;
+  items.push({...item,id:match.id,unit:match.unit});
+ }
+ if(!items.some(item=>item.price!==null))return;
+ // 本轮只更新命中的材料，避免整表替换时撤销目标配色的其它回价。
+ const old=target.input.rfq?.sheets.find(s=>rfqVendorKey(s)===rfqVendorKey(sheet));
+ const matched=new Set(items.map(item=>item.id));
+ if(old?.items.some(item=>!matched.has(item.id)))return;
+ return {...sheet,items};
+}
+
+export function rfqVendorByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+ const labels=new Map<string,string>(),auto=autoPrices(input);
+ for(const [id,list] of indexedQuotes(input.rfq?.sheets??[])){
+  const {best}=extremes(list);
+  if(best&&auto.get(id)===best.net)labels.set(id,rfqVendorLabel(best.sheet));
+ }
+ return labels;
+}
+
+export function rfqToolByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+ const amounts=new Map<string,number|null>(),auto=autoPrices(input);
+ for(const [id,list] of indexedQuotes(input.rfq?.sheets??[])){
+  const {best}=extremes(list);
+  if(best&&auto.get(id)===best.net)amounts.set(id,best.item.tool);
+ }
+ return amounts;
+}
+
+type ToolOffer={
+ id?:string;version?:number;toolPrice?:number;currency?:string;exchangeRateCnyPerUnit?:number;
+ taxBasis?:'inclusive'|'exclusive';taxRate?:number|null;name:string;materialCode?:string;supplier?:string;
+};
+export function rfqCatalogTools(input:Pick<IeSourceInput,'materialEdits'|'bom'>,offers:ToolOffer[]){
+ const prices=new Map(offers.map(o=>[o.id,o])),seen=new Set<string>();
+ const skipped=new Set(input.bom?.mode==='library'?input.bom.rows.filter(r=>r.pick==='skip').map(r=>r.id):[]);
+ const items:{name:string;amount:number}[]=[];
+ let pending=0;
+ for(const {id,offer} of input.materialEdits){
+  if(!offer||seen.has(offer.id)||skipped.has(id)||input.bom?.mode==='pair')continue;
+  seen.add(offer.id);
+  const price=prices.get(offer.id);
+  if(!price||price.version!==offer.version){pending++;continue;}
+  if(!price.toolPrice)continue;
+  const amount=convertedPrice({...price,basePrice:price.toolPrice,taxRate:price.taxRate??undefined},1);
+  if(typeof amount==='string'){pending++;continue;}
+  items.push({name:[price.materialCode,price.name,price.supplier].filter(Boolean).join(' · '),amount:ieCostRoundCents(amount)});
+ }
+ return {items,pending,total:items.length?ieCostSum(items.map(row=>row.amount)):null};
+}
+
+export function rfqPurchase(source:IeQuoteSource,input:IeSourceInput,count:number|null,excluded?:readonly string[]){
+ const selected=new Map(input.rfq?.purchase?.map(row=>[row.id,row.vendorKey]));
+ return rfqComparison(rfqMaterials(source,input,excluded),input.rfq?.sheets??[]).map(({row,quotes,low})=>{
+  const vendorKey=selected.get(row.id);
+  const chosen=vendorKey?quotes.find(q=>rfqVendorKey(q.sheet)===vendorKey):low;
+  const stale=!!vendorKey&&!chosen,usage=row.usage;
+  const required=usage&&count?ieCostMultiply([usage,count],8):null;
+  const amount=chosen&&usage?ieCostMultiply([chosen.net,usage],2):null;
+  const total=chosen&&usage&&count?ieCostMultiply([chosen.net,usage,count],2):null;
+  const status=stale?'原选供应商已无有效价格，请重选':!chosen?'待回价':vendorKey?'指定供应商':quotes.length===1?'仅一家报价':'最低未税价';
+  return {row,quotes,low,vendorKey,chosen,stale,required,amount,total,status};
+ });
+}
+
+export function normalizeRfq(source:IeQuoteSource,input:IeSourceInput,excluded?:readonly string[]):void{
+ const rfq=input.rfq;
+ if(!rfq)return;
+ const materials=rfqMaterials(source,input,excluded),byId=new Map(materials.map(m=>[m.id,m]));
+ const choices=new Set<string>();
+ for(const choice of rfq.purchase??[]){
+  if(!byId.has(choice.id)||choices.has(choice.id))throw Error('采购选择应唯一对应当前外购材料。');
+  choices.add(choice.id);
+ }
+ const vendors=new Set<string>(),names=new Set<string>(),ids=new Set<string>();
+ for(const sheet of rfq.sheets){
+  const key=rfqVendorKey(sheet),name=rfqKey(sheet.vendor);
+  if(vendors.has(key)||names.has(name))throw Error('同一供应商只保留一张回价表，请核对编号和名称。');
+  vendors.add(key);names.add(name);
+  if(!!sheet.sha256!==!!sheet.filename||!!sheet.sha256!==!!sheet.sheet)throw Error('回价原件信息不完整。');
+  const seen=new Set<string>(),rows=new Set<number>();
+  let priced=false;
+  for(const item of sheet.items){
+   const material=byId.get(item.id);
+   if(!material||item.unit!==material.unit)throw Error('回价配件或单位与当前材料不一致，请移除相应回价后重新核对。');
+   if(seen.has(item.id)||rows.has(item.row))throw Error('同一回价表内配件或行号重复。');
+   seen.add(item.id);rows.add(item.row);ids.add(item.id);
+   if(item.price===null)continue;
+   priced=true;
+  }
+  if(!priced)throw Error('至少需要一个有效单价，空白不作为零价。');
+ }
+ if(ids.size)rfqSelection(materials,[...ids]);
+ const index=indexedQuotes(rfq.sheets,true),seen=new Set<string>();
+ for(const {id,price} of rfq.applied){
+  if(seen.has(id)||extremes(index.get(id)??[]).best?.net!==price)throw Error('材料回填价与最高未税价不一致。');
+  seen.add(id);
+ }
+}
+
+// 一次确认只新增、替换或移除一份表。保留原件的记录不得借普通保存修改文件内容。
+export function verifyRfqChange(previous:IeSourceRfq|undefined,next:IeSourceRfq|undefined,uploadSha?:string,
+ checkVendor?:(sheet:RfqSheet)=>void):void{
+ const prior=new Map(previous?.purchase?.map(row=>[row.id,row.vendorKey]));
+ const index=indexedQuotes(next?.sheets??[]);
+ for(const {id,vendorKey} of next?.purchase??[]){
+  if(prior.get(id)===vendorKey)continue;
+  const choice=index.get(id)?.find(q=>rfqVendorKey(q.sheet)===vendorKey);
+  if(!choice)throw Error('请选择当前有有效回价的采购供应商。');
+  checkVendor?.(choice.sheet);
+ }
+ const before=new Map((previous?.sheets??[]).map(s=>[rfqVendorKey(s),s]));
+ let changes=0,uploads=0;
+ for(const sheet of next?.sheets??[]){
+  const key=rfqVendorKey(sheet),old=before.get(key);
+  before.delete(key);
+  if(JSON.stringify(sheet)===JSON.stringify(old)){
+   if(uploadSha&&sheet.sha256===uploadSha&&sheet===next?.sheets.at(-1))uploads++;
+   continue;
+  }
+  changes++;
+  checkVendor?.(sheet);
+  if(sheet.sha256){
+   if(sheet.sha256!==uploadSha||sheet!==next?.sheets.at(-1))throw Error('回价原件或内容已变化，请重新上传并确认。');
+   uploads++;
+  }
+ }
+ if(changes+before.size>1||uploads!==(uploadSha?1:0))throw Error('请一次确认一家供应商的回价，核对上传的文件。');
+}
+
+export function applyRfqSheet(source:IeQuoteSource,input:IeSourceInput,sheet:RfqSheet,remove=false):IeSourceInput{
+ const old=input.rfq?.sheets??[],key=rfqVendorKey(sheet);
+ const previous=old.find(s=>rfqVendorKey(s)===key),sheets=old.filter(s=>rfqVendorKey(s)!==key);
+ if(remove&&!previous)throw Error('该供应商回价已变化，请重新读取。');
+ if(!remove)sheets.push(sheetSchema.parse(sheet));
+ const touched=new Set([...(previous?.items??[]),...sheet.items].map(i=>i.id));
+ const edits=new Map(input.materialEdits.map(edit=>[edit.id,edit]));
+ const applied=autoPrices(input),index=indexedQuotes(sheets);
+ for(const id of touched){
+  const edit=edits.get(id);
+  if(!applied.has(id)&&(edit?.basePrice!==undefined||edit?.offer))continue;
+  const {best}=extremes(index.get(id)??[]);
+  if(best){
+   applied.set(id,best.net);
+   edits.set(id,{...edit,id,basePrice:best.net});
+  }else if(applied.delete(id)&&edit){
+   const {basePrice,offer,...rest}=edit;
+   if(rest.usage!==undefined||rest.coefficient!==undefined)edits.set(id,rest);
+   else edits.delete(id);
+  }
+ }
+ const rfq=ieSourceRfqSchema.parse({...input.rfq,sheets,applied:Array.from(applied,([id,price])=>({id,price}))});
+ const next={...input,rfq,materialEdits:[...edits.values()]};
+ normalizeRfq(source,next);
+ return next;
+}

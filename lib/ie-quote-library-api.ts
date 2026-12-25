@@ -3,16 +3,22 @@ import {businessTeamHeader,filterBusinessTeamRows,requireBusinessTeamScope} from
 import {canReadCustomerQuoteHistory} from './customer-quote-access';
 import {all,indexReadState,type Entity,type Member,type State} from './domain';
 import {canFillIeQuote,canReadIeQuote,canUseIeQuotes} from './ie-quote-access';
-import {ieAdjustmentTargets} from './ie-quote-calculation';
+import {ieAdjustmentTargets,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
 import type {IeQuoteLibraryDetail,IeQuoteLibraryRow} from './ie-quote-library';
 import type {IeQuoteSource,IeSourceInput,IeSourceTrial} from './ie-quote-source';
 import {readableSource,visibleCustomers} from './ie-quote-source-api';
+import {rfqVendorByMaterial} from './ie-source-rfq';
+import {deskSource} from './ie-desk-materials';
+import {platingSimulation,resolvedRates,sopPlate} from './ie-plating-plan';
+import {plateSignatures,type PlateFile} from './ie-source-process-api';
+import {ieSourceSale,ieSourceTargetCny} from './ie-quote-source-costs';
 import type {IeQuote,IeQuoteCosts,IeQuoteLine,IeQuoteRevision} from './ie-quotes';
 import {AppError,database,json} from './store';
 
 export function ieQuoteLibraryKinds(req:Request,directory:readonly string[]){
- if(new URL(req.url).searchParams.size)return directory;
- return [...new Set([...directory,'customer_quote_access','ie_quote','ie_quote_revision','ie_quote_source','ie_quote_source_draft','ie_quote_source_revision'])];
+ const query=new URL(req.url).searchParams;
+ if(query.size)return query.get('kind')==='draft'?[...directory,'ie_plate_review']:directory;
+ return [...new Set([...directory,'customer_quote_access','ie_quote','ie_quote_revision','ie_quote_source','ie_quote_source_draft','ie_quote_source_revision','ie_plate_review'])];
 }
 type Target=Pick<IeQuoteLibraryRow,'kind'|'id'|'version'|'lineId'>;
 type SourceRevision=Entity&{
@@ -57,10 +63,56 @@ async function withSelectedVersion(s:State,target:Target){
  return indexReadState({...s,records:s.records.concat(rows.results.map(row=>JSON.parse(row.data)))});
 }
 
-function sourceRecord(source:IeQuoteSource,saved?:SourceRevision):IeQuoteLibraryRow{
+function plateRecord(source:IeQuoteSource,saved?:SourceRevision,signatures?:Awaited<ReturnType<typeof plateSignatures>>){
+ const input=saved?.input,p=input?.plating??source.plating;
+ if(!p)return;
+ const plan=p.plan,group=input?.processes?.plating,excluded=group?.excluded;
+ const vendor=Array.from(new Set([str(plan?.vendor),...(group?.rows??[]).map(row=>str(row.vendor))].filter(Boolean))).join('、');
+ const first=num(saved?input?.fees?.plating:p.first),count=num(saved?input?.quantity:source.quantity);
+ const amount=num(saved?saved.trial.amounts?.plating:source.original.plating);
+ const model=excluded?'无需电镀':{net:'整体核定',once:'一次返电',repeat:'循环返电',pending:'待核价'}[p.mode];
+ const simulation=!excluded&&(p.mode==='once'||p.mode==='repeat')?platingSimulation(p,first,count,p.mode):null;
+ const rates=plan?.rates??(p.reworkFollowsFirst?sopPlate.rates:undefined);
+ const margin=plan?.margin??sopPlate.margin;
+ const suggestion=excluded?null:ieSourceTargetCny(amount,margin);
+ const review=signatures?.review;
+ return {
+  vendor,spec:str(plan?.spec),first,yieldPercent:num(p.yieldPercent),model,
+  rates:rates?resolvedRates(rates,first):[null,null,null,null,null],extra:num(p.extra),scrap:num(p.scrap),
+  count:simulation?.count==null?null:ieCostRoundCents(simulation.count),
+  total:amount===null||count===null?null:ieCostRoundCents(amount*count),margin,
+  suggested:suggestion===null?null:ieCostRoundCents(suggestion),price:num(plan?.price),source:str(plan?.source),
+  reviewer:str(review?.name),status:excluded?'无需电镀':signatures?.approval?'已批准':review?'已复核':
+    plan?.verified?'参数已核实，待复核':p.reworkFollowsFirst?'试算含估值':'待复核'
+ };
+}
+
+function sourceRecord(source:IeQuoteSource,saved?:SourceRevision,signatures?:Awaited<ReturnType<typeof plateSignatures>>):IeQuoteLibraryRow{
  const amounts=saved?saved.trial.amounts:source.original;
  const {customerName,customerCode,model,color,drawingNo}=source;
+ const fees=saved?saved.input.fees:source;
+ const included=saved?saved.input.includeRack:source.rackIncluded;
+ const rack=included===false?0:included?num(fees?.rack):null;
+ const fixed=num(fees?.fixed);
+ const currency=saved?.input.business?.currency??saved?.input.priceOverride?.currency??source.historyPrice?.currency??'USD';
+ const sale=saved?saved.trial.sale:source.historyPrice&&ieSourceSale(source.original.cost,{
+  fx:source.fx,discountPercent:0,pricingBasis:'margin',marginPercent:source.marginPercent,markupPercent:null,
+  priceOverride:source.historyPrice,quantity:source.quantity,toolingCny:source.tooling?.amountCny
+ },source.tooling?.mode==='separate').sale;
  return {
+  sourceId:source.id,sourceVersion:source.version,breakdown:{
+   targetCny:num(saved?saved.trial.sale?.targetCny:source.original.cny),toolingShareCny:num(saved?.trial.sale?.toolingShareCny),
+   targetPrice:num(saved?(currency==='USD'?sale?.targetUsd:sale?.targetCny):(currency==='USD'?source.original.usd:source.original.cny)),
+   grossMarginPercent:num(sale?.grossMarginPercent),tooling:num(currency==='USD'?sale?.toolingUsd:sale?.toolingCny),
+   total:num(currency==='USD'?sale?.totalUsd:sale?.totalCny),sales:str(saved?.input.business?.sales),
+   issues:saved?.trial.issues?.join(' / ')??'',plate:plateRecord(source,saved,signatures),
+   material:num(amounts?.material),loss:num(amounts?.loss),plating:num(amounts?.plating),
+   labor:num(fees?.labor),outsourcing:num(fees?.outsourcing),
+   fixed:fixed===null||rack===null?null:ieCostSum([fixed,rack]),
+   marginPercent:num(saved?saved.trial.sale?.targetMarginPercent:source.marginPercent),
+   unitPrice:num(saved?(currency==='USD'?amounts?.usd:amounts?.cny):source.historyPrice?.unitPrice),currency,
+   fx:num(saved?saved.input.fx:source.fx)
+  },
   kind:saved?'draft':'source',id:saved?saved.draftId:source.id,version:saved?saved.version:source.version,lineId:'',
   number:source.filename+' · '+source.sheet,status:saved?'核价草稿':source.basisOnly?'仅供参考':'来源原价',
   customerName,customerCode,model,color,drawingNo,quantity:num(saved?saved.input.quantity:source.quantity),
@@ -69,8 +121,10 @@ function sourceRecord(source:IeQuoteSource,saved?:SourceRevision):IeQuoteLibrary
 }
 
 function sourceDetail(source:IeQuoteSource,saved?:SourceRevision):Details{
+ if(saved)source=deskSource(source,saved.input);
  const {historyPrice,tooling}=source;
  const input=saved?.input,trial=saved?.trial,sale=trial?.sale;
+ const vendors=input?.rfq?rfqVendorByMaterial(input):undefined;
  const edits=new Map((input?.materialEdits??[]).map(edit=>[edit.id,edit]));
  const units=new Map((input?.units??[]).map(edit=>[edit.id,edit.unit]));
  const fees=input?.fees;
@@ -79,7 +133,7 @@ function sourceDetail(source:IeQuoteSource,saved?:SourceRevision):Details{
   const edit=edits.get(item.id);
   const {usage,basePrice,coefficient}={...item,...edit};
   return {name:item.name,specification:item.specification,unit:str(units.get(item.id)??item.unit),
-   materialCode:str(edit?.offer?.code??item.materialCode),priceSource:edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':''),
+   materialCode:str(edit?.offer?.code??item.materialCode),priceSource:vendors?.get(item.id)??edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':''),
    usage:num(usage),basePrice:num(basePrice),coefficient:num(coefficient),amount:num(trial?.materialAmounts?.[i])};
  });
  const facts=fields([
@@ -105,7 +159,7 @@ function sourceDetail(source:IeQuoteSource,saved?:SourceRevision):Details{
  return {fields:facts,materials};
 }
 
-function sourceRows(req:Request,s:State,m:Member,target:Target|null,append:Append){
+async function sourceRows(req:Request,s:State,m:Member,target:Target|null,append:Append){
  const customers=visibleCustomers(req,s,m);
  const current=new Map<string,IeQuoteSource>();
  for(const record of all(s,'ie_quote_source')){
@@ -117,6 +171,7 @@ function sourceRows(req:Request,s:State,m:Member,target:Target|null,append:Appen
  }
  if(target?.kind==='source')return;
  const drafts=new Map(all(s,'ie_quote_source_draft').map(draft=>[draft.id,draft]));
+ const plates=new Map((all(s,'ie_plate_review') as PlateFile[]).map(row=>[row.sourceDigest,row]));
  for(const saved of all(s,'ie_quote_source_revision') as SourceRevision[]){
   if(target&&(target.id!==saved.draftId||target.version!==saved.version))continue;
   const draft=drafts.get(saved.draftId);
@@ -127,9 +182,12 @@ function sourceRows(req:Request,s:State,m:Member,target:Target|null,append:Appen
   if(!live||snapshot?.customerAccountId!==live.customerAccountId||draft.customerAccountId!==live.customerAccountId||
      snapshot.id!==live.id||snapshot.version!==draft.sourceVersion||snapshot.version>live.version||
      saved.input.id!==snapshot.id||saved.input.version!==snapshot.version)continue;
-  const source=readableSource(snapshot,customers);
+  const source=readableSource(snapshot,customers,true);
   if(!source)continue;
-  append(sourceRecord(source,saved),()=>sourceDetail(source,saved));
+  const plate=plates.get(draft.sourceDigest);
+  const signatures=plate&&draft.version===saved.version&&live.version===snapshot.version&&draft.snapshotHash?
+   await plateSignatures(s,live,draft.sourceDigest,{snapshotHash:draft.snapshotHash},plate):undefined;
+  append(sourceRecord(source,saved,signatures),()=>sourceDetail(source,saved));
  }
 }
 
@@ -212,7 +270,7 @@ export async function ieQuoteLibrary(req:Request,s:State,m:Member){
   if(detail)throw new AppError('报价版本或款色行重复，请核对来源记录。',409);
   detail={row,...read()};
  };
- if((!target||target.kind!=='engineering')&&canFillIeQuote(s,m))sourceRows(req,s,m,target,append);
+ if((!target||target.kind!=='engineering')&&canFillIeQuote(s,m))await sourceRows(req,s,m,target,append);
  if(!target||target.kind==='engineering')engineeringRows(s,m,teamId,target,append);
  if(target&&!detail)throw new AppError('报价记录不存在或不在当前授权范围内。',403);
  if(!target)items.sort((a,b)=>b.date.localeCompare(a.date)||b.version-a.version||a.number.localeCompare(b.number,'zh-CN'));
