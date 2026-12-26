@@ -90,7 +90,9 @@ function BasicLists({first,catalogState,settings,close,addPart}:ListsProps&{firs
  </nav>;
  if(kind!=='part')return <ProcessEditor key={kind} kind={kind} settings={settings} close={close} tabs={tabs}/>;
  return <Dialog open onOpenChange={next=>{if(!next&&!busy)close();}}>
-  <DialogContent className="ie-desk desk-dialog desk-process-manager" showCloseButton={!busy}>
+  <DialogContent className="ie-desk desk-dialog desk-process-manager" showCloseButton={!busy} onEscapeKeyDown={e=>{
+   if(document.activeElement?.hasAttribute('data-editing-price'))e.preventDefault();
+  }}>
    <DialogHeader><DialogTitle>IE 基础清单</DialogTitle>
     <DialogDescription>配件清单与报价 BOM 共用。修改清单不会改写历史报价。</DialogDescription>
    </DialogHeader>

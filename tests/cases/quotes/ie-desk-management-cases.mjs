@@ -41,9 +41,34 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
   const outfile='test-output/ie-desk-inquiry-edit-test.mjs';
   await build({stdin:{resolveDir:process.cwd(),contents:"export * from './lib/ie-desk-inquiry-edit';export * from './lib/ie-source-rfq';export * from './lib/ie-desk-materials';"},
    outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
-  const {addInquiryStandards,editInquiryLine,removeInquiryLine,editableBom,deskBomSchema,normalizeRfq,applyRfqSheet}=await import('../../../'+outfile);
+  const {addInquiryStandards,editInquiryLine,removeInquiryLine,editableBom,deskBomSchema,normalizeRfq,applyRfqSheet,deskLinePrice,fixedPriceChanges}=await import('../../../'+outfile);
   const empty=editableBom(blank.source,blank.input),first={name:'合成部件甲',abbr:'SYN',unit:'粒',code:'001',slot:'pack',launch:'合成计划'};
   const other={...first,name:'合成部件乙',code:'002'},standards=[first,other];
+  const priced=[{...first,fixedPrice:1.234567},{...other,fixedPrice:0},{...first,name:'待定价',code:'003'}];
+  for(const mode of ['ie','pair','library']){
+   const b=addInquiryStandards({...empty,mode},priced,'inquiry'),ref=b.rows[0];
+   const base={...blank.input,bom:b};
+   assert.deepEqual(b.rows.map(row=>deskLinePrice(base,row,row.basePrice).price),[1.234567,0,null]);
+   deskBomSchema.parse(b);
+   const savePrice=(row,basePrice)=>editInquiryLine(base,b,row.id,{basePrice},priced);
+   const price=savePrice(ref,1.75);
+   assert.equal(price.bom.rows[0].basePrice,1.234567);
+   assert.equal(price.materialEdits[0].basePrice,1.75);
+   assert.equal(fixedPriceChanges(base,price,b,priced).length,1);
+   for(const [row,value] of [[ref,1.234567],[ref,null],[b.rows[2],4],[b.rows[1],0]]){
+    assert.deepEqual(fixedPriceChanges(base,savePrice(row,value),b,priced),[]);
+   }
+   assert.equal(fixedPriceChanges(base,savePrice(b.rows[1],4.5),b,priced).length,1);
+   const restored=editInquiryLine({...base,...price},price.bom,ref.id,{basePrice:null},priced);
+   assert.deepEqual(restored.materialEdits,[]);
+   assert.equal(restored.bom.rows[0].basePrice,1.234567);
+   for(const bad of [-1,Infinity,0.0000001,1e10])assert.throws(()=>savePrice(ref,bad),/未税单价/);
+   const typed=editInquiryLine(base,empty,'new',{name:first.name},priced);
+   assert.equal(typed.bom.rows[0].basePrice,1.234567);
+   const wrong=editInquiryLine(base,b,ref.id,{unit:'盒'},priced);
+   assert.equal(wrong.bom.rows[0].basePrice,null);
+  }
+  pass('清单固定价按未税单价带入，零与未填分开，手调仅在修改已设固定价时提示，清空恢复且单位冲突不套用');
   const id='manual',manual=editInquiryLine(blank.input,empty,id,{name:'清单外合成件',unit:'个'},standards,'inquiry').bom;
   assert.equal(empty.rows.length,0);
   assert.equal(manual.rows[0].usage,1);assert.equal(manual.routes[0].supply,'外购');

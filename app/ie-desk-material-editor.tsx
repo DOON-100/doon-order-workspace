@@ -12,7 +12,7 @@ import {useSourceRead} from './ie-quote-source-shared';
 import {Field,request} from './ui';
 import {ServiceSearchSelect} from './service-search-select';
 import {planned,supply} from '@/lib/ie-desk-inquiry-import';
-import {addInquiryStandards} from '@/lib/ie-desk-inquiry-edit';
+import {addInquiryStandards,setStandardPrice} from '@/lib/ie-desk-inquiry-edit';
 import {InquiryPicker} from './ie-desk-inquiry-table';
 import {deskNumber} from '@/lib/ie-desk-format';
 
@@ -21,7 +21,7 @@ export function useDeskCatalog(){
  const read=useSourceRead<DeskCatalogResponse>('ie-desk-catalog',getBusinessTeamScope(),setFailure);
  return {...read,error:failure||read.error,retry:()=>{setFailure('');read.retry();}};
 }
-type Props=DeskEditorProps&{scope:'art'|'inquiry'|'mat';catalogState:ReturnType<typeof useDeskCatalog>};
+type Props=DeskEditorProps&{applyPrice:(fields:Parameters<DeskEditorProps['patch']>[0],edited:Set<string>)=>void;scope:'art'|'inquiry'|'mat';catalogState:ReturnType<typeof useDeskCatalog>};
 const title={art:'从工程图建立 BOM',inquiry:'追加询价配件',mat:'调整报价 BOM'};
 const blank:DeskCatalog={plans:[],parts:[],standards:[],edition:'',sha256:''};
 const newId=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(36)).join('-');
@@ -32,7 +32,8 @@ function material(name:string,unit=''):DeskMaterial{
 }
 function amount(value:string){return value===''?null:Number(value);}
 export function DeskMaterialEditor(props:Props){
- const {input,patch,detail,scope}=props;
+ const {input,detail,scope}=props;
+ const manualPrices=useRef(new Set<string>());
  const team=getBusinessTeamScope();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const {value,error:readError,setValue}=props.catalogState;
@@ -56,7 +57,7 @@ export function DeskMaterialEditor(props:Props){
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const show=!!draft||!!manage||!!incoming;
  const active=()=>mounted.current&&team===getBusinessTeamScope();
- const close=()=>{setPicking(false);setDraft(null);setManage(null);setRule(emptyStandard());setIncoming(null);setError('');setReplace(false);};
+ const close=()=>{manualPrices.current.clear();setPicking(false);setDraft(null);setManage(null);setRule(emptyStandard());setIncoming(null);setError('');setReplace(false);};
  function select(id:string){
   setPlan(id);const plan=c.plans.find(p=>p.id===id);
   setChecked(new Set(plan?.parts.filter(i=>baseItem(c.parts[i]))));
@@ -81,6 +82,10 @@ export function DeskMaterialEditor(props:Props){
    if(!prev)return prev;
    const rows=prev.rows.slice(),routes=prev.routes.slice();
    rows[index]={...rows[index],...m};routes[index]={...routes[index],...r};
+   const row=rows[index];
+   if(m.name===undefined&&(m.unit!==undefined||m.materialCode!==undefined)&&
+     (row.priceBasis==='standard'||row.basePrice===null&&row.bidA==null&&row.bidB==null))
+    setStandardPrice(row,finding(row.name));
    return {...prev,rows,routes};
   });
  }
@@ -98,8 +103,8 @@ export function DeskMaterialEditor(props:Props){
    setError('相关配件已有回价，改名、改单位、变更供应方式或移除前，请先撤回对应回价。');return;
   }
   const current=(row:{id:string})=>ids.has(row.id)&&!changed.has(row.id);
-  patch({bom:draft,units:input.units.filter(current),materialEdits:input.materialEdits.filter(edit=>current(edit)&&
-    (draft.rows.find(r=>r.id===edit.id)?.usage===original.get(edit.id)?.usage||edit.usage===undefined))});
+  props.applyPrice({bom:draft,units:input.units.filter(current),materialEdits:input.materialEdits.filter(edit=>current(edit)&&
+    (draft.rows.find(r=>r.id===edit.id)?.usage===original.get(edit.id)?.usage||edit.usage===undefined))},manualPrices.current);
   close();
  }
  async function upload(f:File){
@@ -200,6 +205,8 @@ export function DeskMaterialEditor(props:Props){
       </ServiceSearchSelect>
       {(['name','abbr','unit','code','launch'] as const).map((key,i)=><input key={key} value={rule[key]??''} placeholder={['名称','简称','单位','物料编码','投产计划'][i]}
        onChange={e=>setRule({...rule,[key]:e.target.value})}/>)}
+      <input type="number" aria-label="标准件固定价格" min="0" max="1000000000" step="any" placeholder="固定价格（未税）"
+       value={rule.fixedPrice??''} onChange={e=>setRule({...rule,fixedPrice:amount(e.target.value)})}/>
       <select value={rule.slot} onChange={e=>setRule({...rule,slot:e.target.value as BomRouting['slot']})}>
        {productionSlots.map(s=><option key={s} value={s}>{slotTitle(s)}</option>)}
       </select>
@@ -247,19 +254,24 @@ export function DeskMaterialEditor(props:Props){
          const linked=previous!==undefined||key==='tool'&&applied.has(r.id)||!!linkedRfq&&r.pick!=='manual';
          return <td><input type="number" aria-label={r.name+key} min="0" step="any" readOnly={linked}
            title={linked?'已采用回价或调整，请在核价明细修改':''} value={(key==='tool'&&applied.has(r.id)?applied.get(r.id):linkedRfq&&r.pick!=='manual'?price.price:previous===undefined?r[key]:previous)??''}
-           onChange={e=>update(i,{[key]:amount(e.target.value)})}/></td>;
+           onChange={e=>{
+            if(key==='basePrice'){
+             manualPrices.current.add(r.id);
+             update(i,{basePrice:amount(e.target.value),priceBasis:undefined});
+            }else update(i,{[key]:amount(e.target.value)});
+           }}/></td>;
         };
         return <tr key={r.id}>
          <td><input list="desk-parts" placeholder="物料名称" value={r.name} onChange={e=>{
           const name=e.target.value,ref=finding(name);
-          if(!ref){update(i,{name});return;}
+          if(!ref){update(i,r.priceBasis&&name!==r.name?{name,priceBasis:undefined,basePrice:null}:{name});return;}
           const original=initial.rows.find(m=>m.id===r.id)??r;
           const replacing=bomKey(original.name)!==bomKey(name)||
            !!ref.code&&!!original.materialCode&&bomKey(ref.code)!==bomKey(original.materialCode);
           if(replacing&&input.rfq?.sheets.some(sheet=>sheet.items.some(item=>item.id===r.id))){
            setError('请先撤回该配件回价，再更换标准件。');update(i,{name:original.name});return;
           }
-          const fresh=replacing?{id:'part-'+newId(),basePrice:null,bidA:null,bidB:null,tool:null,pick:undefined}:{};
+          const fresh=replacing?{id:'part-'+newId(),priceBasis:undefined,basePrice:null,bidA:null,bidB:null,tool:null,pick:undefined}:{};
           const {line,route:next}=planned({...r,...fresh,name,materialCode:ref.code??'',unit:'',candidateUnit:'',alternateUnit:'',abbr:''},c,route.pos);
           update(i,line,next);
          }}/></td>

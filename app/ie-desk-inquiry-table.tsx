@@ -1,21 +1,21 @@
 'use client';
 
-import {useEffect,useId,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {List,Plus,Trash2} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {clientId} from '@/lib/client-id';
 import {deskNumber} from '@/lib/ie-desk-format';
-import type {DeskStandard} from '@/lib/ie-desk-catalog';
+import {parseFixedPrice,type DeskStandard} from '@/lib/ie-desk-catalog';
 import {deskLinePrice,editableBom,excludedFor,type DeskMaterial} from '@/lib/ie-desk-materials';
 import {supply} from '@/lib/ie-desk-inquiry-import';
-import {addInquiryStandards,editInquiryLine,inquiryDefaults,inquiryStandardAllowed,newInquiryLine,
+import {addInquiryStandards,editInquiryLine,inquiryDefaults,inquiryStandardAllowed,newInquiryLine,standardPrice,
  removeInquiryLine,type InquiryFields,type InquiryMode} from '@/lib/ie-desk-inquiry-edit';
 import {bomKey,destination,productionSlots,type BomRouting} from '@/lib/ie-production-bom';
 import {ieCostMultiply} from '@/lib/ie-quote-calculation';
 import {appliedRfqQuotes,normalizeRfq,rfqCanAsk,rfqVendorLabel} from '@/lib/ie-source-rfq';
 import type {IeSourceInput} from '@/lib/ie-quote-source';
 import type {DeskEditorProps} from './ie-desk-types';
-import {pasteInquiryCells} from './ie-desk-inquiry-paste';
+import {inquiryFields,pasteInquiryCells} from './ie-desk-inquiry-paste';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {EntryGridAddButton,EntryGridHeader,EntryGridInput,EntryGridRowNumber,EntryGridTools,entryGridShortcut,type EntryGridColumn} from './entry-grid';
 import {pageSize,show,useSourcePage} from './ie-quote-source-shared';
@@ -24,7 +24,7 @@ import {Input} from './ui';
 import './styles/ie-desk-inquiry.css';
 
 const eligible=(standards:DeskStandard[],mode:InquiryMode)=>mode==='inquiry'?standards.filter(inquiryStandardAllowed):standards;
-const pickerValues=(r:DeskStandard)=>[null,r.name,r.code,r.abbr,r.unit,destination(r.slot),r.launch];
+const pickerValues=(r:DeskStandard)=>[null,r.name,r.code,r.abbr,r.unit,r.fixedPrice,destination(r.slot),r.launch];
 export function InquiryPicker({standards,mode='inquiry',close,choose}:{
  standards:DeskStandard[];mode?:InquiryMode;close:()=>void;choose:(items:DeskStandard[])=>void;
 }){
@@ -57,19 +57,19 @@ export function InquiryPicker({standards,mode='inquiry',close,choose}:{
  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
   <DialogContent className="ie-desk desk-dialog desk-page desk-inquiry-picker">
    <DialogTitle>从清单选配件</DialogTitle>
-   <DialogDescription>勾选后批量加入本次报价。默认用量为 1，已有的名称或编码会跳过，原有用量和单价保留。</DialogDescription>
-   <Input type="search" aria-label="搜索配件清单" placeholder="搜索物料名称、编码、简称、单位或去向" value={query} onChange={e=>setQuery(e.target.value)}/>
+   <DialogDescription>勾选配件后批量加入，默认用量 1，有固定价格时自动带入未税单价。已有名称或编码会跳过，保留原用量和单价。</DialogDescription>
+   <Input type="search" aria-label="搜索配件清单" placeholder="搜索物料名称、编码、简称、单位、固定价格或去向" value={query} onChange={e=>setQuery(e.target.value)}/>
    <div className="ieq-source-scroll">
     <ExcelTable aria-label="选择配件清单" filterModel={model}>
      <thead><tr><th data-excel-no-filter><input aria-label="全选筛选结果" type="checkbox" disabled={!model.rows.length}
       checked={all} onChange={e=>update(model.rows,e.target.checked)}/></th>
-      {['物料名称','物料编码','字母简称','单位','领料去向','投产计划'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+      {['物料名称','物料编码','字母简称','单位','固定价格','领料去向','投产计划'].map(h=><th key={h}>{h}</th>)}</tr></thead>
      <tbody>{visible.map(item=><tr key={item.name}>
       <td><input type="checkbox" aria-label={'选择配件 '+item.name} checked={selected.has(item.name)}
        onChange={e=>update([item],e.target.checked)}/></td>
       {pickerValues(item).slice(1).map((v,i)=><td key={i}>{show(v)}</td>)}
      </tr>)}
-     {!visible.length&&<tr data-excel-ui><td colSpan={7}>{rows.length?'没有匹配的配件。':'暂无可用配件，可直接新增一行。'}</td></tr>}</tbody>
+     {!visible.length&&<tr data-excel-ui><td colSpan={8}>{rows.length?'没有匹配的配件。':'暂无可用配件，可直接新增一行。'}</td></tr>}</tbody>
     </ExcelTable>
    </div>
    {model.rows.length>pageSize&&pager}
@@ -84,32 +84,52 @@ export function InquiryPicker({standards,mode='inquiry',close,choose}:{
  </Dialog>;
 }
 
-type Draft={id:string;fresh:boolean;fields:Omit<InquiryFields,'usage'>&{usage?:string}};
-const textFields=['name','materialCode','abbr','unit','usage','specification'] as const;
+type Draft={id:string;fresh:boolean;fields:Omit<InquiryFields,'usage'|'basePrice'>&{usage?:string;basePrice?:string}};
 const editable:EntryGridColumn[]=[
  {field:'name',zh:'物料名称',en:'Material',width:156,required:true},
  {field:'materialCode',zh:'物料编码',en:'Material Code',width:126},
  {field:'abbr',zh:'字母简称',en:'Short Name',width:94},
  {field:'unit',zh:'单位',en:'Unit',width:74,required:true},
  {field:'usage',zh:'用量 / 副',en:'Qty per Unit',width:102,required:true},
- {field:'specification',zh:'规格',en:'Specification',width:120}
+ {field:'specification',zh:'规格',en:'Specification',width:120},
+ {field:'basePrice',zh:'未税单价',en:'Net Price',width:106}
 ];
 function columnsFor(inquiry:boolean):EntryGridColumn[]{
  return [{field:'index',zh:'序号',en:'Item',width:64},
   ...(inquiry?[{field:'ask',zh:'询价',en:'RFQ',width:64}]:[]),...editable,
   ...(inquiry?[]:[{field:'required',zh:'净需求量',en:'Net Qty',width:102},{field:'supply',zh:'供应方式',en:'Supply',width:113}]),
-  {field:'slot',zh:'领料去向',en:'Destination',width:118},{field:'price',zh:'未税单价',en:'Net Price',width:98},
+  {field:'slot',zh:'领料去向',en:'Destination',width:118},
   {field:'tool',zh:'模具费',en:'Tooling',width:90},{field:'source',zh:'来源',en:'Source',width:111},
   {field:'action',zh:'操作',en:'Actions',width:118,noFilter:true}];
 }
 function fieldsFor(fields:Draft['fields']):InquiryFields{
- const {usage,...data}=fields;
- return usage===undefined?data:{...data,usage:usage.trim()===''?null:Number(usage)};
+ const {usage,basePrice,...data}=fields;
+ const result:InquiryFields=data;
+ if(usage!==undefined)result.usage=usage.trim()===''?null:Number(usage);
+ if(basePrice!==undefined)result.basePrice=parseFixedPrice(basePrice);
+ return result;
 }
 
-export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mode='inquiry',title:caption}:{
+const editablePrice=new Intl.NumberFormat('en-US',{useGrouping:false,maximumFractionDigits:10});
+function PriceCell({label,price,draft,skip,picked,onChange}:{
+ label:string;price:number|null;draft?:string;skip:boolean;picked:boolean;onChange:(text:string)=>void;
+}){
+ const [focused,setFocused]=useState(false);
+ const cell=useRef<HTMLTableCellElement>(null);
+ useLayoutEffect(()=>{if(focused)cell.current?.querySelector('input')?.select();},[focused]);
+ const raw=price==null?'':editablePrice.format(price);
+ const value=draft??(focused||price==null?raw:deskNumber(price,4));
+ return <td ref={cell} data-field="basePrice" data-filter-value={price??''} data-numeric data-picked={picked||undefined}
+  onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}>
+  <EntryGridInput aria-label={label} numeric maxLength={24} readOnly={skip} placeholder="待填"
+   title={skip?'本行不计入报价':(raw?raw+' · ':'')+'清空恢复原取价'}
+   value={value} onChange={onChange}/>
+ </td>;
+}
+
+export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mode='inquiry',title:caption,applyPrice}:{
  editor:DeskEditorProps;standards:DeskStandard[];selected?:Set<string>;toggle?:(id:string)=>void;tools?:ReactNode;mode?:InquiryMode;
- title?:string;newPart?:()=>void;
+ title?:string;newPart?:()=>void;applyPrice?:(fields:Partial<IeSourceInput>)=>void;
 }){
  const {input,detail,patch,setAuxDirty}=editor;
  const inquiry=mode==='inquiry',title=caption??(inquiry?'配件询价清单':'采购 BOM 用量');
@@ -130,13 +150,13 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    const edit=changes.get(row.id),route=bom.routes[index];
    const usage=edit?.usage===undefined?row.usage:edit.usage;
    const unit=units.get(row.id)??(row.unitStatus==='confirmed'?row.unit:'');
-   const {vendor,price}=deskLinePrice(input,row,edit?.basePrice===undefined?row.basePrice:edit.basePrice,quotes.get(row.id),edit);
+   const {vendor,price,picked}=deskLinePrice(input,row,edit?.basePrice===undefined?row.basePrice:edit.basePrice,quotes.get(row.id),edit);
    const quote=vendor?undefined:quotes.get(row.id);
    const source=quote?rfqVendorLabel(quote.sheet):vendor||edit?.offer?.priceSource||
     (edit?.basePrice!==undefined?'人工调整':row.basePrice!=null?'IE 原价':'待回价');
    const replied=replies.has(row.id);
    const lock=replied?'已有供应商回价，请先撤回对应回价。':edit?.offer?'已采用价格库单价，请先在 IE 材料明细移除取价。':'';
-   return [{row:{...row,materialCode:edit?.offer?.code||row.materialCode,usage,unit},index,route,source,lock,replied,
+   return [{row:{...row,materialCode:edit?.offer?.code||row.materialCode,usage,unit},index,route,source,lock,replied,picked,
     price,tool:quote?quote.item.tool:row.tool}];
   });
  },[input,detail.inquiryExcluded,bom,inquiry]);
@@ -144,8 +164,8 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
  const required=(n:number|null)=>n!=null&&n>0&&input.quantity!=null&&input.quantity>0?ieCostMultiply([n,input.quantity]):null;
  const headers=columnsFor(inquiry);
  const model=useSortedExcelColumnFilters(rows,({row,index,route,price,tool,source})=>[
-  index+1,...(inquiry?[selected?.has(row.id)?'是':'否']:[]),...textFields.map(k=>row[k]),
-  ...(inquiry?[]:[required(row.usage),route.supply]),destination(route.slot),price,tool,source
+  index+1,...(inquiry?[selected?.has(row.id)?'是':'否']:[]),...inquiryFields.map(k=>k==='basePrice'?price:row[k]),
+  ...(inquiry?[]:[required(row.usage),route.supply]),destination(route.slot),tool,source
  ]);
  const [page,setPage]=useState(0);
  useEffect(()=>{setPage(0);select(undefined);},[model.filters,model.sort?.value,mode]);
@@ -162,7 +182,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
  function apply(fields:Partial<IeSourceInput>){
   const next={...input,...fields};
   if(input.rfq?.sheets.length)normalizeRfq(editor.originalSource,next,excludedFor(next,detail.inquiryExcluded));
-  patch(fields);
+  (applyPrice??patch)(fields);
  }
  function commit(){
   if(!draft)return true;
@@ -190,12 +210,17 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    if(draft?.id===row.id)finish();
   }catch(cause){setError((cause as Error).message);}
  }
- function line({row,index,route,price,tool,source,replied,lock}:Line){
+ function line({row,index,route,price,tool,source,replied,lock,picked}:Line){
   const {id}=row,n=index+1;
   const active=draft?.id===id,fresh=active&&draft.fresh;
   const fields=active?draft.fields:{};
   const part=fields.name!==undefined&&fields.name!==row.name?standards.find(item=>bomKey(item.name)===bomKey(fields.name!)):undefined;
   const values={...row,...(part?inquiryDefaults(part):{}),...fields};
+  const replaced=fields.name!==undefined&&bomKey(fields.name)!==bomKey(row.name);
+  const skip=picked==='skip'&&!replaced;
+  const preview=replaced||picked==='standard'&&(values.unit!==row.unit||values.materialCode!==row.materialCode);
+  const net=preview?standardPrice(part??standards.find(item=>bomKey(item.name)===bomKey(values.name)),values.unit,values.materialCode??''):price;
+  const origin=preview?(net==null?'待回价':'配件清单固定价'):source;
   const label=(field:string)=>field+'，第 '+n+' 行';
   function update(change:Draft['fields']){
    if(draft&&!active)return;
@@ -221,13 +246,16 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    const action=entryGridShortcut(e);
    if(active&&action==='escape'){e.preventDefault();finish();return;}
    if(!(e.target instanceof HTMLInputElement)||e.target.type==='checkbox'||draft&&!active)return;
-   const key=textFields.find(key=>key===(e.target as HTMLElement).closest('td')?.dataset.field);
+   const key=inquiryFields.find(key=>key===(e.target as HTMLElement).closest('td')?.dataset.field);
    if(!key)return;
    const position=fresh?model.rows.length:model.rows.findIndex(item=>item.row.id===id);
    if(action==='down'){
     e.preventDefault();
     const previous=model.rows[position-1];
-    if(previous&&!e.target.readOnly)update({[key]:String(previous.row[key]??'')});
+    if(previous&&!e.target.readOnly){
+     const value=key==='basePrice'&&previous.price!=null?editablePrice.format(previous.price):key==='basePrice'?'':String(previous.row[key]??'');
+     update({[key]:value});
+    }
    }else if(action==='enter'){
     e.preventDefault();
     if(!commit())return;
@@ -238,7 +266,9 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    <td><EntryGridRowNumber row={index} title="定位到本行物料" onClick={()=>focus(index,lock?'usage':'name')}/></td>
    {inquiry&&<td className="desk-ask"><input type="checkbox" aria-label={'询价第 '+n+' 行'} checked={fresh||!!selected?.has(id)}
     disabled={fresh} onChange={()=>toggle?.(id)}/></td>}
-   {textFields.map((key,i)=>{
+   {inquiryFields.map((key,i)=>{
+    if(key==='basePrice')return <PriceCell key={key} label={label(editable[i].zh)} price={net} draft={fields.basePrice}
+     skip={skip} picked={selection?.id===id&&selection.field===key} onChange={basePrice=>update({basePrice})}/>;
     const reason=key==='usage'||key==='abbr'?'':lock;
     return <td key={key} data-field={key} data-filter-value={row[key]??''} data-numeric={key==='usage'||undefined}
      data-picked={selection?.id===id&&selection.field===key||undefined}>
@@ -255,8 +285,8 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    <td data-field="slot"><select aria-label={label('领料去向')} value={fields.slot??(part?.slot||route.slot)}
     onChange={e=>update({slot:e.target.value as BomRouting['slot']})}>
     {productionSlots.filter(s=>!inquiry||s!=='semi').map(s=><option key={s} value={s}>{destination(s)}</option>)}</select></td>
-   <td data-numeric><output>{deskNumber(price,4)}</output></td><td data-numeric><output>{deskNumber(tool)}</output></td>
-   <td><span className="desk-inquiry-source">{source}</span></td>
+   <td data-numeric><output>{deskNumber(tool)}</output></td>
+   <td><span className="desk-inquiry-source">{fields.basePrice?.trim()?'人工调整':origin}</span></td>
    <td><div className="row tight">
     {active?<><button type="button" className="small soft" onClick={commit}>应用</button>
      <button type="button" className="small" onClick={finish}>取消</button></>:
@@ -281,7 +311,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
   </EntryGridTools>
   <div className="soe-grid-hints text-xs text-muted-foreground">
    <span role="status">{notice}</span>
-   可手填清单外名称，支持粘贴 Excel · Enter 应用并下移 · Shift + Enter 上移 · Ctrl + D 填入上一行同列值 · Esc 取消编辑
+   单价清空恢复原取价 · 支持粘贴 Excel · Enter 应用并下移 · Shift + Enter 上移 · Ctrl + D 填入上一行同列值 · Esc 取消编辑
   </div>
   {error&&<p role="alert" className="desk-note warning">{error}</p>}
   <datalist id={listId}>{options.map(item=><option key={item.name} value={item.name}>{[item.code,item.abbr,item.unit].filter(Boolean).join(' · ')}</option>)}</datalist>
@@ -289,7 +319,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    <ExcelTable ref={table} className="soe-grid" aria-label={title} filterModel={model}>
     <EntryGridHeader columns={headers}/>
     <tbody>
-     {fresh&&line({...fresh,row:{...fresh.row,materialCode:''},index:bom.rows.length,source:'待回价',price:null,tool:null,replied:false,lock:''})}
+     {fresh&&line({...fresh,row:{...fresh.row,materialCode:''},index:bom.rows.length,source:'待回价',price:null,tool:null,replied:false,lock:'',picked:'manual'})}
      {pending&&line(pending)}
      {visible.map(line)}
      {!visible.length&&!fresh&&!pending&&<tr data-excel-ui><td colSpan={headers.length}>{rows.length?'暂无符合条件的材料':'从清单选配件，或新增一行直接填写。'}</td></tr>}

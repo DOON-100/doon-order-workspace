@@ -1,5 +1,6 @@
 'use client';
 import {InquiryTable} from './ie-desk-inquiry-table';
+import {useFixedPrices} from './ie-desk-fixed-price';
 import {useInquiryImport} from './ie-desk-inquiry-import';
 
 import {useEffect,useMemo,useRef,useState} from 'react';
@@ -33,11 +34,12 @@ const rounded=(value:number|null|undefined)=>value==null?null:Number(value.toFix
 
 function Drawings(props:DeskEditorProps){
  const catalogState=useDeskCatalog();
+ const {applyPrice,prompt}=useFixedPrices(props,catalogState);
  const {detail:{source:s,candidates},artwork}=props;
  const {tools,dialog,extract}=useInquiryImport(props,catalogState);
  return <div className="stack desk-page">
-  <DeskMaterialEditor {...props} scope="art" catalogState={catalogState}/>
-  {dialog}
+  <DeskMaterialEditor applyPrice={applyPrice} {...props} scope="art" catalogState={catalogState}/>
+  {dialog}{prompt}
   <DeskProfile {...props}/>
   <div className="card sp wrap">
    <div><h3>从图纸生成询价清单</h3><small>上传带文字标注的 DXF 自动识别。也可直接读取 40 MB 以内的 DXF，或追加 XLSX、CSV 中的配件。</small></div>
@@ -121,6 +123,7 @@ function ExportMaterials({rows,source:s,disabled=false}:{rows:MaterialRow[];sour
 
 function Inquiry(props:DeskEditorProps){
  const catalogState=useDeskCatalog();
+ const {applyPrice,prompt}=useFixedPrices(props,catalogState);
  const {tools,dialog}=useInquiryImport(props,catalogState);
  const [lists,setLists]=useState<'catalog'|'add'>();
  const materials=useMaterials(props);
@@ -147,12 +150,13 @@ function Inquiry(props:DeskEditorProps){
  const toggle=(id:string)=>setChoices(current=>new Map(current).set(id,!selected.has(id)));
  const all=rows.length>0&&picked.length===rows.length;
  return <div className="stack desk-page">
-  <DeskMaterialEditor {...props} scope="inquiry" catalogState={catalogState}/>
+  <DeskMaterialEditor applyPrice={applyPrice} {...props} scope="inquiry" catalogState={catalogState}/>
+  {prompt}
   {lists&&<InquiryLists editor={props} addPart={lists==='add'} catalogState={catalogState} close={()=>setLists(undefined)}/>}
   <DeskRfq {...props} openLists={()=>setLists('catalog')} selected={picked.map(row=>row.id)}>
   {dialog}
   {!!missing.length&&<p className="desk-note warning" role="status">有 {missing.length} 项缺少单位或用量，请核对或取消勾选。</p>}
-  <InquiryTable editor={props} newPart={catalogState.value?.manage?()=>setLists('add'):undefined} standards={catalogState.value?.catalog.standards??[]} selected={selected} toggle={toggle} tools={<>
+  <InquiryTable applyPrice={applyPrice} editor={props} newPart={catalogState.value?.manage?()=>setLists('add'):undefined} standards={catalogState.value?.catalog.standards??[]} selected={selected} toggle={toggle} tools={<>
      {tools}
      {!!fromBook.length&&<button type="button" className="small soft" onClick={()=>confirmUnits(fromBook)} disabled={!!props.editing}>
       从配件清单补单位（{fromBook.length}）</button>}
@@ -171,6 +175,7 @@ function Inquiry(props:DeskEditorProps){
 const bomViews={quote:'报价 BOM',buy:'采购 BOM',make:'生产 BOM'} as const;
 function Materials(props:DeskEditorProps){
  const catalogState=useDeskCatalog();
+ const {applyPrice,prompt,reviewPrice}=useFixedPrices(props,catalogState);
  const {rows,units}=useMaterials(props);
  const {detail:{source:s,initial},trial,input,patch,go,edit,editing,openCatalog}=props;
  const [addPart,setAddPart]=useState(false);
@@ -196,11 +201,12 @@ function Materials(props:DeskEditorProps){
      onClick={()=>switchBom(id)}>{bomViews[id]}</button>)}</div>
    {view==='quote'&&<ExportMaterials rows={rows} source={s} disabled={!trial||!!editing}/>}
   </div>
+  {prompt}
   {addPart&&<InquiryLists editor={props} addPart catalogState={catalogState} close={()=>setAddPart(false)}/>}
-  {view!=='make'&&<InquiryTable key={view} newPart={catalogState.value?.manage?()=>setAddPart(true):undefined} editor={props} mode="buy" title={view==='quote'?'报价 BOM 用料':'采购 BOM 用量'}
+  {view!=='make'&&<InquiryTable applyPrice={applyPrice} key={view} newPart={catalogState.value?.manage?()=>setAddPart(true):undefined} editor={props} mode="buy" title={view==='quote'?'报价 BOM 用料':'采购 BOM 用量'}
    standards={catalogState.value?.catalog.standards??[]}/>}
   {view==='make'?<DeskProduction {...props} onBack={()=>switchBom('quote')}/>:view==='buy'?<DeskPurchase {...props}/>:<>
-   <DeskMaterialEditor {...props} scope="mat" catalogState={catalogState}/>
+   <DeskMaterialEditor applyPrice={applyPrice} {...props} scope="mat" catalogState={catalogState}/>
    <div className="desk-hierarchy">{stages.map(([label,value])=><div key={label} className="between"><span>{label}</span><b>{value}</b></div>)}</div>
    <section className="card sp stack">
     <div className="wrap"><h2>材料计价来源</h2>
@@ -225,7 +231,7 @@ function Materials(props:DeskEditorProps){
    <section className="card desk-materials" id="desk-material-lines">
     <div className="sp wrap"><div className="row tight"><h2>IE 材料明细</h2><span className="tag">{rows.length} 项</span></div>
      <span className="hint">待确认单位 {pending.length} 行</span></div>
-    <MaterialUnits input={input} customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={units} rfq={input.rfq}
+    <MaterialUnits onPriceCommit={reviewPrice} input={input} customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={units} rfq={input.rfq}
      amounts={trial?.materialAmounts} editing={editing} edit={edit} onChange={units=>patch({units})}
      edits={input.materialEdits} onEdits={materialEdits=>patch({materialEdits})}/>
     <div className="desk-foot wrap"><button type="button" className="link small" onClick={openCatalog}>配件报价库</button>

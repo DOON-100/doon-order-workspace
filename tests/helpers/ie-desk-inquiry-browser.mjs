@@ -7,9 +7,10 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  const edit=(name,i)=>field(list,name+'，第 '+i+' 行');
  const checked=i=>field(inquiry,'询价第 '+i+' 行').isChecked();
  await button(list,'新增配件').click();
- for(const [label,text] of [['物料名称','合成鼻托'],['字母简称','BT'],['单位','个'],['物料编码','SYN-002']])
+ for(const [label,text] of [['物料名称','合成鼻托'],['字母简称','BT'],['单位','个'],['物料编码','SYN-002'],['固定价格','1.234567']])
   await field(dialog,label).fill(text);
- await result('ie-desk-catalog',()=>button(dialog,'保存').click());
+ const catalog=await result('ie-desk-catalog',()=>button(dialog,'保存').click());
+ assert.equal(catalog.catalog.standards.find(item=>item.code==='SYN-002').fixedPrice,1.234567);
  await button(dialog,'关闭').click();
  await button(tabs,'图纸与资料').click();
  const cad=desk.locator('section.desk-doc').filter({hasText:'度昂 CAD'});
@@ -44,6 +45,29 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await edit('用量 / 副',3).waitFor();
  assert.equal(await edit('用量 / 副',3).inputValue(),'1');
  assert.deepEqual(await Promise.all([1,2,3].map(checked)),[false,true,true]);
+ const codes=await Promise.all([1,2,3].map(i=>edit('物料编码',i).inputValue()));
+ const nose=codes.indexOf('SYN-002')+1,temple=codes.indexOf('SYN-001')+1;
+ assert(nose&&temple);
+ const price=i=>edit('未税单价',i);
+ const setPrice=async(i,value)=>{
+  await price(i).fill(value);
+  await price(i).press('Enter');
+ };
+ assert.equal(await price(temple).inputValue(),'');
+ assert.equal(await price(nose).inputValue(),'1.2346');
+ await price(nose).focus();
+ assert.equal(await price(nose).inputValue(),'1.234567');
+ await setPrice(temple,'0');
+ await dialog.waitFor({state:'hidden'});
+ await setPrice(nose,'2.75');
+ await button(dialog,'仅本次使用').click();
+ await dialog.waitFor({state:'hidden'});
+ assert.equal(await price(temple).inputValue(),'0.0000');
+ await button(desk,'IE 清单管理').click();
+ const fixed=field(dialog,'固定价格，合成鼻托');
+ await fixed.focus();
+ assert.equal(await fixed.inputValue(),'1.234567');
+ await button(dialog,'关闭').click();
  await button(list,'新增一行').click();
  await edit('物料名称',4).fill('合成自由配件');
  await edit('单位',4).fill('套');
@@ -56,10 +80,21 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  assert.equal(await edit('用量 / 副',4).inputValue(),'3.5');
  await button(tabs,'BOM 材料').click();
  await table('报价 BOM 用料').waitFor();
+ assert.equal(await price(nose).inputValue(),'2.7500');
+ await setPrice(nose,'');
+ await price(nose).blur();
+ assert.equal(await price(nose).inputValue(),'1.2346');
+ await edit('用量 / 副',nose).fill('2');
+ await setPrice(nose,'3.25');
+ const updated=await result('ie-desk-catalog',()=>button(dialog,'更新固定价格').click());
+ assert.equal(updated.catalog.standards.find(item=>item.code==='SYN-002').fixedPrice,3.25);
+ await dialog.waitFor({state:'hidden'});
  await edit('规格',4).fill('手调规格');
  await edit('规格',4).press('Enter');
  await button(desk.locator('.desk-bom-nav'),'采购 BOM').click();
  await table('采购 BOM 用量').waitFor();
+ assert.equal(await price(nose).inputValue(),'3.2500');
+ assert.equal(await edit('用量 / 副',nose).inputValue(),'2');
  assert.equal(await edit('规格',4).inputValue(),'手调规格');
  await edit('用量 / 副',4).fill('4');
  await edit('用量 / 副',4).press('Enter');
@@ -93,5 +128,22 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  assert.equal(saved.input.bom.mode,'ie');
  assert.equal(saved.input.bom.rows.length,6);
  assert.equal(saved.input.bom.rows[3].bidA,null);
+ const noseRow=saved.input.bom.rows[nose-1];
+ assert.equal(noseRow.basePrice,3.25);
+ assert.equal(noseRow.priceBasis,'standard');
+ assert.equal(saved.input.materialEdits.find(item=>item.id===noseRow.id)?.basePrice,undefined);
+ assert.equal(saved.input.materialEdits.find(item=>item.id===saved.input.bom.rows[temple-1].id).basePrice,0);
+ assert.equal(saved.trial.materialAmounts[nose-1],6.5);
+ assert.equal(saved.trial.materialAmounts[temple-1],0);
  console.log('PASS 供应商 BOM 追加保留核价方式，重复跳过，跨款拦截，保存回读不采用未核对价格');
+ await button(desk,'IE 清单管理').click();
+ await fixed.focus();
+ assert.equal(Number(await fixed.inputValue()),3.25);
+ await fixed.fill('4.5');
+ const changed=await result('ie-desk-catalog',()=>fixed.press('Enter'));
+ assert.equal(changed.catalog.standards.find(item=>item.code==='SYN-002').fixedPrice,4.5);
+ await button(dialog,'关闭').click();
+ await price(nose).blur();
+ assert.equal(await price(nose).inputValue(),'3.2500');
+ console.log('PASS 配件固定价按原精度带出，空价填零不弹窗，按单调整与更新清单分开，清空恢复，改用量联动核价，改库不改已保存报价');
 }

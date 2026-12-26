@@ -3,7 +3,7 @@
 import {useState} from 'react';
 import {DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import type {IeDirectory,IeDirectorySupplier} from '@/lib/ie-supplier-directory';
-import {rfqKey,rfqVendorKey,rfqVendorLabel,type RfqSheet} from '@/lib/ie-source-rfq';
+import {rfqKey,type RfqSheet} from '@/lib/ie-source-rfq';
 import type {Catalog} from './ie-quote-panel';
 import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
@@ -11,27 +11,40 @@ import {useSourcePage,useSourceRead} from './ie-quote-source-shared';
 import {Field,Input,request} from './ui';
 import {ServiceSearchSelect} from './service-search-select';
 
-export type SupplierChoice=Pick<IeDirectorySupplier,'vendor'|'vendorCode'|'tax'|'active'|'alias'>;
+export type SupplierChoice=Pick<IeDirectorySupplier,'vendor'|'vendorCode'|'tax'|'active'|'alias'>&{nameOnly?:boolean;masterId?:string};
 export function supplierChoices(catalog:Catalog[],sheets:RfqSheet[],directory?:IeDirectory){
  const found=new Map<string,SupplierChoice>();
+ const ambiguous=new Set<string>();
+ const masterNames=new Map((directory?.items??[]).filter(m=>m.vendorCode).map(m=>[rfqKey(m.vendorCode),rfqKey(m.vendor)]));
+ function add(vendor:string,vendorCode:string,tax:SupplierChoice['tax'],quote=false){
+  const key=masterNames.get(rfqKey(vendorCode))||rfqKey(vendor),prior=found.get(key);
+  if(!key)return;
+  if(prior?.vendorCode&&vendorCode&&rfqKey(prior.vendorCode)!==rfqKey(vendorCode))ambiguous.add(key);
+  if(ambiguous.has(key)){vendorCode='';tax=null;}
+  else if(prior){
+   vendorCode=vendorCode||prior.vendorCode;
+   if(quote)tax=prior.tax;
+   else if(prior.tax!==tax)tax=null;
+  }
+  found.set(key,{vendor,vendorCode,tax,active:true,alias:''});
+ }
  for(const item of catalog){
   if(!item.active||!item.supplier||item.category!=='material')continue;
-  const vendor=item.supplier.trim(),vendorCode=item.supplierCode?.trim()??'';
-  const key=rfqVendorKey({vendor,vendorCode}),prior=found.get(key);
   const tax=item.taxBasis==='exclusive'?0:item.taxBasis==='inclusive'&&item.taxRate===.13?13:null;
-  found.set(key,{vendor,vendorCode,tax:prior&&prior.tax!==tax?null:tax,active:true,alias:''});
+  add(item.supplier.trim(),item.supplierCode?.trim()??'',tax);
  }
- for(const {vendor,vendorCode} of sheets){
-  const key=rfqVendorKey({vendor,vendorCode});
-  if(!found.has(key))found.set(key,{vendor,vendorCode,tax:null,active:true,alias:''});
- }
- const byName=new Map([...found.values()].map(s=>[rfqKey(s.vendor),s]));
+ for(const {vendor,vendorCode} of sheets)add(vendor,vendorCode,null,true);
+ // 同名只显示一次。主档保留原绑定，仅名称的候选不补编号或税别。
  for(const master of directory?.items??[]){
-  const same=found.get(rfqVendorKey(master))??byName.get(rfqKey(master.vendor));
-  const vendorCode=master.vendorCode||same?.vendorCode||'';
-  const row={...master,vendorCode,tax:master.tax??same?.tax??null};
-  if(same)found.delete(rfqVendorKey(same));
-  found.set(rfqVendorKey(row),row);
+  const key=rfqKey(master.vendor),prior=found.get(key);
+  if(!key||prior?.active===false)continue;
+  const same=prior&&(!master.vendorCode||!prior.vendorCode||rfqKey(master.vendorCode)===rfqKey(prior.vendorCode));
+  found.set(key,{masterId:master.id,vendor:master.vendor,alias:master.alias,active:master.active,
+   vendorCode:master.vendorCode||prior?.vendorCode||'',tax:master.tax??(same?prior.tax:null)});
+ }
+ for(const vendor of directory?.names??[]){
+  const key=rfqKey(vendor);
+  if(key&&!found.has(key))found.set(key,{vendor,vendorCode:'',alias:'',active:true,tax:null,nameOnly:true});
  }
  return [...found.values()].sort((a,b)=>a.vendor.localeCompare(b.vendor,'zh-CN'));
 }
@@ -45,15 +58,15 @@ export function useSupplierDirectory(){
 export function DeskPriceVendor({catalog,item,patch}:{catalog:Catalog[];item:Catalog;patch:(change:Partial<Catalog>)=>void}){
  const directory=useSupplierDirectory();
  const list=supplierChoices(catalog,[],directory.value??undefined).filter(row=>row.active);
- const selected=list.find(row=>row.vendor===item.supplier&&(item.supplierCode||'')===row.vendorCode);
+ const selected=list.find(row=>rfqKey(row.vendor)===rfqKey(item.supplier||''));
  return <Field label="按供应商档案带出">
-  <ServiceSearchSelect aria-label="按供应商档案带出" placeholder="选择编号、全称或简称" value={selected?rfqVendorKey(selected):''} onChange={event=>{
-   const row=list.find(r=>rfqVendorKey(r)===event.target.value);
+  <ServiceSearchSelect aria-label="按供应商档案带出" placeholder="搜索供应商名称" value={selected?.vendor??''} onChange={event=>{
+   const row=list.find(r=>r.vendor===event.target.value);
    if(!row)return;
    patch({supplier:row.vendor,supplierCode:row.vendorCode,
     ...(row.tax===null?{}:{taxBasis:row.tax===13?'inclusive':'exclusive',taxRate:row.tax/100})});
   }}>
-   {list.map(row=><option key={rfqVendorKey(row)} value={rfqVendorKey(row)}>{rfqVendorLabel(row)} {row.alias}</option>)}
+   {list.map(row=><option key={row.vendor} value={row.vendor}>{row.vendor}</option>)}
   </ServiceSearchSelect>
   {directory.error&&<small role="alert">{directory.error}</small>}
  </Field>;
@@ -67,13 +80,14 @@ export function DeskSupplierDirectory({directory,options,pick,label}:Props){
  const {value,error,retry}=directory;
  const [query,setQuery]=useState(''),[draft,setDraft]=useState<IeDirectorySupplier>(),[busy,setBusy]=useState(false);
  const [issue,setIssue]=useState('');
- const matches=options.filter(s=>rfqKey([s.vendorCode,s.vendor,s.alias].join(' ')).includes(rfqKey(query)));
- const model=useSortedExcelColumnFilters(matches,s=>[s.vendorCode,s.vendor,s.alias,s.tax,s.active?'启用':'停用',null]);
+ const term=rfqKey(query);
+ const matches=options.filter(s=>rfqKey(s.vendor).includes(term));
+ const model=useSortedExcelColumnFilters(matches,s=>[s.vendor,null]);
  const {visible,pager}=useSourcePage(model,query);
- const byName=new Map(value?.items.map(row=>[rfqKey(row.vendor),row]));
  function edit(item?:SupplierChoice){
   setIssue('');
-  const prior=item&&byName.get(rfqKey(item.vendor));
+  const prior=item?.masterId?value?.items.find(row=>row.id===item.masterId):undefined;
+  if(item?.masterId&&!prior)return;
   setDraft(prior??{id:'',version:0,vendor:item?.vendor??'',vendorCode:item?.vendorCode??'',tax:item?.tax??null,
    alias:'',category:'',active:true,linked:false,contact:'',phone:'',notes:''});
  }
@@ -91,7 +105,7 @@ export function DeskSupplierDirectory({directory,options,pick,label}:Props){
  }
  return <>
   <DialogTitle>供应商清单</DialogTitle>
-  <DialogDescription>按编号、名称或简称检索。{value?.canManage?'档案修改同步到中台供应商资料，金蝶编码只读。':'报价时可直接选择启用的供应商。'}</DialogDescription>
+  <DialogDescription>搜索并选择供应商名称。{value?.canManage&&'档案修改同步到中台供应商资料。'}</DialogDescription>
   {error&&<div role="alert">{error}<button onClick={retry}>重新读取</button></div>}
   {draft?<fieldset disabled={busy} className="desk-edit stack">
    <div className="grid2">
@@ -109,16 +123,15 @@ export function DeskSupplierDirectory({directory,options,pick,label}:Props){
    <div className="btnrow"><button className="primary" disabled={!draft.vendor.trim()} type="button" onClick={save}>保存供应商资料</button>
     <button type="button" onClick={()=>setDraft(undefined)}>取消</button></div>
   </fieldset>:<>
-   <div className="wrap"><Input type="search" placeholder="编号、名称或简称" aria-label="搜索供应商清单" value={query} onChange={e=>setQuery(e.target.value)}/>
+   <div className="wrap"><Input type="search" placeholder="搜索供应商名称" aria-label="搜索供应商清单" value={query} onChange={e=>setQuery(e.target.value)}/>
     {value?.canManage&&<button type="button" className="primary" onClick={()=>edit()}>新增供应商</button>}</div>
    <div className="ieq-source-scroll">
     <ExcelTable filterModel={model} aria-label="供应商清单">
-     <thead><tr><th>供应商编号</th><th>名称</th><th>简称</th><th>默认税别</th><th>状态</th><th data-excel-no-filter>操作</th></tr></thead>
-     <tbody>{visible.map(row=><tr key={rfqVendorKey(row)}>
-      <td>{row.vendorCode}</td><td>{row.vendor}</td><td>{row.alias}</td>
-      <td>{row.tax===13?'含税 13%':row.tax===0?'未税':'待核'}</td><td>{row.active?'启用':'停用'}</td>
-      <td><button type="button" className="small link" disabled={!row.active} onClick={()=>pick(row)}>{label}</button>
-       {value?.canManage&&<button type="button" className="small" aria-label={'编辑'+rfqVendorLabel(row)} onClick={()=>edit(row)}>编辑</button>}</td>
+     <thead><tr><th>供应商名称</th><th data-excel-no-filter>操作</th></tr></thead>
+     <tbody>{visible.map(row=><tr key={row.vendor}>
+      <td>{row.vendor}</td>
+      <td><button type="button" className="small link" disabled={!row.active} onClick={()=>pick(row)}>{row.active?label:'已停用'}</button>
+       {value?.canManage&&!row.nameOnly&&<button type="button" className="small" aria-label={'编辑'+row.vendor} onClick={()=>edit(row)}>编辑</button>}</td>
      </tr>)}</tbody>
     </ExcelTable>
     {!visible.length&&<p role="status">{!value&&!error?'正在读取…':'没有对应供应商。'}</p>}

@@ -25,12 +25,19 @@ export async function savePlans(req:Request,s:State,m:Member){
  const parsed=deskCatalog.safeParse(partsOnly?{...previous.catalog,standards:body?.standards}:body?.catalog);
  if(!parsed.success||!parsed.data.plans.length&&previous.catalog.plans.length)throw new AppError('请检查商品清单、用料及方案引用，不能清空已有方案。');
  const prior=new Map(previous.catalog.standards.map(r=>[bomKey(r.name),r]));
+ const byCode=new Map(previous.catalog.standards.filter(r=>r.code).map(r=>[bomKey(r.code!),r]));
  const names=new Set<string>(),codes=new Set<string>();
  try{
   parsed.data.standards=parsed.data.standards.map(row=>{
    const old=prior.get(bomKey(row.name));
    if(!partsOnly&&old?.code&&row.code===undefined)row.code=old.code;
-   const item=old&&JSON.stringify(row)===JSON.stringify(old)?old:checkedStandard(row);
+   // 老客户端未提交此列时沿用相同配件的价格。显式 null 才清空。
+   const reference=old??(row.code?byCode.get(bomKey(row.code)):undefined);
+   if(row.fixedPrice===undefined&&reference?.fixedPrice!==undefined&&reference.unit===row.unit)
+    row.fixedPrice=reference.fixedPrice;
+   // 旧清单中尚待补齐简称或单位的原行，允许只改已校验的固定价格。
+   const unchanged=old&&JSON.stringify({...row,fixedPrice:old.fixedPrice})===JSON.stringify(old);
+   const item=unchanged?row:checkedStandard(row);
    const key=bomKey(item.name),code=bomKey(item.code??'');
    if(names.has(key)||code&&codes.has(code))throw Error('物料名称或物料编码重复。');
    names.add(key);if(code)codes.add(code);

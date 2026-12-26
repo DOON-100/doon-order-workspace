@@ -9,6 +9,8 @@ import {readProcessBook,readSourceExtras} from './ie-quote-source-extras';
 import {readSourceDraft,sourceDraftContext} from './ie-quote-source-draft';
 import {ieSourceTargetCny} from './ie-quote-source-costs';
 import {ieSourceProcessesSchema,platingApprovalIssues} from './ie-source-process';
+import {laborTemplateCommand} from './ie-labor-template';
+import {laborTemplates} from './ie-labor-template-api';
 import {plateDefaultsSchema} from './ie-plating-plan';
 import {actualPlatingSchema,entryKey,mergedEntries,processDataSchema,processEntrySchema,
  type ProcessData,type ProcessHistory,type ProcessSettings} from './ie-process-settings';
@@ -51,8 +53,12 @@ export async function plateSignatures(s:State,source:Parameters<typeof profileFo
  const approval=review&&plate.approval?.id===iePolicyMember(s,'finalApprover')?.id?plate.approval:undefined;
  return {snapshotHash,review,approval};
 }
-async function context(req:Request,s:State,m:Member,id:string|null){
+async function processSource(req:Request,s:State,m:Member,id:string|null){
  const customers=visibleCustomers(req,s,m),source=await requireSource(customers,id);
+ return {customers,source,canEdit:isIeEngineeringMember(s,m)||canConfigureIeQuotes(m)};
+}
+async function context(req:Request,s:State,m:Member,id:string|null){
+ const {customers,source,canEdit}=await processSource(req,s,m,id);
  const {current,basisKey,sourceDigest}=await sourceDraftContext(s,m,customers.teamId,source);
  const customerAccountId=source.customerAccountId;
  const settingsId='ie_process_settings_'+await sha256Json(customerAccountId);
@@ -65,7 +71,6 @@ async function context(req:Request,s:State,m:Member,id:string|null){
  const plate:PlateFile=file??{id:fileId,kind:'ie_plate_review',customerAccountId,sourceDigest};
  const draftVersion=current?.version??0;
  const {snapshotHash,review,approval}=await plateSignatures(s,source,sourceDigest,current,plate);
- const canEdit=isIeEngineeringMember(s,m)||canConfigureIeQuotes(m);
  const canReview=m.id===iePolicyMember(s,'reviewer')?.id&&m.id!==current?.updatedById;
  const canApprove=canFinalApproveIeSales(s,m)&&m.id!==current?.updatedById;
  const publicSignature=(sign?:Signature)=>sign?{name:sign.name,at:sign.at}:undefined;
@@ -139,12 +144,26 @@ async function history(ctx:Context){
 
 export async function ieProcessSettings(req:Request,s:State,m:Member){
  const params=new URL(req.url).searchParams;
+ if(params.get('laborTemplates')==='1'){
+  const {source,customers,canEdit}=await processSource(req,s,m,params.get('id'));
+  return response(await laborTemplates(s,m,{customerAccountId:source.customerAccountId,visible:customers.byId,canEdit}));
+ }
  const ctx=await context(req,s,m,params.get('id'));
  return params.get('history')==='1'?response(await history(ctx)):presented(ctx);
 }
 
 export async function saveIeProcessSettings(req:Request,s:State,m:Member){
- const parsed=commands.safeParse(await req.json().catch(()=>null));
+ const body=await req.json().catch(()=>null);
+ if(body&&typeof body==='object'&&'action' in body&&body.action==='laborTemplate'){
+  const parsed=laborTemplateCommand.safeParse(body);
+  if(!parsed.success)throw new AppError('请填写模板名和完整的人工工序、基准人工、难度系数及次数，核对模板版本。');
+  const cmd=parsed.data;
+  const {source,customers,canEdit}=await processSource(req,s,m,cmd.id);
+  const {basisKey}=await sourceDraftContext(s,m,customers.teamId,source);
+  if(cmd.basisKey!==basisKey)throw new AppError('报价来源或权限已变化，请重新读取。',409);
+  return response(await laborTemplates(s,m,{customerAccountId:source.customerAccountId,visible:customers.byId,canEdit},cmd));
+ }
+ const parsed=commands.safeParse(body);
  if(!parsed.success)throw new AppError('请核对工序项目、单位、费率、数量和版本。');
  const cmd=parsed.data;
  const ctx=await context(req,s,m,cmd.id);

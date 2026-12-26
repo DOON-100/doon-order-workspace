@@ -124,9 +124,9 @@ export default function DeskRfq(props:Props){
  const [prefill,setPrefill]=useState('');
  const vendors=useMemo(()=>supplierChoices(props.catalog,sheets,directory.value??undefined),[props.catalog,sheets,directory.value]);
  const available=vendors.filter(s=>s.active);
- const selectedVendor=available.find(v=>rfqVendorKey(v)===prefill);
+ const selectedVendor=available.find(v=>v.vendor===prefill);
  function chooseVendor(v:SupplierChoice){
-  setPrefill(rfqVendorKey(v));pop({download:true});
+  setPrefill(v.vendor);pop({download:true});
  }
  function pop(next:Popup){
   if(!popup&&!trigger.current)trigger.current=document.activeElement as HTMLElement|null;
@@ -299,11 +299,11 @@ export default function DeskRfq(props:Props){
     {popup&&'suppliers' in popup&&<DeskSupplierDirectory directory={directory} options={vendors} pick={chooseVendor} label="预填询价单"/>}
     {popup&&'download' in popup&&<>
      <DialogTitle>下载配件询价单</DialogTitle>
-     <DialogDescription>{source.model}　{selected.length} 项。选择供应商后，Excel 会预填编号及全称，回价时可直接识别。</DialogDescription>
+     <DialogDescription>{source.model}　{selected.length} 项。选择供应商后，Excel 会预填供应商名称。</DialogDescription>
      <Field label="供应商 · 留空下载通用询价单">
       <ServiceSearchSelect aria-label="预填供应商" value={prefill} onChange={e=>setPrefill(e.target.value)}>
        <option value="">通用询价单</option>
-       {available.map(v=><option key={rfqVendorKey(v)} value={rfqVendorKey(v)}>{rfqVendorLabel(v)} {v.alias}</option>)}
+       {available.map(v=><option key={v.vendor} value={v.vendor}>{v.vendor}</option>)}
       </ServiceSearchSelect>
      </Field>
      <div className="btnrow"><button className="primary" disabled={disabled||!!prefill&&!selectedVendor} onClick={()=>download(selectedVendor)}>

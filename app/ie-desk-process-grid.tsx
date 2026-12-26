@@ -1,6 +1,6 @@
 'use client';
 
-import {useMemo,useState} from 'react';
+import {useId,useMemo,useState} from 'react';
 import {List,Plus,Settings2,Trash2} from 'lucide-react';
 import {clientId} from '@/lib/client-id';
 import {ieIndirectCosts} from '@/lib/ie-quote-calculation';
@@ -11,11 +11,13 @@ import {entryKey,rateEntry,processLabels,type ProcessEntry,type ProcessKind} fro
 import {platingNet} from '@/lib/ie-plating-plan';
 import {ProcessManager,type SettingsEditor} from './ie-desk-process-settings';
 import {DeskFiles} from './ie-desk-files';
+import {LaborTemplateTools} from './ie-desk-labor-templates';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {formatIeAmount,IeCellNumber} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {Field,Input} from './ui';
 import {ServiceSearchSelect} from './service-search-select';
+import {supplierChoices,useSupplierDirectory} from './ie-desk-rfq-suppliers';
 import './styles/ie-desk-process.css';
 
 const tables={
@@ -38,9 +40,17 @@ function newRow(kind:IeProcessKey,values:Partial<IeProcessRow>={}):IeProcessRow{
 }
 type Picker={mode:PickerMode;row?:string};
 
-function VendorCell({label,value,onChange,setPending}:{label:string;value:string;onChange:(name:string)=>boolean;setPending:(pending:boolean)=>void}){
+function VendorNames({id}:{id:string}){
+ const {value,error,retry}=useSupplierDirectory();
+ const options=useMemo(()=>supplierChoices([],[],value??undefined).filter(row=>row.active)
+  .map(row=><option key={row.vendor} value={row.vendor}/>),[value]);
+ if(error)return <div role="alert" className="hint">供应商清单未读取，可直接填写名称。<button type="button" className="link small" onClick={retry}>重新读取</button></div>;
+ return <datalist id={id}>{options}</datalist>;
+}
+
+function VendorCell({label,value,list,onChange,setPending}:{label:string;value:string;list:string;onChange:(name:string)=>boolean;setPending:(pending:boolean)=>void}){
  const [draft,setDraft]=useState(value);
- return <Input aria-label={label} maxLength={240} value={draft} placeholder="供应商"
+ return <Input aria-label={label} maxLength={240} value={draft} list={list} autoComplete="off" placeholder="搜索或填写供应商"
   onChange={e=>{setDraft(e.target.value);setPending(e.target.value!==value);}} onBlur={()=>{
    setPending(false);
    const next=draft.trim();
@@ -126,6 +136,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  const add=<button type="button" className="small" disabled={rows.length>=500} onClick={()=>append([{}])}>
   <Plus size={15}/>{fixed?'添加项目':'新增一行'}</button>;
  const select=<button type="button" className="small soft" onClick={()=>setPicker({mode})}><List size={15}/>{pick}</button>;
+ const vendorList=useId();
  function cell(row:IeProcessRow,[key,label]:Column,index:number){
   const title=label+'，第 '+(index+1)+' 行',edit=(values:Partial<IeProcessRow>)=>update(row.id,values);
   if(key==='amount')return <b>{currency(ieProcessAmount(kind,row))}</b>;
@@ -148,14 +159,15 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></ServiceSearchSelect>;
   }
   const reset={condition:'',conditionRule:undefined,conditionVendor:undefined,defaultSurcharge:undefined,surchargePercent:null};
-  const text=plate&&key==='vendor'?<VendorCell key={row.vendor} label={title} value={row.vendor??''} setPending={editor.setAuxDirty} onChange={value=>{
+  const text=plate&&key==='vendor'?<VendorCell key={row.vendor} list={vendorList} label={title} value={row.vendor??''} setPending={editor.setAuxDirty} onChange={value=>{
    if(row.vendor&&(row.price!=null||row.condition||row.finish)){
     if(!window.confirm('供应商变更会清除原工艺、单价、单位、用量和条件。确认更换？'))return false;
     edit({...reset,vendor:value,finish:'',price:null,unit:'',gross:null,quantity:null,tax:0,bespoke:false});
    }else edit({vendor:value});
    return true;
   }}/>:<Input aria-label={title} maxLength={key==='remark'||key==='part'||key==='finish'?1000:240}
-   value={String(row[key]??'')} placeholder={label} onChange={e=>{
+   list={key==='vendor'?vendorList:undefined} autoComplete={key==='vendor'?'off':undefined}
+   value={String(row[key]??'')} placeholder={key==='vendor'?'搜索或填写供应商':label} onChange={e=>{
     const value=e.target.value;
     edit({[key]:value,...(key==='condition'&&!value.trim()?reset:{})});
    }}/>;
@@ -199,6 +211,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    <Field label="生产工艺及难点说明"><Input aria-label="生产工艺及难点说明" placeholder="填写焊点、精度、打磨与装配要求等"
     maxLength={2000} value={group?.description??''} onChange={e=>change({description:e.target.value,manual:manual||!rows.length})}/></Field>
   </section>}
+  {cols.some(([key])=>key==='vendor')&&<VendorNames id={vendorList}/>}
   <section className="card desk-process">
    <div className="sp wrap"><div className="row tight"><h2>{title}</h2><span className="tag">{rows.length} 项</span></div>
     <div className="btnrow">
@@ -216,6 +229,13 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     </div>
    </div>
    <p className="desk-tip">{hint}</p>
+   {labor&&<div className="desk-foot wrap"><div className="btnrow">
+    <LaborTemplateTools editor={editor} rows={rows} description={group?.description??''} complete={total!==null}
+     canEdit={settings.value?.canEdit===true} apply={next=>{
+      model.clearFilters();model.sort.set(null);setCustom('');setFeedback('');
+      change(next);
+     }}/>
+   </div></div>}
    {plate&&<div className="desk-foot wrap">
     <button type="button" className="soft" aria-haspopup="dialog" onClick={()=>setPicker({mode:'part'})}>
      <List size={15}/>从颜色编号添加电镀部位

@@ -1,6 +1,6 @@
 'use client';
 
-import {useMemo,useState} from 'react';
+import {useMemo,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {materialPriceChoices} from '@/lib/ie-source-rfq';
 import type {IeSourceInput,IeSourceMaterial,IeSourceMaterialEdit} from '@/lib/ie-quote-source';
@@ -26,12 +26,14 @@ export function suggestedUnits(materials:IeSourceMaterial[],changes:Map<string,U
   .map(m=>({id:m.id,unit:suggestion(m),reason:'沿用来源单位建议'}));
 }
 
-export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits,rfq,input}:{
+export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits,rfq,input,onPriceCommit}:{
+ onPriceCommit?:(id:string)=>void;
  rfq?:IeSourceInput['rfq'];input?:IeSourceInput;
  customerAccountId:string;quantity:number|null;materials:IeSourceMaterial[];changes:Map<string,UnitChange>;amounts?:(number|null)[];
  editing:UnitChange|null;edit:(unit:UnitChange|null)=>void;onChange:(units:UnitChange[])=>void;
  edits:IeSourceMaterialEdit[];onEdits:(edits:IeSourceMaterialEdit[])=>void;
 }){
+ const startPrice=useRef<string>('');
  const [lookup,setLookup]=useState<LookupSelection|null>(null);
  const [repeat,setRepeat]=useState(false);
  const pending=materials.filter(m=>m.unitStatus!=='confirmed'&&!changes.has(m.id));
@@ -130,7 +132,12 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
          onClick={()=>setLookup({index})}>查价</Button></td>
        {identity.map((value,i)=><td key={i}>{show(value)}</td>)}
        {fields.map(([key,label])=><td key={key} data-filter-value={values[key]??''}>
-        <div className="min-w-28">
+        <div className="min-w-28" onFocus={event=>{
+         if(key==='basePrice'&&event.target instanceof HTMLInputElement)startPrice.current=event.target.value;
+        }} onBlur={event=>{
+         if(key==='basePrice'&&event.target instanceof HTMLInputElement&&event.target.value!==startPrice.current)
+          onPriceCommit?.(item.id);
+        }}>
          {key==='basePrice'&&pricing.skip?0:<SourceNumber label={'第'+(index+1)+'行材料'+label} value={values[key]}
           original={key==='basePrice'?pricing.original:item[key]} onChange={value=>changeFactor(rows[index],key,value)}/>}
          {key==='basePrice'&&pricing.source&&<small>{pricing.source}</small>}

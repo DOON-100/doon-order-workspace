@@ -9,9 +9,10 @@ const material=z.object({
  id:text.min(1).max(120),materialCode:text.max(240).optional(),name:text.min(1),specification:text,
  usage:amount,basePrice:amount,coefficient:amount,unit,candidateUnit:unit,alternateUnit:unit,
  unitStatus:z.enum(['confirmed','candidate','conflict','unknown']),
- note:text.optional(),abbr:unit.optional(),tool:amount.optional(),bidA:amount.optional(),bidB:amount.optional(),
+ priceBasis:z.literal('standard').optional(),note:text.optional(),abbr:unit.optional(),tool:amount.optional(),bidA:amount.optional(),bidB:amount.optional(),
  pick:z.enum(['high','low','a','b','manual','skip']).optional()
 }).strict().refine(row=>{
+ if(row.priceBasis==='standard'&&row.basePrice===null)return false;
  switch(row.unitStatus){
   case 'confirmed':return !!row.unit;
   case 'candidate':return !!row.candidateUnit&&!row.alternateUnit&&(!row.unit||row.unit===row.candidateUnit);
@@ -63,6 +64,10 @@ export function deskLinePrice(input:Pick<IeSourceInput,'bom'|'rfq'>,row:DeskMate
  const bom=input.bom;
  if((bom?.mode==='pair'||bom?.mode==='library')&&row.pick==='skip')return {price:0,picked:'skip',vendor:'不计入'};
  if(quote)return {price:quote.net,picked:'rfq',vendor:''};
+ // 配件固定价按未税单价使用，未取得 A/B 报价时不能重复除税。
+ if(row.priceBasis==='standard'&&edit?.basePrice===undefined&&
+   (bom?.mode!=='pair'||row.pick==='manual'||(!row.pick||row.pick==='high'||row.pick==='low')&&row.bidA==null&&row.bidB==null))
+  return {price:row.basePrice,picked:'standard',vendor:'配件清单固定价'};
  if(bom?.mode==='pair'){
   // 手调和价格库写入的是未税价。未启用的历史回填仍按原 A/B 选择，不能作为手调价。
   const auto=edit?.basePrice!==undefined&&!edit.offer&&input.rfq?.applied.find(a=>a.id===row.id&&a.price===edit.basePrice);

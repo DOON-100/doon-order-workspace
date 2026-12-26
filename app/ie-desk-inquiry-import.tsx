@@ -2,6 +2,8 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
+import {setStandardPrice} from '@/lib/ie-desk-inquiry-edit';
+import {bomKey} from '@/lib/ie-production-bom';
 import {appendInquiry,inquiryCandidates,reviewCandidates,type InquiryCandidate} from '@/lib/ie-desk-inquiry-import';
 import {editableBom,type DeskMaterial} from '@/lib/ie-desk-materials';
 import type {IncomingMaterial} from '@/lib/ie-desk-bom-io';
@@ -64,6 +66,7 @@ export function useInquiryImport(editor:DeskEditorProps,state:ReturnType<typeof 
    if(i!==index)return item;
    const row={...item.row,...values};
    if(values.unit!==undefined)row.unitStatus=row.unit.trim()?'confirmed':'unknown';
+   setStandardPrice(row,catalog?.standards.find(m=>bomKey(m.name)===bomKey(row.name)));
    return {...item,row,route:{...item.route,unit:row.unit}};
   }));
  }

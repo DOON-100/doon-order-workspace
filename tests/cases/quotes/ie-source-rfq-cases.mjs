@@ -289,6 +289,38 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   assert.equal(found.phone,undefined);assert.equal(list.canManage,false);
   const admin=await ok('ie-supplier-directory');
   assert.equal(admin.items.find(item=>item.id===partner.id).phone,master.phone);
+  const archive={kind:'kingdee_supplier_catalog',accountId:'synthetic-rfq',instanceId:'synthetic-instance',
+   clientId:'synthetic-client',phone:'private-phone',taxRate:'13',groupName:'private-group'};
+  const add=(code,name,extra={})=>rawInsert({...archive,id:'rfq-name-'+code,sourceId:'private-'+code,code,name,...extra});
+  add('A1','合成 存档甲');add('A2','合成存档甲');add('A3','合成 询价供应商');add('A4',master.quoteAlias);
+  add('A5','其他账套',{accountId:'other'});add('A6','其他实例',{instanceId:'other'});add('A7','其他应用',{clientId:'other'});
+  add('A8','停用档案',{active:false});add('A9','待核查档案');
+  rawInsert({id:'rfq-name-issue',kind:'kingdee_supplier_catalog_issue',accountId:archive.accountId,code:'A9',previousCode:'OLD'});
+  const withArchive=async test=>{
+   const env=globalThis.__ieSuiteEnv||globalThis.__testEnv,fetch=globalThis.fetch;
+   const config={DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_ACCOUNT_ID:archive.accountId,DOON_KINGDEE_INSTANCE_ID:archive.instanceId,
+    DOON_KINGDEE_CLIENT_ID:archive.clientId,DOON_KINGDEE_CLIENT_SECRET:undefined};
+   const saved={...env},calls=[];
+   try{
+    Object.assign(env,config);
+    globalThis.fetch=async()=>{calls.push(true);throw Error('报价供应商名称不应外连');};
+    await test(env);
+    assert.equal(calls.length,0);
+   }finally{
+    globalThis.fetch=fetch;
+    for(const key of Object.keys(config))if(key in saved)env[key]=saved[key];else delete env[key];
+   }
+  };
+  await withArchive(async env=>{
+   const before=rawRecords().length;
+   assert.deepEqual(await ok('ie-supplier-directory',undefined,engineer),{...list,names:[...list.names,'合成 存档甲']});
+   assert.deepEqual(await ok('ie-supplier-directory'),{...admin,names:[...admin.names,'合成 存档甲']});
+   assert.equal((await call('ie-supplier-directory',undefined,engineer,'GET',{'X-Workspace-Team':'unavailable'})).status,403);
+   assert.equal((await call('kingdee-supplier-catalog',undefined,engineer)).status,403);
+   delete env.DOON_KINGDEE_ACCOUNT_ID;
+   assert.deepEqual(await ok('ie-supplier-directory',undefined,engineer),list);
+   assert.equal(rawRecords().length,before);
+  });
   const header=['供应商','供应商编号','物料编码','配件名称','规格','单位','单价','含税率%','汇率','币种','模具费','适用客户','起订量','生效日期','有效期至','备注'];
   const first=[master.quoteAlias,master.quoteCode,'000001','合成件','规格一','件',11.3,13,7,'USD',0,customer.customerCode,20,'2026/1/1','2099-01-01','说明'];
   const asRow=(code,price,tax,fx,client)=>[...first.slice(0,2),code,...first.slice(3,6),price,tax,fx,'USD',5,client];
@@ -354,6 +386,11 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   assert.equal(rfqCatalogTools(adopted,[{...originalPrice,version:2,toolPrice:18}]).pending,1);
   const pending=await upload(Buffer.from([header,asRow('000008',1,13,7,'')].map(row=>row.join(',')).join('\n')),'late.csv');
   await ok('supplier-save',{...master,id:partner.id,version:partner.version,active:false});
+  await withArchive(async()=>{
+   const {names}=await ok('ie-supplier-directory',undefined,engineer);
+   assert.deepEqual(names,[...list.names.filter(name=>name!==master.name),'合成 存档甲']);
+  });
+  pass('报价候选合并中台有效主档与已存当前账套名称，同名一次，停用、冲突和越权排除，不外连也不更新档案');
   assert.equal((await call('ie-quote-catalog-import-commit',{id:pending.id,selected:[1]},engineer)).status,409);
   const expiredBid=applyRfqSheet(source,third.input,{...manual,vendor:master.name,vendorCode:master.quoteCode});
   assert.equal((await call(save,{input:expiredBid,basisKey,draftVersion:3},engineer)).status,400);

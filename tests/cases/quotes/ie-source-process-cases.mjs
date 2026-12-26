@@ -92,7 +92,7 @@ async function testDeskBomImport(pass){
   'export * from "./lib/ie-desk-quote-output";','export * from "./lib/ie-desk-bom-io";','export * from "./lib/ie-process-workbook";',
   'export * from "./lib/ie-process-settings";','export * from "./lib/ie-source-process";','export * from "./lib/ie-desk-parts-io";'
  ].join('\n'),resolveDir:process.cwd()},write:false,bundle:true,format:'esm',platform:'browser',target:'es2022'});
- const {inquiryCandidates,reviewCandidates,appendInquiry,writeQuoteWorkbook,readBomFile,readProcessList,readPartsSheets,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
+ const {inquiryCandidates,reviewCandidates,appendInquiry,writeQuoteWorkbook,readBomFile,readProcessList,readPartsSheets,partsWorkbook,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
   'data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
  await testDeskQuoteFiles(writeQuoteWorkbook,pass);
  const catalog={standards:[{name:'合成材料甲',unit:'支'},{name:'合成材料乙',unit:'个'}]};
@@ -193,6 +193,23 @@ async function testDeskBomImport(pass){
  assert.throws(()=>partList(lines+'\n公式,ABC,=8,,,\n'),/公式/);
  assert.throws(()=>readPartsSheets('清单.xlsx',workbook(true),[]),/公式/);
  pass('清单支持 TSV、XLSX 选表，配件按编码或名称合并，保留选填项与前导零，拦截重复冲突和公式');
+ const fixed={...standard,fixedPrice:0.123456};
+ const priced=partsWorkbook([fixed,{...standard,name:'明确零价',code:'T-2',fixedPrice:0},{...standard,name:'无价格',code:'T-3'}]);
+ priced.Sheets['配件清单'].H2.z='0.00';
+ const [prices]=readPartsSheets('固定价.xlsx',XLSX.write(priced,{type:'buffer',bookType:'xlsx'}),[]);
+ assert.deepEqual(prices.issues,[]);
+ assert.deepEqual(prices.next.map(row=>row.fixedPrice),[0.123456,0,undefined]);
+ const importPrice=(title,value)=>readPartsSheets('清单.csv',new TextEncoder().encode(
+  '配件名称,字母简称,单位,'+title+'\n合成零件,abc,副,'+value),[fixed])[0];
+ for(const title of ['固定价格','旧清单无此列'])assert.equal(importPrice(title,'').same,1);
+ for(const invalid of ['1.2345678','-1','0x10','1e3','1000000001','NaN'])
+  assert.match(importPrice('固定价格',invalid).issues[0],/固定价格/);
+ assert.match(importPrice('固定价格（含税）','1').issues[0],/税别/);
+ const zero=importPrice('固定价格','0');
+ assert.equal(zero.updated,1);
+ assert.equal(zero.next[0].fixedPrice,0);
+ assert.equal(zero.changes[0].before.fixedPrice,fixed.fixedPrice);
+ pass('配件固定价格保留 Excel 数值原精度，旧表及空单元格不清价，允许零价，拒绝非法价格和含税列');
  assert.throws(()=>list('difficulty',grade+'\na,重复,1.5'),/重复/);
  assert.throws(()=>list('fixed','费用项目,金额\n挂 具,1'),/不完整/);
  const [condition]=list('condition','供应商,电镀条件,加价率 %\n测试供方,测试条件,25%');
@@ -212,6 +229,64 @@ async function testDeskBomImport(pass){
  assert.ok(approval({...part,vendor:'其他供方'}).some(s=>s.includes('供应商')));
  assert.ok(approval({...part,price:1.13}).some(s=>s.includes('含税')));
  pass('工序清单导入核对档位及挂具重复项，电镀含税价按条件折算，按款询价不回写通用价，审批拦截供应商和税价冲突');
+}
+
+async function testLaborTemplates({rawRecords,rawInsert,rawUpdate,ok,call,pass,source,another,customer,actor,approver,other,basisKey}){
+ const action='ie-process-settings-save',url=id=>'ie-process-settings?id='+id+'&laborTemplates=1';
+ const list=(id=source.id,user=actor)=>ok(url(id),undefined,user);
+ const unchanged=()=>rawRecords().filter(row=>['ie_quote_source_draft','ie_process_settings','ie_process_revision','ie_plate_review'].includes(row.kind));
+ const before=unchanged();
+ const row={id:'labor-1',name:'合成工序',remark:'难度说明',price:1.005,factor:1.5,grade:'T',quantity:2};
+ const input={action:'laborTemplate',id:source.id,basisKey,version:0,name:'合成 A',description:'合成工艺说明',rows:[row,{...row,id:'labor-2',price:0}]};
+ assert.deepEqual(await list(),{canEdit:true,items:[]});
+ assert.equal((await call(url(source.id),undefined,other)).status,403);
+ assert.equal((await call(url('missing'),undefined,actor)).status,403);
+ assert.equal((await call(url(source.id),undefined,actor,'GET',{'X-Workspace-Team':'missing'})).status,403);
+ assert.equal((await call(action,input,actor,'POST',{'X-Workspace-Team':'missing'})).status,403);
+ assert.equal((await call(action,{...input,basisKey:'0'.repeat(64)},actor)).status,409);
+ const approvalBasis=(await ok('ie-quote-sources?id='+source.id,undefined,approver)).basisKey;
+ assert.equal((await call(action,{...input,basisKey:approvalBasis},approver)).status,403);
+ for(const bad of [{name:' '},{rows:[]},{rows:[row,row]},{manual:true},{attachments:[]},{customerAccountId:customer.id},
+  ...[{name:''},{price:null},{price:1.0000001},{quantity:0},{factor:null},{vendor:'不应保存'},{amount:100}].map(edit=>({rows:[{...row,...edit}]}))]){
+  assert.equal((await call(action,{...input,...bad},actor)).status,400);
+ }
+ const created=await ok(action,input,actor),[item]=created.items;
+ assert.deepEqual(item,{id:item.id,name:input.name,description:input.description,rows:input.rows,version:1,canManage:true,customerCode:customer.customerCode});
+ assert.deepEqual(await ok(action,input,actor),created);
+ assert.deepEqual(await list(another.id),created);
+ assert.deepEqual(await list(source.id,approver),{canEdit:false,items:[{...item,canManage:false}]});
+ assert.equal((await call(action,{...input,name:'合成ａ'},actor)).status,409);
+ const edit={...input,templateId:item.id,version:1,rows:[{...row,price:1.5}]};
+ const updated=await ok(action,edit,actor);
+ assert.deepEqual(updated.items,[{...item,version:2,rows:edit.rows}]);
+ assert.deepEqual(await ok(action,edit,actor),updated);
+ assert.equal((await call(action,{...edit,description:'旧版本'},actor)).status,409);
+
+ const account={...customer,id:'synthetic-labor-account',customerCode:'SYN-LAB',customer:'合成模板客户'};
+ const second=sourceFixture(account,{id:'synthetic-labor-source'});
+ rawInsert(account);rawInsert(second);
+ const foreign={id:second.id,basisKey:(await ok('ie-quote-sources?id='+second.id,undefined,actor)).basisKey};
+ assert.deepEqual((await list(second.id)).items,[{...updated.items[0],canManage:false}]);
+ const remove={action:'laborTemplate',id:source.id,basisKey,templateId:item.id,version:2,remove:true};
+ assert.equal((await call(action,{...edit,...foreign,version:2},actor)).status,403);
+ assert.equal((await call(action,{...remove,...foreign},actor)).status,403);
+ const copy=await ok(action,{...input,...foreign},actor);
+ assert.equal(copy.items.length,2);
+ const own=copy.items.find(template=>template.canManage);
+ assert.notEqual(own.id,item.id);
+ rawUpdate({...account,active:false});
+ assert.deepEqual(await list(),updated);
+ assert.equal((await call(url(second.id),undefined,actor)).status,403);
+ assert.equal((await call(action,{...remove,templateId:own.id,version:1},actor)).status,403);
+ assert.deepEqual(await ok(action,remove,actor),{canEdit:true,items:[]});
+ assert.deepEqual(await ok(action,remove,actor),{canEdit:true,items:[]});
+ assert.equal((await call(action,{...edit,version:3},actor)).status,409);
+ const rows=rawRecords();
+ assert.equal(rows.find(record=>record.id===item.id).deleted,true);
+ assert.equal(rows.filter(record=>record.kind==='ie_labor_template_revision'&&record.templateId===item.id).length,3);
+ assert.equal(rows.filter(record=>record.kind==='audit'&&record.targetId===item.id).length,3);
+ assert.deepEqual(unchanged(),before);
+ pass('直接人工模板仅保存完整明细，跨报价套用、按客户和角色限制维护，停用客户不可见，覆盖与软删除可重试且不改报价或工序设置');
 }
 
 export async function testIeSourceProcesses({rawRecords,rawInsert,rawUpdate,ok,call,pass,files}){
@@ -385,6 +460,7 @@ export async function testIeSourceProcesses({rawRecords,rawInsert,rawUpdate,ok,c
  assert.equal((await call(download,undefined,other)).status,403);
  const another=sourceFixture(customer,{id:'synthetic-other-desk-file-source',color:'C02',sourceFilename:''});
  rawInsert(another);
+ await testLaborTemplates({rawRecords,rawInsert,rawUpdate,ok,call,pass,source,another,customer,actor,approver,other,basisKey});
  const nextSettings='ie-process-settings?id='+another.id;
  assert.deepEqual((await ok(nextSettings,undefined,actor)).inheritedCatalog,data);
  assert.ok((await ok(nextSettings+'&history=1',undefined,actor)).some(r=>r.kind==='labor'&&r.row.name==='测试工序'));
@@ -411,11 +487,11 @@ export async function testIeSourceProcesses({rawRecords,rawInsert,rawUpdate,ok,c
  assert.equal(rawRecords().find(r=>r.id===drawing.id).removed,true);
  assert.ok(files.has(key));
  pass('报价工作台 CAD 与电镀凭证校验原件、去重、下载和版本移除，禁止跨款色访问和越权操作');
- await testDeskStandards({ok,call,actor,rawRecords,pass});
+ await testDeskStandards({ok,call,actor,rawRecords,rawUpdate,pass});
  await testDeskBomImport(pass);
 }
 
-async function testDeskStandards({ok,call,actor,rawRecords,pass}){
+async function testDeskStandards({ok,call,actor,rawRecords,rawUpdate,pass}){
  const plansApi='ie-desk-catalog';
  const standard={name:'合成测试配件',abbr:'abc',code:'t-1',unit:'支',slot:'pack',launch:'合成计划'};
  const partsRequest={standards:[standard],version:0};
@@ -430,7 +506,26 @@ async function testDeskStandards({ok,call,actor,rawRecords,pass}){
  assert.equal((await call(plansApi,{version:full.version,catalog:standalone.catalog})).status,400);
  for(const standards of [[standard,{...standard,name:'乙'}],[{...standard,unit:'待补'}],[{...standard,abbr:'A1'}]])
   assert.equal((await call(plansApi,{version:full.version,standards})).status,400);
- const removed=await ok(plansApi,{version:full.version,standards:[]});
+ const partPrice=(version,fixedPrice)=>({version,standards:[{...standard,fixedPrice}]});
+ for(const invalid of [-1,1.0000001,1e10,'1',true])
+  assert.equal((await call(plansApi,partPrice(full.version,invalid))).status,400);
+ assert.equal((await call(plansApi,partPrice(full.version,1),actor)).status,403);
+ const priced=await ok(plansApi,partPrice(full.version,0.123456));
+ assert.equal((await ok(plansApi,undefined,actor)).catalog.standards[0].fixedPrice,0.123456);
+ assert.equal((await ok(plansApi,{version:priced.version,catalog:full.catalog})).version,priced.version);
+ const legacy=await ok(plansApi,{version:priced.version,standards:[{...standard,launch:'更新计划'}]});
+ assert.equal(legacy.catalog.standards[0].fixedPrice,0.123456);
+ const free=await ok(plansApi,partPrice(legacy.version,0));
+ assert.equal(free.catalog.standards[0].fixedPrice,0);
+ const clear=await ok(plansApi,partPrice(free.version,null));
+ assert.equal(clear.catalog.standards[0].fixedPrice,null);
+ const existing=rawRecords().find(r=>r.kind==='ie_desk_catalog');
+ const incomplete={...existing.catalog.standards[0],abbr:'',unit:'待补'};
+ rawUpdate({...existing,catalog:{...existing.catalog,standards:[incomplete]}});
+ const onlyPrice=await ok(plansApi,{version:clear.version,standards:[{...incomplete,fixedPrice:1.5}]});
+ assert.deepEqual(onlyPrice.catalog.standards,[{...incomplete,fixedPrice:1.5}]);
+ pass('配件清单可保存、调整及清空固定价格，旧客户端保留原价，旧表待补项允许只改价格，权限与数值校验生效');
+ const removed=await ok(plansApi,{version:onlyPrice.version,standards:[]});
  assert.deepEqual(removed.catalog,{...full.catalog,standards:[]});
  assert.deepEqual((await ok(plansApi,undefined,actor)).catalog,removed.catalog);
  assert(rawRecords().some(r=>r.kind==='ie_desk_catalog_revision'&&r.version===full.version&&r.catalog.standards.length===1));

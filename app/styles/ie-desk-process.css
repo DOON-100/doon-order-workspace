@@ -19,6 +19,14 @@
 .ie-desk-process-options small {display:block;color:var(--text-2)}
 .ie-desk-process-options p {padding:20px;text-align:center;color:var(--text-2)}
 .ie-desk.desk-dialog.desk-process-manager {width:min(1040px,94vw)}
+.ie-desk .desk-labor-library {display:grid;grid-template-columns:minmax(210px,28%) minmax(0,1fr);align-items:start;gap:16px}
+.ie-desk .desk-labor-library .stack {min-width:0}
+.ie-desk .desk-labor-library .ie-desk-process-options button {white-space:normal}
+.ie-desk .desk-labor-library strong {white-space:nowrap}
+@media(max-width:720px){
+ .ie-desk .desk-labor-library {grid-template-columns:minmax(0,1fr)}
+ .ie-desk .desk-labor-library .ie-desk-process-options {max-height:22dvh}
+}
 .ie-desk .desk-process-manager :is(td,th),.ie-desk.desk-process-manager :is(td,th) {padding:8px 12px;white-space:nowrap}
 .ie-desk.desk-process-manager .scroll {overflow:auto;max-height:46dvh}
 .ie-desk.desk-process-manager .btnrow input[type=search] {width:min(250px,100%)}

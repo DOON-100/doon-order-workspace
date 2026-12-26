@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 
 export async function checkDeskProcess({page,button,pass,capture}){
  const grid=page.locator('.desk-process');
- const go=tab=>button(page.locator('.desk-tabs'),tab).click();
+ const form=page.getByRole('dialog');
+ const go=async tab=>{
+  await button(page.locator('.desk-tabs'),tab).click();
+  if(['外发工序','固定成本','电镀'].includes(tab)){
+   assert.equal(await page.getByRole('button',{name:/^(存为模板|模板库)$/}).count(),0,tab+'不应提供直接人工模板');
+  }
+ };
  await page.getByLabel('自动保存',{exact:true}).uncheck();
  async function fill(key,value){
   const cell=grid.locator('td[data-field="'+key+'"]').first();
@@ -34,13 +40,55 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await fill('price','2.51');
  await fill('factor','1.5');
  await fill('quantity','2');
- await page.getByLabel('生产工艺及难点说明',{exact:true}).fill('核对左右对称与安装精度');
+ const description=page.getByLabel('生产工艺及难点说明',{exact:true});
+ await description.fill('核对左右对称与安装精度');
  await grid.getByText('¥7.53',{exact:true}).first().waitFor();
+ const templateName='合成左右装配模板';
+ await button(page,'存为模板').click();
+ await form.getByLabel('模板名称',{exact:true}).fill(templateName);
+ const [savedTemplate]=await Promise.all([
+  page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/workspace/ie-process-settings-save'),
+  button(form,'保存模板').click()
+ ]);
+ assert.ok(savedTemplate.ok());
+ await form.waitFor({state:'hidden'});
  await page.getByLabel('人工费 / 副',{exact:true}).fill('9');
  await fill('quantity','3');
  await grid.getByText(/已手动核定.*9\.00/).waitFor();
+ await description.fill('临时工艺说明');
+ await fill('remark','临时备注');
+ const preview=async()=>{
+  await button(page,'模板库').click();
+  const match=button(form,templateName),search=form.getByLabel('搜索模板',{exact:true});
+  await match.waitFor();
+  await search.fill('无此合成模板');
+  await match.waitFor({state:'hidden'});
+  await search.fill('左右装配');
+  await match.click();
+  await form.getByText('合成装配',{exact:true}).waitFor();
+ };
+ await preview();
+ await capture(page,'desk-labor-templates');
+ await button(form,'取消').click();
+ await form.waitFor({state:'hidden'});
+ assert.equal(await description.inputValue(),'临时工艺说明');
+ assert.equal(await grid.locator('td[data-field="remark"] input').first().inputValue(),'临时备注');
+ await grid.getByText(/已手动核定.*9\.00/).waitFor();
  await button(grid,'按明细合计').click();
  await grid.getByText('¥11.30',{exact:true}).first().waitFor();
+ await page.getByLabel('人工费 / 副',{exact:true}).fill('9');
+ await button(grid,'新增一行').click();
+ assert.equal(await grid.locator('td[data-field="quantity"]').count(),2);
+ await preview();
+ await button(form,'确认载入').click();
+ await form.waitFor({state:'hidden'});
+ await grid.getByText(/按明细计入.*7\.53/).waitFor();
+ assert.equal(await grid.locator('td[data-field="quantity"]').count(),1);
+ assert.equal(await grid.locator('td[data-field="quantity"] input').inputValue(),'2');
+ assert.equal(await grid.locator('td[data-field="remark"] input').inputValue(),'按左右两次装配');
+ assert.equal(await description.inputValue(),'核对左右对称与安装精度');
+ await fill('quantity','3');
+ await grid.getByText(/按明细计入.*11\.30/).waitFor();
  await page.locator('.desk-feedback button.primary:enabled').waitFor();
  await page.locator('.desk-tabs').evaluate(node=>node.scrollIntoView({block:'start'}));
  await capture(page,'desk-process');
@@ -74,7 +122,9 @@ export async function checkDeskProcess({page,button,pass,capture}){
  assert.equal(stored.input.fees.outsourcing,1.4);
  assert.equal(stored.input.fees.fixed,1.05);
  assert.equal(stored.input.fees.plating,2.246);
- assert.equal(stored.input.processes.labor.rows[0].quantity,3);
+ const [labor]=stored.input.processes.labor.rows;
+ assert.deepEqual([labor.name,labor.price,labor.factor,labor.quantity,labor.remark],['合成装配',2.51,1.5,3,'按左右两次装配']);
+ pass('直接人工模板可命名保存、检索预览、取消或整表载入，载入后恢复工艺说明和备注，按明细重新计价并可继续修改。');
  assert.equal(stored.trial.amounts.plating,2.246);
  assert.equal(stored.initial.input.fees.labor,3);
  await go('直接人工');
@@ -82,7 +132,6 @@ export async function checkDeskProcess({page,button,pass,capture}){
  assert.equal(await page.getByLabel('生产工艺及难点说明',{exact:true}).inputValue(),'核对左右对称与安装精度');
  pass('工序明细从空态新增，难度与次数联动，手动合计可切回自动，四类明细保存核对通过。');
  await button(grid,'新增难度系数').click();
- const form=page.getByRole('dialog');
  await form.getByLabel('编号',{exact:true}).fill('SYN-G');
  await form.getByLabel('难度等级',{exact:true}).fill('测试难度');
  await form.getByLabel('难度系数',{exact:true}).fill('1.75');

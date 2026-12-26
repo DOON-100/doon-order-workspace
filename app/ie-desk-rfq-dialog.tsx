@@ -4,7 +4,7 @@ import {useEffect,useId,useMemo,useState} from 'react';
 import {Check} from 'lucide-react';
 import {DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {
- applyRfqSheet,mapRfqSibling,rfqKey,rfqNet,rfqVendorKey,rfqVendorLabel,
+ applyRfqSheet,mapRfqSibling,rfqKey,rfqNet,rfqVendorKey,
  type RfqItem,type RfqMaterial,type RfqSheet
 } from '@/lib/ie-source-rfq';
 import type {RfqPreview} from '@/lib/ie-source-rfq-workbook';
@@ -128,9 +128,9 @@ export function RfqReview(props:ReviewProps){
  const [also,setAlso]=useState('');
  const listId=useId(),identity={vendor:vendor.trim(),vendorCode:vendorCode.trim()};
  const matches=options.filter(v=>rfqKey(v.vendor)===rfqKey(vendor)||vendorCode&&rfqKey(v.vendorCode)===rfqKey(vendorCode));
- const exact=matches.find(v=>rfqKey(v.vendor)===rfqKey(vendor)&&rfqKey(v.vendorCode)===rfqKey(vendorCode));
+ const exact=matches.find(v=>rfqKey(v.vendor)===rfqKey(vendor)&&(!v.vendorCode||rfqKey(v.vendorCode)===rfqKey(vendorCode)));
  const changed=rfqKey(sheet.vendor)!==rfqKey(vendor)||rfqKey(sheet.vendorCode)!==rfqKey(vendorCode);
- const checkVendor=!!file&&(changed||!exact);
+ const checkVendor=!!file&&(changed||!exact||exact.nameOnly);
  const replacing=sheets.some(s=>rfqVendorKey(s)===rfqVendorKey(identity));
  const priced=items.filter(item=>item.price!==null);
  const invalid=priced.filter(item=>item.tax===null&&tax===null).length;
@@ -143,8 +143,7 @@ export function RfqReview(props:ReviewProps){
  const selected=targets.length>0&&also===selection;
 
  function choose(text:string){
-  const candidates=options.filter(v=>[v.vendor,v.vendorCode,v.alias,rfqVendorLabel(v)].some(s=>s&&rfqKey(s)===rfqKey(text)));
-  const match=candidates.length===1?candidates[0]:null;
+  const match=options.find(v=>rfqKey(v.vendor)===rfqKey(text));
   setVendor(match?.vendor??text);setVendorCode(match?.vendorCode??'');setTax(match?.tax??null);
   setVerified(false);setAlso('');setError('');
  }
@@ -153,7 +152,7 @@ export function RfqReview(props:ReviewProps){
   if(!identity.vendor)return setError('请填写供应商名称。');
   if(props.suppliers.some(s=>!s.active&&(rfqVendorKey(s)===rfqVendorKey(identity)||rfqKey(s.vendor)===rfqKey(identity.vendor))))
    return setError('该供应商已停用，请核对供应商档案。');
-  if(matches.length&&!exact)return setError('供应商名称和编号不一致，请按档案选择。');
+  if(matches.length&&!exact)return setError('请重新选择与回价对应的供应商名称。');
   if(checkVendor&&!verified)return setError('请核实供应商信息。');
   if(missing&&!confirmed)return setError('请确认缺失的款号或 BOM 单位。');
   if(!priced.length)return setError('至少需要一个有效单价，空白不作为零价。');
@@ -178,15 +177,12 @@ export function RfqReview(props:ReviewProps){
   <fieldset className="desk-edit stack" disabled={saving}>
    <div className="grid2">
     <div>
-     <Field label="供应商编号及名称">
-      <Input aria-label="供应商编号及名称" list={listId} autoComplete="off" placeholder="输入编号、全称或简称检索" value={vendor}
+     <Field label="供应商名称">
+      <Input aria-label="供应商名称" list={listId} autoComplete="off" placeholder="搜索或填写供应商名称" value={vendor}
        maxLength={240} onChange={e=>choose(e.target.value)}/>
-      <datalist id={listId}>{options.map(row=><option key={rfqVendorKey(row)} value={rfqVendorLabel(row)} label={row.alias||row.vendor}/>)}</datalist>
+      <datalist id={listId}>{options.map(row=><option key={row.vendor} value={row.vendor}/>)}</datalist>
      </Field>
-     {exact?<small className="green">✓ {rfqVendorLabel(exact)}</small>:
-      <Field label="供应商编号（可选）"><Input aria-label="供应商编号（可选）" maxLength={120} value={vendorCode}
-       onChange={e=>{setVendorCode(e.target.value);setVerified(false);setAlso('');}}/></Field>}
-     {file&&rfqVendorLabel(sheet)&&<small className="hint">原表　{rfqVendorLabel(sheet)}</small>}
+     {file&&sheet.vendor&&<small className="hint">原表　{sheet.vendor}</small>}
     </div>
     <div>
      <Field label="整表税别 · 仅补空白">

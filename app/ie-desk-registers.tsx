@@ -7,7 +7,7 @@ import {Dialog,DialogContent} from '@/components/ui/dialog';
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
 import type {IeSourceDetail,IeSourceInput,IeSourceSummary} from '@/lib/ie-quote-source';
-import {materialPriceChoices,rfqCatalogTools} from '@/lib/ie-source-rfq';
+import {materialPriceChoices,rfqCatalogTools,rfqKey} from '@/lib/ie-source-rfq';
 import {ieCostSum} from '@/lib/ie-quote-calculation';
 import {convertedPrice,normalizeOfferCode} from '@/lib/ie-supplier-lookup';
 import {getBusinessTeamScope} from './business-team-client';
@@ -386,16 +386,15 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
  const supplierDirectory=useSupplierDirectory();
  const directoryRows=useMemo(()=>supplierChoices(offers.map(row=>row.item),[],supplierDirectory.value??undefined),[offers,supplierDirectory.value]);
  const vendors=useMemo(()=>{
-  const names=distinct(offers.map(r=>r.item.supplier||''));
-  const labels=new Map(names.map(name=>[name,new Set([name])]));
-  for(const {item} of offers)if(item.supplier&&item.supplierCode)labels.get(item.supplier)?.add(item.supplierCode);
-  for(const row of directoryRows)if(row.alias)labels.get(row.vendor)?.add(row.alias);
-  return [...labels].map(([name,terms])=>({name,label:[...terms].join(' · ')}));
- },[offers,directoryRows]);
+  const names=new Map<string,string>();
+  for(const {item} of offers)if(item.supplier)names.set(rfqKey(item.supplier),item.supplier.trim());
+  return distinct([...names.values()]);
+ },[offers]);
  const source=sources.find(s=>s.id===currentId);
  const filtered=useMemo(()=>{
   const terms=norm(query).split(/\s+/).filter(Boolean);
-  return offers.filter(r=>(!supplier||r.item.supplier===supplier)&&(!state||r.state===state)&&
+  const name=rfqKey(supplier);
+  return offers.filter(r=>(!name||rfqKey(r.item.supplier||'')===name)&&(!state||r.state===state)&&
    (!scope||!r.item.customerAccountId||scope===r.item.customerAccountId)&&
    terms.every(term=>r.search.includes(term)||r.code.includes(normalizeOfferCode(term))));
  },[offers,supplier,state,scope,query]);
@@ -440,7 +439,8 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
       <input className="desk-offer-search" type="search" aria-label="搜索供应商报价" placeholder="搜索供应商、编码、品名或规格" value={query} onChange={e=>setQuery(e.target.value)}/>
       <ServiceSearchSelect aria-label="按供应商筛选" value={supplier} onChange={e=>setSupplier(e.target.value)}>
        <option value="">全部供应商</option>
-       {vendors.map(({name,label})=><option key={name} value={name}>{label}</option>)}
+       {supplier&&!vendors.includes(supplier)&&<option value={supplier}>{supplier}</option>}
+       {vendors.map(name=><option key={name} value={name}>{name}</option>)}
       </ServiceSearchSelect>
       <ServiceSearchSelect aria-label="适用范围" value={scope} onChange={e=>setScope(e.target.value)}>
        <option value="">全部适用范围</option>
@@ -479,7 +479,8 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
   <Dialog open={directory} onOpenChange={setDirectory}>
    <DialogContent className="ie-desk desk-dialog desk-rfq desk-page desk-rfq-wide">
     <DeskSupplierDirectory directory={supplierDirectory} options={directoryRows} label="查看报价" pick={({vendor})=>{
-     setSupplier(vendor);setQuery('');setScope('');setState('');model.clearFilters();setView('prices');setDirectory(false);
+     setSupplier(vendors.find(name=>rfqKey(name)===rfqKey(vendor))??vendor);
+     setQuery('');setScope('');setState('');model.clearFilters();setView('prices');setDirectory(false);
     }}/>
    </DialogContent>
   </Dialog>

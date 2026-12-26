@@ -1,4 +1,5 @@
 import {codeKey} from './ie-desk-dxf';
+import {setStandardPrice} from './ie-desk-inquiry-edit';
 import {clientId} from './client-id';
 import {certainUnit,type DeskCatalog} from './ie-desk-catalog';
 import {productionSlots,bomKey,slotTitle,type BomRouting} from './ie-production-bom';
@@ -11,6 +12,7 @@ export function planned(row:DeskMaterial,c:DeskCatalog,position='',given?:Incomi
  const ref=c.standards.find(m=>bomKey(m.name)===bomKey(row.name)&&(!row.materialCode||!m.code||bomKey(row.materialCode)===bomKey(m.code)));
  const unit=certainUnit(row.unit||(!given?.warning&&ref?.unit)||'');
  const line={...row,materialCode:row.materialCode||ref?.code||'',abbr:row.abbr||ref?.abbr||'',unit,unitStatus:unit?'confirmed' as const:'unknown' as const};
+ if(line.basePrice===null&&line.bidA==null&&line.bidB==null)setStandardPrice(line,ref);
  const route=routeFor(line);
  route.pos=position||line.specification;
  route.launch=given?.launch||ref?.launch||'';
@@ -24,9 +26,7 @@ export function planned(row:DeskMaterial,c:DeskCatalog,position='',given?:Incomi
 export function inquiryCandidates(incoming:IncomingMaterial[],catalog:DeskCatalog){
  const seen=new Map<string,InquiryCandidate>();
  for(const item of incoming){
-  const {line,route}=planned({...item.row,id:'part-'+clientId()},catalog,item.position,item);
-  // 仅追加询价资料，供应商价格必须走回价核对。
-  const row:DeskMaterial={...line,basePrice:null,coefficient:1,tool:null,bidA:null,bidB:null,pick:undefined};
+  const {line:row,route}=planned({...item.row,id:'part-'+clientId(),basePrice:null,coefficient:1,tool:null,bidA:null,bidB:null,pick:undefined},catalog,item.position,item);
   const key=row.materialCode?'code:'+codeKey(row.materialCode):JSON.stringify([row.name,row.specification,row.unit].map(bomKey));
   const prior=seen.get(key);
   if(!prior){seen.set(key,{row,route,warning:item.warning});continue;}
@@ -40,6 +40,7 @@ export function inquiryCandidates(incoming:IncomingMaterial[],catalog:DeskCatalo
   if(bomKey(previous.name)!==bomKey(row.name)||bomKey(previous.specification)!==bomKey(row.specification)){
    previous.name='';differences.push('名称或规格');
   }
+  if(!previous.unit||!previous.name)setStandardPrice(previous,undefined);
   if(prior.route.supply!==route.supply||prior.route.slot!==route.slot){
    prior.warning='供应方式或去向冲突，请在报价 BOM 里核对';prior.blocked=true;
   }
