@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import {strFromU8,unzipSync} from 'fflate';
 import * as XLSX from 'xlsx';
+
+function readInquiry(bytes,vendor,logo){
+ const files=unzipSync(bytes);
+ assert.ok(logo.equals(files['xl/media/doon.jpg']),'询价单应嵌入中台原版 LOGO');
+ assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/<drawing\b/);
+ assert.match(strFromU8(files['xl/styles.xml']),/0071E3/i);
+ const book=XLSX.read(bytes,{type:'buffer'});
+ assert.deepEqual(book.SheetNames,['配件询价单']);
+ const sheet=book.Sheets['配件询价单'];
+ const rows=XLSX.utils.sheet_to_json(sheet,{header:1,defval:''});
+ const header=rows.findIndex(row=>row.includes('款号')&&row.includes('物料名称')&&row.includes('单价'));
+ assert.ok(header>=0);
+ assert.doesNotMatch(JSON.stringify(rows),/询价行号|询价编号|供应商编号|供应商编码|SYN-V\d|"R1"/);
+ assert.equal(rows.slice(0,header).flat().filter(value=>value===vendor).length,1);
+ const data=rows[header+1],price=rows[header].indexOf('单价'),model=rows[header].indexOf('款号');
+ assert.equal(data[model],'DEMO-3102');
+ assert.deepEqual(data.slice(price,price+4),['','','','']);
+ assert.equal(rows.slice(header+1).filter(row=>row[model]==='DEMO-3102').length,1);
+ return {book,sheet,origin:{r:header+1,c:price},normalized:rows.map(row=>row.map(value=>value===vendor?'':value))};
+}
 
 export async function checkDeskRfq({page,button,pass,capture}){
  const table=name=>page.getByRole('table',{name,exact:true});
@@ -15,8 +36,9 @@ export async function checkDeskRfq({page,button,pass,capture}){
   await dialog.waitFor({state:'hidden'});
   return response.json();
  };
- const download=async scope=>{
+ const download=async (scope,suffix)=>{
   const [file]=await Promise.all([page.waitForEvent('download'),scope.click()]);
+  if(suffix)assert.ok(file.suggestedFilename().endsWith(suffix));
   return fs.readFile(await file.path());
  };
  const upload=async(name,buffer)=>{
@@ -40,30 +62,57 @@ export async function checkDeskRfq({page,button,pass,capture}){
  await candidate.waitFor();
  assert.equal(await candidate.getByRole('button',{name:/编辑/}).count(),0);
  await button(candidate,'预填询价单').click();
- const prefill=dialog.getByRole('combobox',{name:'预填供应商'});
- await prefill.waitFor();
- assert.equal(await prefill.inputValue(),'合成金蝶候选厂');
+ const nameA='合成配件甲厂',nameB='合成金蝶候选厂';
+ const prefill=dialog.getByLabel('搜索供应商名称',{exact:true});
+ const vendorBox=name=>dialog.getByRole('checkbox',{name,exact:true});
+ const chosen=dialog.getByLabel('已选供应商',{exact:true});
+ await vendorBox(nameB).waitFor();
+ assert.ok(await vendorBox(nameB).isChecked());
  await button(dialog,'取消').click();
  await button(page,'下载询价单').click();
+ await button(dialog,'下载通用询价单').waitFor();
  await prefill.fill('配件 甲厂');
- const matched=page.getByRole('option',{name:'合成配件甲厂',exact:true});
- await matched.waitFor();
- assert.equal(await page.getByRole('option',{name:/合成配件甲厂/}).count(),1);
- await prefill.press('Enter');
- assert.equal(await prefill.inputValue(),'合成配件甲厂');
- const template=await download(button(dialog,'下载 Excel')),book=XLSX.read(template,{type:'buffer'});
- const sheet=book.Sheets['配件询价单'];
- assert.equal(sheet.A4.v,'DEMO-3102');assert.equal(sheet.B4.v,'R1');
- assert.equal(sheet.H4.v,'合成配件甲厂');assert.equal(sheet.M4.v,'SYN-V0');
- assert.equal(sheet.I4.v,'');assert.equal(sheet.A5,undefined);
+ await vendorBox(nameA).waitFor();
+ assert.equal(await vendorBox(nameA).count(),1);
+ await vendorBox(nameA).press('Space');
+ await prefill.fill('无匹配供方001');
+ await dialog.getByText(/没有匹配的供应商/).waitFor();
+ assert.ok((await chosen.innerText()).includes(nameA));
+ await prefill.fill('金蝶候选');
+ const selectResults=vendorBox('全选筛选结果');
+ await selectResults.check();
+ assert.ok(await vendorBox(nameB).isChecked());
+ await selectResults.uncheck();
+ assert.ok((await chosen.innerText()).includes(nameA));
+ await selectResults.check();
+ await prefill.clear();
+ for(const name of [nameA,nameB]){
+  assert.ok(await vendorBox(name).isChecked());
+  assert.ok((await chosen.innerText()).includes(name));
+ }
+ await capture(page,'desk-rfq-download');
+ const archive=unzipSync(await download(button(dialog,'下载 ZIP'),'.zip'));
+ const logo=await fs.readFile('public/brand/doon-eyewear-manufacturing.jpg');
+ assert.equal(Object.keys(archive).length,2);
+ const [a,b]=[nameA,nameB].map(name=>{
+  const file=Object.keys(archive).find(f=>f.includes(name)&&f.endsWith('.xlsx'));
+  assert.ok(file&&!/[\\/]/.test(file),'每家供应商独立下载一份具名 Excel');
+  return readInquiry(archive[file],name,logo);
+ });
+ assert.deepEqual(a.normalized,b.normalized,'两家供应商的询价单应仅有供应商名称不同');
+ await button(page,'下载询价单').click();
+ await vendorBox(nameA).check();
+ const {book,sheet,origin}=readInquiry(await download(button(dialog,'下载 Excel'),'.xlsx'),nameA,logo);
+ pass('供应商库按名称预填、跨搜索多选、批量 ZIP 和单家 Excel，内嵌中台 LOGO，无询价行号及供应商编码');
  await upload('invalid.csv',Buffer.from('款号,名称,单价\nOTHER,配件,1'));
  await dialog.getByText(/款号与本款不同/).waitFor();
  await page.keyboard.press('Escape');
  await dialog.waitFor({state:'hidden'});
- XLSX.utils.sheet_add_aoa(sheet,[['合成配件甲厂',11.3,'是',0,'合成回价','SYN-V0']],{origin:'H4'});
+ XLSX.utils.sheet_add_aoa(sheet,[[11.3,'是',0,'合成回价']],{origin});
  const original=XLSX.write(book,{type:'buffer',bookType:'xlsx'});
  await upload('synthetic-rfq.xlsx',original);
  await dialog.getByText('核对供应商回价',{exact:true}).waitFor();
+ assert.equal(await dialog.getByLabel('供应商名称',{exact:true}).inputValue(),nameA);
  const verify=dialog.getByRole('checkbox',{name:/已核实本次回价/});
  if(await verify.count())await verify.check();
  await dialog.getByText('11.3000',{exact:true}).waitFor();

@@ -44,14 +44,40 @@ export function rfqMaterials(source:IeQuoteSource,input:IeSourceInput,excluded?:
  return deskSource(source,input).materials.map((m,index)=>{
   const edit=edits.get(m.id);
   return {id:m.id,index,name:m.name,code:edit?.offer?.code||m.materialCode||'',spec:m.specification,
+   position:input.bom?.routes[index]?.pos??'',
    unit:units.get(m.id)??(m.unitStatus==='confirmed'?m.unit:''),
    usage:edit?.usage===undefined?m.usage:edit.usage};
  }).filter(row=>!skipped.has(row.id)&&rfqCanAsk(row));
 }
 export type RfqMaterial=ReturnType<typeof rfqMaterials>[number];
 
-function materialKey(row:RfqMaterial){
- return JSON.stringify([normalizeOfferCode(row.code),rfqKey(row.name),rfqKey(row.spec),rfqKey(row.unit)]);
+// 下载前和回价时都在全款中查找。缺少编码或规格的行不能靠勾选范围或表格顺序消除歧义。
+export function rfqMatcher(materials:RfqMaterial[]){
+ const byLine=new Map(materials.map(m=>['R'+(m.index+1),[m]]));
+ const byCode=new Map<string,RfqMaterial[]>(),byName=new Map<string,RfqMaterial[]>();
+ function group(map:Map<string,RfqMaterial[]>,key:string,row:RfqMaterial){
+  const found=map.get(key);
+  if(found)found.push(row);
+  else map.set(key,[row]);
+ }
+ for(const material of materials){
+  group(byCode,normalizeOfferCode(material.code),material);
+  group(byName,rfqKey(material.name),material);
+ }
+ return ({name,code,spec,unit,position}:Partial<RfqMaterial>,line='')=>{
+  const label=rfqKey(name??''),sku=normalizeOfferCode(code??'');
+  const candidates=line?byLine.get(rfqKey(line)):code?byCode.get(sku):byName.get(label);
+  // 旧版行号表保留原先对空编码、空规格的严格校验。
+  return (candidates??[]).filter(m=>
+   (!name||rfqKey(m.name)===label)&&
+   (!(code||line&&code!==undefined)||normalizeOfferCode(m.code)===sku)&&
+   (!(spec||line&&spec!==undefined)||rfqKey(m.spec)===rfqKey(spec??''))&&
+   (!unit||rfqKey(m.unit)===rfqKey(unit))&&(!position||!!line||rfqKey(m.position)===rfqKey(position)));
+ };
+}
+
+function materialKey(row:RfqMaterial,includePosition=false){
+ return JSON.stringify([normalizeOfferCode(row.code),rfqKey(row.name),rfqKey(row.spec),rfqKey(row.unit),includePosition?rfqKey(row.position):'']);
 }
 
 export function rfqSelection(materials:RfqMaterial[],selected:readonly string[]){
@@ -59,13 +85,15 @@ export function rfqSelection(materials:RfqMaterial[],selected:readonly string[])
  if(!rows.length)throw Error('请先选择需要询价的配件。');
  if(rows.length!==ids.size)throw Error('询价配件已变化，请重新勾选。');
  const counts=new Map<string,number>();
+ const count=(key:string)=>counts.set(key,(counts.get(key)??0)+1);
  for(const row of materials){
-  const key=materialKey(row);
-  counts.set(key,(counts.get(key)??0)+1);
+  // 部位留空时回价只能按基础字段匹配，导出前也按该范围判重。
+  count(materialKey(row));
+  if(rfqKey(row.position))count(materialKey(row,true));
  }
  for(const row of rows){
   if(!row.name||!row.unit||!row.usage||row.usage<0)throw Error('请补齐所选行的名称、单位和用量，或取消该行勾选。');
-  if(counts.get(materialKey(row))!==1)throw Error('有重复配件，请核对物料编码、名称、规格和单位。');
+  if(counts.get(materialKey(row,true))!==1)throw Error('有重复配件，请核对物料编码、名称、规格、单位和使用部位。');
  }
  return rows;
 }

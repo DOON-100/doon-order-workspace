@@ -1,10 +1,9 @@
 import type * as XLSX from 'xlsx';
-import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
+import {unzipSync} from 'fflate';
 import {hasIeCostPrecision} from './ie-quote-calculation';
 import type {IeQuoteSource,IeSourceInput} from './ie-quote-source';
-import {normalizeOfferCode} from './ie-supplier-lookup';
 import {sha256Hex} from './sha256';
-import {rfqKey,rfqMaterials,rfqSelection,type RfqMaterial,type RfqItem,type RfqSheet} from './ie-source-rfq';
+import {rfqKey,rfqMatcher,rfqMaterials,rfqSelection,type RfqItem,type RfqSheet} from './ie-source-rfq';
 
 export const rfqFileLimit=10*1024*1024;
 const fields={
@@ -12,6 +11,7 @@ const fields={
  code:'配件编号|料号|物料编码|物料编号|编码|配件编码|材料编码|零件编号|物料代码|Code',
  name:'配件|名称|物料名称|品名|配件名称|材料名称|产品名称|物料描述|零件名称|Name',
  spec:'规格|规格说明|物料规格|规格型号|规格描述|规格尺寸',unit:'单位|计量单位|物料单位|价格单位|报价单位|配件单位|Unit',
+ position:'使用部位|安装部位|部位',
  vendor:'供应商|供应商名称|供应商全称|供应商简称|厂家|报价单位名称|报价供应商|Supplier|供方名称',
  vendorCode:'供应商编号|供应商编码|供应商代码|供方编号|供方编码|VendorCode|SupplierCode',
  price:'单价|报价|报价单价|单价元|配件单价|人民币单价|单价人民币|含税单价|未税单价|不含税单价|含税价|未税价|不含税价|单价含税|单价未税|单价不含税|单价CNY|Price|单价RMB',
@@ -80,38 +80,22 @@ function parseRows(rows:string[][],head:Header,source:IeQuoteSource,input:IeSour
  if(head.duplicate)throw Error('回价表出现多个'+fields[head.duplicate].split('|')[0]+'列，请每张表只保留一列。');
  const materials=rfqMaterials(source,input,excluded);
  const allowed=selected?new Set(selected):null;
- const pool=materials.filter(m=>!allowed||allowed.has(m.id));
- if(!pool.length)throw Error('请先选择需要询价的配件。');
- const byLine=new Map(pool.map(m=>['R'+(m.index+1),[m]]));
- const byCode=new Map<string,RfqMaterial[]>(),byName=new Map<string,RfqMaterial[]>();
- const group=(map:Map<string,RfqMaterial[]>,key:string,row:RfqMaterial)=>{
-  const found=map.get(key);
-  if(found)found.push(row);
-  else map.set(key,[row]);
- };
- for(const material of pool){
-  group(byCode,normalizeOfferCode(material.code),material);
-  group(byName,rfqKey(material.name),material);
- }
+ if(!materials.some(m=>!allowed||allowed.has(m.id)))throw Error('请先选择需要询价的配件。');
+ const match=rfqMatcher(materials);
  const {supplier,accept}=vendorHeader(rows.slice(0,head.i));
  const items:RfqItem[]=[],seen=new Set<string>(),errors:string[]=[];
  let missing=false;
  for(let j=head.i+1;j<rows.length;j++){
   const row=rows[j],get=(key:Field)=>row[head.map.get(key)??-1]??'';
-  const model=get('model'),name=get('name'),code=get('code'),unit=get('unit'),line=get('line'),spec=get('spec');
+  const model=get('model'),name=get('name'),code=get('code'),unit=get('unit'),line=get('line'),spec=get('spec'),position=get('position');
   if(/^(小计|合计|总计)$/.test(name||code||model)||!(name||code||line||get('price')||get('tool')))continue;
   try{
    if(!name&&!code)throw Error('缺少配件名称和编码。');
    if(model&&rfqKey(model)!==rfqKey(source.model))throw Error('款号与本款不同。');
    if(get('currency')&&!['CNY','RMB','人民币','元','¥'].includes(rfqKey(get('currency'))))throw Error('按款询价只接受人民币单价。');
    accept('vendor',get('vendor'));accept('vendorCode',get('vendorCode'));
-   const sku=normalizeOfferCode(code),label=rfqKey(name);
-   const candidates=line?byLine.get(rfqKey(line)):code?byCode.get(sku):byName.get(label);
-   const matches=(candidates??[]).filter(m=>
-    (!name||rfqKey(m.name)===label)&&
-    (!(code||line&&head.map.has('code'))||normalizeOfferCode(m.code)===sku)&&
-    (!(spec||line&&head.map.has('spec'))||rfqKey(m.spec)===rfqKey(spec))&&(!unit||rfqKey(unit)===rfqKey(m.unit)));
-   if(matches.length!==1)throw Error('无法唯一匹配，请核对勾选、行号、编码、名称、规格和单位。');
+   const matches=match({name,unit,position,code:head.map.has('code')?code:undefined,spec:head.map.has('spec')?spec:undefined},line);
+   if(matches.length!==1||allowed&&!allowed.has(matches[0].id))throw Error('无法唯一匹配，请核对勾选、编码、名称、规格、单位和使用部位。');
    const material=matches[0];
    if(seen.has(material.id))throw Error('配件重复，请核对物料编码。');
    const price=parseMoney(get('price')),tool=parseMoney(get('tool')),tax=parseTax(get('tax')),note=get('note');
@@ -217,25 +201,4 @@ export async function verifyRfqUpload(bytes:Uint8Array,filename:string,source:Ie
  if(taxes.size>1)throw Error('整表补填税别必须一致。');
 }
 
-export async function rfqTemplate(source:IeQuoteSource,input:IeSourceInput,selected:readonly string[],date:string,excluded?:readonly string[],
- vendor?:Pick<RfqSheet,'vendor'|'vendorCode'>){
- const rows=rfqSelection(rfqMaterials(source,input,excluded),selected);
- const xlsx=await import('xlsx'),book=xlsx.utils.book_new();
- const title='度昂眼镜    |    配件询价单    '+source.model+(source.drawingVersion?'    图纸版本 '+source.drawingVersion:'')+
-  (input.quantity?'    数量 '+input.quantity+' 副':'')+'    '+date;
- const instructions='请核对 H 列供应商和 M 列编号，填写 I 至 L 列。单价按原单位报人民币，是否含税填“是”或“否”，含税按 13% 处理。未报价留空，免模具费填 0。请保留原物料信息。';
- const spec=rows.some(row=>row.spec);
- const headers=['款号','询价行号','物料编码','物料名称','字母简称','用量 / 副','单位','供应商','单价','是否含税','模具费','供应商备注','供应商编号','使用部位'];
- if(spec)headers.push('规格');
- const line=(m:RfqMaterial)=>[source.model,'R'+(m.index+1),m.code,m.name,input.bom?.rows[m.index]?.abbr??'',m.usage,m.unit,
-  vendor?.vendor??'','','','','',vendor?.vendorCode??'',input.bom?.routes[m.index]?.pos??'',...(spec?[m.spec]:[])];
- const sheet=xlsx.utils.aoa_to_sheet([[title],[instructions],headers,...rows.map(line)]);
- sheet['!cols']=[18,13,20,26,16,13,23,26,16,15,16,27,18,18,20].slice(0,headers.length).map(wch=>({wch}));
- sheet['!merges']=[0,1].map(r=>({s:{r,c:0},e:{r,c:headers.length-1}}));
- sheet['!rows']=[34,33,32,...rows.map(()=>30)].map(hpt=>({hpt}));
- xlsx.utils.book_append_sheet(book,sheet,'配件询价单');
- const parts=unzipSync(new Uint8Array(xlsx.write(book,{type:'array',bookType:'xlsx'}))),key='xl/worksheets/sheet1.xml';
- const validation='<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="税别" error="请选择是或否" sqref="J4:J'+(rows.length+3)+'"><formula1>"是,否"</formula1></dataValidation></dataValidations>';
- parts[key]=strToU8(strFromU8(parts[key]).replace('</mergeCells>','</mergeCells>'+validation));
- return zipSync(parts);
-}
+export {rfqDownload} from './ie-source-rfq-export';

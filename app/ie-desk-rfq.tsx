@@ -9,7 +9,7 @@ import {
  applyRfqSheet,rfqComparison,rfqLineAmount,rfqMaterials,rfqSelection,rfqVendorKey,rfqVendorLabel,
  type RfqSheet
 } from '@/lib/ie-source-rfq';
-import {readRfqWorkbook,rfqFileLimit,rfqTemplate} from '@/lib/ie-source-rfq-workbook';
+import {readRfqWorkbook,rfqDownload,rfqFileLimit} from '@/lib/ie-source-rfq-workbook';
 import {downloadBusinessTeamFile,getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {RfqReview,rfqDate,taxLabel,type RfqDraft} from './ie-desk-rfq-dialog';
@@ -17,13 +17,12 @@ import type {DeskEditorProps} from './ie-desk-types';
 import {formatIeAmount} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory,type SupplierChoice} from './ie-desk-rfq-suppliers';
-import {Field} from './ui';
-import {ServiceSearchSelect} from './service-search-select';
+import {RfqDownload} from './ie-desk-rfq-download';
 import './styles/ie-desk-rfq.css';
 
 type Props=DeskEditorProps&{selected:string[];children?:ReactNode;openLists:()=>void};
 type Comparison=ReturnType<typeof rfqComparison>;
-type Popup={draft:RfqDraft}|{names:string[];pick:(name:string)=>void}|{error:string}|{remove:RfqSheet}|{suppliers:true}|{download:true};
+type Popup={draft:RfqDraft}|{names:string[];pick:(name:string)=>void}|{error:string}|{remove:RfqSheet}|{suppliers:true}|{download:true;vendor?:string};
 const count=(sheet:RfqSheet)=>sheet.items.filter(row=>row.price!==null).length;
 const taxes=(sheet:RfqSheet)=>[...new Set(sheet.items.filter(row=>row.price!==null).map(row=>taxLabel(row.tax)))].join(' / ');
 const message=(error:unknown)=>error instanceof Error?error.message:'无法核对询价信息，请重试。';
@@ -121,13 +120,8 @@ export default function DeskRfq(props:Props){
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const disabled=busy||saving;
  const directory=useSupplierDirectory();
- const [prefill,setPrefill]=useState('');
  const vendors=useMemo(()=>supplierChoices(props.catalog,sheets,directory.value??undefined),[props.catalog,sheets,directory.value]);
- const available=vendors.filter(s=>s.active);
- const selectedVendor=available.find(v=>v.vendor===prefill);
- function chooseVendor(v:SupplierChoice){
-  setPrefill(v.vendor);pop({download:true});
- }
+ const downloading=useRef(false);
  function pop(next:Popup){
   if(!popup&&!trigger.current)trigger.current=document.activeElement as HTMLElement|null;
   setNotice('');setPopup(next);setAuxDirty('draft' in next||'names' in next);
@@ -190,24 +184,25 @@ export default function DeskRfq(props:Props){
    else pop({names:book.names,pick});
   });
  }
- function prepareDownload(){
+ function prepareDownload(vendor?:SupplierChoice){
   try{rfqSelection(materials,selected);}
   catch(error){pop({error:message(error)});return;}
-  setPrefill('');
-  if(available.length)pop({download:true});
-  else download();
+  pop({download:true,vendor:vendor?.vendor});
  }
- function download(vendor?:SupplierChoice){
+ function download(names:string[]){
+  if(disabled||downloading.current)return;
+  downloading.current=true;
   void run(async active=>{
-   const date=rfqDate(),bytes=await rfqTemplate(source,input,selected,date,props.detail.inquiryExcluded,vendor);
+   const {bytes,filename}=await rfqDownload(source,input,selected,rfqDate(),props.detail.inquiryExcluded,names);
    if(!active())return;
-   const blob=new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+   const type=names.length>1?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+   const blob=new Blob([new Uint8Array(bytes)],{type});
    const url=URL.createObjectURL(blob),anchor=document.createElement('a');
-   anchor.href=url;anchor.download=[source.model,'配件询价单',vendor?.vendorCode,date].filter(Boolean).join('_')+'.xlsx';anchor.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);
-   if(popup)close();
-   setNotice('已生成 '+selected.length+' 项空白询价单，不含内部价格。');
-  });
+   anchor.href=url;anchor.download=filename;anchor.click();
+   setTimeout(()=>URL.revokeObjectURL(url),30000);
+   close();
+   setNotice((names.length?'已生成 '+names.length+' 家供应商的询价单':'已生成通用询价单')+'，每份含 '+selected.length+' 项配件。');
+  }).finally(()=>{downloading.current=false;});
  }
  function exportMatrix(){
   void run(async active=>{
@@ -234,7 +229,7 @@ export default function DeskRfq(props:Props){
      <button type="button" onClick={()=>pop({suppliers:true})}><BookOpen size={16}/>供应商清单</button>
      <button type="button" disabled={disabled} onClick={props.openLists}><Settings size={16}/>IE 清单管理</button>
      <button type="button" onClick={openCatalog}>配件报价库</button>
-     <button type="button" disabled={disabled} onClick={prepareDownload}><Download size={16}/>下载询价单</button>
+     <button type="button" disabled={disabled} onClick={()=>prepareDownload()}><Download size={16}/>下载询价单</button>
      <button type="button" disabled={disabled} className="primary" onClick={upload}><FolderOpen size={16}/>上传供应商回价</button>
      <input hidden type="file" ref={fileInput} accept=".xlsx,.csv,.tsv" aria-label="供应商回价文件"
       onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)read(file);}}/>
@@ -296,19 +291,9 @@ export default function DeskRfq(props:Props){
       <button type="button" disabled={disabled} onClick={()=>close()}>取消</button>
      </div>
     </>}
-    {popup&&'suppliers' in popup&&<DeskSupplierDirectory directory={directory} options={vendors} pick={chooseVendor} label="预填询价单"/>}
-    {popup&&'download' in popup&&<>
-     <DialogTitle>下载配件询价单</DialogTitle>
-     <DialogDescription>{source.model}　{selected.length} 项。选择供应商后，Excel 会预填供应商名称。</DialogDescription>
-     <Field label="供应商 · 留空下载通用询价单">
-      <ServiceSearchSelect aria-label="预填供应商" value={prefill} onChange={e=>setPrefill(e.target.value)}>
-       <option value="">通用询价单</option>
-       {available.map(v=><option key={v.vendor} value={v.vendor}>{v.vendor}</option>)}
-      </ServiceSearchSelect>
-     </Field>
-     <div className="btnrow"><button className="primary" disabled={disabled||!!prefill&&!selectedVendor} onClick={()=>download(selectedVendor)}>
-      <Download size={16}/>下载 Excel</button><button type="button" onClick={()=>close()}>取消</button></div>
-    </>}
+    {popup&&'suppliers' in popup&&<DeskSupplierDirectory directory={directory} options={vendors} pick={prepareDownload} label="预填询价单"/>}
+    {popup&&'download' in popup&&<RfqDownload model={source.model} count={selected.length} directory={directory} options={vendors}
+     initial={popup.vendor} disabled={disabled} busy={busy} download={download} close={()=>close()}/>}
    </DialogContent>
   </Dialog>
  </>;

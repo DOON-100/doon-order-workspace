@@ -85,7 +85,7 @@ function ReplyLines({materials,items,manual,tax,update,precise}:{
   });
  },[materials,items,tax,precise]);
  const model=useSortedExcelColumnFilters(rows,({item,material,net})=>[
-  [material?.name,material?.code,material?.spec].join(' '),item.unit,item.price,taxLabel(item.tax??tax),net,item.tool,item.note
+  [material?.name,material?.code,material?.spec,material?.position].join(' '),item.unit,item.price,taxLabel(item.tax??tax),net,item.tool,item.note
  ]);
  const {visible,pager}=useSourcePage(model);
  const number=(row:RfqItem,key:'price'|'tool',label:string)=>manual?
@@ -97,7 +97,7 @@ function ReplyLines({materials,items,manual,tax,update,precise}:{
    <ExcelTable filterModel={model} aria-label="供应商回价明细">
     <thead><tr>{['配件 / 编码','单位','原始单价','税别','未税单价','模具费','备注'].map(label=><th key={label}>{label}</th>)}</tr></thead>
     <tbody>{visible.map(({item,material,net})=><tr key={item.id}>
-     <td>{material?.name}<small>{[material?.code,material?.spec,!manual?'第 '+item.row+' 行':''].filter(Boolean).join(' · ')}</small></td>
+     <td>{material?.name}<small>{[material?.code,material?.spec,material?.position!==material?.spec?material?.position:'',!manual?'第 '+item.row+' 行':''].filter(Boolean).join(' · ')}</small></td>
      <td>{item.unit}</td>
      <td>{number(item,'price','单价')}</td>
      <td>{manual?<TaxChoice label={'税别 '+item.row} value={item.tax} empty="随整表" change={value=>update(item.id,{tax:value})}/>:taxLabel(item.tax)}</td>
@@ -117,16 +117,20 @@ export function RfqReview(props:ReviewProps){
  const {others,message}=useSiblingDetails(props);
  const sheets=input.rfq?.sheets??[];
  const options=props.suppliers.filter(s=>s.active);
- const original=options.filter(v=>sheet.vendorCode?rfqKey(v.vendorCode)===rfqKey(sheet.vendorCode):
-  !!sheet.vendor&&[v.vendor,v.alias].some(s=>rfqKey(s)===rfqKey(sheet.vendor)));
- const initial=original.length===1?original[0]:undefined;
- const [vendor,setVendor]=useState(initial?.vendor??sheet.vendor);
- const [vendorCode,setVendorCode]=useState(initial?.vendorCode??sheet.vendorCode);
- const [items,setItems]=useState(sheet.items),[tax,setTax]=useState<Tax>(initial?.tax??null);
- const [verified,setVerified]=useState(false),[confirmed,setConfirmed]=useState(false);
+ // 名称来自原表或本次输入。目录迟到时重新匹配，旧表明确提供的编号仍须核实。
+ const [entered,setEntered]=useState<string>();
+ const name=entered??sheet.vendor,code=entered===undefined?sheet.vendorCode:'';
+ const direct=options.filter(v=>code?rfqKey(v.vendorCode)===rfqKey(code):rfqKey(v.vendor)===rfqKey(name));
+ const candidates=direct.length||code||!name||entered!==undefined?direct:options.filter(v=>rfqKey(v.alias)===rfqKey(name));
+ const supplier=candidates.length===1?candidates[0]:undefined;
+ const vendor=supplier?.vendor??name,vendorCode=supplier?.vendorCode??code;
+ const [items,setItems]=useState(sheet.items),[taxOverride,setTax]=useState<Tax>();
+ const tax=taxOverride===undefined?supplier?.tax??null:taxOverride;
+ const [verifiedFor,setVerifiedFor]=useState(''),[confirmed,setConfirmed]=useState(false);
  const [error,setError]=useState('');
  const [also,setAlso]=useState('');
  const listId=useId(),identity={vendor:vendor.trim(),vendorCode:vendorCode.trim()};
+ const identityKey=JSON.stringify(identity),verified=verifiedFor===identityKey;
  const matches=options.filter(v=>rfqKey(v.vendor)===rfqKey(vendor)||vendorCode&&rfqKey(v.vendorCode)===rfqKey(vendorCode));
  const exact=matches.find(v=>rfqKey(v.vendor)===rfqKey(vendor)&&(!v.vendorCode||rfqKey(v.vendorCode)===rfqKey(vendorCode)));
  const changed=rfqKey(sheet.vendor)!==rfqKey(vendor)||rfqKey(sheet.vendorCode)!==rfqKey(vendorCode);
@@ -143,9 +147,7 @@ export function RfqReview(props:ReviewProps){
  const selected=targets.length>0&&also===selection;
 
  function choose(text:string){
-  const match=options.find(v=>rfqKey(v.vendor)===rfqKey(text));
-  setVendor(match?.vendor??text);setVendorCode(match?.vendorCode??'');setTax(match?.tax??null);
-  setVerified(false);setAlso('');setError('');
+  setEntered(text);setTax(undefined);setVerifiedFor('');setAlso('');setError('');
  }
  async function save(){
   if(saving)return;
@@ -192,7 +194,7 @@ export function RfqReview(props:ReviewProps){
     </div>
    </div>
    {checkVendor&&<label className="desk-note warning">
-    <input type="checkbox" checked={verified} onChange={e=>setVerified(e.target.checked)}/> 我已核实本次回价对应的供应商
+    <input type="checkbox" checked={verified} onChange={e=>setVerifiedFor(e.target.checked?identityKey:'')}/> 我已核实本次回价对应的供应商
    </label>}
    {missing&&<label className="desk-note warning">
     <input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 文件缺少部分款号或单位，我确认对应本款且单价按所列 BOM 单位。

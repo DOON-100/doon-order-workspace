@@ -9,3 +9,6 @@
 .ie-desk.desk-rfq td :is(select,input) {min-width:110px}
 .ie-desk.desk-rfq td:last-child {white-space:normal;overflow-wrap:anywhere;max-width:280px}
 .ie-desk.desk-rfq input[type=checkbox] {accent-color:var(--accent);vertical-align:middle}
+.ie-desk.desk-rfq .desk-rfq-vendors {max-height:min(35dvh,340px)}
+.ie-desk.desk-rfq .desk-rfq-picked {max-height:12dvh;overflow:auto}
+.ie-desk.desk-rfq .desk-rfq-picked button {max-width:100%;white-space:normal;overflow-wrap:anywhere}

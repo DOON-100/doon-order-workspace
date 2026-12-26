@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {unzipSync,strFromU8} from 'fflate';
 import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
@@ -17,23 +19,59 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  const outfile='test-output/ie-source-rfq-test.mjs';
  await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';",resolveDir:process.cwd()},
   outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
- const {readRfqWorkbook,rfqTemplate,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
+ const {readRfqWorkbook,rfqDownload,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
   normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom,
   factoryRows,appliedRfqQuotes,deskLinePrice,materialPriceChoices}=await import('../../../'+outfile);
  const date='2026-01-01';
- await assert.rejects(rfqTemplate(source,input,['m2'],date),/单位/);
- await assert.rejects(rfqTemplate(source,input,['m1'],date,['m1']),/选择/);
- const template=await rfqTemplate(source,input,['m1'],date);
- const prefilled=await rfqTemplate(source,input,['m1'],date,[],{vendor:'合成甲',vendorCode:'A'});
- const prefilledSheet=XLSX.read(prefilled,{type:'array'}).Sheets['配件询价单'];
- assert.equal(prefilledSheet.H4.v,'合成甲');assert.equal(prefilledSheet.M4.v,'A');assert.equal(prefilledSheet.I4.v,'');
- const book=XLSX.read(template,{type:'array'}),sheet=book.Sheets[book.SheetNames[0]];
- assert.equal(sheet.B4.v,'R1');assert.equal(sheet.I4.v,'');assert.equal(sheet.B5,undefined);
+ const logo=await readFile('public/brand/doon-eyewear-manufacturing.jpg');
+ const download=(names,selection=['m1'],excluded=[])=>rfqDownload(source,input,selection,date,excluded,names,logo);
+ await assert.rejects(download([],['m2']),/单位/);
+ await assert.rejects(download([],['m1'],['m1']),/选择/);
+ const template=await download([]);
+ assert.ok(template.filename.endsWith('.xlsx'));
+ const generic=XLSX.read(template.bytes,{type:'array'}).Sheets['配件询价单'];
+ assert.equal(generic.B4?.v??'','');
+ const prefilled=await download(['合成甲']);
+ const book=XLSX.read(prefilled.bytes,{type:'array'}),sheet=book.Sheets[book.SheetNames[0]];
+ assert.equal(sheet.B4.v,'合成甲');assert.equal(sheet.I7?.v??'','');assert.equal(sheet.A8,undefined);
+ assert.equal(sheet.C7.v,source.materials[0].name);
  assert.ok(!JSON.stringify(sheet).includes(customer.customer));
- XLSX.utils.sheet_add_aoa(sheet,[['合成甲',11.3,'是',0,'回价备注','A']],{origin:'H4'});
+ assert.doesNotMatch(JSON.stringify(sheet),/询价行号|供应商编号|"R1"/);
+ const special=['合成甲/乙','合成甲:乙','=合成<&>','合成甲/乙'];
+ const downloadBatch=await download(special);
+ assert.ok(downloadBatch.filename.endsWith('.zip'));
+ const entries=unzipSync(downloadBatch.bytes);
+ assert.equal(Object.keys(entries).length,3);
+ const unchanged=unzipSync(prefilled.bytes);
+ delete unchanged['xl/sharedStrings.xml'];
+ assert.ok(logo.equals(unchanged['xl/media/doon.jpg']));
+ assert.match(strFromU8(unchanged['xl/worksheets/sheet1.xml']),/sqref="J7:J7"/);
+ for(const [index,[name,data]] of Object.entries(entries).entries()){
+  assert.ok(name.endsWith('.xlsx')&&!name.includes('/')&&!name.includes(':'));
+  const supplier=XLSX.read(data,{type:'array'}).Sheets['配件询价单'].B4;
+  assert.equal(supplier.v,special[index]);assert.equal(supplier.f,undefined);
+  const parts=unzipSync(data);
+  delete parts['xl/sharedStrings.xml'];
+  assert.deepEqual(parts,unchanged);
+ }
+ const prefix='供应商'.repeat(20),longNames=[prefix+'甲',prefix+'乙'];
+ const longFiles=unzipSync((await rfqDownload({...source,model:'长款号'.repeat(20)},input,['m1'],date,[],longNames,logo)).bytes);
+ assert.equal(Object.keys(longFiles).length,2);
+ for(const [index,[name,data]] of Object.entries(longFiles).entries()){
+  assert.ok(Buffer.byteLength(name)<=255);
+  assert.equal(XLSX.read(data,{type:'array'}).Sheets['配件询价单'].B4.v,longNames[index]);
+ }
+ pass('询价单内嵌中台标志，无内部询价行号和供应商编号，批量文件仅名称不同，特殊字符安全、重名文件不覆盖');
+ XLSX.utils.sheet_add_aoa(sheet,[[11.3,'是',0,'回价备注']],{origin:'I7'});
  const bytes=new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'}));
  const filename='reply.xlsx',file=await readRfqWorkbook(bytes,filename);
  const reply=file.preview(file.names[0],source,input,['m1']).sheet;
+ assert.equal(reply.vendor,'合成甲');
+ assert.equal(reply.vendorCode,'');
+ assert.equal(reply.items[0].id,'m1');
+ assert.equal(reply.items[0].row,7);
+ reply.vendorCode='A';
+ reply.acknowledged=true;
  reply.date=date;
  const next=applyRfqSheet(source,input,reply);
  const converted={...source.materials[0],id:'mapped'};
@@ -71,6 +109,37 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   return loaded.preview(loaded.names[0],source,input,['m1']);
  };
  const part=source.materials[0].name;
+ {
+  const materials=['left','right'].map(id=>({...source.materials[0],id,materialCode:'RFQ-01'}));
+  const routes=materials.map((m,i)=>({...routeFor(m),slot:'',supply:'外购',pos:i?'右侧':'左侧'}));
+  const samePart={...input,bom:{mode:'ie',rows:materials,routes}};
+  const incomplete=structuredClone(samePart);
+  incomplete.bom.routes[0].pos='';
+  await assert.rejects(rfqDownload(source,incomplete,['left'],date,[],['合成甲'],logo),/重复配件/);
+  incomplete.bom.rows[0].materialCode='';
+  await assert.rejects(rfqDownload(source,incomplete,['left'],date,[],['合成甲'],logo),/无法唯一匹配/);
+  const header='供应商,合成甲\n款号,物料编码,物料名称,规格,使用部位,单位,单价,是否含税\n';
+  const line=(pos,price)=>[source.model,'RFQ-01',part,materials[0].specification,pos,materials[0].unit,price,'否'].join(',');
+  const replyBytes=new TextEncoder().encode(header+line('右侧',2)+'\n'+line('左侧',1));
+  const parsed=await readRfqWorkbook(replyBytes,'by-position.csv');
+  const preview=parsed.preview(parsed.names[0],source,samePart);
+  assert.equal(preview.sheet.vendor,'合成甲');
+  assert.equal(preview.sheet.vendorCode,'');
+  assert.deepEqual(preview.sheet.items.map(m=>[m.id,m.price]),[['right',2],['left',1]]);
+  const matched=applyRfqSheet(source,samePart,{...preview.sheet,date,vendorCode:'A'});
+  await assert.rejects(verifyRfqUpload(replyBytes,'by-position.csv',source,matched),/核实/);
+  matched.rfq.sheets[0].acknowledged=true;
+  await verifyRfqUpload(replyBytes,'by-position.csv',source,matched);
+  for(const pos of ['','未知部位']){
+   const ambiguous=await readRfqWorkbook(new TextEncoder().encode(header+line(pos,3)),'ambiguous.csv');
+   assert.throws(()=>ambiguous.preview(ambiguous.names[0],source,samePart),/唯一匹配/);
+   assert.throws(()=>ambiguous.preview(ambiguous.names[0],source,samePart,['left']),/唯一匹配/);
+  }
+  const legacy=await checkText('询价行号,名称,单价,供应商,供应商编号\nR1,'+part+',1,合成甲,A');
+  assert.equal(legacy.sheet.items[0].id,'m1');
+  assert.equal(legacy.sheet.vendorCode,'A');
+  pass('无行号回价按使用部位识别倒序的同名配件，歧义拦截，补供应商编号须核实，旧询价行号仍可读取');
+ }
  const blank=await checkText('名称,单价,供应商\n'+part+',,甲');
  assert.equal(blank.sheet.items[0].price,null);
  assert.throws(()=>applyRfqSheet(source,input,{...blank.sheet,date}),/有效单价/);
