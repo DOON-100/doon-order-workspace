@@ -6,11 +6,16 @@
 .ie-desk .desk-process td .row>button {flex:none}
 .ie-desk .desk-process td .row :is(input,select) {min-width:0}
 .ie-desk .desk-process td[data-field=amount] {text-align:right}
-.ie-desk-process-options {overflow:auto;max-height:min(45vh,440px);border:1px solid var(--border);border-radius:var(--r-md)}
-.ie-desk-process-options button {width:100%;padding:10px 12px;display:flex;justify-content:space-between;gap:12px;text-align:left;align-items:center;overflow-wrap:anywhere}
-.ie-desk-process-options button+button {border-top:1px solid var(--border)}
-.ie-desk-process-options :is(button:hover,button[aria-pressed=true]) {background:var(--subtle);color:var(--brand)}
-.ie-desk-process-options button[aria-pressed=true] {box-shadow:inset 3px 0 var(--brand)}
+.ie-desk-process-picker {max-height:94dvh;overflow:auto;grid-template-columns:minmax(0,1fr)}
+.ie-desk-process-options {overflow:auto;min-height:90px;max-height:min(45vh,440px);border:1px solid var(--border);border-radius:var(--r-md)}
+.ie-desk-process-options :is(button,label) {width:100%;padding:10px 12px;display:flex;justify-content:space-between;gap:12px;text-align:left;align-items:center;overflow-wrap:anywhere;cursor:pointer}
+.ie-desk-process-options :is(button+button,label+label) {border-top:1px solid var(--border)}
+.ie-desk-process-options :is(button:hover,button[aria-pressed=true],label:hover,label:has(:checked)) {background:var(--subtle);color:var(--brand)}
+.ie-desk-process-options :is(button[aria-pressed=true],label:has(:checked)) {box-shadow:inset 3px 0 var(--brand)}
+.ie-desk-process-options input[type=checkbox] {width:16px;height:16px;flex:none;accent-color:var(--brand)}
+.ie-desk-process-options label>span {flex:1;min-width:0}
+.ie-desk-process-options .ie-desk-process-all {position:sticky;top:0;background:var(--surface);font-weight:600}
+.ie-desk-process-options label>b {min-width:24px;text-align:center;border:1px solid var(--border);border-radius:var(--r-sm)}
 .ie-desk-process-options small {display:block;color:var(--text-2)}
 .ie-desk-process-options p {padding:20px;text-align:center;color:var(--text-2)}
 .ie-desk.desk-dialog.desk-process-manager {width:min(1040px,94vw)}

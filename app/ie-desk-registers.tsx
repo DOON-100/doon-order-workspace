@@ -7,7 +7,7 @@ import {Dialog,DialogContent} from '@/components/ui/dialog';
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
 import type {IeSourceDetail,IeSourceInput,IeSourceSummary} from '@/lib/ie-quote-source';
-import {rfqCatalogTools} from '@/lib/ie-source-rfq';
+import {materialPriceChoices,rfqCatalogTools} from '@/lib/ie-source-rfq';
 import {ieCostSum} from '@/lib/ie-quote-calculation';
 import {convertedPrice,normalizeOfferCode} from '@/lib/ie-supplier-lookup';
 import {getBusinessTeamScope} from './business-team-client';
@@ -273,8 +273,9 @@ function SupplierMatrix({id,offers,openBom,onSaved,canEdit}:{id:string;offers:Of
  const team=getBusinessTeamScope();
  const result=useSourceRead<IeSourceDetail>('ie-quote-sources?id='+encodeURIComponent(id),team,setError);
  const detail=result.value;
- const {materials,edits,excluded,priceLines}=useMemo(()=>{
+ const {materials,prices,excluded,priceLines}=useMemo(()=>{
   const materials=detail?deskSource(detail.source,detail.input).materials:[];
+  const prices=detail?materialPriceChoices(materials,detail.input):[];
   const edits=new Map(detail?.input.materialEdits.map(r=>[r.id,r]));
   const excluded=new Set(detail&&excludedFor(detail.input,detail.inquiryExcluded));
   const units=new Map(detail?.input.units.map(r=>[r.id,r.unit]));
@@ -283,11 +284,10 @@ function SupplierMatrix({id,offers,openBom,onSaved,canEdit}:{id:string;offers:Of
    return {code:edit?.offer?.code||r.materialCode||'',name:r.name,specification:r.specification,
     usage:edit?.usage===undefined?r.usage:edit.usage,unit:units.get(r.id)??(r.unitStatus==='confirmed'?r.unit:'')};
   });
-  return {materials,edits,excluded,priceLines};
+  return {materials,prices,excluded,priceLines};
  },[detail]);
  const tooling=useMemo(()=>detail&&rfqCatalogTools(detail.input,offers.filter(o=>o.state==='可用').map(o=>o.item)),[detail,offers]);
- const targets=materials.flatMap((r,index)=>!excluded.has(r.id)&&priceLines[index].code&&priceLines[index].unit&&
-  r.basePrice===null&&edits.get(r.id)?.basePrice===undefined?[index]:[]);
+ const targets=materials.flatMap((r,index)=>!excluded.has(r.id)&&priceLines[index].code&&priceLines[index].unit&&prices[index].fillable?[index]:[]);
  const variants=useMemo(()=>{
   const codes=new Set(priceLines.map(r=>normalizeOfferCode(r.code)));
   const map=new Map<string,Map<string,Offer[]>>();
@@ -304,9 +304,9 @@ function SupplierMatrix({id,offers,openBom,onSaved,canEdit}:{id:string;offers:Of
  const suppliers=distinct([...variants.values()].flatMap(byVendor=>[...byVendor.keys()]));
  const headers=['序号','物料编码','品名','规格','计价单位','当前单价',...suppliers];
  const lines=materials.map((r,index)=>{
-  const {code,unit}=priceLines[index],edit=edits.get(r.id);
+  const {code,unit}=priceLines[index];
   const group=variants.get(normalizeOfferCode(code));
-  return {id:r.id,index,values:[index+1,code,r.name,r.specification,unit,edit?.basePrice===undefined?r.basePrice:edit.basePrice,...suppliers.map(supplier=>
+  return {id:r.id,index,values:[index+1,code,r.name,r.specification,unit,prices[index].price,...suppliers.map(supplier=>
     group?.get(supplier)?.map(row=>{
      const v=row.values[7];
      const price=row.state==='可用'&&typeof v==='number'?fmt(v,4)+' / '+row.item.unit:row.state;
@@ -354,7 +354,7 @@ function SupplierMatrix({id,offers,openBom,onSaved,canEdit}:{id:string;offers:Of
     <thead><tr>{headers.map((title,i)=><th key={i}>{title}</th>)}{canEdit&&<th data-excel-no-filter="">操作</th>}</tr></thead>
     <tbody>{visible.map(r=><tr key={r.id}>
      {r.values.map((v,i)=><td key={i} className={i>=6?'desk-reg-desc':''}>{show(v)}</td>)}
-     {canEdit&&<td>{!excluded.has(r.id)&&<button className="small link" disabled={saving||!priceLines[r.index].unit}
+     {canEdit&&<td>{!excluded.has(r.id)&&!prices[r.index].skip&&<button className="small link" disabled={saving||!priceLines[r.index].unit}
       onClick={()=>setLookup({index:r.index})}>{priceLines[r.index].unit?'选价':'待确认单位'}</button>}</td>}
     </tr>)}</tbody>
    </ExcelTable>

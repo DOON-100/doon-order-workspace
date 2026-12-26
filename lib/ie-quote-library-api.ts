@@ -7,8 +7,8 @@ import {ieAdjustmentTargets,ieCostRoundCents,ieCostSum} from './ie-quote-calcula
 import type {IeQuoteLibraryDetail,IeQuoteLibraryRow} from './ie-quote-library';
 import type {IeQuoteSource,IeSourceInput,IeSourceTrial} from './ie-quote-source';
 import {readableSource,visibleCustomers} from './ie-quote-source-api';
-import {rfqVendorByMaterial} from './ie-source-rfq';
-import {deskSource} from './ie-desk-materials';
+import {appliedRfqQuotes,rfqVendorLabel} from './ie-source-rfq';
+import {deskLinePrice,deskSource} from './ie-desk-materials';
 import {platingSimulation,resolvedRates,sopPlate} from './ie-plating-plan';
 import {plateSignatures,type PlateFile} from './ie-source-process-api';
 import {ieSourceSale,ieSourceTargetCny} from './ie-quote-source-costs';
@@ -124,17 +124,18 @@ function sourceDetail(source:IeQuoteSource,saved?:SourceRevision):Details{
  if(saved)source=deskSource(source,saved.input);
  const {historyPrice,tooling}=source;
  const input=saved?.input,trial=saved?.trial,sale=trial?.sale;
- const vendors=input?.rfq?rfqVendorByMaterial(input):undefined;
+ const quotes=input?.rfq?appliedRfqQuotes(input):undefined;
  const edits=new Map((input?.materialEdits??[]).map(edit=>[edit.id,edit]));
  const units=new Map((input?.units??[]).map(edit=>[edit.id,edit.unit]));
  const fees=input?.fees;
  const amounts=saved?trial?.amounts:source.original;
  const materials=source.materials.map((item,i)=>{
-  const edit=edits.get(item.id);
+  const edit=edits.get(item.id),quote=quotes?.get(item.id);
   const {usage,basePrice,coefficient}={...item,...edit};
+  const choice=input?deskLinePrice(input,item,basePrice,quote,edit):{price:basePrice,vendor:''};
   return {name:item.name,specification:item.specification,unit:str(units.get(item.id)??item.unit),
-   materialCode:str(edit?.offer?.code??item.materialCode),priceSource:vendors?.get(item.id)??edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':''),
-   usage:num(usage),basePrice:num(basePrice),coefficient:num(coefficient),amount:num(trial?.materialAmounts?.[i])};
+   materialCode:str(edit?.offer?.code??item.materialCode),priceSource:quote?rfqVendorLabel(quote.sheet):choice.vendor||edit?.offer?.priceSource||(edit?.basePrice!==undefined?'人工调整':''),
+   usage:num(usage),basePrice:num(choice.price),coefficient:num(coefficient),amount:num(trial?.materialAmounts?.[i])};
  });
  const facts=fields([
   ['来源更新日期',source.sourceUpdatedDate],['来源版本',source.version],['图纸版次',source.drawingVersion],['计价数量',source.basisOnly?'基准量':'订单数量'],

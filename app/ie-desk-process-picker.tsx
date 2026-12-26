@@ -1,6 +1,6 @@
 'use client';
 
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {today} from '@/lib/business-date';
@@ -52,42 +52,67 @@ export function processOptions({detail,catalog,input}:DeskEditorProps,kind:IePro
 }
 
 type PickerProps={
- title:string;options:ProcessOption[];multiple:boolean;close:()=>void;
+ title:string;options:ProcessOption[];multiple:boolean;plating?:boolean;remaining:number;close:()=>void;
  choose:(rows:ProcessOption[])=>void;manage:()=>void;history?:()=>void;
 };
 export function HistoryPicker({sourceId,kind,...props}:Omit<PickerProps,'options'|'title'>&{sourceId:string;kind:IeProcessKey}){
  const [failure,setFailure]=useState('');
  const {value,error}=useSourceRead<ProcessHistory>('ie-process-settings?id='+encodeURIComponent(sourceId)+'&history=1',getBusinessTeamScope(),setFailure);
  const options=(value??[]).filter(x=>x.kind===kind).map(({row:{id,...values},date,model,color})=>({
-  label:[values.name,values.vendor,values.finish,values.part,values.unit].filter(Boolean).join(' · '),
+  label:[values.colorCode,values.name,values.vendor,values.finish,values.part,values.unit].filter(Boolean).join(' · '),
   hint:[model,color,date,values.remark].filter(Boolean).join(' · '),values
  }));
- return <ProcessPicker {...props} options={options} title={error||failure||(!value?'正在读取历史参考…':'历史参考 · 此客户已保存的工序')}/>;
+ return <ProcessPicker {...props} plating={kind==='plating'} options={options} title={error||failure||(!value?'正在读取历史参考…':'历史参考 · 此客户已保存的工序')}/>;
 }
-export function ProcessPicker({title,options,multiple,close,choose,manage,history}:PickerProps){
+const normal=(s:string)=>s.normalize('NFKC').trim().toLocaleLowerCase();
+export function ProcessPicker({title,options,multiple,plating,remaining,close,choose,manage,history}:PickerProps){
  const [query,setQuery]=useState('');
- const [selected,setSelected]=useState<number[]>([]);
- const matches=options.map((option,index)=>({option,index})).filter(({option})=>
-  [option.label,option.hint].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ const [selected,setSelected]=useState<string[]>([]);
+ const checks=multiple&&plating;
+ // 价格库刷新后，序号相同但内容已变的行须重新选择。
+ const entries=useMemo(()=>options.map((option,i)=>({option,key:JSON.stringify([i,option]),
+  text:normal([option.label,option.hint].join(' '))})),[options]);
+ const terms=normal(query).split(/\s+/);
+ const matches=entries.filter(({text})=>terms.every(term=>text.includes(term)));
+ const choices=new Map(entries.map(({key,option})=>[key,option]));
+ const picked=selected.filter(key=>choices.has(key));
+ const order=new Map(picked.map((key,i)=>[key,i+1]));
+ const visible=new Set(matches.map(item=>item.key));
+ const count=matches.filter(item=>order.has(item.key)).length;
+ const all=count>0&&count===matches.length;
+ const toggle=(key:string)=>setSelected(order.has(key)?picked.filter(id=>id!==key):[...picked,key]);
+ const overLimit=multiple&&picked.length>remaining;
  return <Dialog open onOpenChange={open=>{if(!open)close();}}>
-  <DialogContent>
+  <DialogContent className="ie-desk-process-picker">
    <DialogHeader><DialogTitle>{title}</DialogTitle>
-    <DialogDescription>{multiple?'可多选，按选择顺序加入当前报价。':'选择后带入本行，价格与数量仍可修改。'}</DialogDescription>
+    <DialogDescription>{checks?'筛选后保留已选项，按勾选顺序加入报价。':multiple?'可多选，按选择顺序加入当前报价。':'选择后带入本行，价格与数量仍可修改。'}</DialogDescription>
    </DialogHeader>
    <Input aria-label="搜索清单" placeholder="搜索名称、编号或说明" value={query} onChange={event=>setQuery(event.target.value)}/>
    <div className="ie-desk-process-options">
-    {matches.map(({option:{values,label,hint},index})=><button type="button" key={index} aria-pressed={selected.includes(index)}
-     onClick={()=>multiple?setSelected(items=>items.includes(index)?items.filter(item=>item!==index):[...items,index]):choose([options[index]])}>
-     <span>{label}{hint&&<small>{hint}</small>}</span>
-     {values.price!=null&&<strong>¥{formatIeAmount(values.price,2)}</strong>}
-    </button>)}
+    {checks&&<label className="ie-desk-process-all">
+     <input type="checkbox" aria-label="全选筛选结果" disabled={!matches.length} checked={all}
+      ref={node=>{if(node)node.indeterminate=count>0&&!all;}}
+      onChange={()=>setSelected(all?picked.filter(id=>!visible.has(id)):[...new Set([...picked,...visible])])}/>
+     <span>全选筛选结果（{count} / {matches.length}）</span>
+    </label>}
+    {matches.map(({option,key})=>{
+     const {values,label,hint}=option;
+     const content=<><span>{label}{hint&&<small>{hint}</small>}</span>
+      {values.price!=null&&<strong>¥{formatIeAmount(values.price,2)}</strong>}</>;
+     return checks?<label key={key}>
+      <input type="checkbox" checked={order.has(key)} onChange={()=>toggle(key)}/>
+      {content}{order.has(key)&&<b aria-hidden="true">{order.get(key)}</b>}
+     </label>:<button type="button" key={key} aria-pressed={order.has(key)}
+      onClick={()=>multiple?toggle(key):choose([option])}>{content}</button>;
+    })}
     {!matches.length&&<p role="status">{options.length?'没有匹配的项目。':'暂无可选记录，可新增一行手动填写。'}</p>}
    </div>
-   <DialogFooter>
+   {overLimit&&<p role="alert">单类工序最多 500 行，当前还可加入 {remaining} 项，请减少勾选。</p>}
+   <DialogFooter className="flex-wrap">
     {history&&<Button type="button" variant="outline" onClick={history}>历史参考</Button>}
     <Button type="button" variant="outline" onClick={()=>{close();manage();}}>导入或维护清单</Button>
     <Button type="button" variant="outline" onClick={close}>取消</Button>
-    {multiple&&<Button type="button" disabled={!selected.length} onClick={()=>choose(selected.map(index=>options[index]))}>加入报价 · {selected.length}</Button>}
+    {multiple&&<Button type="button" disabled={!picked.length||overLimit} onClick={()=>choose(picked.map(key=>choices.get(key)!))}>加入报价 · {picked.length}</Button>}
    </DialogFooter>
   </DialogContent>
  </Dialog>;

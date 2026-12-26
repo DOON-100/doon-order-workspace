@@ -2,11 +2,10 @@ import {z} from 'zod';
 import {AppError} from './store';
 import {hasIeCostPrecision,ieCostSum,ieCostRoundCents} from './ie-quote-calculation';
 import {deskBomSchema,deskSource,deskLinePrice,excludedFor} from './ie-desk-materials';
-import {appliedRfqQuotes,rfqLineAmount,rfqToolByMaterial} from './ie-source-rfq';
+import {ieSourceRfqSchema,normalizeRfq,rfqLineAmount} from './ie-source-rfq';
 import {ieSourceMaterialBreakdown,ieSourcePlating,ieSourceSale} from './ie-quote-source-costs';
 import {ieProcessFees,ieSourceProcessesSchema,linkedPlating} from './ie-source-process';
 import {iePlatingPlanSchema} from './ie-plating-plan';
-import {ieSourceRfqSchema,normalizeRfq} from './ie-source-rfq';
 import type {IeQuoteSource,IeSourceFees,IeSourceInput,IeSourceMaterialEdit,IeSourceTrial} from './ie-quote-source';
 
 const id=z.string().trim().min(1).max(120);
@@ -69,30 +68,22 @@ const trialInput=z.object({
 
 // 只复用同一来源版本的数值运算。每次请求仍先重读授权与来源，不缓存档案或确认信息。
 const materialResults=new Map<string,{basis:string;result:ReturnType<typeof ieSourceMaterialBreakdown>;expires:number}>();
-function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:number|null){
- const edits=input.materialEdits;
+function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:number|null,quotes:ReturnType<typeof normalizeRfq>){
  const {id,version,precision}=source;
- let materials=source.materials;
- if(edits.length){
-  const byId=new Map(edits.map(row=>[row.id,row]));
-  if(byId.size!==edits.length)throw new AppError('同一行材料只能调整一次。');
-  materials=materials.map(row=>{
-   const edit=byId.get(row.id);
-   if(!edit)return row;
-   byId.delete(row.id);
-   return {...row,...edit};
-  });
-  if(byId.size)throw new AppError('材料不属于本次核对的来源。');
- }
+ const edits=new Map(input.materialEdits.map(row=>[row.id,row]));
+ if(edits.size!==input.materialEdits.length)throw new AppError('同一行材料只能调整一次。');
  const active=new Set(input.rfq?.applied.map(row=>row.id));
- const quotes=input.rfq?.netPrecision===10&&input.bom?.mode!=='pair'?appliedRfqQuotes(input):undefined;
- const values=materials.map(row=>{
-  const choice=deskLinePrice(input,row,row.basePrice);
-  const quote=quotes?.get(row.id);
-  return {usage:row.usage,basePrice:choice.price,coefficient:row.coefficient,
-   quotedAmount:quote&&row.usage!=null?rfqLineAmount(quote.net,row.usage):undefined,
-   perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair',skip:choice.picked==='skip'};
+ const values=source.materials.map(row=>{
+  const edit=edits.get(row.id);
+  edits.delete(row.id);
+  const {usage,basePrice,coefficient}=edit?{...row,...edit}:row;
+  const quote=input.rfq?.netPrecision===10?quotes.get(row.id):undefined;
+  const choice=deskLinePrice(input,row,basePrice,quote,edit);
+  return {usage,basePrice:quote?.draft??choice.price,coefficient,
+   quotedAmount:quote&&usage!=null?rfqLineAmount(quote.net,usage):undefined,
+   perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair'&&!quote,skip:choice.picked==='skip'};
  });
+ if(edits.size)throw new AppError('材料不属于本次核对的来源。');
  const basis=JSON.stringify([version,precision,lossPercent,values]);
  const now=Date.now();
  for(const [key,entry] of materialResults)if(entry.expires<=now)materialResults.delete(key);
@@ -168,7 +159,8 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded
  if(!data.toolMode&&!separate&&toolingCny!==null)throw new AppError('来源未单列模具费，不能另行计费。');
  const trial:IeSourceInput={...params,fees:ieProcessFees(overrideFees??sourceFees(source),params.processes),toolingCny};
  source=deskSource(source,trial);
- try{normalizeRfq(source,trial,excludedFor(trial,excluded));}
+ let quotes:ReturnType<typeof normalizeRfq>;
+ try{quotes=normalizeRfq(source,trial,excludedFor(trial,excluded));}
  catch(error){throw new AppError(error instanceof Error?error.message:'供应商回价明细有误。');}
  const available=new Set(source.materials.map(row=>row.id));
  const unresolved=new Set(source.materials.filter(row=>row.unitStatus!=='confirmed').map(row=>row.id));
@@ -189,7 +181,7 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded
   throw new AppError('请保留来源电镀记录，通过费用栏调整本轮单价。');
 
  const issues:string[]=[];
- const materials=materialBreakdown(source,trial,lossPercent);
+ const materials=materialBreakdown(source,trial,lossPercent,quotes);
  if(materials.raw===null)issues.push('请核对材料清单、用量、基价和系数，数值最多保留 6 位小数。');
  if(lossPercent===null)issues.push('缺少材料损耗率。');
  else if(!hasIeCostPrecision(lossPercent))issues.push('材料损耗率最多保留 6 位小数。');
@@ -202,8 +194,10 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded
  if(rack===null)issues.push(trial.includeRack===true?'请填写计入成本的挂具费。':'请确认是否计入挂具费。');
  if(labor===null||outsourcing===null||fixed===null)issues.push('人工、一般外发或固定费用缺少计价依据。');
  // 返电分摊和换汇使用未舍入值，避免把展示金额重新作为计算输入。
- const tools=rfqToolByMaterial(trial);
- const lineTools=(trial.bom?.rows??source.materials).map(row=>tools.has(row.id)?tools.get(row.id):'tool' in row?row.tool:null);
+ const lineTools=(trial.bom?.rows??source.materials).map(row=>{
+  const quote=quotes.get(row.id);
+  return quote?quote.item.tool:'tool' in row?row.tool:null;
+ });
  const charges=lineTools.filter((v):v is number=>typeof v==='number').map(ieCostRoundCents);
  const toolTotal=toolingCny??(charges.length?ieCostSum(charges):null);
  const share=mode!=='share'?0:toolTotal!==null&&trial.quantity?ieCostRoundCents(toolTotal/trial.quantity):null;

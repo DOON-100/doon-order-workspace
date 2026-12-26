@@ -5,12 +5,15 @@ import {deskCatalog,certainUnit,baseItem,checkedStandard,emptyStandard,standardL
 import {productionSlots,bomKey,slotTitle,type BomRouting} from '@/lib/ie-production-bom';
 import {deskLinePrice,editableBom,routeFor,type DeskBom,type DeskMaterial} from '@/lib/ie-desk-materials';
 import type {IncomingMaterial} from '@/lib/ie-desk-bom-io';
-import {rfqToolByMaterial} from '@/lib/ie-source-rfq';
+import {appliedRfqQuotes,rfqToolByMaterial} from '@/lib/ie-source-rfq';
 import type {DeskEditorProps} from './ie-desk-types';
 import {getBusinessTeamScope} from './business-team-client';
 import {useSourceRead} from './ie-quote-source-shared';
 import {Field,request} from './ui';
 import {ServiceSearchSelect} from './service-search-select';
+import {planned,supply} from '@/lib/ie-desk-inquiry-import';
+import {addInquiryStandards} from '@/lib/ie-desk-inquiry-edit';
+import {InquiryPicker} from './ie-desk-inquiry-table';
 import {deskNumber} from '@/lib/ie-desk-format';
 
 export function useDeskCatalog(){
@@ -21,28 +24,13 @@ export function useDeskCatalog(){
 type Props=DeskEditorProps&{scope:'art'|'inquiry'|'mat';catalogState:ReturnType<typeof useDeskCatalog>};
 const title={art:'从工程图建立 BOM',inquiry:'追加询价配件',mat:'调整报价 BOM'};
 const blank:DeskCatalog={plans:[],parts:[],standards:[],edition:'',sha256:''};
-const supply:BomRouting['supply'][]=['板料','外购','客供','自制','委外'];
 const newId=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(36)).join('-');
 const identity=(name:string,pos:string)=>JSON.stringify([bomKey(name),bomKey(pos)]);
 function material(name:string,unit=''):DeskMaterial{
  return {id:'part-'+newId(),name,materialCode:'',specification:'',unit,unitStatus:unit?'confirmed':'unknown',
-  candidateUnit:'',alternateUnit:'',usage:null,basePrice:null,coefficient:1};
+  candidateUnit:'',alternateUnit:'',usage:1,basePrice:null,coefficient:1};
 }
 function amount(value:string){return value===''?null:Number(value);}
-function planned(row:DeskMaterial,c:DeskCatalog,position='',given?:IncomingMaterial){
- const ref=c.standards.find(m=>bomKey(m.name)===bomKey(row.name)&&(!row.materialCode||!m.code||bomKey(row.materialCode)===bomKey(m.code)));
- const unit=certainUnit(row.unit||ref?.unit||'');
- const line={...row,materialCode:row.materialCode||ref?.code||'',abbr:row.abbr||ref?.abbr||'',unit,unitStatus:unit?'confirmed' as const:'unknown' as const};
- const route=routeFor(line);
- route.pos=position||line.specification;
- route.launch=given?.launch||ref?.launch||'';
- const label=given?.slot??'';
- const found=productionSlots.find(slot=>slot&&(slot===label||slotTitle(slot)===label||slot+'半成品'===label));
- route.slot=found||(/直发包装/.test(label)?'pack':/半成品回货/.test(label)?'semi':ref?.slot||route.slot);
- route.supply=supply.find(s=>s===given?.supply)??route.supply;
- return {line,route};
-}
-
 export function DeskMaterialEditor(props:Props){
  const {input,patch,detail,scope}=props;
  const team=getBusinessTeamScope();
@@ -52,6 +40,8 @@ export function DeskMaterialEditor(props:Props){
  const applied=rfqToolByMaterial(input);
  const initial=editableBom(detail.source,input,detail.bomRouting);
  const [draft,setDraft]=useState<DeskBom|null>(null);
+ const quotes=appliedRfqQuotes({...input,bom:draft??initial});
+ const [picking,setPicking]=useState(false);
  const [product,setProduct]=useState(''),[planId,setPlan]=useState(initial.plan??'');
  const plan=c.plans.find(p=>p.id===planId);
  const choices=[...new Set(c.plans.map(p=>p.code+' · '+p.kind))];
@@ -66,7 +56,7 @@ export function DeskMaterialEditor(props:Props){
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const show=!!draft||!!manage||!!incoming;
  const active=()=>mounted.current&&team===getBusinessTeamScope();
- const close=()=>{setDraft(null);setManage(null);setRule(emptyStandard());setIncoming(null);setError('');setReplace(false);};
+ const close=()=>{setPicking(false);setDraft(null);setManage(null);setRule(emptyStandard());setIncoming(null);setError('');setReplace(false);};
  function select(id:string){
   setPlan(id);const plan=c.plans.find(p=>p.id===id);
   setChecked(new Set(plan?.parts.filter(i=>baseItem(c.parts[i]))));
@@ -80,7 +70,7 @@ export function DeskMaterialEditor(props:Props){
    const p=c.parts[i];
    const old=next.rows.find((m,j)=>!used.has(m.id)&&identity(m.name,next.routes[j].pos)===identity(p.name,p.position));
    if(old){used.add(old.id);continue;}
-   const row=material(p.name,certainUnit(p.unit));row.abbr=p.abbr==='—'?'':p.abbr;
+   const row=material(p.name,certainUnit(p.unit));row.usage=null;row.abbr=p.abbr==='—'?'':p.abbr;
    const {line,route}=planned(row,c,p.position);
    next.rows.push(line);next.routes.push(route);
   }
@@ -175,7 +165,7 @@ export function DeskMaterialEditor(props:Props){
    <div className="btnrow">
     <button type="button" className="small soft" onClick={()=>{setError('');setDraft(structuredClone(initial));}}>{title[scope]}</button>
     <input type="file" ref={file} hidden accept=".xlsx,.csv,.dxf" onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f);e.target.value='';}}/>
-    <button type="button" disabled={busy} onClick={()=>file.current?.click()}>导入 BOM / DXF</button>
+    <button type="button" disabled={busy} onClick={()=>file.current?.click()}>{scope==='inquiry'?'导入 BOM':'导入 BOM / DXF'}</button>
     <button type="button" className="small" disabled={!c.plans.length} onClick={exportAll}>导出用料总表</button>
     {value?.manage&&<button type="button" className="small" onClick={()=>setManage(structuredClone(c))}>维护用料及标准件</button>}
    </div>
@@ -236,12 +226,9 @@ export function DeskMaterialEditor(props:Props){
       {(['ie','pair','library'] as const).map((v,i)=><button key={v} className={draft.mode===v?'soft':''} aria-pressed={draft.mode===v}
        type="button" onClick={()=>setDraft({...draft,mode:v})}>{['IE 核价明细','双供应商表','多供应商取价'][i]}</button>)}
       <button type="button" onClick={()=>{const line=material('');setDraft({...draft,rows:[...draft.rows,line],routes:[...draft.routes,routeFor(line)]});}}>增加一行</button>
-      {!!c.standards.length&&<ServiceSearchSelect aria-label="从配件清单添加" placeholder="搜索名称、简称或编码添加" value="" onChange={e=>{
-       const ref=finding(e.target.value);
-       if(!ref)return;
-       const {line,route}=planned(material(ref.name),c);
-       setDraft({...draft,rows:[...draft.rows,line],routes:[...draft.routes,route]});
-      }}>{c.standards.map(item=><option key={item.name} value={item.name}>{standardLabel(item)}</option>)}</ServiceSearchSelect>}
+      {!!c.standards.length&&<button type="button" onClick={()=>setPicking(true)}>从清单选配件</button>}
+      {picking&&<InquiryPicker standards={c.standards} mode={scope==='inquiry'?'inquiry':'buy'} close={()=>setPicking(false)}
+       choose={items=>{setDraft(addInquiryStandards(draft,items,scope==='inquiry'?'inquiry':'buy'));setPicking(false);}}/>}
      </div>
      {draft.mode==='pair'&&<div className="btnrow">{(['A','B'] as const).map(k=><label key={k}>供应商 {k}
       <input value={draft['supplier'+k as 'supplierA'|'supplierB']??''} placeholder="供应商名称" onChange={e=>setDraft({...draft,['supplier'+k]:e.target.value})}/>
@@ -253,12 +240,13 @@ export function DeskMaterialEditor(props:Props){
        '层级与去向','供应方式','投产计划','备注',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead>
        <tbody>{draft.rows.map((r,i)=>{
         const route=draft.routes[i],edit=input.materialEdits.find(e=>e.id===r.id);
-        const price=deskLinePrice({...input,bom:draft},r,edit?.basePrice===undefined?r.basePrice:edit.basePrice);
+        const price=deskLinePrice({...input,bom:draft},r,edit?.basePrice===undefined?r.basePrice:edit.basePrice,quotes.get(r.id),edit);
         const field=(key:'usage'|'coefficient'|'basePrice'|'bidA'|'bidB'|'tool')=>{
-         const previous=(key==='usage'||key==='basePrice'||key==='coefficient')?edit?.[key]:undefined;
-         const linked=previous!==undefined||key==='tool'&&applied.has(r.id);
+         const linkedRfq=key==='basePrice'&&draft.mode==='pair'&&input.rfq?.applied.some(a=>a.id===r.id&&a.pair&&a.price===edit?.basePrice);
+         const previous=linkedRfq?undefined:(key==='usage'||key==='basePrice'||key==='coefficient')?edit?.[key]:undefined;
+         const linked=previous!==undefined||key==='tool'&&applied.has(r.id)||!!linkedRfq&&r.pick!=='manual';
          return <td><input type="number" aria-label={r.name+key} min="0" step="any" readOnly={linked}
-           title={linked?'已采用回价或调整，请在核价明细修改':''} value={(key==='tool'&&applied.has(r.id)?applied.get(r.id):previous===undefined?r[key]:previous)??''}
+           title={linked?'已采用回价或调整，请在核价明细修改':''} value={(key==='tool'&&applied.has(r.id)?applied.get(r.id):linkedRfq&&r.pick!=='manual'?price.price:previous===undefined?r[key]:previous)??''}
            onChange={e=>update(i,{[key]:amount(e.target.value)})}/></td>;
         };
         return <tr key={r.id}>
@@ -287,7 +275,7 @@ export function DeskMaterialEditor(props:Props){
           <option value="high">{draft.mode==='pair'?'自动取高':'价格库'}</option>
           {draft.mode==='pair'&&<><option value="low">自动取低</option><option value="a">A</option><option value="b">B</option></>}
           <option value="manual">手填</option><option value="skip">不计入</option></select></td>
-          <td>{price.price==null?'—':deskNumber(price.price,4)}</td></>}
+          <td>{price.price==null?'—':deskNumber(price.price,4)}{quotes.has(r.id)&&!price.vendor&&<small>采用回价</small>}</td></>}
          <td><select value={route.slot} aria-label={r.name+'层级与领料去向'} onChange={e=>update(i,{},{slot:e.target.value as BomRouting['slot']})}>
           {productionSlots.map(s=><option key={s} value={s}>{slotTitle(s)}</option>)}</select></td>
          <td><select aria-label={r.name+'供应方式'} value={route.supply} onChange={e=>update(i,{},{supply:e.target.value as BomRouting['supply']})}>

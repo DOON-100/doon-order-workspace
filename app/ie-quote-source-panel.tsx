@@ -294,7 +294,7 @@ export function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,
   <TabsContent value="source"><SourceIdentity {...detail}/></TabsContent>
   <TabsContent value="units">
    {!!s.unpricedCount&&<p className="ieq-alert warning">原表另有 {s.unpricedCount} 行未定价参考材料，未计入本轮金额。请按来源工作表核对。</p>}
-   <MaterialUnits customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={changes} editing={editing} edit={setEditing} rfq={input.rfq}
+   <MaterialUnits input={input} customerAccountId={s.customerAccountId} quantity={input.quantity} materials={s.materials} changes={changes} editing={editing} edit={setEditing} rfq={input.rfq}
     edits={input.materialEdits} onEdits={materialEdits=>patch({materialEdits})}
     amounts={trial.trial?.materialAmounts} onChange={units=>patch({units})}/>
   </TabsContent>

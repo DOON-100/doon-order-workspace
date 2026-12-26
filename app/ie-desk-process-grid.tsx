@@ -216,11 +216,12 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     </div>
    </div>
    <p className="desk-tip">{hint}</p>
-   {plate&&!!options.length&&<div className="desk-foot wrap"><Field label="从颜色编号添加电镀部位">
-    <ServiceSearchSelect aria-label="从颜色编号添加电镀部位" value="" placeholder={'选择电镀部位（'+options.length+' 项）'}
-     onChange={e=>append([options[Number(e.target.value)].values])}>
-     {options.map((o,i)=><option value={i} key={i}>{o.label}</option>)}
-    </ServiceSearchSelect></Field></div>}
+   {plate&&<div className="desk-foot wrap">
+    <button type="button" className="soft" aria-haspopup="dialog" onClick={()=>setPicker({mode:'part'})}>
+     <List size={15}/>从颜色编号添加电镀部位
+    </button>
+    <span className="hint">共 {options.length} 项，可搜索并批量勾选</span>
+   </div>}
    <div className="ieq-source-scroll scroll">
     <ExcelTable aria-label={title+'明细'} filterModel={model}>
      <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
@@ -254,10 +255,10 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    {!plate&&settings.status}
   </section>
   {manager&&<ProcessManager {...manager} settings={settings} close={()=>setManager(undefined)}/>}
-  {picker&&(picker.mode==='history'?<HistoryPicker sourceId={detail.source.id} kind={kind} multiple={!picker.row}
+  {picker&&(picker.mode==='history'?<HistoryPicker sourceId={detail.source.id} kind={kind} multiple={!picker.row} remaining={500-rows.length}
    close={()=>setPicker(null)} manage={manage} choose={choose}/>:
    <ProcessPicker title={picker.mode==='vendor'?'电镀供应商报价库':picker.mode==='grade'?'选择难度系数':pick}
-    multiple={!picker.row} close={()=>setPicker(null)} manage={manage} options={pickerOptions} choose={choose}
+    multiple={!picker.row} plating={plate} remaining={500-rows.length} close={()=>setPicker(null)} manage={manage} options={pickerOptions} choose={choose}
     history={picker.mode==='grade'?undefined:()=>setPicker({...picker,mode:'history'})}/>)}
  </>;
 }

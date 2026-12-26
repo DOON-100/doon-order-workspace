@@ -2,7 +2,7 @@
 
 import {useMemo,useState} from 'react';
 import {Button} from '@/components/ui/button';
-import {rfqVendorByMaterial} from '@/lib/ie-source-rfq';
+import {materialPriceChoices} from '@/lib/ie-source-rfq';
 import type {IeSourceInput,IeSourceMaterial,IeSourceMaterialEdit} from '@/lib/ie-quote-source';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {handleIeGridKeyDown} from './ie-quote-grid';
@@ -26,8 +26,8 @@ export function suggestedUnits(materials:IeSourceMaterial[],changes:Map<string,U
   .map(m=>({id:m.id,unit:suggestion(m),reason:'沿用来源单位建议'}));
 }
 
-export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits,rfq}:{
- rfq?:IeSourceInput['rfq'];
+export function MaterialUnits({customerAccountId,quantity,materials,changes,amounts,editing,edit,onChange,edits,onEdits,rfq,input}:{
+ rfq?:IeSourceInput['rfq'];input?:IeSourceInput;
  customerAccountId:string;quantity:number|null;materials:IeSourceMaterial[];changes:Map<string,UnitChange>;amounts?:(number|null)[];
  editing:UnitChange|null;edit:(unit:UnitChange|null)=>void;onChange:(units:UnitChange[])=>void;
  edits:IeSourceMaterialEdit[];onEdits:(edits:IeSourceMaterialEdit[])=>void;
@@ -44,15 +44,15 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
    .map(m=>changes.get(m.id)?.unit??suggestion(m)),
  ].filter(Boolean))):[];
  const byId=useMemo(()=>new Map(edits.map(row=>[row.id,row])),[edits]);
- const vendors=useMemo(()=>rfqVendorByMaterial({materialEdits:edits,rfq}),[edits,rfq]);
+ const bom=input?.bom,replies=input?.rfq??rfq;
+ const prices=useMemo(()=>materialPriceChoices(materials,{materialEdits:edits,bom,rfq:replies}),[materials,edits,bom,replies]);
  const rows=useMemo(()=>materials.map((item,index)=>{
-  const unit=changes.get(item.id),override=byId.get(item.id);
-  const values=override?{...item,...override}:item;
+  const unit=changes.get(item.id),override=byId.get(item.id),pricing=prices[index];
+  const values={...item,...override,basePrice:pricing.price};
   const identity=[index+1,item.name,item.specification,unit?'本轮已确认':unitLabels[item.unitStatus],item.unit,unit?.unit];
-  const detail=[amounts?.[index],item.candidateUnit,item.alternateUnit,unit?.reason,override?.offer?.code??item.materialCode,
-   vendors.get(item.id)??override?.offer?.priceSource??(override?.basePrice!==undefined?'人工调整':'')];
-  return {index,item,unit,identity,detail,values};
- }),[materials,changes,byId,amounts,vendors]);
+  const detail=[amounts?.[index],item.candidateUnit,item.alternateUnit,unit?.reason,override?.offer?.code??item.materialCode,pricing.source];
+  return {index,item,unit,identity,detail,values,pricing};
+ }),[materials,changes,byId,amounts,prices]);
  // 在筛选或排序的数值列中连续输入时，离开编辑区后再移动行。
  const [editingRows,setEditingRows]=useState<typeof rows|null>(null);
  const model=useSortedExcelColumnFilters(editingRows??rows,row=>[
@@ -63,15 +63,15 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
   code:item.materialCode||'',name:item.name,specification:item.specification,
   unit:unit?.unit??(item.unitStatus==='confirmed'?item.unit:''),usage:values.usage
  }));
- const targets=rows.flatMap(({item,index})=>item.materialCode&&priceLines[index].unit&&item.basePrice===null&&
-  byId.get(item.id)?.basePrice===undefined?[index]:[]);
+ const targets=rows.flatMap(({item,index,pricing})=>item.materialCode&&priceLines[index].unit&&pricing.fillable?[index]:[]);
  function adopt(choices:SupplierOfferChoice[]){
   onEdits(adoptSourceOffers(materials,edits,choices,lookup?.targets?targets:undefined));
  }
- function changeFactor(item:IeSourceMaterial,key:Factor,value:number|null){
+ function changeFactor({item,pricing}:typeof rows[number],key:Factor,value:number|null){
   const next={id:item.id,...byId.get(item.id)};
   if(key==='basePrice')delete next.offer;
-  if(value===item[key])delete next[key];
+  if(key==='basePrice'&&value===pricing.original&&pricing.draft!==undefined)next.basePrice=pricing.draft;
+  else if(value===(key==='basePrice'?pricing.original:item[key]))delete next[key];
   else next[key]=value;
   const updated=new Map(byId);
   if(fields.some(([name])=>next[name]!==undefined))updated.set(item.id,next);
@@ -122,17 +122,18 @@ export function MaterialUnits({customerAccountId,quantity,materials,changes,amou
      if(event.target instanceof HTMLInputElement&&(model.sort?.value||Object.keys(model.filters).length))setEditingRows(current=>current??rows);
     }} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setEditingRows(null);}}>
      {visible.map(({index})=>{
-      const {item,unit,identity,detail,values}=rows[index];
+      const {item,unit,identity,detail,values,pricing}=rows[index];
       return <tr key={item.id} data-ieq-grid-row={item.id}>
        <td>{unit?<Button size="sm" variant="ghost" disabled={!!editing} onClick={()=>onChange([...changes.values()].filter(change=>change.id!==item.id))}>撤回确认</Button>
         :<Button size="sm" variant="link" disabled={!!editing} onClick={()=>{setRepeat(false);edit({id:item.id,unit:suggestion(item),reason:''});}}>{item.unitStatus==='confirmed'?'修改单位':'核对单位'}</Button>}
-        <Button type="button" size="sm" variant="link" disabled={!!editing} aria-label={'第'+(index+1)+'行材料查价'}
+        <Button type="button" size="sm" variant="link" disabled={!!editing||pricing.skip} aria-label={'第'+(index+1)+'行材料查价'}
          onClick={()=>setLookup({index})}>查价</Button></td>
        {identity.map((value,i)=><td key={i}>{show(value)}</td>)}
        {fields.map(([key,label])=><td key={key} data-filter-value={values[key]??''}>
         <div className="min-w-28">
-         <SourceNumber label={'第'+(index+1)+'行材料'+label} value={values[key]} original={item[key]} onChange={value=>changeFactor(item,key,value)}/>
-         {key==='basePrice'&&(vendors.has(item.id)||byId.get(item.id)?.offer)&&<small>{vendors.get(item.id)??byId.get(item.id)?.offer?.priceSource}</small>}
+         {key==='basePrice'&&pricing.skip?0:<SourceNumber label={'第'+(index+1)+'行材料'+label} value={values[key]}
+          original={key==='basePrice'?pricing.original:item[key]} onChange={value=>changeFactor(rows[index],key,value)}/>}
+         {key==='basePrice'&&pricing.source&&<small>{pricing.source}</small>}
         </div>
        </td>)}
        {detail.map((value,i)=><td key={i}>{show(value)}</td>)}

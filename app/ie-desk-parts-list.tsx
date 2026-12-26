@@ -10,15 +10,15 @@ import {useSourcePage} from './ie-quote-source-shared';
 import {ServiceSearchSelect} from './service-search-select';
 import {Field,Input,request} from './ui';
 
-type Props={value:DeskCatalogResponse;onSaved:(data:DeskCatalogResponse)=>void;close:()=>void;setBusy:(busy:boolean)=>void};
+type Props={addPart?:boolean;value:DeskCatalogResponse;onSaved:(data:DeskCatalogResponse)=>void;close:()=>void;setBusy:(busy:boolean)=>void};
 type Page=({edit:DeskStandard;index:number}|{remove:number}|{sheets:PartsPreview[];index:number})&{version:number};
 const labels=['物料名称','字母简称','单位','物料编码','BOM 层级与领料去向','投产计划'];
 const fields=(r:DeskStandard)=>[r.name,r.abbr,r.unit,r.code??'',slotTitle(r.slot),r.launch];
 const inputs=[['name','物料名称',120],['abbr','字母简称',40],['unit','单位',40],['code','物料编码',240],['launch','投产计划',500]] as const;
 
-export function DeskPartsList({value,onSaved,close,setBusy}:Props){
+export function DeskPartsList({value,addPart,onSaved,close,setBusy}:Props){
  const {catalog:{standards},version,manage}=value;
- const [query,setQuery]=useState(''),[page,setPage]=useState<Page>();
+ const [query,setQuery]=useState(''),[page,setPage]=useState<Page|undefined>(()=>addPart&&manage?{version,edit:emptyStandard(),index:-1}:undefined);
  const [failure,setFailure]=useState(''),[notice,setNotice]=useState(''),[pending,setPending]=useState(false);
  const file=useRef<HTMLInputElement>(null),mounted=useRef(true),lock=useRef(false);
  const team=getBusinessTeamScope();

@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {hasIeCostPrecision,ieCostMultiply,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
 import type {IeQuoteSource,IeSourceDetail,IeSourceInput} from './ie-quote-source';
 import {convertedPrice,normalizeOfferCode} from './ie-supplier-lookup';
-import {deskRoutes,deskSource} from './ie-desk-materials';
+import {deskLinePrice,deskRoutes,deskSource,type DeskMaterial} from './ie-desk-materials';
 
 const id=z.string().trim().min(1).max(120);
 const amount=z.number().finite().nonnegative().max(1e8).refine(hasIeCostPrecision);
@@ -21,7 +21,8 @@ const sheetSchema=z.object({
 export const ieSourceRfqSchema=z.object({
  sheets:z.array(sheetSchema).max(64),netPrecision:z.literal(10).optional(),
  purchase:z.array(z.object({id,vendorKey:z.string().min(2).max(500)}).strict()).max(1000).optional(),
- applied:z.array(z.object({id,price:amount}).strict()).max(1000)
+ // 旧版双供应商表虽写入了回价，但仍用 A/B 核价。只在本行重新确认时切换计价依据。
+ applied:z.array(z.object({id,price:amount,pair:z.literal(true).optional()}).strict()).max(1000)
 }).strict();
 export type IeSourceRfq=z.infer<typeof ieSourceRfqSchema>;
 export type RfqSheet=z.infer<typeof sheetSchema>;
@@ -127,7 +128,16 @@ function autoPrices(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
  return new Map((input.rfq?.applied??[]).filter(({id,price})=>{
   const edit=edits.get(id);
   return edit?.basePrice===price&&!edit.offer;
- }).map(row=>[row.id,row.price]));
+ }).map(row=>[row.id,row]));
+}
+
+type RfqInput=Pick<IeSourceInput,'materialEdits'|'rfq'|'bom'>;
+function protectedPicks({bom}:RfqInput){
+ const ids=new Set<string>();
+ if(bom?.mode==='pair'||bom?.mode==='library')for(const row of bom.rows){
+  if(row.pick==='manual'||row.pick==='skip')ids.add(row.id);
+ }
+ return ids;
 }
 
 export function mapRfqSibling(source:IeQuoteSource,input:IeSourceInput,sheet:RfqSheet,
@@ -149,8 +159,10 @@ export function mapRfqSibling(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
   return matches;
  }
  const from=unique(sourceRows),to=unique(targetRows);
- const auto=autoPrices(target.input),protectedIds=new Set(target.input.materialEdits
-  .filter(edit=>edit.offer||edit.basePrice!==undefined&&!auto.has(edit.id)).map(edit=>edit.id));
+ const auto=autoPrices(target.input),protectedIds=protectedPicks(target.input);
+ for(const edit of target.input.materialEdits){
+  if(edit.offer||edit.basePrice!==undefined&&!auto.has(edit.id))protectedIds.add(edit.id);
+ }
  const items:RfqItem[]=[];
  for(const item of sheet.items){
   const row=byId.get(item.id);
@@ -167,21 +179,53 @@ export function mapRfqSibling(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
  return {...sheet,items};
 }
 
-export function appliedRfqQuotes(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
- const picked=new Map<string,Quote>(),auto=autoPrices(input);
- if(!auto.size)return picked;
- for(const [id,list] of indexedQuotes(input.rfq?.sheets??[],input.rfq?.netPrecision===10)){
-  const {best}=extremes(list);
-  if(best&&auto.get(id)===best.draft)picked.set(id,best);
+function selectedQuotes(input:RfqInput,mode:'verify'|'applied'|'reference'){
+ const verify=mode==='verify';
+ const picked=new Map<string,Quote>(),rfq=input.rfq;
+ if(!rfq||!verify&&!rfq.applied.length)return picked;
+ const index=indexedQuotes(rfq.sheets,rfq.netPrecision===10,verify);
+ const protectedIds=protectedPicks(input),auto=mode==='reference'?undefined:autoPrices(input),seen=new Set<string>();
+ for(const {id,price,pair} of rfq.applied){
+  const {best}=extremes(index.get(id)??[]);
+  if(verify){
+   if(seen.has(id)||best?.draft!==price)throw Error('材料回填价与最高未税价不一致。');
+   if(pair&&rfq.netPrecision!==10)throw Error('双供应商回价需按十位未税价核算，请重新确认回价。');
+   seen.add(id);
+  }
+  if(auto&&!auto.has(id)||protectedIds.has(id)||input.bom?.mode==='pair'&&!pair)continue;
+  if(best?.draft===price)picked.set(id,best);
  }
  return picked;
 }
 
-export function rfqVendorByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+export function appliedRfqQuotes(input:RfqInput){
+ return selectedQuotes(input,'applied');
+}
+
+// 输入框、批量补价和价格库横向比价共用实际未税价。恢复时只回写六位草稿字段。
+export function materialPriceChoices(materials:DeskMaterial[],input:RfqInput){
+ const references=selectedQuotes(input,'reference'),edits=new Map(input.materialEdits.map(edit=>[edit.id,edit]));
+ const pair=input.bom?.mode==='pair';
+ return materials.map(row=>{
+  const edit=edits.get(row.id),reference=references.get(row.id);
+  const quote=reference&&edit?.basePrice===reference.draft&&!edit.offer?reference:undefined;
+  const manual=edit?.basePrice===undefined?row.basePrice:edit.basePrice;
+  const current=deskLinePrice(input,row,manual,quote,edit);
+  const original=deskLinePrice(input,row,row.basePrice,reference);
+  const skip=current.picked==='skip';
+  const fillable=current.price===null&&edit?.basePrice===undefined&&!edit?.offer&&
+   !((pair||input.bom?.mode==='library')&&row.pick==='manual');
+  const source=quote?rfqVendorLabel(quote.sheet):current.vendor||edit?.offer?.priceSource||(edit?.basePrice!==undefined?'人工调整':'');
+  const display=({price,vendor}:typeof current)=>pair&&vendor&&price!==null?Number(price.toFixed(10)):price;
+  return {price:display(current),original:display(original),draft:reference?.draft,source,skip,fillable};
+ });
+}
+
+export function rfqVendorByMaterial(input:RfqInput){
  return new Map(Array.from(appliedRfqQuotes(input),([id,q])=>[id,rfqVendorLabel(q.sheet)]));
 }
 
-export function rfqToolByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+export function rfqToolByMaterial(input:RfqInput){
  return new Map(Array.from(appliedRfqQuotes(input),([id,q])=>[id,q.item.tool]));
 }
 
@@ -221,9 +265,9 @@ export function rfqPurchase(source:IeQuoteSource,input:IeSourceInput,count:numbe
  });
 }
 
-export function normalizeRfq(source:IeQuoteSource,input:IeSourceInput,excluded?:readonly string[]):void{
+export function normalizeRfq(source:IeQuoteSource,input:IeSourceInput,excluded?:readonly string[]){
  const rfq=input.rfq;
- if(!rfq)return;
+ if(!rfq)return new Map<string,Quote>();
  const materials=rfqMaterials(source,input,excluded),byId=new Map(materials.map(m=>[m.id,m]));
  const choices=new Set<string>();
  for(const choice of rfq.purchase??[]){
@@ -249,11 +293,7 @@ export function normalizeRfq(source:IeQuoteSource,input:IeSourceInput,excluded?:
   if(!priced)throw Error('至少需要一个有效单价，空白不作为零价。');
  }
  if(ids.size)rfqSelection(materials,[...ids]);
- const index=indexedQuotes(rfq.sheets,rfq.netPrecision===10,true),seen=new Set<string>();
- for(const {id,price} of rfq.applied){
-  if(seen.has(id)||extremes(index.get(id)??[]).best?.draft!==price)throw Error('材料回填价与最高未税价不一致。');
-  seen.add(id);
- }
+ return selectedQuotes(input,'verify');
 }
 
 // 一次确认只新增、替换或移除一份表。保留原件的记录不得借普通保存修改文件内容。
@@ -293,14 +333,18 @@ export function applyRfqSheet(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
  if(!remove)sheets.push(sheetSchema.parse(sheet));
  const touched=new Set([...(previous?.items??[]),...sheet.items].map(i=>i.id));
  const edits=new Map(input.materialEdits.map(edit=>[edit.id,edit]));
- const precise=input.rfq?.netPrecision===10||!old.length;
+ const pair=input.bom?.mode==='pair'&&!remove;
+ const confirmed=new Set(pair?sheet.items.filter(item=>item.price!==null).map(item=>item.id):[]);
+ const protectedIds=protectedPicks(input);
+ const precise=input.rfq?.netPrecision===10||!old.length||pair;
  const applied=autoPrices(input),index=indexedQuotes(sheets,precise);
  for(const id of touched){
   const edit=edits.get(id);
   if(!applied.has(id)&&(edit?.basePrice!==undefined||edit?.offer))continue;
   const {best}=extremes(index.get(id)??[]);
-  if(best){
-   applied.set(id,best.draft);
+  if(best&&!protectedIds.has(id)){
+   const usePair=confirmed.has(id)||applied.get(id)?.pair;
+   applied.set(id,{id,price:best.draft,...(usePair?{pair:true}:{})});
    edits.set(id,{...edit,id,basePrice:best.draft});
   }else if(applied.delete(id)&&edit){
    const {basePrice,offer,...rest}=edit;
@@ -308,7 +352,7 @@ export function applyRfqSheet(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
    else edits.delete(id);
   }
  }
- const rfq=ieSourceRfqSchema.parse({...input.rfq,...(precise?{netPrecision:10}:{}),sheets,applied:Array.from(applied,([id,price])=>({id,price}))});
+ const rfq=ieSourceRfqSchema.parse({...input.rfq,...(precise?{netPrecision:10}:{}),sheets,applied:[...applied.values()]});
  const next={...input,rfq,materialEdits:[...edits.values()]};
  normalizeRfq(source,next);
  return next;

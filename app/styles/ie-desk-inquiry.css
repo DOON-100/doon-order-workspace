@@ -1,0 +1,13 @@
+.ie-desk .desk-inquiry-table .soe-row-number {background:transparent;border:0;padding:0}
+.ie-desk .desk-inquiry-table .soe-grid td[data-field] input {min-height:0;outline:none;font-size:inherit}
+.ie-desk .desk-inquiry-table .soe-grid td[data-field] input[readonly] {color:var(--text-2);cursor:default}
+.ie-desk .desk-inquiry-table .soe-grid td select {
+ min-height:0;height:var(--soe-cell-height);padding:0 28px 0 9px;outline:none;
+ border:0;border-radius:0;font-size:inherit;background-color:transparent
+}
+.ie-desk .desk-inquiry-table .soe-grid td :is(output,.desk-inquiry-source) {display:block;padding:4px 8px;overflow-wrap:anywhere}
+.ie-desk .desk-inquiry-table .soe-grid td .row {justify-content:center}
+.ie-desk .desk-inquiry-table .soe-grid td .row button {font-size:13px;padding:4px 8px}
+.ie-desk .desk-inquiry-table .desk-ask input {display:block;margin-inline:auto;width:16px;height:16px;accent-color:var(--brand)}
+.ie-desk.desk-dialog.desk-inquiry-picker {width:min(1020px,94vw);grid-template-rows:auto auto auto minmax(0,1fr)}
+.ie-desk.desk-inquiry-picker .ieq-source-scroll {overflow:auto;max-height:46dvh}

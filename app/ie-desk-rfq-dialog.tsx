@@ -201,15 +201,18 @@ export function RfqReview(props:ReviewProps){
    {missing&&<label className="desk-note warning">
     <input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 文件缺少部分款号或单位，我确认对应本款且单价按所列 BOM 单位。
    </label>}
-   <ReplyLines precise={!sheets.length||input.rfq?.netPrecision===10} materials={materials} items={items} tax={tax} manual={manual}
+   <ReplyLines precise={!sheets.length||input.rfq?.netPrecision===10||input.bom?.mode==='pair'} materials={materials} items={items} tax={tax} manual={manual}
     update={(id,patch)=>{setAlso('');setItems(old=>old.map(item=>item.id===id?{...item,...patch}:item));}}/>
    {message&&<div className="hint" role="status">{message}</div>}
    {!!matching.length&&<label>
     <input type="checkbox" checked={selected} onChange={e=>setAlso(e.target.checked?selection:'')}/>
     {' 同时更新同款待核价配色 '+matching.map(row=>row.source.color).join('、')+' 的匹配项'}
    </label>}
+   {input.bom?.mode==='pair'&&<div className="desk-note warning">
+    确认后，匹配的配件优先按各家最高有效未税回价 × 用量核价，不重复扣税或乘系数。原 A/B 报价保留，撤回最后一份有效回价后恢复原选择。手填、价格库选价和不计入行保持不变。
+   </div>}
    <div className="hint">
-    同一供应商回价按整张表替换，仅更新{selected?'所选配色':'本配色'}的匹配项。没有有效回价时保留原 IE 单价，手调价和已选价格库单价优先。
+    同一供应商回价按整张表替换，仅更新{selected?'所选配色':'本配色'}的匹配项。{input.bom?.mode!=='pair'&&'没有有效回价时保留原 IE 单价，手调价和已选价格库单价优先。'}
     {previous?.sha256&&'修订后将标记为手工录入，原文件保留在上版。'}
     {dirty&&'本轮未保存的核价修改将一起保存。'}
    </div>

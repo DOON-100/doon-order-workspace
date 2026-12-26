@@ -15,10 +15,11 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  const detail=api+'?id='+source.id;
  const {input,basisKey}=await ok(detail,undefined,engineer);
  const outfile='test-output/ie-source-rfq-test.mjs';
- await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';",resolveDir:process.cwd()},
+ await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';",resolveDir:process.cwd()},
   outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
  const {readRfqWorkbook,rfqTemplate,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
-  normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom}=await import('../../../'+outfile);
+  normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom,
+  factoryRows,appliedRfqQuotes,deskLinePrice,materialPriceChoices}=await import('../../../'+outfile);
  const date='2026-01-01';
  await assert.rejects(rfqTemplate(source,input,['m2'],date),/单位/);
  await assert.rejects(rfqTemplate(source,input,['m1'],date,['m1']),/选择/);
@@ -51,6 +52,10 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  for(const conflict of [
   {quantity:1},{toolMode:'separate'},{priceOverride:{currency:'CNY',unitPrice:1}},{materialEdits:[{id:'mapped',basePrice:12}]}
  ])assert.equal(mapRfqSibling(source,input,reply,{...candidate,input:{...candidate.input,...conflict}}),undefined);
+ for(const pick of ['manual','skip']){
+  const bom={mode:'pair',rows:[{...converted,pick}],routes:[routeFor(converted)]};
+  assert.equal(mapRfqSibling(source,input,reply,{...candidate,input:{...candidate.input,bom}}),undefined);
+ }
  pass('同款配色仅映射唯一匹配的已确认外购材料，排除异客户、重复配件、单位冲突、已定价、单列模具及人工价');
  assert.deepEqual(next.materialEdits,[{id:'m1',basePrice:10}]);
  assert.equal(next.rfq.sheets[0].items[0].tool,0);
@@ -202,6 +207,76 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   assert.equal(row.breakdown.tooling,null);
   assert.equal(row.breakdown.grossMarginPercent,share.sale.grossMarginPercent);
   pass('新增材料清单与两厂比价、跳过计价、RFQ 单价按件不重乘系数、模具随最高价覆盖并可分摊或另计，保存回读保留原始清单');
+
+  const ab={...component,bidA:2,bidB:3},untouched={...ignored,pick:'a',bidA:1.13};
+  const dual={...newInput,bom:{...pair,rows:[ab,untouched]}};
+  const five={...response,items:[{...response.items[0],price:5.65,tax:13}]};
+  const four={...response,vendor:'合成丙',vendorCode:'C',items:[{...response.items[0],price:4,tool:80}]};
+  const filled=applyRfqSheet(custom,dual,five);
+  assert.deepEqual(filled.bom,dual.bom);
+  assert.deepEqual(materialPriceChoices(dual.bom.rows,filled).map(r=>[r.price,r.source,r.fillable]),[[5,'B · 合成乙',false],[1,'甲',false]]);
+  const unpriced={...ab,basePrice:null},missing={...unpriced,bidA:null,bidB:null};
+  assert.deepEqual(materialPriceChoices([unpriced,missing,{...missing,pick:'skip'},{...missing,pick:'manual'}],dual)
+   .map(r=>[r.price,r.fillable]),[[3,false],[null,true],[0,false],[null,false]]);
+  assert.deepEqual((await preview(dual)).materialAmounts,[6,1]);
+  const priced=await preview(filled);
+  assert.deepEqual(priced.materialAmounts,[10,1]);
+  assert.equal(priced.sale.toolTotalCny,35);
+  assert.equal(appliedRfqQuotes(filled).get(ab.id).net,5);
+  const output=factoryRows({source:custom,input:filled,trial:priced,version:2});
+  assert.deepEqual(output[4].slice(6,11),[5,'按件',10,'B · 合成乙',35]);
+  assert.equal(output[5][9],'甲');
+  const comparedPair=applyRfqSheet(custom,filled,four);
+  assert.deepEqual((await preview(comparedPair)).materialAmounts,[10,1]);
+  assert.equal(rfqPurchase(custom,comparedPair,100)[0].chosen.net,4);
+  const reduced=applyRfqSheet(custom,comparedPair,five,true);
+  assert.deepEqual((await preview(reduced)).materialAmounts,[8,1]);
+  const restored=applyRfqSheet(custom,reduced,four,true);
+  assert.deepEqual(restored.bom,dual.bom);
+  assert.deepEqual((await preview(restored)).materialAmounts,[6,1]);
+  assert.equal((await preview(restored)).sale.toolTotalCny,70);
+  const oldPair=structuredClone(filled);
+  delete oldPair.rfq.applied[0].pair;
+  delete oldPair.rfq.netPrecision;
+  assert.deepEqual((await preview(oldPair)).materialAmounts,[6,1]);
+  const activated=applyRfqSheet(custom,oldPair,five);
+  assert.deepEqual((await preview(activated)).materialAmounts,[10,1]);
+  const malformed=structuredClone(activated);
+  delete malformed.rfq.netPrecision;
+  assert.throws(()=>normalizeRfq(custom,malformed),/十位/);
+  const added={...dual,bom:{...dual.bom,rows:[{...ab,bidA:null,bidB:null,usage:100},untouched]}};
+  const small=applyRfqSheet(custom,added,taxed);
+  assert.deepEqual((await preview(small)).materialAmounts,[.88,1]);
+  assert.equal(appliedRfqQuotes(small).get(ab.id).net,.0088495575);
+  const adjusted={...small,materialEdits:[{id:ab.id,basePrice:ab.basePrice}]};
+  const [manualPrice]=materialPriceChoices(added.bom.rows,adjusted);
+  assert.deepEqual([manualPrice.original,manualPrice.draft,manualPrice.price,manualPrice.source],[.0088495575,.00885,.8,'人工调整']);
+  assert.deepEqual((await preview(adjusted)).materialAmounts,[80,1]);
+  const reset={...adjusted,materialEdits:[{id:ab.id,basePrice:manualPrice.draft}]};
+  assert.equal(materialPriceChoices(added.bom.rows,reset)[0].price,.0088495575);
+  assert.deepEqual((await preview(reset)).materialAmounts,[.88,1]);
+  assert.equal(materialPriceChoices(hundred.bom.rows,{materialEdits:current.materialEdits,rfq:current.rfq})[0].price,.0088495575);
+  const zeroReply={...five,items:[{...five.items[0],price:0}]};
+  assert.deepEqual((await preview(applyRfqSheet(custom,dual,zeroReply))).materialAmounts,[0,1]);
+  for(const [pick,value] of [['manual',12],['skip',0]]){
+   const locked={...dual,bom:{...dual.bom,rows:[{...ab,pick,basePrice:6.78},untouched]}};
+   const kept=applyRfqSheet(custom,locked,five);
+   assert.equal(appliedRfqQuotes(kept).size,0);
+   assert.deepEqual((await preview(kept)).materialAmounts,[value,1]);
+  }
+  const manualChange=applyRfqSheet(custom,{...filled,materialEdits:[{id:ab.id,basePrice:7}]},four);
+  assert.deepEqual((await preview(manualChange)).materialAmounts,[14,1]);
+  const catalog={id:ab.id,basePrice:9,offer:{id:'synthetic-offer',version:1,code:ab.materialCode,priceSource:'目录'}};
+  const chosen=applyRfqSheet(custom,{...filled,materialEdits:[catalog]},four);
+  assert.deepEqual(chosen.materialEdits,[catalog]);
+  assert.equal(appliedRfqQuotes(chosen).size,0);
+  assert.equal(deskLinePrice(chosen,ab,catalog.basePrice,undefined,catalog).price,9);
+  assert.equal(materialPriceChoices(chosen.bom.rows,chosen)[0].source,'目录');
+  await ok(save,{input:filled,draftVersion:1,basisKey:reloaded.basisKey},engineer);
+  assert.deepEqual((await ok(url,undefined,engineer)).trial.materialAmounts,[10,1]);
+  const savedPair=await ok('ie-quote-library?kind=draft&id='+row.id+'&version=2',undefined,engineer);
+  assert.deepEqual(savedPair.materials.map(m=>[m.basePrice,m.amount,m.priceSource]),[[5,10,'B · 合成乙'],[1,1,'甲']]);
+  pass('双供应商表回价按最高未税价计入，未命中、手填、目录选价及原 A/B 保留，撤回、旧版重确认、工厂单与历史明细一致');
  }
 
  {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
+import {build} from 'esbuild';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
 
 export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
@@ -36,6 +37,43 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  assert.equal(blank.input.quantity,300);
  assert.equal(blank.draft.version,1);
  assert.equal(blank.trial.amounts.cost,null);
+ {
+  const outfile='test-output/ie-desk-inquiry-edit-test.mjs';
+  await build({stdin:{resolveDir:process.cwd(),contents:"export * from './lib/ie-desk-inquiry-edit';export * from './lib/ie-source-rfq';export * from './lib/ie-desk-materials';"},
+   outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
+  const {addInquiryStandards,editInquiryLine,removeInquiryLine,editableBom,deskBomSchema,normalizeRfq,applyRfqSheet}=await import('../../../'+outfile);
+  const empty=editableBom(blank.source,blank.input),first={name:'合成部件甲',abbr:'SYN',unit:'粒',code:'001',slot:'pack',launch:'合成计划'};
+  const other={...first,name:'合成部件乙',code:'002'},standards=[first,other];
+  const id='manual',manual=editInquiryLine(blank.input,empty,id,{name:'清单外合成件',unit:'个'},standards,'inquiry').bom;
+  assert.equal(empty.rows.length,0);
+  assert.equal(manual.rows[0].usage,1);assert.equal(manual.routes[0].supply,'外购');
+  assert.throws(()=>editInquiryLine(blank.input,empty,id,{name:'合成半成品'},standards,'inquiry'),/外购/);
+  const bom=addInquiryStandards(manual,[first,other,first,{...first,name:'合成别名'}],'inquiry');
+  assert.deepEqual(bom.rows.map(m=>m.name),['清单外合成件',first.name,other.name]);
+  assert.equal(bom.rows[1].materialCode,'001');assert.equal(bom.rows[1].abbr,first.abbr);
+  assert.equal(bom.routes[1].slot,first.slot);assert.equal(bom.routes[1].launch,first.launch);
+  assert.throws(()=>addInquiryStandards(bom,[first],'inquiry'),/已在/);
+  const edited={...blank.input,bom,units:[{id,unit:'盒',reason:'合成调整'}],materialEdits:[{id,usage:2,basePrice:3.4,coefficient:5}]};
+  const fields={unit:'克',usage:4.2,slot:'胶圈',specification:'S2',materialCode:'0003'};
+  const changed={...edited,...editInquiryLine(edited,bom,id,fields,standards,'inquiry')};
+  assert.deepEqual(changed.materialEdits,[{id,usage:4.2,basePrice:3.4,coefficient:5}]);
+  assert.equal(changed.units.length,0);assert.equal(changed.bom.routes[0].unit,'克');
+  assert.equal(changed.bom.rows[0].materialCode,'0003');assert.equal(changed.bom.rows[0].specification,'S2');
+  assert.equal(changed.bom.rows[0].usage,1);assert.equal(edited.materialEdits[0].usage,2);
+  deskBomSchema.parse(changed.bom);
+  const removed=removeInquiryLine(edited,bom,id);
+  assert.equal(removed.units.length,0);assert.equal(removed.materialEdits.length,0);
+  assert.deepEqual(removed.bom.rows,bom.rows.slice(1));assert.deepEqual(removed.bom.routes,bom.routes.slice(1));
+  const quoted=applyRfqSheet(blank.source,{...blank.input,bom},{vendor:'合成供应商',vendorCode:'SYN',filename:'',sheet:'',sha256:'',
+   date:'2026-01-01',acknowledged:true,items:[{id,unit:'个',price:9,tax:0,tool:0,note:'',row:1}]});
+  for(const identity of [{unit:'支'},{name:'更名'},{materialCode:'NEW'},{specification:'S1'}])
+   assert.throws(()=>editInquiryLine(quoted,bom,id,identity,standards,'inquiry'),/回价/);
+  assert.throws(()=>removeInquiryLine(quoted,bom,id),/回价/);
+  const updated={...quoted,...editInquiryLine(quoted,bom,id,{usage:2.5},standards,'inquiry')};
+  normalizeRfq(blank.source,updated);
+  assert.equal(updated.materialEdits[0].basePrice,9);assert.equal(updated.bom.rows[0].usage,2.5);
+  pass('询价与 BOM 可直接录入清单外配件，批量去重带出单位和去向，保留取价与调整并保护已回价行');
+ }
  const detail=await read(src.id);
  const labor={rows:[{id:'labor-1',name:'合成工序',price:8,quantity:1,factor:1}]};
  const draft=await save(detail,{materialEdits:[{id:'m1',usage:3}],processes:{labor},

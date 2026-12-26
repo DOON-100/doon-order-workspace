@@ -1,11 +1,9 @@
 'use client'
 
 import {memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type Ref} from 'react'
-import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, ListOrdered, Plus, Trash2, Undo2, X} from 'lucide-react'
+import {ArrowDownToLine, Columns3, Copy, Eraser, Grid2x2, ImagePlus, List, ListOrdered, Trash2, Undo2, X} from 'lucide-react'
 import {Button} from '@/components/ui/button'
-import {Input} from '@/components/ui/input'
 import {normalizedPickerDate} from '@/components/ui/date-picker-input'
-import {Textarea} from '@/components/ui/textarea'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {
   type analyze, inactiveLensColor, isBlankLine, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
@@ -13,6 +11,7 @@ import {
 } from '@/lib/sales-order-entry'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {ExcelTable, useExcelColumnFilters, type ExcelSortState} from './excel-table'
+import {EntryGridAddButton,EntryGridHeader,EntryGridInput,EntryGridRowNumber,EntryGridTools,entryGridShortcut} from './entry-grid'
 import {compareExcelValues} from './excel-table-prefs'
 import {formatExcelRow, parseExcelClipboard, parseExcelTable} from './excel-clipboard'
 import {Pager} from './ledger-panels'
@@ -135,11 +134,8 @@ const Editor = memo(function Editor({row,column,value,disabled,change}:{
 }) {
   const props = {'aria-label':column.zh+'，第 '+(row+1)+' 行',value,disabled,placeholder:column.placeholder}
   if (column.options) return <SalesEntryPicker {...props} options={column.options} onChange={next=>change(row,column,next)}/>
-  const textProps = {...props,title:value,maxLength:maxLength(column),
-    onChange:(event:React.ChangeEvent<HTMLInputElement|HTMLTextAreaElement>)=>change(row,column,event.target.value)}
-  return column.numeric ? <Input {...textProps} autoComplete="off" spellCheck={false} inputMode="decimal"/> :
-    <Textarea {...textProps} autoComplete="off" spellCheck={false} className="min-h-0" rows={1}
-      data-multiline={/[\r\n]/.test(value) || undefined}/>
+  return <EntryGridInput {...props} title={value} maxLength={maxLength(column)} numeric={column.numeric}
+    multiline={!column.numeric} onChange={next=>change(row,column,next)}/>
 })
 
 const textOrder = new Intl.Collator('zh-CN',{numeric:true})
@@ -471,18 +467,14 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     if (disabled || event.nativeEvent.isComposing || event.defaultPrevented) return
     const key = event.key.toLowerCase(), ctrl = event.ctrlKey || event.metaKey
     pasteAsText.current = ctrl && event.shiftKey && key==='v' ? target : null
-    const expanded = target.getAttribute('aria-expanded')==='true'
-    if (ctrl && !event.altKey && (key==='z' || key==='y')) {
-      if (isInput(target) && (expanded || target.closest('thead,[data-excel-ui]'))) return
-      const action = key==='y' || event.shiftKey ? 'redo' : 'undo'
+    const action = entryGridShortcut(event)
+    if (action==='undo' || action==='redo') {
       if (!history[action].length) return
       restoreHistory(action)
     } else if (!sheet || !active || !target.closest('[data-soe-row]')) return
-    else if (ctrl && key==='d') run('down')
-    else if (ctrl && key==='enter') run('uniform')
-    else if (key==='delete') run('clear')
-    else if (key==='escape') select(active.start)
-    else if (key==='enter' && isInput(target) && !expanded && !event.altKey && !target.closest('[data-field="remark"]')) {
+    else if (action==='down' || action==='uniform' || action==='clear') run(action)
+    else if (action==='escape') select(active.start)
+    else if (action==='enter') {
       const next = first + (event.shiftKey ? -1 : 1)
       if (rows[next]) {
         setPage(Math.floor(next/pageSize))
@@ -529,7 +521,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     <Button type="button" variant="ghost" size="sm" disabled={disabled || !active}
       onClick={()=>rowsAction('remove')}><Trash2/>删除本行</Button>
   </>
-  return <div ref={root} tabIndex={-1} className="soe-editor grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3" data-image-busy={reading!==null||undefined}
+  return <div ref={root} tabIndex={-1} className="soe-editor entry-grid grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3" data-image-busy={reading!==null||undefined}
     onPaste={paste} onKeyDown={keydown} onKeyUp={()=>{pasteAsText.current=null}}>
     <div className="soe-grid-head row-actions min-w-0">
       <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。自动添加的镜片色列位于表格最右侧。空行不计入订单。</span>
@@ -540,9 +532,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
             <TabsTrigger value="form"><List size={14}/> 逐行填写</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Button type="button" variant="outline" size="sm" disabled={disabled || !addCount} onClick={()=>rowsAction('add')}>
-          <Plus/>新增 {addCount || 5} 行
-        </Button>
+        <EntryGridAddButton disabled={disabled || !addCount} onClick={()=>rowsAction('add')}>新增 {addCount || 5} 行</EntryGridAddButton>
       </div>
     </div>
     <input type="file" hidden ref={upload} aria-label="选择产品图" accept="image/png,image/jpeg,image/webp"
@@ -553,11 +543,9 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
       }}/>
     {status.error && <p className="error" role="alert">{status.error}</p>}
     {sheet ? <>
-      <div className="soe-grid-toolbar row-actions min-w-0 border-y border-border py-2">
-        <output aria-label="当前单元格" className="min-w-28 rounded-sm px-2.5 py-1.5 text-center text-xs font-semibold bg-secondary">{active
+      <EntryGridTools selection={active
           ? multi ? (bottom-top+1)+' 行 × '+(right-left+1)+' 列' : '第 '+(index+1)+' 行 · '+columns[active.start.col].zh
-          : '未选中'}</output>
-        <div className="row-actions min-w-0">
+          : '未选中'}>
           <Button type="button" variant="ghost" size="sm" title="撤回上一步修改 (Ctrl+Z)"
             disabled={disabled || !history.undo.length} onMouseDown={event=>event.preventDefault()} onClick={()=>restoreHistory('undo')}><Undo2/>撤回</Button>
           <Button type="button" variant="ghost" size="sm" disabled={disabled || !current.length} onClick={selectAll}>全选本页</Button>
@@ -569,22 +557,14 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
             disabled={disabled || !active || active.start.col < 2} onClick={()=>run('column')}><Columns3/>整列同填</Button>
           <Button type="button" variant="ghost" size="sm" title="Delete" disabled={disabled || !active} onClick={()=>run('clear')}><Eraser/>清空选区</Button>
           {rowTools}
-        </div>
-      </div>
+      </EntryGridTools>
       <div className="soe-grid-hints text-xs text-muted-foreground">
         <span role="status">{status.notice}</span>
         拖动或双击十字柄向下填充 · 色号选 C1、C2 两格按 Ctrl + D 续号 · 其他编码用「序列递增」· Shift + 单击框选 · Ctrl + Shift + V 粘到一格 · Ctrl + Z 撤回 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
         <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
-          <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
-          <thead>
-            <tr>{columns.map(column=><th key={keyOf(column)}>{column.en}</th>)}</tr>
-            <tr>{columns.map(column=><th key={keyOf(column)}>{column.zh}{column.required && <b> *</b>}</th>)}</tr>
-            <tr>{columns.map((column,i)=><th key={keyOf(column)} data-filter-value={[column.code,column.zh].filter(Boolean).join(' ')}>
-              {i === 0 ? '编号' : column.code}
-            </th>)}</tr>
-          </thead>
+          <EntryGridHeader columns={columns}/>
           <tbody onCopy={event=>{
             if (!multi) return
             if (isInput(event.target) && event.target.selectionStart!==event.target.selectionEnd) return
@@ -628,8 +608,8 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
                     if (!sameCell(active?.start,{row,col})) select({row,col})
                     if ((sort || filtered) && !editingRows) setEditingRows(rows.map(record=>record.row))
                   }}>
-                  {col === 0 ? <button type="button" className="soe-row-number" title="逐行填写与交期" aria-label={'填写第 '+(row+1)+' 行'}
-                    onClick={()=>showRow(row,'form')}>{row+1}</button> : editor(row,column)}
+                  {col === 0 ? <EntryGridRowNumber row={row} title="逐行填写与交期"
+                    onClick={()=>showRow(row,'form')}/> : editor(row,column)}
                   {!disabled && col>=2 && editable && values[col].trim() &&
                     <span className="soe-fill-handle absolute right-0 bottom-0 z-1 size-4 cursor-crosshair select-none invisible" data-excel-ui="" aria-hidden="true" title="向下拖动或双击填充（按住 Alt 序列递增，如 C1→C5）"
                       onPointerDown={event=>{

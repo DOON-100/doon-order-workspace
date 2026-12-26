@@ -1,0 +1,79 @@
+.entry-grid {
+  :is(.soe-grid-head,.soe-grid-toolbar,.soe-grid-footer) {justify-content:space-between;color:var(--text-2)}
+  :is(.soe-grid-head strong,.soe-grid-toolbar output,.soe-grid-hints [role=status]) {color:var(--brand-h);font-weight:600}
+  .soe-grid-hints [role=status]:not(:empty) {margin-right:12px}
+  .excel-view-tip {display:none}
+  .soe-grid thead b {color:var(--danger-fg)}
+  .soe-grid .excel-filter-trigger:not(.is-sorted,.is-filtered) {color:var(--text-2)}
+  .soe-row-number,.soe-inactive {display:block;width:100%;line-height:var(--soe-cell-height);text-align:center;color:var(--text-3)}
+  .soe-row-number {color:var(--brand);font-weight:600}
+  .soe-row-number:hover {text-decoration:underline}
+  .soe-table-scroll {
+    overflow:auto;
+    max-height:min(72vh,740px);
+    scroll-padding-top:100px;
+    overscroll-behavior-x:contain;
+    scrollbar-color:var(--border-strong) var(--subtle);
+    th:last-child .excel-col-resizer {right:0}
+    .excel-view-bar {margin-bottom:8px}
+  }
+}
+
+/* 录入表保留 Excel 的三层表头与单元格选区。 */
+.entry-grid.soe-editor .soe-table-scroll table.excel-table.soe-grid {
+  width:1px;
+  min-width:100%;
+  table-layout:fixed;
+  --soe-cell-height:40px;
+  &[data-excel-density=compact] {--soe-cell-height:32px}
+  > thead > tr > th {
+    text-align:center;
+    white-space:normal;
+    word-break:normal;
+    overflow-wrap:anywhere;
+    line-height:1.35;
+    height:38px;
+    background:#1e386b;
+    color:var(--on-brand);
+    padding:2px 4px;
+    border-top:0;
+    border-color:color-mix(in srgb, var(--on-brand) 22%, #1e386b);
+  }
+  > thead > tr:not(:first-child) > th {height:28px;color:var(--text);background:#dae3f5;border-color:var(--border-strong)}
+  > thead > tr:last-child > th {height:27px;font-weight:700;background:#e3f2d9;white-space:nowrap}
+  > tbody:not([data-excel-ui]) > tr > td {
+    position:relative;
+    height:var(--soe-cell-height);
+    padding:0;
+    text-align:left;
+    font-size:13px;
+    scroll-margin-inline:4px;
+    &[data-picked] {background:var(--brand-50);box-shadow:inset 0 0 0 1px var(--brand-100)}
+    &:focus-within {background:var(--surface);box-shadow:inset 0 0 0 2px var(--brand)}
+    &[data-numeric] {text-align:right}
+  }
+  td[data-field] :is(input,textarea) {
+    display:block;
+    width:100%;
+    height:var(--soe-cell-height);
+    padding:0 9px;
+    border:0;
+    background:transparent;
+    border-radius:0;
+    box-shadow:none;
+    text-align:inherit;
+    color:inherit;
+    text-overflow:ellipsis;
+  }
+  td[data-field] textarea {resize:none;padding-block:6px;line-height:20px;white-space:pre}
+  td[data-field="remark"] textarea,td[data-field] textarea[data-multiline] {resize:vertical}
+  td[data-field] textarea[data-multiline] {field-sizing:content;height:auto;min-height:var(--soe-cell-height);max-height:152px}
+  &[data-excel-wrap="1"] td[data-field] textarea {field-sizing:content;white-space:pre-wrap;height:auto;min-height:var(--soe-cell-height)}
+  td[data-field] .cp-search-input input {padding-right:26px}
+  .cp-search-input > button {width:22px;color:var(--text-2)}
+  ::placeholder {color:var(--text-3);font-size:12px}
+}
+.entry-grid.soe-editor .soe-table-scroll table.excel-table.soe-grid > tbody:not([data-excel-ui]) > tr > td[aria-invalid=true] {
+  box-shadow:inset 0 0 0 2px var(--danger);
+  background-color:var(--danger-bg);
+}

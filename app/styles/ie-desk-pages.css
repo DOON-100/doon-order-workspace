@@ -77,3 +77,5 @@
 .ie-desk.desk-bom-edit td select {min-width:128px}
 .ie-desk.desk-bom-edit .btnrow input {max-width:160px}
 .ie-desk .desk-files {min-width:0;overflow-wrap:anywhere}
+.ie-desk.desk-inquiry-preview td:first-child input[type=checkbox] {min-width:0}
+.ie-desk.desk-inquiry-preview td:last-child {min-width:220px;max-width:360px;white-space:normal;overflow-wrap:anywhere}

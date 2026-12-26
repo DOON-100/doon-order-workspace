@@ -36,10 +36,10 @@ export function factoryRows({source:s,input:i,trial:t,version,processes,bomRouti
   ['材料编码','材料名称','规格 / 部位','供应方式','单位','用量','单价','系数','金额 / 副','供应商','模具费','备注']
  ];
  bom.rows.forEach((m,index)=>{
-  const edit=edits.get(m.id),r={...m,...edit},p=deskLinePrice(i,m,r.basePrice);
-  const quote=p.vendor?undefined:quotes.get(m.id),single=quote||bom.mode!=='ie';
+  const edit=edits.get(m.id),r={...m,...edit},quote=quotes.get(m.id);
+  const p=deskLinePrice(i,m,r.basePrice,quote,edit),single=quote||bom.mode!=='ie';
   rows.push([m.materialCode||'',r.name,r.specification,bom.routes[index].supply,units.get(m.id)||m.unit,r.usage,
-   quote?.net??p.price,single?'按件':r.coefficient,t.materialAmounts[index],quote?rfqVendorLabel(quote.sheet):p.vendor||edit?.offer?.priceSource||'',
+   p.price,single?'按件':r.coefficient,t.materialAmounts[index],quote?rfqVendorLabel(quote.sheet):p.vendor||edit?.offer?.priceSource||(edit?.basePrice!==undefined?'人工调整':''),
    quote?quote.item.tool:m.tool??null,m.note||'']);
  });
  rows.push(['材料合计',a.material,'损耗率 %',i.fees.lossPercent,'损耗',a.loss]);

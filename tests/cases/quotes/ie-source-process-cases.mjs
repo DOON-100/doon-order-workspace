@@ -13,6 +13,54 @@ const syntheticDxf=[
  '0','ENDSEC','0','EOF'
 ].join('\r\n');
 
+function testDrawingMarks(readBomFile,pass){
+ const catalog={standards:[{name:'合成配件',code:'MA-123456',unit:'支',abbr:'MA',slot:'pack',launch:'装配'},
+  {name:'测试夹片',unit:'片',abbr:'CP'},{name:'待查配件',unit:'待核'}]};
+ const text=(...marks)=>['0','SECTION','2','ENTITIES',...marks.flatMap(s=>['0','TEXT','1',s]),'0','ENDSEC','0','EOF'].join('\n');
+ const read=(s,file='drawing.dxf')=>readBomFile(file,typeof s==='string'?new TextEncoder().encode(s):s,'DN12345A','C01',catalog);
+ const detail=({row})=>[row.materialCode,row.name,row.usage,row.unit];
+ const row=s=>read(text(s))[0];
+ const labels=read(text('款号：DN-12345A','MA123456，数量：2支，测试夹片 CP-100001A ×1.5片；零件丙 ZZ123456 ×3件'));
+ assert.deepEqual(labels.map(detail),[['MA-123456','合成配件',2,'支'],['CP-100001A','测试夹片',1.5,'片'],['ZZ-123456','零件丙',3,'件']]);
+ assert.deepEqual([labels[0].row.abbr,labels[0].slot,labels[0].launch,labels[0].warning],['MA','pack','装配',undefined]);
+ assert.deepEqual(detail(row('MA-123456')),['MA-123456','合成配件',null,'支']);
+ assert.deepEqual(detail(row('测试夹片 2片')),['','测试夹片',2,'片']);
+ assert.deepEqual(detail(row('合成配件 用量=1.5')),['MA-123456','合成配件',1.5,'支']);
+ assert.deepEqual(detail(row('合成配件 MA123456-L 各2支')),['MA-123456-L','合成配件',2,'支']);
+ const missing=row('BX-765432');
+ assert.deepEqual(detail(missing),['BX-765432','',null,'']);
+ assert.match(missing.warning,/名称.*单位.*用量/);
+ assert.equal(row('待查配件 ×2').row.unitStatus,'unknown');
+ const escaped=String.raw`{\fArial;测试\U+5939片}\P×2片`;
+ assert.deepEqual(detail(row(escaped)),['','测试夹片',2,'片']);
+ assert.deepEqual(read(text('MA123456-l/r 各用2支')).map(detail),[
+  ['MA-123456-L','合成配件',2,'支'],['MA-123456-R','合成配件',2,'支']
+ ]);
+ for(const r of read(text('MA-123456-L、-R 数量 2支'))){
+  assert.equal(r.row.usage,null);assert.match(r.warning,/左右件/);
+ }
+ const duplicate=read(text('MA-123456 ×2支','ma123456 QTY:2','合成配件 ×2支'));
+ assert.equal(duplicate.length,1);assert.equal(duplicate[0].row.usage,2);assert.match(duplicate[0].warning,/重复/);
+ const conflict=read(text('MA-123456 ×2支','MA123456 ×3支'))[0];
+ assert.equal(conflict.row.usage,null);assert.match(conflict.warning,/用量冲突/);
+ for(const r of [row('MA123456 ×2箱'),row('MA123456 ×2片'),read(text('零件 QQ123456 ×2片','零件 QQ123456 ×2支'))[0]]){
+  assert.equal(r.row.unit,'');assert.equal(r.row.usage,null);assert.equal(r.row.unitStatus,'unknown');assert.match(r.warning,/单位/);
+ }
+ for(const amount of ['0','-1','1.0000001','1/2'])assert.equal(row('MA123456 ×'+amount+'支').row.usage,null);
+ assert.equal(read(text('MA123456'),'图纸_DN-12345A.dxf').length,1);
+ assert.throws(()=>read(text('MA123456'),'图纸_DN-12346A.dxf'),/款号/);
+ assert.throws(()=>read(text('DN12346A','MA123456')),/款号/);
+ assert.throws(()=>read(text('DN12345A','MODEL: DN12346A','MA123456')),/款号/);
+ assert.throws(()=>read(text('MA123456').replace('ENTITIES','BLOCKS')),/展开/);
+ assert.throws(()=>read(text('MA123456').replace('TEXT','LWPOLYLINE')),/未识别/);
+ assert.throws(()=>read(text('测试夹片其它说明')),/未识别/);
+ assert.throws(()=>read('AutoCAD Binary DXF'),/ASCII DXF/);
+ assert.throws(()=>read(new Uint8Array(40*1024*1024+1)),/40 MB/);
+ const large='999\n'+'A'.repeat(10*1024*1024)+'\n'+text('MA-123456');
+ assert.equal(read(large).length,1);
+ pass('DXF 识别款号、左右件与多条料号，按清单补单位，合并重复标注并留空冲突项，拦截纯块、轮廓和超限文件');
+}
+
 async function testDeskQuoteFiles(writeQuoteWorkbook,pass){
  const source=sourceFixture({id:'synthetic',customer:'合成客户',customerCode:'SYN'});
  const input={materialEdits:[],units:[],quantity:100,fees:{labor:3,outsourcing:1,fixed:2,lossPercent:10},includeRack:false,fx:7,
@@ -40,10 +88,11 @@ async function testDeskQuoteFiles(writeQuoteWorkbook,pass){
 
 async function testDeskBomImport(pass){
  const bundle=await build({stdin:{contents:[
+  'export * from "./lib/ie-desk-inquiry-import";',
   'export * from "./lib/ie-desk-quote-output";','export * from "./lib/ie-desk-bom-io";','export * from "./lib/ie-process-workbook";',
   'export * from "./lib/ie-process-settings";','export * from "./lib/ie-source-process";','export * from "./lib/ie-desk-parts-io";'
  ].join('\n'),resolveDir:process.cwd()},write:false,bundle:true,format:'esm',platform:'browser',target:'es2022'});
- const {writeQuoteWorkbook,readBomFile,readProcessList,readPartsSheets,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
+ const {inquiryCandidates,reviewCandidates,appendInquiry,writeQuoteWorkbook,readBomFile,readProcessList,readPartsSheets,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
   'data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
  await testDeskQuoteFiles(writeQuoteWorkbook,pass);
  const catalog={standards:[{name:'合成材料甲',unit:'支'},{name:'合成材料乙',unit:'个'}]};
@@ -74,6 +123,19 @@ async function testDeskBomImport(pass){
  assert.throws(()=>read('bom.csv',csv.replace('1.05','-1.05')),/单价无效/);
  assert.throws(()=>read('bom.csv','名称,数量\n甲,1.0000001'),/用量.*无效/);
  const dxf=read('drawing.dxf',syntheticDxf);
+ const pair=read('parts.dxf',syntheticDxf.replace('MA-123 ','MA123456-L/R ').replace('×2支','各1支'));
+ const candidates=inquiryCandidates(pair,catalog);
+ const empty={mode:'pair',rows:[],routes:[]};
+ assert.deepEqual(reviewCandidates(empty,candidates,[]),['','','']);
+ const added=appendInquiry(empty,candidates);
+ assert.equal(added.mode,'pair');
+ assert.equal(added.rows.length,3);
+ assert.equal(added.rows[0].basePrice,null);
+ assert(reviewCandidates(added,candidates,[]).every(reason=>reason.includes('重复')));
+ const second=structuredClone(pair[0]);second.row.usage=5;second.row.unit='件';
+ const merged=inquiryCandidates([pair[0],second],catalog);
+ assert.equal(merged.length,1);assert.equal(merged[0].row.usage,null);assert.equal(merged[0].row.unit,'');
+ pass('询价预览保留同名的左右件，重读不重复追加，多份图纸用量或单位冲突时留空待核');
  assert.deepEqual(dxf.map(({row})=>[row.name,row.materialCode,row.usage,row.unit,row.basePrice]),
   [['合成材料甲','MA-123',2,'支',null],['合成材料乙','',1.5,'个',null]]);
  assert.match(dxf[0].row.note,/MA-123/);
@@ -85,6 +147,7 @@ async function testDeskBomImport(pass){
  assert.throws(()=>read('drawing.dxf',syntheticDxf+'\0'),/DXF/);
  assert.throws(()=>read('drawing.dwg',syntheticDxf),/DXF/);
  pass('报价 BOM 支持 XLSX、CSV 与文本 DXF 标注，保留缺失单价和用量，拦截公式、跨款色和错误格式');
+ testDrawingMarks(readBomFile,pass);
 
  const list=(kind,csv)=>readProcessList(kind,'list.csv',new TextEncoder().encode(csv));
  const grade='编号,难度等级,难度系数\nA,合成等级,1.25';

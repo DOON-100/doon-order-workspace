@@ -63,7 +63,7 @@ export async function saveDeskFiles(req:Request,s:State,m:Member){
   if(typeof file==='string'||file.size===0||(total+=file.size)>10*1024*1024)throw new AppError('每批附件须非空且合计不超过 10 MB。');
   const bytes=await file.arrayBuffer(),view=new Uint8Array(bytes);
   let meta;
-  if(fileArea==='cad'&&/\.(dxf|dwg)$/i.test(file.name)){
+  if(fileArea==='cad'&&/\.(dxf|dwg)$/i.test(file.name)||fileArea==='art'&&/\.dxf$/i.test(file.name)){
    const head=new TextDecoder().decode(view.slice(0,10000));
    if(/[\\/\x00-\x1f]/.test(file.name)||file.name.length>160||!(/\.dwg$/i.test(file.name)?/^AC10\d\d/.test(head):/\bSECTION\s+2\s+(HEADER|ENTITIES|TABLES|CLASSES|BLOCKS)\b/i.test(head)))
     throw new AppError('请核对 CAD 文件内容。');

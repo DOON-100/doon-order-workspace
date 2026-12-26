@@ -60,7 +60,7 @@ type Props={kind:ProcessKind;settings:SettingsEditor;close:()=>void;add?:boolean
 const bookNames={part:'配件清单',plate:'颜色编号',labor:'工序 / 工艺路线',difficulty:'难度系数',out:'外发项目'} as const;
 type Book=keyof typeof bookNames;
 type CatalogState=ReturnType<typeof useDeskCatalog>;
-type ListsProps={catalogState:CatalogState;close:()=>void};
+type ListsProps={addPart?:boolean;catalogState:CatalogState;close:()=>void};
 
 export function InquiryLists({editor,...props}:ListsProps&{editor:DeskEditorProps}){
  const settings=useProcessSettings(editor);
@@ -77,7 +77,7 @@ function ProcessLists(props:{first:Book;settings:SettingsEditor;close:()=>void})
  return <BasicLists {...props} catalogState={catalogState}/>;
 }
 
-function BasicLists({first,catalogState,settings,close}:ListsProps&{first:Book;settings:SettingsEditor}){
+function BasicLists({first,catalogState,settings,close,addPart}:ListsProps&{first:Book;settings:SettingsEditor}){
  const [kind,setKind]=useState(first),[busy,setBusy]=useState(false);
  const {value,error,retry,setValue}=catalogState;
  const tabs=<nav className="btnrow" aria-label="IE 基础清单分类">
@@ -95,7 +95,7 @@ function BasicLists({first,catalogState,settings,close}:ListsProps&{first:Book;s
     <DialogDescription>配件清单与报价 BOM 共用。修改清单不会改写历史报价。</DialogDescription>
    </DialogHeader>
    {tabs}
-   {value?<DeskPartsList value={value} onSaved={setValue} close={close} setBusy={setBusy}/>:
+   {value?<DeskPartsList addPart={addPart} value={value} onSaved={setValue} close={close} setBusy={setBusy}/>:
     error?<div role="alert">{error} <button type="button" onClick={retry}>重新读取</button></div>:<p role="status">正在读取配件清单…</p>}
   </DialogContent>
  </Dialog>;

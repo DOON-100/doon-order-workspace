@@ -115,4 +115,42 @@ export async function checkDeskProcess({page,button,pass,capture}){
  assert.equal(expanded.input.plating.plan.price,10);
  assert.ok(Math.abs(expanded.trial.amounts.plating-3.5575)<1e-8);
  pass('难度档位保存后可选，电镀分项返工、合格率和单报毛利率保存回读，未审批不能预览单报。');
+ await grid.getByRole('button',{name:/^清单管理/}).click();
+ await form.getByLabel('导入清单',{exact:true}).setInputFiles({
+  name:'synthetic-plate.csv',mimeType:'text/csv',
+  buffer:Buffer.from('颜色编号,中文描述字段,英文描述字段\nSYN-PL-1,合成甲,One\nSYN-PL-2,合成乙,Two\nSYN-PL-3,合成丙,Three')
+ });
+ await button(form,'确认保存 3 项').click();
+ await form.waitFor({state:'hidden'});
+ await button(grid,'从颜色编号添加电镀部位').click();
+ const search=form.getByLabel('搜索清单',{exact:true});
+ const all=form.getByRole('checkbox',{name:'全选筛选结果'});
+ const color=n=>form.getByRole('checkbox',{name:new RegExp('SYN-PL-'+n)});
+ await search.fill('syn-pl 丙');
+ await color(3).press('Space');
+ await search.fill('SYN-PL');
+ assert.equal(await all.evaluate(el=>el.indeterminate),true);
+ await all.check();
+ await search.fill('合成甲');
+ await all.uncheck();
+ await search.fill('SYN-PL');
+ assert.equal(await color(1).isChecked(),false);
+ assert.equal(await color(2).isChecked(),true);
+ assert.equal(await color(3).isChecked(),true);
+ await button(form,'加入报价 · 2').click();
+ await form.waitFor({state:'hidden'});
+ const codes=grid.locator('td[data-field="colorCode"] input');
+ assert.deepEqual(await codes.evaluateAll(nodes=>nodes.map(n=>n.value)),['','SYN-PL-3','SYN-PL-2']);
+ await button(grid,'选择颜色编号，第 2 行').click();
+ await form.waitFor();
+ assert.equal(await form.getByRole('checkbox').count(),0);
+ await form.getByRole('button',{name:/SYN-PL-1/}).click();
+ assert.deepEqual(await codes.evaluateAll(nodes=>nodes.map(n=>n.value)),['','SYN-PL-1','SYN-PL-2']);
+ for(const name of ['电镀供应商报价库','历史单价']){
+  await button(grid,name).click();
+  await all.waitFor();
+  await button(form,'取消').click();
+  await form.waitFor({state:'hidden'});
+ }
+ pass('颜色编号支持键盘勾选、筛选全选及跨筛选保留，按勾选顺序加入电镀明细，单行替换保持单选。');
 }

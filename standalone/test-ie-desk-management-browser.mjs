@@ -1,3 +1,4 @@
+import {checkInquiryEditing} from '../tests/helpers/ie-desk-inquiry-browser.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -228,6 +229,7 @@ async function exercise(context){
   await result('ie-process-settings-save',()=>button(dialog,'确认保存 1 项').click());
   await dialog.waitFor({state:'hidden'});
  }
+ await checkInquiryEditing({page,desk,dialog,tabs,button,field,result});
  await button(tabs,'直接人工').click();
  const processGrid=desk.locator('.desk-process');
  await button(processGrid,'选择工序').first().click();

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {bomRoutingSchema,defaultDestination,type BomRouting} from './ie-production-bom';
 import {hasIeCostPrecision} from './ie-quote-calculation';
-import type {IeQuoteSource,IeSourceInput,IeSourceMaterial} from './ie-quote-source';
+import type {IeQuoteSource,IeSourceInput,IeSourceMaterial,IeSourceMaterialEdit} from './ie-quote-source';
 
 const text=z.string().trim().max(500),unit=text.max(40);
 const amount=z.number().nonnegative().max(1e9).refine(hasIeCostPrecision).nullable();
@@ -59,9 +59,15 @@ export function pairChoice(bom:DeskBom,row:DeskMaterial,manual:number|null){
  const vendor=picked==='a'?bom.supplierA||'供应商 A':picked==='b'?bom.supplierB||'供应商 B':picked==='skip'?'不计入':'手填';
  return {price,vendor,picked};
 }
-export function deskLinePrice(input:IeSourceInput,row:DeskMaterial,manual:number|null){
+export function deskLinePrice(input:Pick<IeSourceInput,'bom'|'rfq'>,row:DeskMaterial,manual:number|null,quote?:{net:number},edit?:IeSourceMaterialEdit){
  const bom=input.bom;
- if(bom?.mode==='pair')return pairChoice(bom,row,manual);
- if(bom?.mode==='library'&&row.pick==='skip')return {price:0,picked:'skip',vendor:'不计入'};
+ if((bom?.mode==='pair'||bom?.mode==='library')&&row.pick==='skip')return {price:0,picked:'skip',vendor:'不计入'};
+ if(quote)return {price:quote.net,picked:'rfq',vendor:''};
+ if(bom?.mode==='pair'){
+  // 手调和价格库写入的是未税价。未启用的历史回填仍按原 A/B 选择，不能作为手调价。
+  const auto=edit?.basePrice!==undefined&&!edit.offer&&input.rfq?.applied.find(a=>a.id===row.id&&a.price===edit.basePrice);
+  if(edit?.basePrice!==undefined&&!auto)return {price:edit.basePrice,picked:'manual',vendor:''};
+  return pairChoice(bom,row,auto&&auto.pair?row.basePrice:manual);
+ }
  return {price:manual,picked:'manual',vendor:''};
 }
