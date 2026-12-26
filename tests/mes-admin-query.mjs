@@ -297,6 +297,74 @@ try{
   }
  }
  console.log('PASS Dense MES windows reconcile boundary seconds, reject gaps and conflicts, and renew the lease on each read.');
+ let retryTime=Date.now()+500;
+ Date.now=()=>retryTime;
+ for(const [mode,attempts] of [['recovered',3],['exhausted',3],['deadline',1],['forbidden',1],['leaseLost',1]]){
+  const requested=[];
+  let checks=0;
+  globalThis.fetch=async(_,options)=>{
+   retryTime+=200;
+   const body=JSON.parse(options.body);
+   requested.push(body);
+   if(body.pageNum===2){
+    if(mode==='forbidden')return new Response(null,{status:403});
+    if(mode!=='recovered'||requested.length===2)return new Response(null,{status:503});
+    if(requested.length===3)throw new TypeError('synthetic network failure');
+   }
+   return Response.json({success:true,totalItems:2,data:[{wopid:body.pageNum}]});
+  };
+  const check=async()=>{
+   if(++checks===3&&mode==='leaseLost')throw Object.assign(Error('lease expired'),{status:409});
+  };
+  const run=()=>mesPages(mesConfiguration().config,'procedures',range,check,mode==='deadline'?retryTime+800:Infinity);
+  if(mode==='recovered')assert.deepEqual((await run()).rows,[{wopid:1},{wopid:2}]);
+  else await assert.rejects(run(),{status:mode==='leaseLost'?409:502});
+  assert.deepEqual(requested,[1,...Array(attempts).fill(2)].map(pageNum=>({...range,pageNum,pageSize:500})));
+  assert.equal(checks,requested.length+(mode==='leaseLost'?1:0));
+ }
+ console.log('PASS MES retries transient failures on the same page within the attempt, time and lease limits, and never retries HTTP 403.');
+ for(const name of ['procedures','schedules']){
+  for(const mode of ['cluster','singleSecond','splitAgain','missing','conflict','changedTotal']){
+   const tasks=Array.from({length:1037},(_,wopid)=>({wopid,qty:1,second:mode==='splitAgain'?wopid*20:0}));
+   // 每次二分都分出一条稀疏记录，直到剩下同一秒的密集任务。
+   if(mode==='singleSecond'){
+    for(let span=86400;span>1;span=Math.floor(span/2))tasks.push({wopid:tasks.length,qty:1,second:span-1});
+   }
+   const seconds=value=>(Date.parse(value.replace(' ','T')+'Z')-Date.parse('2026-10-24T00:00:00Z'))/1000;
+   let checks=0,requests=0;
+   const retries=[];
+   globalThis.fetch=async(_,options)=>{
+    retryTime+=200;
+    requests++;
+    const {startTime,endTime,pageNum,pageSize}=JSON.parse(options.body);
+    const from=seconds(startTime),to=seconds(endTime);
+    const window=tasks.filter(row=>row.second>=from&&row.second<to);
+    const offset=(pageNum-1)*pageSize;
+    const data=window.slice(offset,offset+pageSize);
+    const retry=pageSize!==500;
+    if(retry)retries.push(to-from);
+    // 两种页宽各自都有漏行，只有按稳定标识合并才能收齐。
+    if(from===0){
+     const gap=retry&&mode!=='missing'&&mode!=='splitAgain'?799:600;
+     if(offset<=gap&&gap<offset+data.length)data[gap-offset]=tasks[0];
+     if(retry&&mode==='conflict'&&pageNum===1)data[0]={...tasks[0],qty:2};
+    }
+    const totalItems=window.length+(retry&&mode==='changedTotal'?1:0);
+    return Response.json({success:true,totalItems,data});
+   };
+   const run=()=>mesPages(mesConfiguration().config,name,range,async()=>{checks++;});
+   if(mode==='cluster'||mode==='singleSecond'||mode==='splitAgain'){
+    const {rows}=await run();
+    assert.deepEqual(rows.sort((a,b)=>a.wopid-b.wopid),tasks);
+    if(mode==='singleSecond')assert(retries.includes(1));
+    if(mode==='splitAgain')assert(retries.includes(6*3600));
+   }else await assert.rejects(run(),{status:502});
+   assert(retries.length>0);
+   assert(requests<=200);
+   assert.equal(checks,requests);
+  }
+ }
+ console.log('PASS MES per-second task retries reconcile overlapping pages and reject gaps, conflicts and changing totals within the shared read budget.');
  let now=Date.parse('2030-12-15T17:30:00Z'),active=0,peak=0,quantity=3;
  Date.now=()=>now;
  const reads=[];

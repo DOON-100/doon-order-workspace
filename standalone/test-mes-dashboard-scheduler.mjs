@@ -53,6 +53,60 @@ globalThis.fetch=async(url,init)=>{
  if(fail)throw Error('synthetic-scheduler-secret');
  return Response.json(mesResponse(name));
 };
+async function testMesRescan(){
+ const day=offset=>new Date(Date.parse(syncDay)+offset*86400000).toISOString().slice(0,10);
+ const settings={DOON_MES_SYNC_ENABLED:'1',DOON_MES_HISTORY_START:day(-2),DOON_MES_PROCEDURE_HISTORY_START:day(-2),DOON_MES_HISTORY_BATCH_DAYS:'1',DOON_MES_ERROR_RECHECK_DAYS:'1'};
+ const prior=Object.fromEntries(Object.keys(settings).map(key=>[key,runtime.env[key]]));
+ const originalBatch=runtime.env.DB.batch,priorFetch=globalThis.fetch;
+ const status=()=>runtime.records().find(row=>row.kind==='mes_dashboard_status');
+ const order={id:'syn-rescan-order',kind:'order',orderNo:'SYN-RESCAN'};
+ let request=true,writes=0,checkpoint;
+ const procedureDays=[];
+ try{
+  Object.assign(runtime.env,settings);
+  globalThis.fetch=async(url,init)=>{
+   const name=requestName(String(url));
+   if(request&&name==='filterWorkorder')return new Response(null,{status:503});
+   if(name==='selectWorkorderProcedure')procedureDays.push(JSON.parse(init.body).startTime.slice(0,10));
+   return Response.json(mesResponse(name));
+  };
+  scheduler=createMesDashboardScheduler({db,config:mesDashboardScheduleConfig(runtime.env),clock:()=>clock,timers,logger,
+   runWorker:input=>api.runMesDashboardWorker(request?{...input,rescanHistory:true}:input)});
+  scheduler.start();
+  const stable=cache();
+  assert.equal((await scheduler.runOnce()).status,'failed');
+  assert.equal(cache(),stable);
+  assert.equal(status().rescanPending,true);
+  request=false;
+  runtime.env.DB.batch=async statements=>{
+   if(++writes===3){
+    checkpoint=cache();
+    db.prepare("UPDATE mes_dashboard_lease SET fence=fence+1 WHERE id='scheduler'").run();
+   }
+   const result=await originalBatch(statements);
+   if(writes===1)runtime.saveRecords([order]);
+   return result;
+  };
+  assert.equal((await scheduler.runOnce()).status,'failed');
+  assert.equal(cache(),checkpoint);
+  assert.equal(status().rescanPending,undefined);
+  const paused=JSON.parse(checkpoint).history;
+  assert.equal(paused.rescan,true);
+  assert.equal(paused.sources.procedures.nextDay,day(-2));
+  clock+=60000;
+  procedureDays.length=0;
+  assert.equal((await scheduler.runOnce()).status,'complete');
+  const done=JSON.parse(cache()).history;
+  assert.deepEqual(procedureDays,[syncDay,day(-2)]);
+  assert.equal(done.sources.procedures.round,paused.sources.procedures.round);
+  assert.equal(done.rescan,undefined);
+  assert(Object.values(done.sources).every(source=>source.state==='current'));
+  assert.deepEqual(runtime.records().find(row=>row.id===order.id),order);
+ }finally{
+  scheduler?.stop();runtime.env.DB.batch=originalBatch;globalThis.fetch=priorFetch;Object.assign(runtime.env,prior);
+ }
+ console.log('PASS MES rescan survives an initial failure, checkpoints batches, rejects a lost lease and resumes without overwriting unrelated changes.');
+}
 async function testMesThread(){
  let input,arrived,requests=0;
  const server=http.createServer((req,res)=>{
@@ -151,6 +205,7 @@ try{
  fail=false;await advance(secondDelay);bounded();assert.equal(JSON.parse(cache()).workorders[0].planQty,12);
  runtime.env.DOON_MES_SYNC_ENABLED='0';const beforeDisabled=calls;await advance(60000);assert.equal(calls,beforeDisabled);bounded();scheduler.stop();assert.equal(jobs.size,0);
  console.log('PASS MES failures back off, keep the last successful data, conceal secrets, recover without growing history and honor a disabled task.');
+ await testMesRescan();
  await testMesThread();
  assert.deepEqual([...unexpectedEndpoints],[]);
 }finally{scheduler?.stop();globalThis.fetch=originalFetch;db.close();for(const name of Object.keys(process.env))if(!(name in originalEnv))delete process.env[name];Object.assign(process.env,originalEnv);}
@@ -173,4 +228,4 @@ for(const mode of ['disabled','missing-keys','review','supplier','ready']){
  }finally{child.kill();await done;}
 }
 console.log('PASS MES actual server: disabled/missing-key/review/supplier modes never start the task; ready startup waits until the first minute.');
-await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({checks:7,syntheticOnly:true,productionTouched:false,cacheRows:2,newSourceFiles:0,newBatchRecords:0},null,2));
+await fs.writeFile(path.join(dir,'result.json'),JSON.stringify({checks:8,syntheticOnly:true,productionTouched:false,cacheRows:2,newSourceFiles:0,newBatchRecords:0},null,2));

@@ -492,7 +492,7 @@ try{
  calls=[];mode='incomplete-reports';
  workorders[0].remark='Synthetic new workorder while report pagination fails';
  const interrupted=await ok('mes-dashboard-refresh',{date:'2026-12-07'});
- assert.deepEqual(reportBodies().map(body=>body.pageNum),[1,2]);
+ assert.deepEqual(reportBodies().map(body=>body.pageNum),[1,2,2,2]);
  assert.equal(interrupted.workorders[0].remark,workorders[0].remark);
  assert.equal(interrupted.lastError,'');assert(interrupted.lastSuccessAt>data.lastSuccessAt);
  assert.equal(interrupted.sourceStatus.reports.state,'stale');

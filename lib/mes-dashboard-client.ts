@@ -16,6 +16,7 @@ export function parseMesJson(raw:string):any{
 const paths={orders:'/open/workorderController/filterWorkorder',procedures:'/open/workorderController/selectWorkorderProcedure',schedules:'/open/workorderController/selectProductionBackParamsByTime',reports:'/open/workorderController/selectWorkorderTaskActionStatistics',orderResults:'/open/workorderController/selectWorkorderReportDataByTime',procedureResults:'/open/workorderController/selectProceduresReportDataByTime',machines:'/open/machine/getMachineList',trilights:'/open/trilightSummary/getTrilightCurrentColorList',complish:'/open/workorderController/selectComplishReport',oee:'/open/trilightSummary/selectOeeReport',errors:'/open/errorReportAPIController/selectErrorReport',andon:'/open/trilightSummary/andonApiController',craft:'/open/material/queryCraftHours'} as const;
 export type MesCollection=keyof typeof paths;
 export class MesRangeError extends AppError{}
+class MesTransientError extends AppError{}
 let nextRequestAt=0;
 async function reserveRequest(deadline:number){
  const start=Math.max(nextRequestAt,Date.now());
@@ -29,7 +30,8 @@ export async function mesRead(c:MesConfig,path:string,body:Record<string,unknown
  const timeout=Math.min(15000,deadline-Date.now());
  if(timeout<=0)throw new AppError('MES 查询已达到本轮时间上限。',504);
  let response:Response;
- try{response=await fetch(c.baseUrl+path,{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(timeout)});}catch{throw new AppError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
+ try{response=await fetch(c.baseUrl+path,{method:'POST',headers:{'Content-Type':'application/json',AccessKeyId:c.keyId,AccessKeySecret:c.secret},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(timeout)});}catch{throw new MesTransientError('MES 查询连接失败或超时；上次成功数据仍保留。',502);}
+ if([408,500,502,503,504].includes(response.status))throw new MesTransientError('MES 查询暂时未成功（HTTP '+response.status+'），保留上次成功数据。',502);
  if(!response.ok)throw new AppError('MES 查询未成功（HTTP '+response.status+'）；请核对连接和只读权限。',502);
  const length=Number(response.headers.get('Content-Length')||0);if(length>8*1024*1024)throw new AppError('MES 单页响应超过安全读取范围，请缩小查询范围。',502);
  let raw='';const reader=response.body?.getReader();if(!reader)throw new AppError('MES 未返回完整查询结果。',502);
@@ -63,17 +65,40 @@ export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<
  const day=tasks&&end-start===86400;
  const dailyTasks:TaskMap=new Map();
  let requests=0,bytes=0;
+ async function requestPage(params:Record<string,unknown>){
+  for(let retry=0;;retry++){
+   if(++requests>200)throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
+   await beforePage?.();
+   try{return await mesQuery(c,collection,params,deadline);}
+   catch(error){
+    const delay=500*2**retry;
+    if(!(error instanceof MesTransientError)||retry>=2||Date.now()+delay>=deadline)throw error;
+    await new Promise(resolve=>setTimeout(resolve,delay));
+   }
+  }
+ }
  async function read(params:Record<string,unknown>){
-  if(++requests>200)throw new AppError('MES 分页超过限制，保留上次成功数据。',502);
-  await beforePage?.();
-  const result=await mesQuery(c,collection,params,deadline);
+  const result=await requestPage(params);
   if(result.total>20000)throw new MesRangeError('MES 查询范围过大，请缩小时间范围。',502);
   bytes+=result.bytes;if(bytes>32*1024*1024)throw new AppError('MES 查询批次超过读取范围，请缩小来源范围。',502);
   if(result.rows.length>result.total||(!result.rows.length&&result.total))throw new AppError('MES 分页未完整返回，保留上次成功数据。',502);
   return result;
  }
- async function split(from:number,to:number,expected:number):Promise<TaskMap>{
-  if(to-from<=1)throw new MesRangeError('MES 单秒工序过多，未替换成功快照。',502);
+ // 时间相同的任务跨页顺序可能不稳定。改变页宽后仍按同一窗口的标识和完整内容核对。
+ async function completeDenseWindow(from:number,to:number,expected:number,unique:TaskMap){
+  const sizes=to-from===1?[500,499,400,350,300,450,480,250,420,375,475,200]:[500,499,400,350,300,450];
+  for(const pageSize of sizes){
+   for(let pageNum=pageSize===500?2:1;pageNum<=Math.ceil(expected/pageSize);pageNum++){
+    const part=await read({...body,startTime:taskTime(from),endTime:taskTime(to),pageSize,pageNum});
+    if(part.total!==expected)throw new AppError('MES 分页期间记录数变化，请重新同步。',502);
+    mergeTasks(unique,part.rows);
+    if(unique.size>expected)throw new AppError('MES 工序分页期间任务标识发生变化。',502);
+    if(unique.size===expected)return;
+   }
+  }
+  if(to-from===1)throw new MesRangeError('MES 密集时段工序未收齐，保留上次成功数据。',502);
+ }
+ async function split(from:number,to:number,expected:number,unchanged=0):Promise<TaskMap>{
   const middle=Math.floor((from+to)/2),merged:TaskMap=new Map();
   for(const [a,b] of [[from,middle],[middle,to]]){
    const part=await read({...body,startTime:taskTime(a),endTime:taskTime(b),pageNum:1,pageSize:500});
@@ -81,8 +106,9 @@ export async function mesPages(c:MesConfig,collection:MesCollection,body:Record<
    const unique:TaskMap=new Map();
    mergeTasks(unique,part.rows);
    if(part.total>500){
-    const children=await split(a,b,part.total);
-    mergeTasks(unique,children.values());
+    const repeats=part.total===expected?unchanged+1:0;
+    if(b-a===1||repeats===2&&part.total<=3000)await completeDenseWindow(a,b,part.total,unique);
+    if(unique.size<part.total)mergeTasks(unique,(await split(a,b,part.total,repeats)).values());
    }
    if(unique.size!==part.total)throw new AppError('MES 分时查询工序不完整，保留上次成功数据。',502);
    mergeTasks(merged,unique.values());

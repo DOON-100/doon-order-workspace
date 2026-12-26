@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const bundled=await build({entryPoints:['lib/mes-dashboard-history.ts'],bundle:true,platform:'node',format:'esm',write:false});
-const {mesHistoryPolicy,mesHistoryBatch:refreshHistory,mesMergeRows,mesTaskRows,historySources}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
+const {mesHistoryPolicy,mesHistoryBatch:refreshHistory,mesRescanHistory,mesMergeRows,mesTaskRows,historySources}=await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString('base64')}`);
 const mesHistoryBatch=(...args)=>refreshHistory(...args,{currentDay:false,maxBatches:1,deadline:Infinity});
 const policy=mesHistoryPolicy({DOON_MES_HISTORY_START:'2026-12-01',DOON_MES_PROCEDURE_HISTORY_START:'2026-11-01',DOON_MES_HISTORY_BATCH_DAYS:'2'});
 assert.equal(policy.recentDays,7);assert.equal(policy.errorDays,14);
@@ -93,3 +93,104 @@ assert.equal(narrowed.sources.procedures.round,3);
 assert.equal(narrowed.sources.procedures.reconciledThrough,'2026-12-17');
 assert.deepEqual(rowsFor(gap,narrowed,taskRows),taskRows);
 console.log('PASS MES task reconciliation: full validated rounds only, resumable daily scans, no missing days after downtime, bounded fair catch-up and protected historical queries.');
+
+const asOf='2026-04-01';
+const longRange={start:'2025-12-24',procedureStart:'2025-12-20',batchDays:8,recentDays:3,errorDays:9};
+const shortRange={...longRange,start:'2026-03-31',procedureStart:'2026-03-30'};
+const taskSources=['procedures','schedules'];
+function checkCoverage(result,config){
+ for(const source of historySources){
+  const entry=result.sources[source],start=source==='procedures'?config.procedureStart:config.start;
+  assert.equal(entry.state,'current',source);
+  assert.equal(entry.start,start,source);
+  assert.equal(entry.coveredFrom,start,source);
+  assert(entry.nextDay<start,source);
+  assert.equal(entry.through,taskSources.includes(source)?asOf:'2026-03-31',source);
+  if(taskSources.includes(source))assert.equal(entry.reconciledThrough,asOf,source);
+ }
+}
+const verifiedFrom={
+ orderResults:'2026-03-30',procedureResults:'2026-03-30',errors:'2026-03-24',
+ complish:'2026-01-02',oee:'2026-01-02',andon:'2026-01-02',
+};
+const shortScan=mesRescanHistory(undefined,shortRange,asOf,verifiedFrom);
+assert.equal(shortScan.rescan,true);
+checkCoverage(shortScan,shortRange);
+assert.equal((await sweep(shortScan,asOf,assert.fail,shortRange)).rescan,undefined);
+const crossedMidnight=await refreshHistory(shortScan,{...shortRange,recentDays:4},'2026-04-02',assert.fail,{...options,deadline:0});
+assert.equal(crossedMidnight.rescan,true);
+assert.equal(crossedMidnight.sources.oee.state,'pending');
+assert.equal(shortScan.sources.oee.state,'current');
+const unverified=mesRescanHistory(shortScan,shortRange,asOf);
+const singleDayReads=[];
+const readSingleDay=async(...args)=>singleDayReads.push(args);
+const unfinished=await sweep(unverified,asOf,readSingleDay,shortRange);
+assert.equal(unfinished.rescan,true);
+const completed=await sweep(unfinished,asOf,readSingleDay,shortRange);
+assert.deepEqual(singleDayReads.sort(),Object.keys(verifiedFrom).sort().map(source=>[source,'2026-03-31','2026-03-31']));
+checkCoverage(completed,shortRange);
+assert.equal(completed.rescan,undefined);
+const partial=mesRescanHistory(completed,shortRange,asOf,{orderResults:'2026-03-30'});
+assert.equal(partial.sources.orderResults.state,'current');
+assert.equal(partial.sources.procedureResults.state,'pending');
+
+const lastDays={
+ procedures:'2026-03-29',schedules:'2026-03-29',orderResults:'2026-03-29',procedureResults:'2026-03-29',
+ errors:'2026-03-23',complish:'2026-01-01',oee:'2026-01-01',andon:'2026-01-01',
+};
+function calendarDays(start,end){
+ const result=[];
+ for(let t=Date.parse(start);t<=Date.parse(end);t+=86400000)result.push(new Date(t).toISOString().slice(0,10));
+ return result;
+}
+const collected=Object.fromEntries(historySources.map(source=>[source,[]]));
+const originalScan=structuredClone(completed);
+let rescan=mesRescanHistory(completed,longRange,asOf,verifiedFrom);
+assert.equal(rescan.rescan,true);
+assert.equal(expired.rescan,undefined);
+assert.deepEqual(await refreshHistory(rescan,longRange,asOf,assert.fail,{...options,deadline:0}),rescan);
+for(const source of historySources)assert.equal(rescan.sources[source].nextDay,lastDays[source],source);
+for(const source of taskSources)assert.equal(rescan.sources[source].round,completed.sources[source].round+1);
+const originalRows=[
+ {wopid:'before-range',_seen:completed.sources.procedures.round,_from:'2025-12-19'},
+ {wopid:'obsolete',_seen:completed.sources.procedures.round,_from:'2025-12-20'},
+];
+let refreshed=rowsFor(completed,rescan,originalRows);
+assert.deepEqual(refreshed,originalRows);
+const failedWindows=[];
+for(let i=0;i<200&&historySources.some(source=>rescan.sources[source].state!=='current');i++){
+ const prior=rescan;
+ const received=[];
+ let failed=false;
+ rescan=await sweep(prior,asOf,async(source,from,end)=>{
+  if(source==='procedures'&&failedWindows.length<4){
+   failedWindows.push([from,end]);
+   failed=true;
+   throw Error('temporary upstream error');
+  }
+  collected[source].push(...calendarDays(from,end));
+  if(source==='procedures')received.push({wopid:'received',_from:from});
+ },longRange);
+ assert.equal(rescan.rescan,historySources.some(source=>rescan.sources[source].state!=='current')?true:undefined);
+ if(failed){
+  assert.equal(rescan.sources.procedures.state,'stale');
+  assert.equal(rescan.sources.procedures.nextDay,prior.sources.procedures.nextDay);
+  assert.equal(rescan.sources.procedures.reconciledThrough,undefined);
+  assert.equal(rescan.sources.procedures.batchDays,[4,2,1,1][failedWindows.length-1]);
+  assert(historySources.some(source=>source!=='procedures'&&collected[source].length>0));
+ }
+ refreshed=rowsFor(prior,rescan,refreshed,received);
+ if(rescan.sources.procedures.state!=='current')assert(refreshed.some(row=>row.wopid==='obsolete'));
+}
+assert.deepEqual(failedWindows,['2026-03-22','2026-03-26','2026-03-28','2026-03-29'].map(from=>[from,'2026-03-29']));
+assert.deepEqual(completed,originalScan);
+checkCoverage(rescan,longRange);
+assert.equal(rescan.rescan,undefined);
+for(const source of historySources){
+ const start=source==='procedures'?longRange.procedureStart:longRange.start;
+ assert.deepEqual(collected[source].sort(),calendarDays(start,lastDays[source]),source);
+}
+assert.deepEqual(refreshed.map(row=>row.wopid),['before-range','received']);
+const resumed=await sweep(rescan,asOf,assert.fail,longRange);
+assert.deepEqual(resumed.sources,rescan.sources);
+console.log('PASS MES rescan skips only verified windows, retries a failed day while other sources progress, and retires old rows only after full coverage.');

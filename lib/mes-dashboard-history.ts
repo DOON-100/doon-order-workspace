@@ -4,7 +4,7 @@ import type {MesSettings} from './mes-dashboard-config';
 export const historySources=['procedures','schedules','orderResults','procedureResults','complish','oee','errors','andon'] as const;
 export type MesHistorySource=typeof historySources[number];
 export type MesHistoryProgress={start:string;nextDay:string;through:string;coveredFrom?:string;batchDays?:number;state:'pending'|'current'|'stale';message:string;round?:number;reconciledThrough?:string};
-export type MesHistory={order?:'recent-first';recent?:Partial<Record<MesHistorySource,{state:'current'|'stale';through:string;message:string}>>;nextSource:number;sources:Partial<Record<MesHistorySource,MesHistoryProgress>>};
+export type MesHistory={order?:'recent-first';rescan?:boolean;recent?:Partial<Record<MesHistorySource,{state:'current'|'stale';through:string;message:string}>>;nextSource:number;sources:Partial<Record<MesHistorySource,MesHistoryProgress>>};
 export const mesHistoryLabels:Record<MesHistorySource,string>={procedures:'工序任务',schedules:'排产',orderResults:'工单报工结果',procedureResults:'工序报工结果',complish:'达成率',oee:'OEE',errors:'异常停机',andon:'安灯'};
 export function mesShiftDay(day:string,n:number){return new Date(Date.parse(day+'T12:00:00Z')+n*86400000).toISOString().slice(0,10);}
 export function mesHistoryPolicy(e:MesSettings){
@@ -29,9 +29,9 @@ type HistoryOptions={currentDay:boolean;maxBatches:number;deadline:number};
 const isTaskSource=(name:MesHistorySource)=>name==='procedures'||name==='schedules';
 
 // 近期查询已完整返回。跨日续跑时只有日期连续，才能直接推进上界。
-function taskProgress(old:MesHistoryProgress|undefined,start:string,asOf:string,policy:HistoryPolicy):MesHistoryProgress{
+function taskProgress(old:MesHistoryProgress|undefined,start:string,asOf:string,policy:HistoryPolicy,restart=false):MesHistoryProgress{
  const recentStart=mesShiftDay(asOf,1-policy.recentDays);
- if(!old?.round||old.start!==start||old.state==='current'&&old.reconciledThrough!==asOf){
+ if(restart||!old?.round||old.start!==start||old.state==='current'&&old.reconciledThrough!==asOf){
   const nextDay=mesShiftDay(recentStart,-1),complete=nextDay<start;
   return {start,nextDay,through:asOf,coveredFrom:start>recentStart?start:recentStart,
    round:(old?.round??0)+1,state:complete?'current':'pending',message:'',
@@ -39,6 +39,23 @@ function taskProgress(old:MesHistoryProgress|undefined,start:string,asOf:string,
  }
  if(old.through>=asOf||old.through<mesShiftDay(recentStart,-1))return old;
  return {...old,through:asOf};
+}
+
+// 工序与排产的近期查询已成功。其他来源只跳过本次确认取全的日期。
+export function mesRescanHistory(previous:MesHistory|undefined,policy:HistoryPolicy,asOf:string,verifiedFrom:Partial<Record<MesHistorySource,string>>={}):MesHistory{
+ const sources:MesHistory['sources']={},yesterday=mesShiftDay(asOf,-1);
+ for(const source of historySources){
+  const start=source==='procedures'?policy.procedureStart:policy.start;
+  if(isTaskSource(source)){
+   sources[source]=taskProgress(previous?.sources[source],start,asOf,policy,true);
+   continue;
+  }
+  const verified=verifiedFrom[source];
+  const coveredFrom=verified&&verified<=yesterday&&start<=yesterday?(verified<start?start:verified):'';
+  const nextDay=coveredFrom?mesShiftDay(coveredFrom,-1):yesterday;
+  sources[source]={start,nextDay,coveredFrom,through:coveredFrom?yesterday:'',state:nextDay<start?'current':'pending',message:''};
+ }
+ return {order:'recent-first',rescan:true,nextSource:0,sources};
 }
 
 export function mesTaskRows(previous:MesRow[],history:MesRow[],recent:MesRow[],keys:string[],old:MesHistoryProgress|undefined,progress:MesHistoryProgress,asOf:string,currentDay:boolean){
@@ -51,7 +68,7 @@ export function mesTaskRows(previous:MesRow[],history:MesRow[],recent:MesRow[],k
  return merged.filter(row=>row._seen===round||mesText(row._from)<progress.start||mesText(row._from)>asOf);
 }
 
-export async function mesHistoryBatch(previous:MesHistory|undefined,policy:HistoryPolicy,asOf:string,read:(source:MesHistorySource,start:string,end:string)=>Promise<void>,options:HistoryOptions={currentDay:true,maxBatches:1,deadline:Infinity}){
+export async function mesHistoryBatch(previous:MesHistory|undefined,policy:HistoryPolicy,asOf:string,read:(source:MesHistorySource,start:string,end:string)=>Promise<void>,options:HistoryOptions={currentDay:true,maxBatches:1,deadline:Infinity}):Promise<MesHistory>{
  const sources={...(previous?.order==='recent-first'?previous.sources:{})};
  const first=Number.isSafeInteger(previous?.nextSource)&&previous!.nextSource>=0?previous!.nextSource%historySources.length:0;
  let nextSource=first,attempts=0;
@@ -65,7 +82,11 @@ export async function mesHistoryBatch(previous:MesHistory|undefined,policy:Histo
    }
    if(sources[source]?.round)continue;
   }
-  if(sources[source]?.start!==start)sources[source]={start,nextDay:yesterday,through:'',coveredFrom:'',state:start>yesterday?'current':'pending',message:''};
+  const prior=sources[source];
+  if(prior?.start!==start)sources[source]={start,nextDay:yesterday,through:'',coveredFrom:'',state:start>yesterday?'current':'pending',message:''};
+  else if(previous?.rescan&&prior.state==='current'&&start<=yesterday&&prior.through<yesterday){
+   sources[source]={...prior,nextDay:prior.through?prior.nextDay:yesterday,state:'pending'};
+  }
  }
  for(let offset=0;offset<historySources.length;offset++){
   const index=(first+offset)%historySources.length,source=historySources[index],old=sources[source]!;
@@ -88,5 +109,6 @@ export async function mesHistoryBatch(previous:MesHistory|undefined,policy:Histo
     ...(old.round&&complete?{reconciledThrough:asOf}:{})};
   }catch{sources[source]={...old,batchDays:Math.max(1,Math.floor(batchDays/2)),state:'stale',message:'本批未完成，缩小批次并保留已有缓存，下轮继续。'};}
  }
- return {order:'recent-first',nextSource,sources};
+ const rescan=previous?.rescan&&historySources.some(source=>sources[source]?.state!=='current');
+ return {order:'recent-first',nextSource,sources,...(rescan?{rescan:true}:{})};
 }

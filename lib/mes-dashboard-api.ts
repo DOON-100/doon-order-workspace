@@ -3,7 +3,7 @@ import {AppError,commit,json,snapshot,actor,database,invalidateSnapshotCache} fr
 import {canViewMesDashboard,isMesAdminPage} from './mes-admin-pages';
 import {groupByKey} from './mes-dashboard-analytics';
 import {filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
-import {mesHistoryPolicy,mesHistoryBatch,mesTaskRows,mesShiftDay,type MesHistory} from './mes-dashboard-history';
+import {mesHistoryPolicy,mesHistoryBatch,mesRescanHistory,mesTaskRows,mesShiftDay,type MesHistory,type MesHistorySource} from './mes-dashboard-history';
 import {MesRangeError} from './mes-dashboard-client';
 import {mesReportScope} from './mes-dashboard-config';
 import {mesConfiguration,mesSettings,mesBinding,mesPages,mesQuery,mesPick,mesUnique,mesHash,mesFormatTimestamp} from './mes-dashboard-client';
@@ -186,22 +186,22 @@ export async function mesDashboardPost(req:Request,m:Member){
  const latest=await snapshot(mesReadKinds);
  return json(await data(latest,await actor(latest),req));
 }
-type MesTask={lease:Lease};
+type MesTask={lease:Lease;rescanHistory?:boolean};
 export async function runMesDashboardWorker(input:MesTask,dispatch?:(task:MesTask)=>Promise<{completedAt:string}>){
  if(mesSettings().DOON_MES_SYNC_ENABLED!=='1')throw new AppError('MES 定时同步尚未启用。',503);
  const lease=input?.lease;
  if(!lease||typeof lease.workerId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(lease.workerId)||!Number.isSafeInteger(lease.fence)||lease.fence<1)throw new AppError('MES 同步租约无效。',409);
  return exclusiveRefresh(async()=>{
-  if(!dispatch)return refreshMesDashboard(undefined,undefined,lease);
+  if(!dispatch)return refreshMesDashboard(undefined,undefined,lease,input.rescanHistory===true);
   try{
-   const result=await dispatch({lease});
+   const result=await dispatch({lease,...(input.rescanHistory===true?{rescanHistory:true}:{})});
    scheduleAccessories();
    void warmMesAdminQueries().catch(()=>{});
    return result;
   }finally{invalidateSnapshotCache();}
  });
 }
-async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
+async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease,rescanHistory=false){
  const window=dayWindow(date),{config,message}=mesConfiguration(),policy=mesHistoryPolicy(mesSettings());if(!config)throw new AppError(message,409);
  const binding=await mesBinding(config),attemptedAt=now();
  const deadline=Date.now()+120000;
@@ -222,6 +222,8 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
  const status=recordOfKind(cached,'mes_dashboard_status',statusId);
  const prevSnap=initial?.binding===binding?initial:undefined;
  const prevStatus=status?.binding===binding?status:undefined;
+ let restart=!!lease&&(rescanHistory||prevStatus?.rescanPending===true);
+ let expectedSnapshot=initial,expectedStatus=status;
  async function publicationRevision(){
   await verifyLease();
   const currentConfig=mesConfiguration().config;
@@ -231,7 +233,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   if(fresh.revision!==cached.revision){
    fresh=await snapshot([...kinds,...cacheKinds]);
    const other=recordOfKind(fresh,'mes_dashboard_snapshot',snapshotId),latest=recordOfKind(fresh,'mes_dashboard_status',statusId);
-   if(other?.contentHash!==initial?.contentHash||latest?.attemptedAt!==status?.attemptedAt||other?.binding!==initial?.binding||latest?.binding!==status?.binding)
+   if(other?.contentHash!==expectedSnapshot?.contentHash||latest?.attemptedAt!==expectedStatus?.attemptedAt||other?.binding!==expectedSnapshot?.binding||latest?.binding!==expectedStatus?.binding)
     throw new AppError('MES 快照已经更新，请刷新看板。',409);
   }
   if(manual){
@@ -412,7 +414,7 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
   let orderResults=prevRows('orderResults'),procedureResults=prevRows('procedureResults');
   let olderProcedures:MesRow[]=[],olderSchedules:MesRow[]=[];
   let historyDeadline=Math.min(Date.now()+20000,deadline-3000);
-  const readHistory=async(name:import('./mes-dashboard-history').MesHistorySource,start:string,end:string)=>{
+  const readHistory=async(name:MesHistorySource,start:string,end:string)=>{
    const check=async()=>{if(Date.now()>=historyDeadline)throw new AppError('MES 历史回补达到本批时间上限。',504);await verifyLease();};
    const pages=(collection:Parameters<typeof mesPages>[1],body:Record<string,unknown>)=>mesPages(config,collection,body,check,historyDeadline);
    const incoming:MesRow[]=[];
@@ -466,25 +468,48 @@ async function refreshMesDashboard(date:unknown,manual?:Member,lease?:Lease){
    try{await readHistory(name,recentStart,queryDay);recentResults[name]={state:'current',through:queryDay,message:''};}
    catch{recentResults[name]={state:'stale',through:prevSnap?.history?.recent?.[name]?.through||'',message:'近期报工结果未完成，保留上次缓存。'};}
   }
-  historyDeadline=Math.min(Date.now()+20000,deadline-3000);
-  const history={...await mesHistoryBatch(previousHistory,policy,queryDay,readHistory,{currentDay,maxBatches:3,deadline:historyDeadline}),recent:recentResults};
-  const procedures=mesTaskRows(prevRows('procedures'),olderProcedures,recentProcedures,['wopid'],previousHistory?.sources.procedures,history.sources.procedures!,queryDay,currentDay);
-  const schedules=mesTaskRows(prevRows('schedules'),olderSchedules,recentSchedules,scheduleIdentity,previousHistory?.sources.schedules,history.sources.schedules!,queryDay,currentDay);
-
-  for(const name of ['complish','oee','errors','andon'] as const){
-   const progress=history.sources[name];
-   if(progress?.through&&sourceStatus[name].state==='unavailable')sourceStatus[name]={...sourceStatus[name],state:'stale',message:'近期取数未完成，显示已成功回补的历史缓存。',windowStart:progress.coveredFrom||progress.start,windowEnd:progress.through,lastSuccessAt:now()};
+  let cursor=previousHistory;
+  if(restart){
+   const verified:Partial<Record<MesHistorySource,string>>={};
+   for(const name of ['orderResults','procedureResults'] as const)if(recentResults[name]?.state==='current')verified[name]=recentStart;
+   for(const name of ['complish','oee','errors','andon'] as const)if(sourceStatus[name].state==='current')verified[name]=sourceStatus[name].windowStart;
+   cursor=mesRescanHistory(previousHistory,policy,queryDay,verified);
   }
-
-  const content={binding,history,orderResults,procedureResults,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,windowStart:window.startTime,windowEnd:window.endTime};
-  const contentHash=await mesHash(content);
-  await saveCache(await publicationRevision(),[...(prevSnap?.contentHash===contentHash?[]:[{id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt:coreCompletedAt}]),
-   {id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:coreCompletedAt,error:'',sourceStatus}],lease);
+  let procedures=prevRows('procedures'),schedules=prevRows('schedules'),first=true;
+  // 先发布当日快照和重扫游标。每批历史与游标一起提交，服务重启后仍可继续。
+  const scanUntil=Date.now()+240000;
+  do{
+   const scanning=!!lease&&cursor?.rescan===true;
+   historyDeadline=scanning?Math.min(Date.now()+45000,scanUntil):Math.min(Date.now()+20000,deadline-3000);
+   const history:MesHistory={...await mesHistoryBatch(cursor,policy,queryDay,readHistory,{currentDay,maxBatches:restart?0:3,deadline:historyDeadline}),recent:recentResults};
+   const prior=first?previousHistory:cursor;
+   procedures=mesTaskRows(procedures,olderProcedures,first?recentProcedures:[],['wopid'],prior?.sources.procedures,history.sources.procedures!,queryDay,currentDay);
+   schedules=mesTaskRows(schedules,olderSchedules,first?recentSchedules:[],scheduleIdentity,prior?.sources.schedules,history.sources.schedules!,queryDay,currentDay);
+   for(const name of ['complish','oee','errors','andon'] as const){
+    const progress=history.sources[name];
+    if(progress?.through&&sourceStatus[name].state==='unavailable')sourceStatus[name]={...sourceStatus[name],state:'stale',message:'近期取数未完成，显示已成功回补的历史缓存。',windowStart:progress.coveredFrom||progress.start,windowEnd:progress.through,lastSuccessAt:now()};
+   }
+   const content={binding,history,orderResults,procedureResults,workorders,procedures,schedules,reports,machines,complishReports,oeeReports,errorReports,andonReports,craftHours,windowStart:window.startTime,windowEnd:window.endTime};
+   const contentHash=await mesHash(content);
+   const updated={id:snapshotId,kind:'mes_dashboard_snapshot',...content,contentHash,completedAt:coreCompletedAt};
+   const result={id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:coreCompletedAt,error:'',sourceStatus,
+    ...(!lease&&prevStatus?.rescanPending?{rescanPending:true}:{})};
+   await saveCache(await publicationRevision(),[...(expectedSnapshot?.contentHash===contentHash?[]:[updated]),result],lease);
+   expectedSnapshot=updated;
+   expectedStatus=result;
+   restart=false;
+   first=false;
+   cursor=history;
+   olderProcedures=[];
+   olderSchedules=[];
+   if(!scanning||!history.rescan||!Object.values(history.sources).some(item=>item.state==='pending'))break;
+  }while(Date.now()+5000<scanUntil&&queryDay===today());
   return {completedAt:coreCompletedAt};
  }catch(error){
   const safe=error instanceof AppError?error.message:'MES 同步未完成，上次成功数据仍保留。';
   if(!(error instanceof AppError&&[401,403,409].includes(error.status))){
-   try{await saveCache(await publicationRevision(),[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:prevStatus?.lastSuccessAt||prevSnap?.completedAt||'',error:safe,sourceStatus:prevStatus?.sourceStatus}],lease);}catch{}
+   try{await saveCache(await publicationRevision(),[{id:statusId,kind:'mes_dashboard_status',binding,attemptedAt,lastSuccessAt:expectedStatus?.lastSuccessAt||prevSnap?.completedAt||'',error:safe,sourceStatus:expectedStatus?.sourceStatus,
+    ...(restart||expectedStatus?.rescanPending?{rescanPending:true}:{})}],lease);}catch{}
   }
   throw new AppError(safe,error instanceof AppError?error.status:502);
  }
