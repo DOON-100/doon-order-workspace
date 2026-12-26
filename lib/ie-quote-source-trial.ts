@@ -73,13 +73,13 @@ function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:
  const edits=new Map(input.materialEdits.map(row=>[row.id,row]));
  if(edits.size!==input.materialEdits.length)throw new AppError('同一行材料只能调整一次。');
  const active=new Set(input.rfq?.applied.map(row=>row.id));
- const values=source.materials.map(row=>{
+ const values=source.materials.map((row,index)=>{
   const edit=edits.get(row.id);
   edits.delete(row.id);
   const {usage,basePrice,coefficient}=edit?{...row,...edit}:row;
   const quote=input.rfq?.netPrecision===10?quotes.get(row.id):undefined;
   const choice=deskLinePrice(input,row,basePrice,quote,edit);
-  return {usage,basePrice:quote?.draft??choice.price,coefficient,
+  return {usage,basePrice:quote?.draft??choice.price,coefficient,lossPercent:input.bom?.rows[index].lossPercent,
    quotedAmount:quote&&usage!=null?rfqLineAmount(quote.net,usage):undefined,
    perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair'&&!quote,skip:choice.picked==='skip'};
  });
@@ -183,6 +183,7 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded
  const issues:string[]=[];
  const materials=materialBreakdown(source,trial,lossPercent,quotes);
  if(materials.raw===null)issues.push('请核对材料清单、用量、基价和系数，数值最多保留 6 位小数。');
+ if(trial.bom?.rows.some(row=>row.lossPercent===null))issues.push('请补全材料行损耗率，无损耗填 0。');
  if(lossPercent===null)issues.push('缺少材料损耗率。');
  else if(!hasIeCostPrecision(lossPercent))issues.push('材料损耗率最多保留 6 位小数。');
  const plate=trial.processes?.plating?.excluded?0:p.mode==='net'?ieSourcePlating({mode:'net',amount:first}):
@@ -219,6 +220,7 @@ export function normalizeSourceTrial(source:IeQuoteSource,input:unknown,excluded
   issues.push('折后实际毛利率低于目标毛利率。');
  return {input:trial,trial:{
   amounts:{material:materials.raw,loss:materials.loss,plating:plate,cost,cny,usd},sale,
-  materialAmounts:materials.amounts,pendingUnits:unresolved.size,issues
+  materialAmounts:materials.amounts,materialWithLoss:materials.withLoss,materialWithLossTotal:materials.withLossTotal,
+  materialTotal:materials.mat,pendingUnits:unresolved.size,issues
  }};
 }

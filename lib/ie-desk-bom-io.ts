@@ -41,7 +41,11 @@ export function readBomFile(name:string,bytes:Uint8Array,model:string,color:stri
    throw Error('清单中存在其他款号或色号，请拆分后再导入。');
   const unit=get('单位','计量单位'),materialName=get('物料名称','配件名称','材料名称','名称','品名','零件名称');
   if(!materialName)throw Error('第 '+(start+index+2)+' 行缺少物料名称。');
+  const rate=get('损耗比%','损耗比','损耗率%','损耗率').normalize('NFKC').replace(/\s*%$/,'');
+  if(rate&&(!/^\d+(\.\d+)?$/.test(rate)||!hasIeCostPrecision(Number(rate))||Number(rate)>1e9))
+   throw Error('第 '+(start+index+2)+' 行损耗比无效。');
   return {row:{id:'import-'+index,name:materialName,materialCode:get('物料编码','编码','料号','配件编码'),unit,
+   ...(rate?{lossPercent:Number(rate)}:{}),
    specification:get('规格','规格型号'),candidateUnit:'',alternateUnit:'',unitStatus:unit?'confirmed':'unknown',
    usage:numeric('用量/副','用量','单耗','数量','材料用量'),coefficient:numeric('系数')??1,basePrice:numeric('未税单价','单价','基价'),
    tool:numeric('模具费','模具费(元)'),bidA:numeric('供应商A','A单价','报价A'),bidB:numeric('供应商B','B单价','报价B'),

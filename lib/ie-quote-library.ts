@@ -22,6 +22,6 @@ export type IeQuoteLibraryDetail={
  fields:{label:string;value:string|number|null}[];
  materials:{
   name:string;specification:string;unit:string;usage:number|null;basePrice:number|null;coefficient:number|null;amount:number|null;
-  materialCode:string;priceSource:string;
+  materialCode:string;priceSource:string;lossPercent?:number|null;withLoss?:number|null;
  }[];
 };

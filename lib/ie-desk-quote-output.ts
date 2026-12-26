@@ -29,20 +29,24 @@ export function factoryRows({source:s,input:i,trial:t,version,processes,bomRouti
  const bom=editableBom(s,i,bomRouting),quotes=appliedRfqQuotes(i);
  const edits=new Map(i.materialEdits.map(r=>[r.id,r])),units=new Map(i.units.map(r=>[r.id,r.unit]));
  const {amounts:a,sale}=t;
+ const lineLoss=bom.rows.some(row=>row.lossPercent!==undefined);
  const rows:SheetRows=[
   ['工厂出厂报价单','内部核价 · 禁止外发',version?'V'+version:'来源原价'],
   ['客户',s.customerCode,s.customerName,'款号',s.model,'色号',s.color,'数量',i.quantity],
   ['图号',s.drawingNo,'图版',s.drawingVersion,'询价号',i.business?.reference||''],
-  ['材料编码','材料名称','规格 / 部位','供应方式','单位','用量','单价','系数','金额 / 副','供应商','模具费','备注']
+  ['材料编码','材料名称','规格 / 部位','供应方式','单位','用量','单价','系数','金额 / 副','供应商','模具费','备注',
+   ...(lineLoss?['损耗比 %','带损耗金额 / 副']:[])]
  ];
  bom.rows.forEach((m,index)=>{
   const edit=edits.get(m.id),r={...m,...edit},quote=quotes.get(m.id);
   const p=deskLinePrice(i,m,r.basePrice,quote,edit),single=quote||bom.mode!=='ie';
   rows.push([m.materialCode||'',r.name,r.specification,bom.routes[index].supply,units.get(m.id)||m.unit,r.usage,
    p.price,single?'按件':r.coefficient,t.materialAmounts[index],quote?rfqVendorLabel(quote.sheet):p.vendor||edit?.offer?.priceSource||(edit?.basePrice!==undefined?'人工调整':''),
-   quote?quote.item.tool:m.tool??null,m.note||'']);
+   quote?quote.item.tool:m.tool??null,m.note||'',...(lineLoss?[m.lossPercent===undefined?0:m.lossPercent,t.materialWithLoss?.[index]??null]:[])]);
  });
- rows.push(['材料合计',a.material,'损耗率 %',i.fees.lossPercent,'损耗',a.loss]);
+ if(lineLoss)rows.push(['材料合计（未税）',a.material,'带损耗总价',t.materialWithLossTotal??null,
+  '整单损耗比 %',i.fees.lossPercent,'含全部损耗总价',t.materialTotal??null,'损耗合计',a.loss]);
+ else rows.push(['材料合计',a.material,'损耗率 %',i.fees.lossPercent,'损耗',a.loss]);
  for(const [key,label] of [['plating','电镀'],['labor','直接人工'],['outsourcing','外发工序'],['fixed','固定成本']] as const){
   const group=i.processes?.[key]??processes?.[key];
   rows.push([label,key==='plating'?a.plating:i.fees[key],group?.description||'',group?.manual?'手填核定':'']);
@@ -67,7 +71,8 @@ export async function writeQuoteWorkbook(parts:QuotePart[],internal:boolean,curr
    const cell=sheet[XLSX.utils.encode_cell({r,c})];
    if(!internal){cell.z=c===3?'#,##0':'#,##0.00';return;}
    if(r===1&&c===8){cell.z='#,##0';return;}
-   const detail=row.length===12&&[5,6,7].includes(c)||row.length===9&&[4,5,6].includes(c)||row[c-1]==='汇率';
+   const detail=row.length===12&&[5,6,7].includes(c)||row.length===14||row[0]==='材料合计（未税）'||
+    row.length===9&&[4,5,6].includes(c)||row[c-1]==='汇率';
    cell.z=detail?'#,##0.00####':'#,##0.00';
   }));
   sheet['!cols']=Array.from({length:Math.max(...rows.map(r=>r.length))},(_,i)=>({wch:i<3?26:16}));

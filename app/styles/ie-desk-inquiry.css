@@ -9,5 +9,8 @@
 .ie-desk .desk-inquiry-table .soe-grid td .row {justify-content:center}
 .ie-desk .desk-inquiry-table .soe-grid td .row button {font-size:13px;padding:4px 8px}
 .ie-desk .desk-inquiry-table .desk-ask input {display:block;margin-inline:auto;width:16px;height:16px;accent-color:var(--brand)}
+.ie-desk .desk-inquiry-summary .desk-cols {margin-top:10px}
+.ie-desk .desk-inquiry-summary output {display:block;margin-top:4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.ie-desk .desk-inquiry-summary .desk-cols>:last-child output {color:var(--brand)}
 .ie-desk.desk-dialog.desk-inquiry-picker {width:min(1020px,94vw);grid-template-rows:auto auto auto minmax(0,1fr)}
 .ie-desk.desk-inquiry-picker .ieq-source-scroll {overflow:auto;max-height:46dvh}

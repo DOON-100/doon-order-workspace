@@ -11,14 +11,15 @@ import {supply} from '@/lib/ie-desk-inquiry-import';
 import {addInquiryStandards,editInquiryLine,inquiryDefaults,inquiryStandardAllowed,newInquiryLine,standardPrice,
  removeInquiryLine,type InquiryFields,type InquiryMode} from '@/lib/ie-desk-inquiry-edit';
 import {bomKey,destination,productionSlots,type BomRouting} from '@/lib/ie-production-bom';
-import {ieCostMultiply} from '@/lib/ie-quote-calculation';
+import {hasIeCostPrecision,ieCostMultiply} from '@/lib/ie-quote-calculation';
 import {appliedRfqQuotes,normalizeRfq,rfqCanAsk,rfqVendorLabel} from '@/lib/ie-source-rfq';
 import type {IeSourceInput} from '@/lib/ie-quote-source';
 import type {DeskEditorProps} from './ie-desk-types';
-import {inquiryFields,pasteInquiryCells} from './ie-desk-inquiry-paste';
+import {inquiryFields,parseInquiryLoss,pasteInquiryCells} from './ie-desk-inquiry-paste';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {EntryGridAddButton,EntryGridHeader,EntryGridInput,EntryGridRowNumber,EntryGridTools,entryGridShortcut,type EntryGridColumn} from './entry-grid';
-import {pageSize,show,useSourcePage} from './ie-quote-source-shared';
+import {pageSize,show,SourceNumber,useSourcePage} from './ie-quote-source-shared';
+import {formatIeAmount} from './ie-manual-cost-cell';
 import {Pager} from './pager';
 import {Input} from './ui';
 import './styles/ie-desk-inquiry.css';
@@ -84,7 +85,8 @@ export function InquiryPicker({standards,mode='inquiry',close,choose}:{
  </Dialog>;
 }
 
-type Draft={id:string;fresh:boolean;fields:Omit<InquiryFields,'usage'|'basePrice'>&{usage?:string;basePrice?:string}};
+type NumericField='usage'|'basePrice'|'lossPercent';
+type Draft={id:string;fresh:boolean;fields:Omit<InquiryFields,NumericField>&Partial<Record<NumericField,string>>};
 const editable:EntryGridColumn[]=[
  {field:'name',zh:'物料名称',en:'Material',width:156,required:true},
  {field:'materialCode',zh:'物料编码',en:'Material Code',width:126},
@@ -94,19 +96,28 @@ const editable:EntryGridColumn[]=[
  {field:'specification',zh:'规格',en:'Specification',width:120},
  {field:'basePrice',zh:'未税单价',en:'Net Price',width:106}
 ];
-function columnsFor(inquiry:boolean):EntryGridColumn[]{
+const quoteColumns:EntryGridColumn[]=[
+ {field:'amount',zh:'未税金额',en:'Net Amount',width:114},
+ {field:'lossPercent',zh:'损耗比 %',en:'Loss %',width:98},
+ {field:'withLoss',zh:'带损耗金额',en:'With Loss',width:124}
+];
+const rowLoss=(row:DeskMaterial)=>row.lossPercent===undefined?0:row.lossPercent;
+const amountText=(value:number|null|undefined)=>value==null?'待核':formatIeAmount(value);
+function columnsFor(inquiry:boolean,quote:boolean):EntryGridColumn[]{
  return [{field:'index',zh:'序号',en:'Item',width:64},
   ...(inquiry?[{field:'ask',zh:'询价',en:'RFQ',width:64}]:[]),...editable,
+  ...(quote?quoteColumns:[]),
   ...(inquiry?[]:[{field:'required',zh:'净需求量',en:'Net Qty',width:102},{field:'supply',zh:'供应方式',en:'Supply',width:113}]),
   {field:'slot',zh:'领料去向',en:'Destination',width:118},
   {field:'tool',zh:'模具费',en:'Tooling',width:90},{field:'source',zh:'来源',en:'Source',width:111},
   {field:'action',zh:'操作',en:'Actions',width:118,noFilter:true}];
 }
 function fieldsFor(fields:Draft['fields']):InquiryFields{
- const {usage,basePrice,...data}=fields;
+ const {usage,basePrice,lossPercent,...data}=fields;
  const result:InquiryFields=data;
  if(usage!==undefined)result.usage=usage.trim()===''?null:Number(usage);
  if(basePrice!==undefined)result.basePrice=parseFixedPrice(basePrice);
+ if(lossPercent!==undefined)result.lossPercent=parseInquiryLoss(lossPercent);
  return result;
 }
 
@@ -127,11 +138,36 @@ function PriceCell({label,price,draft,skip,picked,onChange}:{
  </td>;
 }
 
-export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mode='inquiry',title:caption,applyPrice}:{
+function QuoteTotals({editor}:{editor:DeskEditorProps}){
+ const {input,detail,trial,patch}=editor;
+ const [error,setError]=useState('');
+ function update(lossPercent:number|null){
+  if(lossPercent!==null&&(lossPercent<0||lossPercent>1e9||!hasIeCostPrecision(lossPercent))){
+   setError('整单损耗比应为非负数，最多保留 6 位小数。');return;
+  }
+  setError('');patch({fees:{...input.fees,lossPercent}});
+ }
+ function total(label:string,value:number|null|undefined){
+  return <div><small>{label}</small><output aria-label={label}><b>{amountText(value)}</b></output></div>;
+ }
+ return <div className="desk-foot desk-inquiry-summary">
+  <p className="hint">金额单位为元/副。整单损耗按带损耗总价计算，汇总包含全部用料。</p>
+  <div className="desk-cols">
+   {total('全表未税总价',trial?.amounts.material)}
+   {total('带损耗总价',trial?.materialWithLossTotal)}
+   <SourceNumber showLabel label="整单损耗比 %" original={detail.initial.input.fees.lossPercent}
+    value={input.fees.lossPercent} onChange={update}/>
+   {total('含全部损耗总价',trial?.materialTotal)}
+  </div>
+  {error&&<p role="alert" className="desk-note warning">{error}</p>}
+ </div>;
+}
+
+export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mode='inquiry',title:caption,applyPrice,quote=false}:{
  editor:DeskEditorProps;standards:DeskStandard[];selected?:Set<string>;toggle?:(id:string)=>void;tools?:ReactNode;mode?:InquiryMode;
- title?:string;newPart?:()=>void;applyPrice?:(fields:Partial<IeSourceInput>)=>void;
+ title?:string;newPart?:()=>void;applyPrice?:(fields:Partial<IeSourceInput>)=>void;quote?:boolean;
 }){
- const {input,detail,patch,setAuxDirty}=editor;
+ const {input,detail,patch,setAuxDirty,trial}=editor;
  const inquiry=mode==='inquiry',title=caption??(inquiry?'配件询价清单':'采购 BOM 用量');
  const listId=useId();
  const table=useRef<HTMLTableElement>(null);
@@ -151,24 +187,25 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    const usage=edit?.usage===undefined?row.usage:edit.usage;
    const unit=units.get(row.id)??(row.unitStatus==='confirmed'?row.unit:'');
    const {vendor,price,picked}=deskLinePrice(input,row,edit?.basePrice===undefined?row.basePrice:edit.basePrice,quotes.get(row.id),edit);
-   const quote=vendor?undefined:quotes.get(row.id);
-   const source=quote?rfqVendorLabel(quote.sheet):vendor||edit?.offer?.priceSource||
+   const reply=vendor?undefined:quotes.get(row.id);
+   const source=reply?rfqVendorLabel(reply.sheet):vendor||edit?.offer?.priceSource||
     (edit?.basePrice!==undefined?'人工调整':row.basePrice!=null?'IE 原价':'待回价');
    const replied=replies.has(row.id);
    const lock=replied?'已有供应商回价，请先撤回对应回价。':edit?.offer?'已采用价格库单价，请先在 IE 材料明细移除取价。':'';
    return [{row:{...row,materialCode:edit?.offer?.code||row.materialCode,usage,unit},index,route,source,lock,replied,picked,
-    price,tool:quote?quote.item.tool:row.tool}];
+    price,tool:reply?reply.item.tool:row.tool}];
   });
  },[input,detail.inquiryExcluded,bom,inquiry]);
  type Line=typeof rows[number];
  const required=(n:number|null)=>n!=null&&n>0&&input.quantity!=null&&input.quantity>0?ieCostMultiply([n,input.quantity]):null;
- const headers=columnsFor(inquiry);
+ const headers=columnsFor(inquiry,quote);
  const model=useSortedExcelColumnFilters(rows,({row,index,route,price,tool,source})=>[
   index+1,...(inquiry?[selected?.has(row.id)?'是':'否']:[]),...inquiryFields.map(k=>k==='basePrice'?price:row[k]),
+  ...(quote?[trial?.materialAmounts[index],rowLoss(row),trial?.materialWithLoss?.[index]]:[]),
   ...(inquiry?[]:[required(row.usage),route.supply]),destination(route.slot),tool,source
  ]);
  const [page,setPage]=useState(0);
- useEffect(()=>{setPage(0);select(undefined);},[model.filters,model.sort?.value,mode]);
+ useEffect(()=>{setPage(0);select(undefined);},[model.filters,model.sort?.value,mode,quote]);
  const current=Math.min(page,Math.max(0,Math.ceil(model.rows.length/pageSize)-1));
  const visible=model.rows.slice(current*pageSize,(current+1)*pageSize);
  const filtered=!!model.sort?.value||Object.keys(model.filters).length>0;
@@ -246,14 +283,16 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    const action=entryGridShortcut(e);
    if(active&&action==='escape'){e.preventDefault();finish();return;}
    if(!(e.target instanceof HTMLInputElement)||e.target.type==='checkbox'||draft&&!active)return;
-   const key=inquiryFields.find(key=>key===(e.target as HTMLElement).closest('td')?.dataset.field);
+   const field=e.target.closest('td')?.dataset.field;
+   const key=quote&&field==='lossPercent'?field:inquiryFields.find(key=>key===field);
    if(!key)return;
    const position=fresh?model.rows.length:model.rows.findIndex(item=>item.row.id===id);
    if(action==='down'){
     e.preventDefault();
     const previous=model.rows[position-1];
     if(previous&&!e.target.readOnly){
-     const value=key==='basePrice'&&previous.price!=null?editablePrice.format(previous.price):key==='basePrice'?'':String(previous.row[key]??'');
+     const value=key==='basePrice'?(previous.price==null?'':editablePrice.format(previous.price)):
+      String((key==='lossPercent'?rowLoss(previous.row):previous.row[key])??'');
      update({[key]:value});
     }
    }else if(action==='enter'){
@@ -278,6 +317,16 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
      maxLength={key==='materialCode'?240:key==='unit'||key==='abbr'?40:500} numeric={key==='usage'}
      onChange={value=>update({[key]:value})}/></td>;
    })}
+   {quote&&<>
+    <td data-field="amount" data-numeric data-filter-value={trial?.materialAmounts[index]??''}>
+     <output aria-label={label('未税金额')}>{amountText(trial?.materialAmounts[index])}</output></td>
+    <td data-field="lossPercent" data-numeric data-filter-value={rowLoss(row)??''}
+     data-picked={selection?.id===id&&selection.field==='lossPercent'||undefined}>
+     <EntryGridInput aria-label={label('损耗比')} numeric maxLength={24} placeholder="待核"
+      value={fields.lossPercent??String(rowLoss(row)??'')} onChange={lossPercent=>update({lossPercent})}/></td>
+    <td data-field="withLoss" data-numeric data-filter-value={trial?.materialWithLoss?.[index]??''}>
+     <output aria-label={label('带损耗金额')}>{amountText(trial?.materialWithLoss?.[index])}</output></td>
+   </>}
    {!inquiry&&<><td data-numeric><output>{show(required(row.usage))}</output></td>
     <td data-field="supply"><select aria-label={label('供应方式')} value={fields.supply??route.supply} disabled={!!lock} title={lock}
      onChange={e=>update({supply:e.target.value as BomRouting['supply']})}>
@@ -328,6 +377,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
   </div>
   {model.rows.length>pageSize&&<Pager count={model.rows.length} size={pageSize} page={current} setPage={setPage}/>}
   </div>
+  {quote&&<QuoteTotals editor={editor}/>}
   {inquiry&&<div className="desk-foot"><button type="button" className="link small" onClick={()=>editor.go('mat')}>查看 IE 材料明细</button></div>}
   {picker&&<InquiryPicker standards={standards} mode={mode} choose={choose} close={()=>setPicker(false)}/>}
  </section>;

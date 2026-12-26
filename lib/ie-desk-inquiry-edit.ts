@@ -1,13 +1,13 @@
 import {codeKey} from './ie-desk-dxf';
 import {clientId} from './client-id';
 import {certainUnit,type DeskStandard} from './ie-desk-catalog';
-import {deskLinePrice,routeFor,type DeskBom,type DeskMaterial} from './ie-desk-materials';
+import {defaultBomLineLoss,deskLinePrice,routeFor,type DeskBom,type DeskMaterial} from './ie-desk-materials';
 import {bomKey,type BomRouting} from './ie-production-bom';
 import {hasIeCostPrecision} from './ie-quote-calculation';
 import type {IeSourceInput} from './ie-quote-source';
 import {materialPriceChoices,rfqCanAsk} from './ie-source-rfq';
 
-export type InquiryFields=Partial<Pick<DeskMaterial,'name'|'materialCode'|'abbr'|'specification'|'unit'|'usage'|'basePrice'> &
+export type InquiryFields=Partial<Pick<DeskMaterial,'name'|'materialCode'|'abbr'|'specification'|'unit'|'usage'|'basePrice'|'lossPercent'> &
  Pick<BomRouting,'slot'|'supply'>>;
 export type InquiryMode='buy'|'inquiry';
 
@@ -39,7 +39,7 @@ export function setStandardPrice(row:DeskMaterial,standard:DeskStandard|undefine
 export function newInquiryLine(id:string,standard?:DeskStandard){
  const unit=certainUnit(standard?.unit??'');
  const row:DeskMaterial={id,name:standard?.name??'',materialCode:standard?.code??'',abbr:standard?.abbr??'',
-  specification:'',usage:1,basePrice:null,coefficient:1,unit,unitStatus:unit?'confirmed':'unknown',candidateUnit:'',alternateUnit:''};
+  specification:'',usage:1,basePrice:null,coefficient:1,lossPercent:defaultBomLineLoss,unit,unitStatus:unit?'confirmed':'unknown',candidateUnit:'',alternateUnit:''};
  setStandardPrice(row,standard);
  const route=routeFor(row);
  route.slot=standard?.slot||route.slot;
@@ -90,6 +90,12 @@ export function editInquiryLine(input:IeSourceInput,bom:DeskBom,id:string,fields
  if(usage!==null&&(!Number.isFinite(usage)||usage<0||usage>1e9||!hasIeCostPrecision(usage)))
   throw Error('用量应为非负数，最多保留 6 位小数。');
  const row:DeskMaterial={...(old??newInquiryLine(id).row),name,materialCode,specification,abbr,usage};
+ if(fields.lossPercent!==undefined){
+  const loss=fields.lossPercent;
+  if(loss!==null&&(!Number.isFinite(loss)||loss<0||loss>1e9||!hasIeCostPrecision(loss)))
+   throw Error('损耗比应为非负百分数，最多保留 6 位小数。');
+  row.lossPercent=loss;
+ }
  const unitChanged=!old||oldUnit!==unit;
  if(unitChanged){
   row.unit=unit;row.unitStatus=unit?'confirmed':'unknown';row.candidateUnit='';row.alternateUnit='';

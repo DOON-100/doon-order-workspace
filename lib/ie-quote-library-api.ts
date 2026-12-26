@@ -129,25 +129,29 @@ function sourceDetail(source:IeQuoteSource,saved?:SourceRevision):Details{
  const units=new Map((input?.units??[]).map(edit=>[edit.id,edit.unit]));
  const fees=input?.fees;
  const amounts=saved?trial?.amounts:source.original;
+ const hasLossRows=input?.bom?.rows.some(row=>row.lossPercent!==undefined);
  const materials=source.materials.map((item,i)=>{
   const edit=edits.get(item.id),quote=quotes?.get(item.id);
+  const rate=input?.bom?.rows[i]?.lossPercent;
   const {usage,basePrice,coefficient}={...item,...edit};
   const choice=input?deskLinePrice(input,item,basePrice,quote,edit):{price:basePrice,vendor:''};
   return {name:item.name,specification:item.specification,unit:str(units.get(item.id)??item.unit),
    materialCode:str(edit?.offer?.code??item.materialCode),priceSource:quote?rfqVendorLabel(quote.sheet):choice.vendor||edit?.offer?.priceSource||(edit?.basePrice!==undefined?'人工调整':''),
-   usage:num(usage),basePrice:num(choice.price),coefficient:num(coefficient),amount:num(trial?.materialAmounts?.[i])};
+   usage:num(usage),basePrice:num(choice.price),coefficient:num(coefficient),amount:num(trial?.materialAmounts?.[i]),
+   ...(hasLossRows?{lossPercent:rate===undefined?0:rate,withLoss:num(trial?.materialWithLoss?.[i])}:{})};
  });
  const facts=fields([
   ['来源更新日期',source.sourceUpdatedDate],['来源版本',source.version],['图纸版次',source.drawingVersion],['计价数量',source.basisOnly?'基准量':'订单数量'],
   ['来源数量',source.quantity],['原工程成本',source.original.cost],['原人民币报价',source.original.cny],['原美元报价',source.original.usd],
   ['历史业务单价',historyPrice?.unitPrice],['历史业务币种',historyPrice?.currency],
-  ['材料净额',amounts?.material],['材料损耗',amounts?.loss],['材料损耗率（%）',saved?fees?.lossPercent:source.lossPercent],
+  ['材料净额',amounts?.material],['材料损耗',amounts?.loss],[hasLossRows?'整单损耗比（%）':'材料损耗率（%）',saved?fees?.lossPercent:source.lossPercent],
   ['电镀费',amounts?.plating],['人工费',saved?fees?.labor:source.labor],['一般外发',saved?fees?.outsourcing:source.outsourcing],
   ['固定费用',saved?fees?.fixed:source.fixed],['挂具单价',saved?fees?.rack:source.rack],
   ['汇率',saved?input?.fx:source.fx],['目标毛利率（%）',saved?sale?.targetMarginPercent:source.marginPercent],
   ['单列模具费（元）',saved?sale?.toolingCny:tooling?.mode==='separate'?tooling.amountCny:null],
   ['未定价参考行',source.unpricedCount]
  ]);
+ if(hasLossRows)facts.push(...fields([['带损耗总价',trial?.materialWithLossTotal],['含全部损耗总价',trial?.materialTotal]]));
  if(saved)facts.push(...fields([
   ['核价规则',saved.formula],['待核单位行',trial?.pendingUnits],['成本加价率（%）',sale?.targetMarkupPercent],
   ['折扣优惠（%）',input?.discountPercent],['手填单价',input?.priceOverride?.unitPrice],['手填币种',input?.priceOverride?.currency],

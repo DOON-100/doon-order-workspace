@@ -5,7 +5,7 @@ import {useInquiryImport} from './ie-desk-inquiry-import';
 
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Download,FileText,Layers,NotebookText} from 'lucide-react';
-import {ieCostMultiply,ieCostSum} from '@/lib/ie-quote-calculation';
+import {ieCostMultiply} from '@/lib/ie-quote-calculation';
 import {getBusinessTeamScope} from './business-team-client';
 import {DeskNext,DeskPlating,DeskProcess,DeskQuantity,fixedWithRack,yuan} from './ie-desk-fees';
 import {DeskArtwork,DeskPricing} from './ie-desk-overview';
@@ -78,9 +78,10 @@ function useMaterials({input,detail,trial}:DeskEditorProps){
    const {usage,coefficient,basePrice:manual}={...m,...edit};
    const {price,vendor}=deskLinePrice(input,m,manual,quotes.get(m.id),edit);
    const quote=vendor?undefined:quotes.get(m.id),basePrice=quote?.net??price;
-   const {abbr,note,tool}=bom.rows[index];
+   const {abbr,note,tool,lossPercent=0}=bom.rows[index];
    return {index,id:m.id,name:m.name,code:edit?.offer?.code||m.materialCode||'',spec:m.specification,unit,usage,basePrice,
-    coefficient,amount:trial?.materialAmounts[index]??null,abbr,note,route:bom.routes[index],tool:quote?quote.item.tool:tool,
+    coefficient,amount:trial?.materialAmounts[index]??null,lossPercent,withLoss:trial?.materialWithLoss?.[index]??null,
+    abbr,note,route:bom.routes[index],tool:quote?quote.item.tool:tool,
     source:quote?rfqVendorLabel(quote.sheet):vendor||(edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':m.basePrice!=null?'IE 原价':'')),
     required:usage!=null&&usage>0&&input.quantity!=null&&input.quantity>0?ieCostMultiply([usage,input.quantity]):null};
   });
@@ -91,7 +92,9 @@ function useMaterials({input,detail,trial}:DeskEditorProps){
 type MaterialRow=ReturnType<typeof useMaterials>['rows'][number];
 const available=(r:MaterialRow)=>!!r.name.trim()&&!!r.unit&&r.usage!=null&&r.usage>0;
 
-function ExportMaterials({rows,source:s,disabled=false}:{rows:MaterialRow[];source:DeskEditorProps['detail']['source'];disabled?:boolean}){
+function ExportMaterials({rows,source:s,trial,lossPercent,disabled=false}:{
+ rows:MaterialRow[];source:DeskEditorProps['detail']['source'];trial:DeskEditorProps['trial'];lossPercent:number|null;disabled?:boolean;
+}){
  const [busy,setBusy]=useState(false),[error,setError]=useState(false);
  const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
@@ -104,12 +107,19 @@ function ExportMaterials({rows,source:s,disabled=false}:{rows:MaterialRow[];sour
    const name='报价 BOM';
    const common=['物料名称','物料编码','规格','单位','用量 / 副'];
    const table=[
-    ['客户','款号','色号',...common,'未税单价','系数','金额 / 副','价格依据','简称','模具费','领料去向','供应方式','投产计划','部位','备注'],
-    ...rows.map(r=>[s.customerCode,s.model,s.color,r.name,r.code,r.spec,r.unit,r.usage,r.basePrice,r.coefficient,r.amount,r.source,r.abbr,r.tool,destination(r.route.slot),r.route.supply,r.route.launch,r.route.pos,r.note])
+    ['客户','款号','色号',...common,'未税单价','系数','未税金额 / 副','损耗比 %','带损耗金额 / 副','价格依据','简称','模具费','领料去向','供应方式','投产计划','部位','备注'],
+    ...rows.map(r=>[s.customerCode,s.model,s.color,r.name,r.code,r.spec,r.unit,r.usage,r.basePrice,r.coefficient,r.amount,r.lossPercent,r.withLoss,r.source,r.abbr,r.tool,destination(r.route.slot),r.route.supply,r.route.launch,r.route.pos,r.note])
    ];
    const sheet=xlsx.utils.aoa_to_sheet(table),book=xlsx.utils.book_new();
    sheet['!cols']=table[0].map((_,i)=>({wch:i===0||i===2||i===8?26:16}));
-   xlsx.utils.book_append_sheet(book,sheet,name);xlsx.writeFile(book,name+'.xlsx');
+   xlsx.utils.book_append_sheet(book,sheet,name);
+   const summary=xlsx.utils.aoa_to_sheet([
+    ['全表未税总价（元/副）','带损耗总价（元/副）','整单损耗比 %','含全部损耗总价（元/副）'],
+    [trial?.amounts.material,trial?.materialWithLossTotal,lossPercent,trial?.materialTotal]
+   ]);
+   summary['!cols']=Array.from({length:4},()=>({wch:28}));
+   xlsx.utils.book_append_sheet(book,summary,'损耗汇总');
+   xlsx.writeFile(book,name+'.xlsx');
   }catch{if(mounted.current)setError(true);}
   finally{if(mounted.current)setBusy(false);}
  }
@@ -185,8 +195,7 @@ function Materials(props:DeskEditorProps){
   if(props.auxDirty&&!window.confirm('离开将放弃 BOM 未保存的修改，继续吗？'))return;
   props.setAuxDirty(false);setView(next);
  };
- const {fees}=input,amounts=trial?.amounts;
- const mat=amounts?.material!=null&&amounts.loss!=null?ieCostSum([amounts.material,amounts.loss]):null;
+ const amounts=trial?.amounts;
  const pending=rows.filter(r=>!r.unit);
  const raw=rows.filter(r=>r.route.slot&&!['pack','semi'].includes(r.route.slot));
  const stages=[
@@ -199,11 +208,12 @@ function Materials(props:DeskEditorProps){
    <div className="btnrow">{(Object.keys(bomViews) as (keyof typeof bomViews)[]).map(id=>
     <button type="button" key={id} aria-pressed={view===id} disabled={!!editing&&view!==id}
      onClick={()=>switchBom(id)}>{bomViews[id]}</button>)}</div>
-   {view==='quote'&&<ExportMaterials rows={rows} source={s} disabled={!trial||!!editing}/>}
+   {view==='quote'&&<ExportMaterials rows={rows} source={s} trial={trial} lossPercent={input.fees.lossPercent}
+    disabled={!trial||!!editing||props.auxDirty}/>}
   </div>
   {prompt}
   {addPart&&<InquiryLists editor={props} addPart catalogState={catalogState} close={()=>setAddPart(false)}/>}
-  {view!=='make'&&<InquiryTable applyPrice={applyPrice} key={view} newPart={catalogState.value?.manage?()=>setAddPart(true):undefined} editor={props} mode="buy" title={view==='quote'?'报价 BOM 用料':'采购 BOM 用量'}
+  {view!=='make'&&<InquiryTable quote={view==='quote'} applyPrice={applyPrice} key={view} newPart={catalogState.value?.manage?()=>setAddPart(true):undefined} editor={props} mode="buy" title={view==='quote'?'报价 BOM 用料':'采购 BOM 用量'}
    standards={catalogState.value?.catalog.standards??[]}/>}
   {view==='make'?<DeskProduction {...props} onBack={()=>switchBom('quote')}/>:view==='buy'?<DeskPurchase {...props}/>:<>
    <DeskMaterialEditor applyPrice={applyPrice} {...props} scope="mat" catalogState={catalogState}/>
@@ -217,10 +227,9 @@ function Materials(props:DeskEditorProps){
     </div>
     <div className="desk-cols">
      <div><small>未税材料小计</small><h2>{yuan(amounts?.material)}</h2></div>
-     <SourceNumber showLabel label="材料损耗率 %" original={initial.input.fees.lossPercent} value={fees.lossPercent}
-      onChange={lossPercent=>patch({fees:{...fees,lossPercent}})}/>
-     <div><small>材料损耗</small><h2>{yuan(amounts?.loss)}</h2></div>
-     <div><small>材料成本 / 副</small><h2 className="green">{yuan(mat)}</h2></div>
+     <div><small>逐行损耗后小计</small><h2>{yuan(trial?.materialWithLossTotal)}</h2></div>
+     <div><small>两项损耗合计</small><h2>{yuan(amounts?.loss)}</h2></div>
+     <div><small>材料成本 / 副</small><h2 className="green">{yuan(trial?.materialTotal)}</h2></div>
     </div>
     <div className="wrap">
      <p className="muted">{input.bom?.mode==='pair'?'已确认的询价回价用于自动取价行，其余按双供应商表的选择和各自税率计价。':input.bom?.mode==='library'?'从价格库取价，可批量补齐空价。':'按款回价取同规格最高未税价。采用回价后按用量计费，不再乘原材料系数。'}</p>

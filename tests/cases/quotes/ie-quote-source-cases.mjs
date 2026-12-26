@@ -97,7 +97,35 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
  assert.deepEqual(trial.amounts,source.original);
  assert.deepEqual(trial.materialAmounts,[6,4]);
  assert.equal(trial.pendingUnits,0);
- assert.deepEqual(Object.keys(trial).sort(),['amounts','issues','materialAmounts','pendingUnits','sale']);
+ assert.deepEqual(Object.keys(trial).sort(),['amounts','issues','materialAmounts','materialTotal','materialWithLoss','materialWithLossTotal','pendingUnits','sale']);
+ assert.deepEqual(trial.materialWithLoss,[6,4]);
+ assert.equal(trial.materialWithLossTotal,10);
+ assert.equal(trial.materialTotal,11);
+ {
+  const routes=source.materials.map(({id,unit})=>({id,unit,slot:'',pos:'',launch:'',supply:'外购'}));
+  const changes=lossPercent=>({...input,bom:{mode:'ie',routes,rows:[{...source.materials[0],lossPercent},source.materials[1]]},
+   priceOverride:{currency:'CNY',unitPrice:25}});
+  const marked=await ok(preview,changes(50),engineer);
+  assert.deepEqual(marked.materialAmounts,[6,4]);
+  assert.deepEqual(marked.materialWithLoss,[9,4]);
+  assert.equal(marked.materialWithLossTotal,13);
+  assert.equal(marked.materialTotal,14.3);
+  assert.equal(marked.amounts.loss,4.3);
+  assert.equal(marked.amounts.cost,23.3);
+  assert.ok(Math.abs(marked.sale.grossMarginPercent-6.8)<1e-9);
+  const waiting=await ok(preview,changes(null),engineer);
+  assert.deepEqual(waiting.materialWithLoss,[null,4]);
+  assert.equal(waiting.amounts.material,10);
+  assert.equal(waiting.materialWithLossTotal,null);
+  assert.equal(waiting.materialTotal,null);
+  assert.equal(waiting.amounts.cost,null);
+  assert.equal(waiting.sale.grossMarginPercent,null);
+  assert.match(waiting.issues.join(''),/行损耗/);
+  assert.deepEqual((await ok(preview,changes(0),engineer)).amounts,trial.amounts);
+  assert.equal((await call(preview,changes(-1),engineer)).status,400);
+  assert.equal((await call(preview,changes(0.0000001),engineer)).status,400);
+  pass('同一报价调整行损耗立即重算材料、总损耗、成本和毛利，清空待填，填零恢复原价');
+ }
  assert.equal((await ok(preview,{...input,includeRack:true,units:[{id:'m2',unit:'个'}]},engineer)).amounts.cost,21);
  const rackPending=await ok(preview,{...input,includeRack:null},engineer);
  assert.equal(rackPending.amounts.cost,null);

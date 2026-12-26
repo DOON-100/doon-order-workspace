@@ -3,7 +3,7 @@ import {setStandardPrice} from './ie-desk-inquiry-edit';
 import {clientId} from './client-id';
 import {certainUnit,type DeskCatalog} from './ie-desk-catalog';
 import {productionSlots,bomKey,slotTitle,type BomRouting} from './ie-production-bom';
-import {deskBomSchema,routeFor,type DeskBom,type DeskMaterial} from './ie-desk-materials';
+import {defaultBomLineLoss,deskBomSchema,routeFor,type DeskBom,type DeskMaterial} from './ie-desk-materials';
 import type {IncomingMaterial} from './ie-desk-bom-io';
 import {rfqCanAsk} from './ie-source-rfq';
 
@@ -12,6 +12,7 @@ export function planned(row:DeskMaterial,c:DeskCatalog,position='',given?:Incomi
  const ref=c.standards.find(m=>bomKey(m.name)===bomKey(row.name)&&(!row.materialCode||!m.code||bomKey(row.materialCode)===bomKey(m.code)));
  const unit=certainUnit(row.unit||(!given?.warning&&ref?.unit)||'');
  const line={...row,materialCode:row.materialCode||ref?.code||'',abbr:row.abbr||ref?.abbr||'',unit,unitStatus:unit?'confirmed' as const:'unknown' as const};
+ if(given&&line.lossPercent===undefined)line.lossPercent=defaultBomLineLoss;
  if(line.basePrice===null&&line.bidA==null&&line.bidB==null)setStandardPrice(line,ref);
  const route=routeFor(line);
  route.pos=position||line.specification;

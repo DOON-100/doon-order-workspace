@@ -1,7 +1,8 @@
 import {hasIeCostPrecision,ieCostMultiply,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
 import type {IeSourcePrice,IeSourceSale} from './ie-quote-source';
 
-type SourceMaterial={usage:number|null;basePrice:number|null;coefficient:number|null;perPiece?:boolean;quotedAmount?:number;pair?:boolean;skip?:boolean};
+type SourceMaterial={usage:number|null;basePrice:number|null;coefficient:number|null;lossPercent?:number|null;
+ perPiece?:boolean;quotedAmount?:number;pair?:boolean;skip?:boolean};
 type SourcePlating=
  | {mode:'net';amount:number|null}
  | {mode:'once'|'repeat';first:number|null;quantity:number|null;yieldPercent:number|null;rework:readonly (number|null)[];extra:number|null;scrap:number|null};
@@ -12,6 +13,12 @@ function valid(value:number|null):value is number{
 
 function materialValue(value:number|null):value is number{
  return valid(value)&&hasIeCostPrecision(value);
+}
+
+function materialSum(amounts:(number|null)[]){
+ if(!amounts.length||!amounts.every((a):a is number=>a!==null))return null;
+ const total=ieCostSum(amounts);
+ return materialValue(total)?total:null;
 }
 
 // 对账沿用来源精度；缺少成本依据时保留待核对状态。
@@ -30,21 +37,36 @@ export function ieSourceMaterialBreakdown(rows:readonly SourceMaterial[],lossPer
   const amount=ieCostMultiply([usage,basePrice,coefficient],precision);
   return materialValue(amount)?amount:null;
  });
- if(!amounts.length||!amounts.every((a):a is number=>a!==null))return {amounts,raw:null,loss:null,mat:null};
- const raw=ieCostSum(amounts);
- if(!materialValue(raw))return {amounts,raw:null,loss:null,mat:null};
- if(!materialValue(lossPercent))return {amounts,raw,loss:null,mat:null};
- // 汇总损耗直接取分，避免先舍入至六位后再取分造成进位。
- const loss=ieCostMultiply([raw,lossPercent,0.01],2);
- if(!materialValue(raw+loss))return {amounts,raw,loss:null,mat:null};
- const mat=precision===2?ieCostRoundCents(raw+loss):ieCostSum([raw,loss]);
- return {amounts,raw,loss,mat};
+ const raw=materialSum(amounts);
+ // 旧行沿用原金额。按件回价和双供应商金额都取分，普通行沿用来源精度。
+ const withLoss=rows.some(row=>row.lossPercent!==undefined&&row.lossPercent!==0)?amounts.map((amount,i)=>{
+  const {lossPercent:rate,pair,perPiece}=rows[i];
+  if(rate===undefined||rate===0)return amount;
+  if(amount===null||!materialValue(rate))return null;
+  const value=ieCostMultiply([amount,100+rate,0.01],pair||perPiece?2:precision);
+  return materialValue(value)?value:null;
+ }):amounts;
+ const withLossTotal=withLoss===amounts?raw:materialSum(withLoss);
+ const result={amounts,raw,withLoss,withLossTotal};
+ if(raw===null||withLossTotal===null||!materialValue(lossPercent))return {...result,loss:null,mat:null};
+ // 新 BOM 把整单比例直接乘在逐行带损耗合计上，只对最终结果按来源精度舍入。
+ if(rows.some(row=>row.lossPercent!==undefined)){
+  const mat=ieCostMultiply([withLossTotal,100+lossPercent,0.01],precision);
+  if(!materialValue(mat))return {...result,loss:null,mat:null};
+  return {...result,loss:ieCostSum([mat,-raw]),mat};
+ }
+ // 无逐行损耗字段的历史报价沿用原规则，整单损耗直接取分。
+ const orderLoss=ieCostMultiply([withLossTotal,lossPercent,0.01],2);
+ if(!materialValue(withLossTotal+orderLoss))return {...result,loss:null,mat:null};
+ const mat=precision===2?ieCostRoundCents(withLossTotal+orderLoss):ieCostSum([withLossTotal,orderLoss]);
+ return {...result,loss:orderLoss,mat};
 }
 
 export function ieSourceMaterials(rows:readonly SourceMaterial[],lossPercent:number|null,precision:2|6){
  if(!rows?.length||(precision!==2&&precision!==6))return null;
  const result=ieSourceMaterialBreakdown(rows,lossPercent,precision);
- return result.mat===null?null:result;
+ const {amounts,raw,loss,mat}=result;
+ return mat===null?null:{amounts,raw,loss,mat};
 }
 
 export function ieSourcePlating(input:SourcePlating){

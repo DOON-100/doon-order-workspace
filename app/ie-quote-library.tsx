@@ -135,6 +135,7 @@ function HistoryDetail({selected,team,reject}:{selected:Row;team:string;reject:R
  if(error)return <ReadFailure message={error} retry={retry}/>;
  if(!value)return <p role="status">正在读取报价版本…</p>;
  const {row,fields,materials}=value;
+ const showLoss=materials.some(item=>item.lossPercent!==undefined);
  if(key(row)!==key(selected))return <ReadFailure message="报价版本不一致，请重新读取。" retry={retry}/>;
  const info=[
   ['款号',row.model],['色号',row.color],['图号',row.drawingNo],['数量',row.quantity],
@@ -155,9 +156,10 @@ function HistoryDetail({selected,team,reject}:{selected:Row;team:string;reject:R
   </details>
   {materials.length>0&&<div className="ieq-source-scroll">
    <ExcelTable aria-label="历史材料明细">
-    <thead><tr>{['材料','规格','单位','用量','单价','系数','行金额','配件编码','价格依据'].map(c=><th key={c}>{c}</th>)}</tr></thead>
+    <thead><tr>{['材料','规格','单位','用量','单价','系数','行金额',...(showLoss?['损耗比 %','带损耗金额']:[]),'配件编码','价格依据'].map(c=><th key={c}>{c}</th>)}</tr></thead>
     <tbody>{materials.map((item,index)=><tr key={index}>
-     {[item.name,item.specification,item.unit,item.usage,item.basePrice,item.coefficient,item.amount,item.materialCode,item.priceSource].map((v,i)=>
+     {[item.name,item.specification,item.unit,item.usage,item.basePrice,item.coefficient,item.amount,
+      ...(showLoss?[item.lossPercent,item.withLoss]:[]),item.materialCode,item.priceSource].map((v,i)=>
       <td key={i}>{typeof v==='number'?price(v):show(v)}</td>)}
     </tr>)}</tbody>
    </ExcelTable>

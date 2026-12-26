@@ -45,6 +45,8 @@ async function load(s:State,m:Member,customers:ReturnType<typeof visibleCustomer
    const edit=edits.get(r.id),qty=edit?.usage===undefined?r.usage:edit.usage;
    return !skip.includes(r.id)&&(!qty||trial.materialAmounts[i]===null);
   }))issues.push('请补齐材料用量和价格。');
+  if(input.fees.lossPercent===null||input.bom?.rows.some(row=>row.lossPercent===null))
+   issues.push('请补齐报价 BOM 的逐行和整单损耗比，无损耗填 0。');
   issues.push(...processApprovalIssues(input));
   if(!trial.amounts.cost||!trial.sale.targetCny||!trial.sale.totalCny||!trial.amounts.cny)
    issues.push('请补齐核价、模具费用和有效的对客价。');

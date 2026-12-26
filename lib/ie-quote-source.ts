@@ -69,4 +69,7 @@ export type IeSourceInput = {
  pricingBasis:'margin'|'markup';markupPercent:number|null;
  toolingCny:number|null;
 };
-export type IeSourceTrial = {amounts:IeSourceAmounts;sale:IeSourceSale;issues:string[];pendingUnits:number;materialAmounts:(number|null)[]};
+export type IeSourceTrial = {
+ amounts:IeSourceAmounts;sale:IeSourceSale;issues:string[];pendingUnits:number;materialAmounts:(number|null)[];
+ materialWithLoss?:(number|null)[];materialWithLossTotal?:number|null;materialTotal?:number|null;
+};

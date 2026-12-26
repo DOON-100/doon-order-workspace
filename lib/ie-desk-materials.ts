@@ -5,9 +5,11 @@ import type {IeQuoteSource,IeSourceInput,IeSourceMaterial,IeSourceMaterialEdit} 
 
 const text=z.string().trim().max(500),unit=text.max(40);
 const amount=z.number().nonnegative().max(1e9).refine(hasIeCostPrecision).nullable();
+// 只在新增行时写入。旧快照无此字段，仍按原来的一次整单损耗计费。
+export const defaultBomLineLoss=10;
 const material=z.object({
  id:text.min(1).max(120),materialCode:text.max(240).optional(),name:text.min(1),specification:text,
- usage:amount,basePrice:amount,coefficient:amount,unit,candidateUnit:unit,alternateUnit:unit,
+ usage:amount,basePrice:amount,coefficient:amount,lossPercent:amount.optional(),unit,candidateUnit:unit,alternateUnit:unit,
  unitStatus:z.enum(['confirmed','candidate','conflict','unknown']),
  priceBasis:z.literal('standard').optional(),note:text.optional(),abbr:unit.optional(),tool:amount.optional(),bidA:amount.optional(),bidB:amount.optional(),
  pick:z.enum(['high','low','a','b','manual','skip']).optional()

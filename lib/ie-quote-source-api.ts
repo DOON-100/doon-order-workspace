@@ -13,6 +13,7 @@ import {profileInfo,profilesOf,projectSource} from './ie-desk-profile-record';
 import type {DeskCustomer,DeskList,DeskSourceDetail} from './ie-desk-management';
 import {visibleProspects} from './ie-desk-customers';
 import {deskSource} from './ie-desk-materials';
+import {ieCostSum} from './ie-quote-calculation';
 
 const text=(value:unknown)=>typeof value==='string'?clean(value):'';
 const key=(value:unknown)=>text(value).toUpperCase();
@@ -127,6 +128,12 @@ async function sourceDetail(s:State,m:Member,customers:ReturnType<typeof visible
  const savedReview=draft?await readSourceDraft(draft):initial;
  const needsReview=!!draft&&draft.formula!==sourceFormula;
  const review=needsReview?normalizeSourceTrial(source,savedReview.input,excluded):savedReview;
+ // 旧快照仅记录整单损耗，直接展示存档金额，不把新行默认比例套到历史报价。
+ if(review.trial.materialWithLoss===undefined){
+  const {material,loss}=review.trial.amounts;
+  review.trial={...review.trial,materialWithLoss:review.trial.materialAmounts,materialWithLossTotal:material,
+   materialTotal:material===null||loss===null?null:ieCostSum([material,loss])};
+ }
  return response({source,candidates,initial,...review,derived,processes:extras.processes,processCatalog:extras.processCatalog,
   profile:profileInfo(s,source,artworkFor(s,source)),bomRouting:extras.bom,...(needsReview?{needsReview}:{}),
   inquiryExcluded:excluded,updatedTargets:saved?.updatedTargets.length?saved.updatedTargets:undefined,

@@ -51,7 +51,7 @@ export async function testIeQuoteExcelCalculation({pass}){
  pass('IE人工核价：逐行及各级汇总覆盖向下传递、原因/自动金额可审阅、上游改变只失效依赖项、零价与恢复自动明确、两币种优先口径和分表用量正确');
 
  const sourceModule=await build({entryPoints:['lib/ie-quote-source-costs.ts'],bundle:true,platform:'node',format:'esm',write:false});
- const {ieSourceMaterials,ieSourcePlating,ieSourceTargetPrice}=await import('data:text/javascript;base64,'+Buffer.from(sourceModule.outputFiles[0].contents).toString('base64'));
+ const {ieSourceMaterials,ieSourceMaterialBreakdown,ieSourcePlating,ieSourceTargetPrice}=await import('data:text/javascript;base64,'+Buffer.from(sourceModule.outputFiles[0].contents).toString('base64'));
  const rows=[{usage:1.5,basePrice:0.67,coefficient:1},{usage:2,basePrice:0.012345,coefficient:1.5}];
  assert.deepEqual(ieSourceMaterials(rows,10,2),{amounts:[1.01,0.04],raw:1.05,loss:0.11,mat:1.16});
  assert.deepEqual(ieSourceMaterials(rows,10,6),{amounts:[1.005,0.037035],raw:1.042035,loss:0.1,mat:1.142035});
@@ -69,6 +69,33 @@ export async function testIeQuoteExcelCalculation({pass}){
   }
  }
  pass('来源材料逐行保留两位或六位小数，损耗按汇总额一次取分，区分零价与缺项');
+
+ const withRate=(rate,index=0)=>({...rows[index],lossPercent:rate});
+ assert.deepEqual(ieSourceMaterialBreakdown([{usage:1,basePrice:100,coefficient:1,lossPercent:10}],5,6),{
+  amounts:[100],raw:100,withLoss:[110],withLossTotal:110,loss:15.5,mat:115.5
+ });
+ assert.equal(ieSourceMaterialBreakdown(rows,10,6).mat,1.142035);
+ assert.equal(ieSourceMaterialBreakdown([withRate(0),withRate(0,1)],10,6).mat,1.146239);
+ assert.deepEqual(ieSourceMaterialBreakdown([withRate(10),withRate(25,1)],10,2),{
+  amounts:[1.01,0.04],raw:1.05,withLoss:[1.11,0.05],withLossTotal:1.16,loss:0.23,mat:1.28
+ });
+ assert.deepEqual(ieSourceMaterialBreakdown([withRate(10),withRate(10,1)],10,6),{
+  amounts:[1.005,0.037035],raw:1.042035,withLoss:[1.1055,0.040739],withLossTotal:1.146239,loss:0.218828,mat:1.260863
+ });
+ const small={usage:1,basePrice:0.05,coefficient:1,lossPercent:10};
+ assert.deepEqual(ieSourceMaterialBreakdown([{...small,perPiece:true,quotedAmount:0.15},{...small,pair:true},{...small,skip:true}],10,6),{
+  amounts:[0.15,0.05,0],raw:0.2,withLoss:[0.17,0.06,0],withLossTotal:0.23,loss:0.053,mat:0.253
+ });
+ assert.equal(ieSourceMaterialBreakdown([{...small,basePrice:1e6,lossPercent:0.000001}],0,6).mat,1000000.01);
+ assert.deepEqual(ieSourceMaterialBreakdown([small],null,6),{
+  amounts:[0.05],raw:0.05,withLoss:[0.055],withLossTotal:0.055,loss:null,mat:null
+ });
+ for(const rate of [null,-1,NaN,Infinity,0.00000049]){
+  assert.deepEqual(ieSourceMaterialBreakdown([rows[0],withRate(rate,1)],10,2),{
+   amounts:[1.01,0.04],raw:1.05,withLoss:[1.01,null],withLossTotal:null,loss:null,mat:null
+  });
+ }
+ pass('BOM 行损耗按原金额精度计算，回价和双厂家取分，整单损耗基于带损耗合计，旧行及缺失值分别处理');
 
  const plating={mode:'once',first:2,quantity:12,yieldPercent:75,rework:[0.5,1.5],extra:0.75,scrap:0.25};
  assert.equal(ieSourcePlating({...plating,mode:'net',amount:2.29}),2.29,'已核定净额不再叠加返工、补费或报废');

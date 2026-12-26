@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {deskCatalog,certainUnit,baseItem,checkedStandard,emptyStandard,standardLabel,type DeskCatalogResponse,type DeskCatalog,type DeskPart} from '@/lib/ie-desk-catalog';
 import {productionSlots,bomKey,slotTitle,type BomRouting} from '@/lib/ie-production-bom';
-import {deskLinePrice,editableBom,routeFor,type DeskBom,type DeskMaterial} from '@/lib/ie-desk-materials';
+import {defaultBomLineLoss,deskLinePrice,editableBom,routeFor,type DeskBom,type DeskMaterial} from '@/lib/ie-desk-materials';
 import type {IncomingMaterial} from '@/lib/ie-desk-bom-io';
 import {appliedRfqQuotes,rfqToolByMaterial} from '@/lib/ie-source-rfq';
 import type {DeskEditorProps} from './ie-desk-types';
@@ -28,7 +28,7 @@ const newId=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toStr
 const identity=(name:string,pos:string)=>JSON.stringify([bomKey(name),bomKey(pos)]);
 function material(name:string,unit=''):DeskMaterial{
  return {id:'part-'+newId(),name,materialCode:'',specification:'',unit,unitStatus:unit?'confirmed':'unknown',
-  candidateUnit:'',alternateUnit:'',usage:1,basePrice:null,coefficient:1};
+  candidateUnit:'',alternateUnit:'',usage:1,basePrice:null,coefficient:1,lossPercent:defaultBomLineLoss};
 }
 function amount(value:string){return value===''?null:Number(value);}
 export function DeskMaterialEditor(props:Props){

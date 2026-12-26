@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import * as XLSX from 'xlsx';
 
 export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,result}){
  const table=name=>desk.getByRole('table',{name,exact:true});
@@ -6,6 +8,12 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  const list=desk.locator('.desk-inquiry-table');
  const edit=(name,i)=>field(list,name+'，第 '+i+' 行');
  const checked=i=>field(inquiry,'询价第 '+i+' 行').isChecked();
+ const wholeLoss=field(desk,'整单损耗比 %');
+ const checkNoLoss=async()=>{
+  assert.equal(await edit('损耗比',1).count(),0);
+  assert.equal(await edit('带损耗金额',1).count(),0);
+  assert.equal(await wholeLoss.count(),0);
+ };
  await button(list,'新增配件').click();
  for(const [label,text] of [['物料名称','合成鼻托'],['字母简称','BT'],['单位','个'],['物料编码','SYN-002'],['固定价格','1.234567']])
   await field(dialog,label).fill(text);
@@ -25,6 +33,7 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await button(cad,'提取询价清单').click();
  await button(dialog,'确认追加').click();
  await inquiry.waitFor();
+ await checkNoLoss();
  assert.equal(await edit('物料编码',1).inputValue(),'MA-123456');
  assert.equal(await checked(1),true);
  await button(tabs,'图纸与资料').click();
@@ -80,6 +89,9 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  assert.equal(await edit('用量 / 副',4).inputValue(),'3.5');
  await button(tabs,'BOM 材料').click();
  await table('报价 BOM 用料').waitFor();
+ assert.equal(await edit('损耗比',nose).inputValue(),'10');
+ assert.equal(await edit('损耗比',4).inputValue(),'10');
+ assert.equal(await wholeLoss.inputValue(),'0');
  assert.equal(await price(nose).inputValue(),'2.7500');
  await setPrice(nose,'');
  await price(nose).blur();
@@ -93,6 +105,7 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await edit('规格',4).press('Enter');
  await button(desk.locator('.desk-bom-nav'),'采购 BOM').click();
  await table('采购 BOM 用量').waitFor();
+ await checkNoLoss();
  assert.equal(await price(nose).inputValue(),'3.2500');
  assert.equal(await edit('用量 / 副',nose).inputValue(),'2');
  assert.equal(await edit('规格',4).inputValue(),'手调规格');
@@ -146,4 +159,41 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await price(nose).blur();
  assert.equal(await price(nose).inputValue(),'3.2500');
  console.log('PASS 配件固定价按原精度带出，空价填零不弹窗，按单调整与更新清单分开，清空恢复，改用量联动核价，改库不改已保存报价');
+ await button(tabs,'BOM 材料').click();
+ await table('报价 BOM 用料').waitFor();
+ assert.deepEqual(saved.input.bom.rows.map(row=>row.lossPercent),[10,10,10,10,10,10]);
+ const amount=async(locator,value)=>{
+  await locator.filter({hasText:value}).waitFor();
+  assert.equal(await locator.innerText(),value);
+ };
+ await amount(edit('未税金额',nose),'6.50');
+ await amount(edit('带损耗金额',nose),'7.15');
+ for(const [i,value] of [[1,'1'],[4,'2'],[5,'3'],[6,'4']])await setPrice(i,value);
+ for(const [i,value] of [[1,'0'],[nose,'20']]){
+  await edit('损耗比',i).fill(value);
+  await edit('损耗比',i).press('Enter');
+ }
+ await amount(edit('带损耗金额',1),'2.00');
+ await amount(edit('带损耗金额',nose),'7.80');
+ await amount(field(desk,'全表未税总价'),'27.50');
+ await amount(field(desk,'带损耗总价'),'30.70');
+ await wholeLoss.fill('10');
+ await wholeLoss.blur();
+ await amount(field(desk,'含全部损耗总价'),'33.77');
+ const revised=await result('ie-quote-source-save',()=>button(desk.locator('.desk-team'),'保存核价草稿').click());
+ assert.equal(revised.input.bom.rows[0].lossPercent,0);
+ assert.equal(revised.input.bom.rows[nose-1].lossPercent,20);
+ assert.equal(revised.input.fees.lossPercent,10);
+ assert.equal(revised.trial.amounts.material,27.5);
+ assert.equal(revised.trial.materialAmounts[nose-1],6.5);
+ assert.equal(revised.trial.materialWithLoss[nose-1],7.8);
+ assert.equal(revised.trial.materialWithLossTotal,30.7);
+ assert.equal(revised.trial.materialTotal,33.77);
+ const [download]=await Promise.all([page.waitForEvent('download'),button(desk,'下载报价 BOM').click()]);
+ const book=XLSX.read(await readFile(await download.path()),{type:'buffer'});
+ const sheet=name=>XLSX.utils.sheet_to_json(book.Sheets[name],{header:1});
+ assert.deepEqual(sheet('报价 BOM')[nose].slice(10,13),[6.5,20,7.8]);
+ assert.deepEqual(sheet('损耗汇总')[1],[27.5,30.7,10,33.77]);
+ await list.screenshot({path:'test-output/ie-desk-bom-loss.png',animations:'disabled'});
+ console.log('PASS 报价 BOM 新增行默认损耗 10%，逐行可调至零，整单损耗按带损耗小计计入，保存回读与报价一致，询价和采购不显示损耗');
 }
