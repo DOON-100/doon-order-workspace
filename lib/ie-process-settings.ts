@@ -70,10 +70,19 @@ export function processList(book:IeProcessCatalog|undefined,custom:ProcessEntry[
  ];
  return mergedEntries(source,custom);
 }
+export const defaultPlatingUnit='副';
+export function platingUsage(unit:string){
+ switch(unit.trim().normalize('NFKC')){
+  case '付':case '副':case '对':return 1;
+  case '支':return 2;
+  default:return null;
+ }
+}
 export function rateValues(entry:ProcessEntry):Partial<IeProcessRow>{
- const {name:finish,vendor,unit,price,tax,bespoke}=entry;
- return {finish,vendor,...(entry.part?{name:entry.part}:{}),unit:unit??'',price:bespoke?null:platingNet(price??null,tax??0),
-  gross:tax===13&&!bespoke?price:null,quantity:null,bespoke,tax,condition:'',surchargePercent:null,
+ const {name:finish,vendor,price,tax,bespoke}=entry;
+ const unit=entry.unit?.trim()||defaultPlatingUnit;
+ return {finish,vendor,...(entry.part?{name:entry.part}:{}),unit,price:bespoke?null:platingNet(price??null,tax??0),
+  gross:tax===13&&!bespoke?price:null,quantity:platingUsage(unit),bespoke,tax,condition:'',surchargePercent:null,
   conditionVendor:undefined,conditionRule:undefined,defaultSurcharge:undefined};
 }
 export function rateEntry(row:IeProcessRow):ProcessEntry|null{

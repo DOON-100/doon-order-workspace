@@ -215,7 +215,14 @@ async function testDeskBomImport(pass){
  const [condition]=list('condition','供应商,电镀条件,加价率 %\n测试供方,测试条件,25%');
  assert.equal(condition.factor,25);
  const [normal,special]=list('rate','供应商,工艺要求,电镀部位,单位,单价,税别,按款询价\n测试供方,合成工艺,测试部位,支,1.13,含税13%,否\n测试供方,定制工艺,合成部位,副,,未税,是');
- const part={...rateValues(normal),quantity:2,condition:condition.name,conditionVendor:condition.vendor,surchargePercent:condition.factor};
+ assert.equal(rateValues(normal).quantity,2);
+ const [noUnit]=list('rate','供应商,工艺要求,电镀部位,单位,单价,税别\n测试供方,测试工艺,测试部位,,1.2,未税');
+ assert.equal(noUnit.unit,'副');
+ assert.equal(rateValues(noUnit).quantity,1);
+ assert.equal(rateValues({...normal,unit:''}).unit,'副');
+ for(const unit of ['副','付','对'])assert.equal(rateValues({...normal,unit}).quantity,1);
+ for(const unit of ['个','件','粒'])assert.equal(rateValues({...normal,unit}).quantity,null);
+ const part={...rateValues(normal),condition:condition.name,conditionVendor:condition.vendor,surchargePercent:condition.factor};
  assert.equal(part.name,'测试部位');
  assert.equal(part.price,1);
  assert.equal(ieProcessAmount('plating',part),2.5);

@@ -7,9 +7,9 @@ import {ieIndirectCosts} from '@/lib/ie-quote-calculation';
 import {ieProcessAmount,ieProcessTotal,type IeProcessGroup,type IeProcessKey,type IeProcessRow} from '@/lib/ie-source-process';
 import type {DeskEditorProps} from './ie-desk-types';
 import {ProcessPicker,HistoryPicker,processOptions,type PickerMode,type ProcessOption} from './ie-desk-process-picker';
-import {entryKey,rateEntry,processLabels,type ProcessEntry,type ProcessKind} from '@/lib/ie-process-settings';
+import {defaultPlatingUnit,entryKey,rateEntry,platingUsage,processLabels,type ProcessEntry,type ProcessKind} from '@/lib/ie-process-settings';
 import {platingNet} from '@/lib/ie-plating-plan';
-import {ProcessManager,type SettingsEditor} from './ie-desk-process-settings';
+import {PlatingUnitSelect,platingUnits,ProcessManager,type SettingsEditor} from './ie-desk-process-settings';
 import {DeskFiles} from './ie-desk-files';
 import {LaborTemplateTools} from './ie-desk-labor-templates';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
@@ -23,7 +23,7 @@ import './styles/ie-desk-process.css';
 const tables={
  labor:{title:'直接人工',pick:'选择工序',hint:'选择工序后自动填入基准人工。难度按实际倍数计费，可逐行选档、填次数。'},
  outsourcing:{title:'外发工序',pick:'选择外发项目',hint:'选择外发项目后带入货物名称、计数单位和一般报价。用量按计数单位填写，实际单价可以调整。'},
- plating:{title:'电镀工序',pick:'批量选部位',hint:'按部位填写首镀单价。含税原价留作核对，按未税单价和电镀条件计费。'},
+ plating:{title:'电镀工序',pick:'批量选部位',hint:'报价单位按供应商单价填写。每副按 1 副、1 对或 2 支带出，用量可改。其他单位按实际用量填写。'},
  fixed:{title:'固定成本',pick:'添加项目',hint:'挂具费在下方单列，按当前配色的计价依据计入。'}
 };
 type Column=[keyof IeProcessRow|'amount',string];
@@ -36,7 +36,15 @@ const columns:Record<IeProcessKey,Column[]>={
 };
 const currency=(n:number|null)=>n===null?'—':'¥'+formatIeAmount(n,2);
 function newRow(kind:IeProcessKey,values:Partial<IeProcessRow>={}):IeProcessRow{
- return {name:'',price:null,...(kind==='fixed'?{}:{quantity:1}),...(kind==='labor'?{factor:1}:{}),...values,id:clientId()};
+ const defaults=kind==='plating'?{unit:defaultPlatingUnit,quantity:platingUsage(values.unit??defaultPlatingUnit)}:
+  kind==='fixed'?{}:kind==='labor'?{factor:1,quantity:1}:{quantity:1};
+ return {name:'',price:null,...defaults,...values,id:clientId()};
+}
+function pickedRate({values,defaultPart}:ProcessOption,old?:IeProcessRow):Partial<IeProcessRow>{
+ const name=values.name||old?.name||defaultPart||'';
+ const same=old&&old.unit===values.unit&&old.name===name;
+ return {...values,name,quantity:same&&old.quantity!=null?old.quantity:values.quantity,
+  ...(old&&old.name!==name?{colorCode:''}:{})};
 }
 type Picker={mode:PickerMode;row?:string};
 
@@ -80,10 +88,35 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  const [feedback,setFeedback]=useState('');
  const listKind=plate?'plate':labor?'labor':fixed?'fixed':'out';
  const {entries}=settings;
+ const units=useMemo(()=>plate?platingUnits(entries):[],[plate,entries]);
  const options=useMemo(()=>processOptions(editor,kind,mode,entries),[editor.catalog,detail.source,input.quantity,entries,kind,mode]);
  const grades=useMemo(()=>labor?processOptions(editor,kind,'grade',entries):[],[labor,kind,entries]);
  const pickerOptions=picker?.mode==='vendor'?processOptions(editor,kind,'vendor',entries):picker?.mode==='grade'?grades:options;
  const currentRate=plate&&picker?.row?rows.find(row=>row.id===picker.row):undefined;
+ const incomplete=plate&&rows.some(row=>!row.unit?.trim()||row.quantity==null&&platingUsage(row.unit)!=null||
+  row.condition?.trim()&&row.surchargePercent==null);
+ function conditionRule(row:IeProcessRow,value:string){
+  return entries.find(r=>!r.disabled&&r.kind==='condition'&&r.vendor===row.vendor&&r.name===value.trim());
+ }
+ function completePlating(){
+  const rates=processOptions(editor,kind,'vendor',entries).map(option=>option.values);
+  const next=rows.map(row=>{
+   let unit=row.unit?.trim();
+   if(!unit){
+    const matched=rates.filter(rate=>row.vendor&&rate.vendor===row.vendor&&row.finish&&rate.finish===row.finish&&
+     (!rate.name||rate.name===row.name));
+    const units=new Set(matched.map(rate=>rate.unit).filter(Boolean));
+    if(units.size>1)return row;
+    unit=units.values().next().value||defaultPlatingUnit;
+   }
+   const result={...row,unit,quantity:row.quantity??platingUsage(unit)};
+   if(row.condition?.trim()&&row.surchargePercent==null)
+    result.surchargePercent=row.defaultSurcharge??conditionRule(row,row.condition)?.factor??0;
+   return result;
+  });
+  if(next.some((row,i)=>row.unit!==rows[i].unit||row.quantity!==rows[i].quantity||row.surchargePercent!==rows[i].surchargePercent))change({rows:next});
+  setFeedback(next.some(row=>!row.unit?.trim()||row.quantity==null)?'仍有单位不唯一或用量待核，请按实际报价补齐。':'已补齐空白单位、用量和加价率，请核对。');
+ }
  const manage=()=>setManager({kind:picker?.mode==='grade'?'difficulty':picker?.mode==='vendor'?'rate':listKind});
  const model=useSortedExcelColumnFilters(rows,r=>cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key]));
  const {visible,pager}=useSourcePage(model);
@@ -112,10 +145,9 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     // 历史明细中缺少的字段不能继承当前供应商的税价和加价条件。
     const replacement={name:'',price:null,...values,id:old.id};
     change({rows:rows.map(row=>row.id===old.id?replacement:row)});
-   }else update(picker.row,plate&&picker.mode==='vendor'&&values.name&&values.name!==old.name?
-    {...values,colorCode:''}:values);
+   }else update(picker.row,plate&&picker.mode==='vendor'?pickedRate(items[0],old):values);
   }
-  else append(items.map(item=>item.values));
+  else append(items.map(item=>plate&&picker?.mode==='vendor'?pickedRate(item):item.values));
   setPicker(null);
  }
  function reviewRates(){
@@ -150,7 +182,13 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  const vendorList=useId();
  function cell(row:IeProcessRow,[key,label]:Column,index:number){
   const title=label+'，第 '+(index+1)+' 行',edit=(values:Partial<IeProcessRow>)=>update(row.id,values);
-  if(key==='amount')return <b>{currency(ieProcessAmount(kind,row))}</b>;
+  if(key==='amount'){
+   if(plate&&row.condition?.trim()&&row.surchargePercent==null){
+    const base=ieProcessAmount('plating',{...row,surchargePercent:0});
+    if(base!=null)return <><b>{currency(base)}</b><small>未含加价</small></>;
+   }
+   return <b>{currency(ieProcessAmount(kind,row))}</b>;
+  }
   if(key==='price'||key==='quantity'||key==='gross'||key==='factor'){
    const numeric=<IeCellNumber label={title} value={row[key]??null} placeholder="待填" onChange={v=>{
     const value=v===''?null:Number(v);
@@ -169,18 +207,26 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     else edit(grades[Number(e.target.value)].values);
    }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></ServiceSearchSelect>;
   }
+  if(plate&&key==='unit')return <PlatingUnitSelect label={title} value={row.unit} units={units} onChange={unit=>{
+   if(unit!==row.unit)edit({unit,quantity:unit.trim()===row.unit?.trim()?row.quantity:platingUsage(unit)});
+  }}/>;
   const reset={condition:'',conditionRule:undefined,conditionVendor:undefined,defaultSurcharge:undefined,surchargePercent:null};
   const text=plate&&key==='vendor'?<VendorCell key={row.vendor} list={vendorList} label={title} value={row.vendor??''} setPending={editor.setAuxDirty} onChange={value=>{
    if(row.vendor&&(row.price!=null||row.condition||row.finish)){
     if(!window.confirm('供应商变更会清除原工艺、单价、单位、用量和条件。确认更换？'))return false;
-    edit({...reset,vendor:value,finish:'',price:null,unit:'',gross:null,quantity:null,tax:0,bespoke:false});
+    edit({...reset,vendor:value,finish:'',price:null,unit:defaultPlatingUnit,gross:null,quantity:platingUsage(defaultPlatingUnit),tax:0,bespoke:false});
    }else edit({vendor:value});
    return true;
   }}/>:<Input aria-label={title} maxLength={key==='remark'||key==='part'||key==='finish'?1000:240}
    list={key==='vendor'?vendorList:undefined} autoComplete={key==='vendor'?'off':undefined}
    value={String(row[key]??'')} placeholder={key==='vendor'?'搜索或填写供应商':label} onChange={e=>{
     const value=e.target.value;
-    edit({[key]:value,...(key==='condition'&&!value.trim()?reset:{})});
+    if(key==='condition'){
+     if(!value.trim())return edit(reset);
+     const rule=conditionRule(row,value);
+     if(rule)edit({condition:value,conditionVendor:rule.vendor,conditionRule:rule.remark,defaultSurcharge:rule.factor,surchargePercent:rule.factor});
+     else edit({...reset,condition:value,surchargePercent:row.defaultSurcharge!=null?0:row.surchargePercent??0});
+    }else edit({[key]:value});
    }}/>;
   if(key==='condition'){
    const rules=entries.filter(x=>x.kind==='condition'&&!x.disabled&&x.vendor===row.vendor);
@@ -199,7 +245,10 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    {row.conditionRule&&<small>{row.conditionRule}</small>}
    {row.condition?.trim()&&<><IeCellNumber label={'加价率 %，第 '+(index+1)+' 行'}
     placeholder="加价 %" value={row.surchargePercent??null} onChange={v=>edit({surchargePercent:v===''?null:Number(v)})}/>
-    {row.defaultSurcharge!=null&&row.defaultSurcharge!==row.surchargePercent&&<button type="button" className="link small"
+    {row.surchargePercent===0&&row.defaultSurcharge==null&&<small>默认 0%，可修改</small>}
+    {row.surchargePercent==null&&<button type="button" className="link small" onClick={()=>edit({surchargePercent:row.defaultSurcharge??0})}>
+     {row.defaultSurcharge==null?'不加价（0%）':'采用清单加价率'}</button>}
+    {row.surchargePercent!=null&&row.defaultSurcharge!=null&&row.defaultSurcharge!==row.surchargePercent&&<button type="button" className="link small"
      onClick={()=>edit({surchargePercent:row.defaultSurcharge})}>恢复 {row.defaultSurcharge}%</button>}</>}</>;
   }
   if(fixed||!(plate?key==='colorCode'||key==='vendor':key==='name'))return text;
@@ -253,6 +302,8 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
      <List size={15}/>从颜色编号添加电镀部位
     </button>
     <span className="hint">共 {options.length} 项，可搜索并批量勾选</span>
+    {incomplete&&<button type="button" className="small" onClick={completePlating}>补齐电镀空项</button>}
+    {incomplete&&<small>优先按清单补单位和加价率，无匹配时用「副」和 0%。保留已填值。</small>}
    </div>}
    <div className="ieq-source-scroll scroll">
     <ExcelTable aria-label={title+'明细'} filterModel={model} className={plate?'desk-plating-table':undefined}>

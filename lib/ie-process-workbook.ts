@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import {readNamedListTables} from './ie-list-tables';
-import {entryKey,processEntrySchema,processLabels,type ProcessEntry,type ProcessKind} from './ie-process-settings';
+import {defaultPlatingUnit,entryKey,processEntrySchema,processLabels,type ProcessEntry,type ProcessKind} from './ie-process-settings';
 import {processColumns} from './ie-process-columns';
 
 const normal=(s:string)=>s.normalize('NFKC').toUpperCase().replace(/\([^)]*\)|【[^】]*】|\s|[*:_.\-/]/g,'')
@@ -66,6 +66,7 @@ export function processTableRows(kind:ProcessKind,tables:Tables,sheetName?:strin
     else if(key==='bespoke')entry.bespoke=/^(是|按款|按款询价|1)$/.test(value)?true:/^(否|通用|0)$/.test(value)?false:null;
     else entry[key]=key==='code'?value.normalize('NFKC').toUpperCase():value;
    });
+   if(kind==='rate'&&!String(entry.unit??'').trim())entry.unit=defaultPlatingUnit;
    const result=processEntrySchema.safeParse(entry);
    if(!result.success)throw Error('第 '+(r+1)+' 行'+name+'项目不完整，请按导入模板核对。');
    const key=entryKey(result.data);

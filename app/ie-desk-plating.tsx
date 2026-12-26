@@ -3,6 +3,7 @@
 import {useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {today} from '@/lib/business-date';
+import {hasIeCostPrecision} from '@/lib/ie-quote-calculation';
 import {ieSourceTargetCny} from '@/lib/ie-quote-source-costs';
 import {ieProcessAmount,ieProcessTotal,platingApprovalIssues,type IeProcessRow} from '@/lib/ie-source-process';
 import {actualPlatingSchema,type ActualPlating} from '@/lib/ie-process-settings';
@@ -81,12 +82,36 @@ export function PlateRun({editor:{input,patch,trial},settings,rows}:Props&{rows:
  const [test,setTest]=useState<{method:PlateDefaults['method'];yieldPercent:number|null}>();
  const method=test?.method??(p.mode==='once'||p.mode==='repeat'?p.mode:defaults.method);
  const rate=test?test.yieldPercent:p.yieldPercent??85;
- const filled=rows.filter(row=>!!row.unit?.trim()&&ieProcessAmount('plating',row)!==null);
- const first=ieProcessTotal('plating',filled),missing=rows.length-filled.length;
+ const issues:string[]=[],filled:IeProcessRow[]=[];
+ let unconfirmed=0;
+ rows.forEach((row,index)=>{
+  if(row.unit?.trim()&&ieProcessAmount('plating',row)!==null){filled.push(row);return;}
+  const fields:string[]=[];
+  if(!row.name.trim())fields.push('电镀部位');
+  if(!row.unit?.trim())fields.push('报价单位');
+  if(row.price==null||row.price<0||!hasIeCostPrecision(row.price))fields.push('未税单价');
+  if(row.quantity==null||row.quantity<=0||!hasIeCostPrecision(row.quantity))fields.push('用量 / 副（须大于 0）');
+  if(row.condition?.trim()&&(row.surchargePercent==null||row.surchargePercent<0||!hasIeCostPrecision(row.surchargePercent)))
+   fields.push('加价率');
+  issues.push('第 '+(index+1)+' 行'+(row.name.trim()?' · '+row.name:'')+'　'+(fields.join('、')||'金额超出可计算范围'));
+  if(row.unit?.trim()&&row.condition?.trim()&&row.surchargePercent==null){
+   const base={...row,surchargePercent:0};
+   if(ieProcessAmount('plating',base)!==null){filled.push(base);unconfirmed++;}
+  }
+ });
+ const first=ieProcessTotal('plating',filled),missing=issues.length;
  const preview=p.rework===null&&!p.plan?.rates?withPlateDefaults(p,defaults,first):p;
  const next:IeSourcePlating={...preview,mode:method,yieldPercent:rate,extra:p.extra??0,scrap:p.scrap??0,
   plan:{...preview.plan,margin:p.plan?.margin??preview.plan?.margin,source:p.plan?.source||'按电镀部位和供应商未税价汇总',model:method,verified:false}};
  const result=platingSimulation(next,first,input.quantity,method);
+ const current=trial?.amounts.plating;
+ const pending=method!==p.mode||rate!==p.yieldPercent||current!==result.cost||input.processes?.plating?.manual;
+ const guidance=rate==null?'请填写电镀一次合格率。':
+  !Number.isFinite(rate)||rate<0||rate>100?'一次合格率应在 0% 至 100% 之间。':
+  method==='repeat'&&rate===0?'多次循环返电的合格率须大于 0%。':
+  !input.quantity||input.quantity<0||!Number.isSafeInteger(input.quantity)?'请填写正整数的订单数量。':
+  missing?'':result.cost===null?'请核对电镀明细合计和返工费用。':
+  pending?'按 '+rate+'% 合格率预览，点击「采用测算成本」后计入本色报价。':'';
  const apply=()=>{
   if(missing||result.cost===null)return;
   const previous=input.processes?.plating;
@@ -102,14 +127,20 @@ export function PlateRun({editor:{input,patch,trial},settings,rows}:Props&{rows:
     <option value="repeat">多次循环返电，每次合格率相同</option><option value="once">返电一次后 100% 合格</option>
    </select></Field>
   </div>
-  {!!missing&&<p className="desk-note warning" role="status">还需核对 {missing} 行部位、报价单位、用量或价格。仅预估已填的 {filled.length} 行。</p>}
+  {!!missing&&<div className="desk-note warning" role="status">
+   <p>还需核对 {missing} 行。{filled.length?'下方仅预估 '+filled.length+' 行。':'补齐明细后自动测算。'}
+    {!!unconfirmed&&<>其中 {unconfirmed} 行未含加价，请填加价率或选择「不加价（0%）」后再采用。</>}</p>
+   <ul className="max-h-36 overflow-auto">{issues.map(issue=><li key={issue}>{issue}</li>)}</ul>
+  </div>}
   <div className="desk-stats">
-   <div><small>{missing?'已填部位小计':'首镀原价合计'} / 副</small><strong>{yuan(first)}</strong></div>
+   <div><small>{missing?'首镀预估小计':'首镀原价合计'} / 副</small><strong>{yuan(first)}</strong></div>
    <div><small>返工及附加 / 副</small><strong>{yuan(result.cost!=null&&first!=null?result.cost-first:null)}</strong></div>
    <div><small>电镀成本 / 副</small><strong>{yuan(result.cost)}</strong></div>
    <div><small>{missing?'已填部分预估':'电镀应报单价'} / 副</small><strong>{yuan(result.price)}</strong></div>
   </div>
-  <div className="wrap"><span className="hint">预计返电 {amount(result.count)} 副次 · 整单 {yuan(result.total)} · 当前计入 {yuan(trial?.amounts.plating)} / 副</span>
+  {guidance&&<p className="hint" role="status">{guidance}</p>}
+  <div className="wrap"><span className="hint">预计返电 {amount(result.count)} 副次 · 整单 {yuan(result.total)}</span>
+   <span>当前计入　{current==null?'待核定':yuan(current)+' / 副'}</span>
    <button type="button" className="primary" disabled={!!missing||result.cost===null} onClick={apply}>采用测算成本</button></div>
  </section>;
 }

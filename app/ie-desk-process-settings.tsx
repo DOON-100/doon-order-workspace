@@ -2,7 +2,8 @@
 
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
-import {entryKey,processEntrySchema,processLabels,processList,
+import {unitTypes} from '@/lib/sales-order-entry';
+import {defaultPlatingUnit,entryKey,processEntrySchema,processLabels,processList,
  type ProcessEntry,type ProcessKind,type ProcessSettings,type ProcessCommand} from '@/lib/ie-process-settings';
 import {getBusinessTeamScope} from './business-team-client';
 import {useSourceRead} from './ie-quote-source-shared';
@@ -13,6 +14,20 @@ import {processColumns} from '@/lib/ie-process-columns';
 import {useDeskCatalog} from './ie-desk-material-editor';
 import {DeskPartsList} from './ie-desk-parts-list';
 import {ServiceSearchSelect} from './service-search-select';
+
+export function PlatingUnitSelect({label,value,units,onChange}:{
+ label:string;value?:string;units:string[];onChange:(unit:string)=>void;
+}){
+ return <ServiceSearchSelect aria-label={label} placeholder="选单位" value={value??''}
+  allowCustom onChange={e=>onChange(e.target.value)}>
+  {units.map(unit=><option key={unit} value={unit}>{unit}</option>)}
+ </ServiceSearchSelect>;
+}
+export function platingUnits(entries:ProcessEntry[]){
+ const units=new Set(unitTypes);
+ for(const e of entries)if(e.kind==='rate'&&!e.disabled&&e.unit)units.add(e.unit);
+ return [...units];
+}
 
 export function useProcessSettings({detail,saving}:DeskEditorProps){
  const team=getBusinessTeamScope(),id=detail.source.id,draftVersion=detail.draft?.version??0;
@@ -110,7 +125,7 @@ function ProcessEditor({kind,settings,close,add,initial,tabs}:Props&{tabs?:React
  const [query,setQuery]=useState('');
  const [error,setError]=useState('');
  const [preview,setPreview]=useState<ProcessEntry[]|undefined>(initial);
- const blank:ProcessEntry={kind,name:'',...(kind==='rate'?{tax:0}:kind==='labor'?{factor:1}:{})};
+ const blank:ProcessEntry={kind,name:'',...(kind==='rate'?{tax:0,unit:defaultPlatingUnit}:kind==='labor'?{factor:1}:{})};
  const [focus,setFocus]=useState<ProcessEntry|undefined>(add?blank:undefined);
  const [reading,setReading]=useState(false);
  const [sheets,setSheets]=useState<ListTable[]>();
@@ -172,6 +187,9 @@ function ProcessEditor({kind,settings,close,add,initial,tabs}:Props&{tabs?:React
     {!focus&&!preview&&tabs}
     {focus?<><div className="desk-cols three">
      {labels.map(([key,label])=>{
+      if(kind==='rate'&&key==='unit')return <Field label={label} key={key}>
+       <PlatingUnitSelect label={label} value={focus.unit} units={platingUnits(entries)} onChange={unit=>patch({unit})}/>
+      </Field>;
       if(key==='tax')return <Field label={label} key={key}><select aria-label={label} value={focus.tax??0}
        onChange={e=>patch({tax:e.target.value==='13'?13:0})}><option value="0">未税</option><option value="13">含税 13%</option></select></Field>;
       if(key==='bespoke')return <label key={key}><input type="checkbox" checked={!!focus.bespoke} onChange={e=>patch({

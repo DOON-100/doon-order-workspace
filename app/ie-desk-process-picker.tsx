@@ -13,7 +13,7 @@ import type {DeskEditorProps} from './ie-desk-types';
 import {formatIeAmount} from './ie-manual-cost-cell';
 import {Input} from './ui';
 
-export type ProcessOption={label:string;values:Partial<IeProcessRow>;hint?:string};
+export type ProcessOption={label:string;values:Partial<IeProcessRow>;hint?:string;defaultPart?:string};
 export type PickerMode='name'|'part'|'grade'|'vendor'|'history';
 function rateLabel(row:Partial<IeProcessRow>){
  return [row.vendor||'未指定供应商',row.finish,row.name,row.unit].filter(Boolean).join(' · ');
@@ -41,7 +41,7 @@ export function processOptions({detail,catalog,input}:DeskEditorProps,kind:IePro
   const values=kind==='labor'?{name,price,remark:c.specification,factor:1,grade:''}:
    kind==='outsourcing'?{...common,name,part:c.specification}:
    rateValues({kind:'rate',...common,name:[name,c.color,c.processType].filter(Boolean).join(' · '),tax:c.taxBasis==='inclusive'?13:0});
-  return kind==='plating'?{label:rateLabel(values),values,hint:[c.specification,c.priceSource].filter(Boolean).join(' · ')}:
+  return kind==='plating'?{label:rateLabel(values),values,defaultPart:c.name,hint:[c.specification,c.priceSource].filter(Boolean).join(' · ')}:
    {label:[name,c.supplier,c.specification].filter(Boolean).join(' · '),values,hint:c.priceSource};
  });
  if(kind==='labor')return [...list.filter(r=>r.kind==='labor').map(({name,remark,price,factor})=>({

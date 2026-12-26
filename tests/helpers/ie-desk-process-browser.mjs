@@ -103,6 +103,8 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await fill('price','1.05');
  await go('电镀');
  await button(grid,'新增一行').click();
+ assert.equal(await grid.getByLabel('报价单位，第 1 行',{exact:true}).inputValue(),'副');
+ assert.equal(await grid.getByLabel('用量 / 副，第 1 行',{exact:true}).inputValue(),'1');
  await fill('name','合成镜圈');
  await fill('quantity','2');
  await fill('price','1.123');
@@ -174,6 +176,13 @@ export async function checkDeskProcess({page,button,pass,capture}){
  const vendorA='合成精密电镀表面处理有限公司甲厂',vendorB='合成精密电镀表面处理有限公司乙厂';
  await button(grid,'电镀供应商报价库').click();
  await button(form,'导入或维护清单').click();
+ await button(form,'新增电镀供应商报价').click();
+ const bookUnit=form.getByRole('combobox',{name:'报价单位',exact:true});
+ assert.equal(await bookUnit.inputValue(),'副');
+ await button(form,'展开报价单位选项').click();
+ await page.getByRole('option',{name:'对',exact:true}).click();
+ assert.equal(await bookUnit.inputValue(),'对');
+ await button(form,'返回清单').click();
  await form.getByLabel('导入清单',{exact:true}).setInputFiles({
   name:'synthetic-plating-rates.csv',mimeType:'text/csv',
   buffer:Buffer.from([
@@ -221,7 +230,13 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await form.getByRole('button',{name:/合成哑金/}).click();
  await form.waitFor({state:'hidden'});
  const vendors=grid.locator('td[data-field="vendor"] input');
+ const plateField=(label,row)=>grid.getByLabel(label+'，第 '+row+' 行',{exact:true});
+ const checkPlateAmount=async(row,quantity,amount)=>{
+  assert.equal(await plateField('用量 / 副',row).inputValue(),String(quantity));
+  assert.equal(await grid.locator('td[data-field="amount"] b').nth(row-1).innerText(),'¥'+amount.toFixed(2));
+ };
  assert.equal(await vendors.nth(1).inputValue(),vendorA);
+ await checkPlateAmount(2,1,2.25);
  const current=grid.getByLabel('当前供应商，第 2 行',{exact:true});
  await current.waitFor();
  assert.ok((await current.innerText()).includes(vendorA));
@@ -250,5 +265,65 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await button(form,'加入报价 · 2').click();
  await form.waitFor({state:'hidden'});
  assert.deepEqual(await vendors.evaluateAll(nodes=>nodes.slice(3).map(node=>node.value)),[vendorA,vendorB]);
+ await checkPlateAmount(4,1,1.25);
+ await checkPlateAmount(5,1,3.25);
+ const summary=page.getByLabel('明细供应商',{exact:true});
+ if(!await summary.isVisible())await page.locator('summary').filter({hasText:'复核与单独报价'}).click();
+ await summary.waitFor();
+ assert.equal(await summary.innerText(),vendorA+'、'+vendorB);
  pass('电镀明细显示供应商全名，重开时仅标记当前工艺报价，跨筛选多选保留已选厂商并按顺序带入。');
+ await plateField('用量 / 副',2).fill('2');
+ await checkPlateAmount(2,2,4.5);
+ await plateField('电镀条件',4).fill('甲厂特殊加价');
+ assert.equal(Number(await plateField('加价率 %',4).inputValue()),0);
+ await grid.getByText('默认 0%，可修改').waitFor();
+ await checkPlateAmount(4,1,1.25);
+ await plateField('加价率 %',4).fill('20');
+ await checkPlateAmount(4,1,1.5);
+ await button(grid,'选择供应商，第 4 行').click();
+ page.once('dialog',dialog=>dialog.accept());
+ await form.getByRole('button',{name:/合成银/}).click();
+ await form.waitFor({state:'hidden'});
+ assert.equal(await vendors.nth(3).inputValue(),vendorB);
+ assert.equal(await plateField('电镀条件',4).inputValue(),'');
+ assert.equal(await plateField('加价率 %',4).count(),0);
+ await checkPlateAmount(4,1,3.25);
+ await button(grid,'展开报价单位，第 1 行选项').click();
+ await page.getByRole('option',{name:'支',exact:true}).click();
+ assert.equal(await plateField('报价单位',1).inputValue(),'支');
+ await checkPlateAmount(1,2,2.25);
+ await plateField('报价单位',1).fill('');
+ await plateField('报价单位',1).press('Escape');
+ await button(grid,'补齐电镀空项').click();
+ assert.equal(await plateField('报价单位',1).inputValue(),'副');
+ await checkPlateAmount(1,1,1.12);
+ await checkPlateAmount(2,2,4.5);
+ await button(grid,'选择供应商，第 3 行').click();
+ await form.getByRole('button',{name:/合成银/}).click();
+ await form.waitFor({state:'hidden'});
+ const apply=button(page,'采用测算成本');
+ await plateField('电镀条件',4).fill('合成附加条件');
+ await checkPlateAmount(4,1,3.25);
+ assert.ok(await apply.isEnabled());
+ await plateField('加价率 %',4).fill('');
+ await page.getByText(/1 行未含加价/).waitFor();
+ assert.ok(await apply.isDisabled());
+ const estimate=page.getByRole('heading',{name:'电镀返电测算'}).locator('../..').locator('.desk-stats strong').first();
+ await estimate.scrollIntoViewIfNeeded();
+ assert.match(await estimate.innerText(),/15\.37/);
+ await capture(page,'desk-plating-preview');
+ await button(grid,'补齐电镀空项').click();
+ await checkPlateAmount(4,1,3.25);
+ await estimate.scrollIntoViewIfNeeded();
+ await capture(page,'desk-plating-amount');
+ await plateField('电镀条件',4).fill('');
+ assert.ok(await apply.isEnabled());
+ const priced=await save();
+ const plateRows=priced.input.processes.plating.rows;
+ assert.deepEqual(plateRows.slice(1).map(row=>[row.vendor,row.quantity,row.price]),[
+  [vendorA,2,2.25],[vendorB,1,3.25],[vendorB,1,3.25],[vendorB,1,3.25]
+ ]);
+ assert.ok(!plateRows[3].condition&&plateRows[3].surchargePercent==null);
+ await checkPlateAmount(2,2,4.5);
+ pass('按副计价的电镀报价单选和多选均自动带入用量 1 并即时计价，手改用量保存后保留，换厂清除旧条件及加价。');
 }
