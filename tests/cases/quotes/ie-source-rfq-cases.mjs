@@ -157,6 +157,16 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   const ie={...newInput,bom:{...pair,mode:'ie',rows:[component],routes:[routes[0]]}};
   assert.deepEqual((await preview(ie)).materialAmounts,[2.4]);
   const response={...manual,items:[{...manual.items[0],id:component.id,price:.8,tool:35}]};
+  const taxed={...response,items:[{...response.items[0],price:0.01,tax:13}]};
+  const hundred={...ie,bom:{...ie.bom,rows:[{...component,usage:100}]}};
+  const current=applyRfqSheet(custom,hundred,taxed);
+  assert.equal(current.materialEdits[0].basePrice,0.00885);
+  assert.deepEqual((await preview(current)).materialAmounts,[0.88]);
+  assert.equal(rfqPurchase(custom,current,1)[0].amount,0.88);
+  const prior=structuredClone(current);
+  delete prior.rfq.netPrecision;
+  assert.deepEqual((await preview(prior)).materialAmounts,[0.89]);
+  assert.equal(rfqPurchase(custom,prior,1)[0].amount,0.89);
   const receiving=applyRfqSheet(custom,ie,response);
   const replyTrial=await preview(receiving);
   assert.deepEqual(replyTrial.materialAmounts,[1.6]);

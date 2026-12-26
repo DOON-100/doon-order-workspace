@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber} from '@/lib/ie-desk-format';
 
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Download,FileText,Layers,NotebookText} from 'lucide-react';
@@ -12,17 +13,18 @@ import {formatIeAmount} from './ie-manual-cost-cell';
 import {pageSize,show,SourceNumber,useSourcePage} from './ie-quote-source-shared';
 import DeskProduction from './ie-desk-production';
 import DeskRfq from './ie-desk-rfq';
-import {rfqCanAsk,rfqVendorByMaterial} from '@/lib/ie-source-rfq';
+import {appliedRfqQuotes,rfqCanAsk,rfqVendorLabel} from '@/lib/ie-source-rfq';
 import {MaterialUnits,suggestedUnits} from './ie-source-materials';
 import {PriceField} from './ie-source-trial-fields';
 import {Field,Input} from './ui';
 import {DeskProfile} from './ie-desk-profile';
 import {DeskFiles} from './ie-desk-files';
-import {DeskMaterialEditor} from './ie-desk-material-editor';
+import {DeskMaterialEditor,useDeskCatalog} from './ie-desk-material-editor';
+import {InquiryLists} from './ie-desk-process-settings';
 import DeskPurchase from './ie-desk-purchase';
 import {deskLinePrice,editableBom,excludedFor} from '@/lib/ie-desk-materials';
-import {destination} from '@/lib/ie-production-bom';
-import {rfqToolByMaterial} from '@/lib/ie-source-rfq';
+import {bomKey,destination} from '@/lib/ie-production-bom';
+import {certainUnit} from '@/lib/ie-desk-catalog';
 import {DeskSalesBatch} from './ie-desk-handoff';
 import './styles/ie-desk-pages.css';
 
@@ -30,9 +32,10 @@ const percent=(value:number|null|undefined)=>value==null?'—':formatIeAmount(va
 const rounded=(value:number|null|undefined)=>value==null?null:Number(value.toFixed(6));
 
 function Drawings(props:DeskEditorProps){
+ const catalogState=useDeskCatalog();
  const {detail:{source:s,candidates},artwork}=props;
  return <div className="stack desk-page">
-  <DeskMaterialEditor {...props} scope="art"/>
+  <DeskMaterialEditor {...props} scope="art" catalogState={catalogState}/>
   <DeskProfile {...props}/>
   <div className="desk-cols three">
    {['客户设计图','度昂 CAD','客户彩图'].map((name,i)=><section key={name} className="card sp desk-doc">
@@ -59,17 +62,18 @@ function useMaterials({input,detail,trial}:DeskEditorProps){
  const {materials}=detail.source;
  const units=useMemo(()=>new Map(input.units.map(item=>[item.id,item])),[input.units]);
  const rows=useMemo(()=>{
-  const vendors=rfqVendorByMaterial(input),tools=rfqToolByMaterial(input);
+  const quotes=appliedRfqQuotes(input);
   const bom=editableBom(detail.source,input,detail.bomRouting);
   const changes=new Map(input.materialEdits.map(item=>[item.id,item]));
   return materials.map((m,index)=>{
    const edit=changes.get(m.id),unit=units.get(m.id)?.unit??(m.unitStatus==='confirmed'?m.unit:'');
    const {usage,coefficient,basePrice:manual}={...m,...edit};
-   const {price:basePrice,vendor}=deskLinePrice(input,m,manual);
+   const {price,vendor}=deskLinePrice(input,m,manual);
+   const quote=vendor?undefined:quotes.get(m.id),basePrice=quote?.net??price;
    const {abbr,note,tool}=bom.rows[index];
    return {index,id:m.id,name:m.name,code:edit?.offer?.code||m.materialCode||'',spec:m.specification,unit,usage,basePrice,
-    coefficient,amount:trial?.materialAmounts[index]??null,abbr,note,route:bom.routes[index],tool:tools.has(m.id)?tools.get(m.id):tool,
-    source:vendor||(vendors.get(m.id)??edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':m.basePrice!=null?'IE 原价':'')),
+    coefficient,amount:trial?.materialAmounts[index]??null,abbr,note,route:bom.routes[index],tool:quote?quote.item.tool:tool,
+    source:quote?rfqVendorLabel(quote.sheet):vendor||(edit?.offer?.priceSource??(edit?.basePrice!==undefined?'人工调整':m.basePrice!=null?'IE 原价':'')),
     required:usage!=null&&usage>0&&input.quantity!=null&&input.quantity>0?ieCostMultiply([usage,input.quantity]):null};
   });
  },[materials,units,input,trial,detail]);
@@ -123,7 +127,7 @@ function PartsList({rows,mode,selected,toggle}:{rows:MaterialRow[];mode:ListMode
     <thead><tr>{inquiry&&<th data-excel-no-filter>询价</th>}{headers.map(h=><th key={h}>{h}</th>)}</tr></thead>
     <tbody>{visible.map(r=><tr key={r.id}>
      {inquiry&&<td><input aria-label={'询价第 '+(r.index+1)+' 行'} type="checkbox" checked={!!selected?.has(r.id)} onChange={()=>toggle?.(r.id)}/></td>}
-     {values(r).map((value,i)=><td key={headers[i]}>{show(value)}</td>)}
+     {values(r).map((value,i)=><td key={headers[i]}>{i===(inquiry?5:6)&&typeof value==='number'?deskNumber(value,4):show(value)}</td>)}
     </tr>)}
     {!visible.length&&<tr data-excel-ui><td colSpan={headers.length+(inquiry?1:0)}>暂无符合条件的材料</td></tr>}</tbody>
    </ExcelTable>
@@ -133,15 +137,28 @@ function PartsList({rows,mode,selected,toggle}:{rows:MaterialRow[];mode:ListMode
 }
 
 function Inquiry(props:DeskEditorProps){
+ const catalogState=useDeskCatalog();
+ const [lists,setLists]=useState(false);
  const materials=useMaterials(props);
  const {detail:{inquiryExcluded},go}=props;
  const excluded=new Set(excludedFor(props.input,inquiryExcluded));
  const eligible=(row:{name:string;id:string})=>!excluded.has(row.id)&&rfqCanAsk(row);
  const rows=materials.rows.filter(eligible);
  const suggested=suggestedUnits(props.detail.source.materials.filter(eligible),materials.units);
- const confirmUnits=()=>{
-  props.patch({units:[...props.input.units,...suggested]});
-  const suggestedIds=new Set(suggested.map(row=>row.id));
+ const fromBook=useMemo(()=>{
+  const standards=catalogState.value?.catalog.standards??[];
+  const byName=new Map(standards.map(item=>[bomKey(item.name),item]));
+  return props.detail.source.materials.flatMap(m=>{
+   if(!eligible(m)||m.unitStatus==='confirmed'||m.unitStatus==='conflict'||materials.units.has(m.id))return [];
+   const rule=byName.get(bomKey(m.name)),unit=certainUnit(rule?.unit??'');
+   if(!unit||rule?.code&&m.materialCode&&bomKey(rule.code)!==bomKey(m.materialCode))return [];
+   if(m.candidateUnit&&m.candidateUnit!==unit||m.alternateUnit&&m.alternateUnit!==unit)return [];
+   return [{id:m.id,unit,reason:'按配件清单确认单位'}];
+  });
+ },[catalogState.value,props.detail.source.materials,materials.units,props.input,props.detail.inquiryExcluded]);
+ const confirmUnits=(items:typeof suggested)=>{
+  props.patch({units:[...props.input.units,...items]});
+  const suggestedIds=new Set(items.map(row=>row.id));
   setSelected(current=>new Set([...current,...rows.filter(r=>suggestedIds.has(r.id)&&r.usage!=null&&r.usage>0).map(r=>r.id)]));
  };
  const [selected,setSelected]=useState(()=>new Set(rows.filter(available).map(row=>row.id)));
@@ -151,13 +168,16 @@ function Inquiry(props:DeskEditorProps){
  });
  const all=rows.length>0&&picked.length===rows.length;
  return <div className="stack desk-page">
-  <DeskMaterialEditor {...props} scope="inquiry"/>
-  <DeskRfq {...props} selected={picked.map(row=>row.id)}>
+  <DeskMaterialEditor {...props} scope="inquiry" catalogState={catalogState}/>
+  {lists&&<InquiryLists editor={props} catalogState={catalogState} close={()=>setLists(false)}/>}
+  <DeskRfq {...props} openLists={()=>setLists(true)} selected={picked.map(row=>row.id)}>
   <section className="card">
    <div className="sp wrap">
     <div className="row tight"><h2>配件询价清单</h2><span className="tag">{rows.length} 项</span></div>
     <div className="btnrow">
-     {!!suggested.length&&<button type="button" className="small soft" onClick={confirmUnits} disabled={!!props.editing}>
+     {!!fromBook.length&&<button type="button" className="small soft" onClick={()=>confirmUnits(fromBook)} disabled={!!props.editing}>
+      从配件清单补单位（{fromBook.length}）</button>}
+     {!!suggested.length&&<button type="button" className="small soft" onClick={()=>confirmUnits(suggested)} disabled={!!props.editing}>
       确认建议单位（{suggested.length}）</button>}
      <button type="button" className="small soft" onClick={()=>go('mat')}>核对单位与用量</button>
     </div>
@@ -179,6 +199,7 @@ function Inquiry(props:DeskEditorProps){
 
 const bomViews={quote:'报价 BOM',buy:'采购 BOM',make:'生产 BOM'} as const;
 function Materials(props:DeskEditorProps){
+ const catalogState=useDeskCatalog();
  const {rows,units}=useMaterials(props);
  const {detail:{source:s,initial},trial,input,patch,go,edit,editing,openCatalog}=props;
  const [view,setView]=useState<keyof typeof bomViews>('quote');
@@ -204,7 +225,7 @@ function Materials(props:DeskEditorProps){
    {view==='quote'&&<ExportMaterials rows={rows} source={s} disabled={!trial||!!editing}/>}
   </div>
   {view==='make'?<DeskProduction {...props} onBack={()=>switchBom('quote')}/>:view==='buy'?<DeskPurchase {...props}/>:<>
-   <DeskMaterialEditor {...props} scope="mat"/>
+   <DeskMaterialEditor {...props} scope="mat" catalogState={catalogState}/>
    <div className="desk-hierarchy">{stages.map(([label,value])=><div key={label} className="between"><span>{label}</span><b>{value}</b></div>)}</div>
    <section className="card sp stack">
     <div className="wrap"><h2>材料计价来源</h2>
@@ -292,10 +313,10 @@ function Sales(props:DeskEditorProps){
       onRestore={()=>patch({pricingBasis:initial.input.pricingBasis,marginPercent:initial.input.marginPercent,markupPercent:initial.input.markupPercent,priceOverride:null})}
       onChange={markupPercent=>patch({pricingBasis:'markup',markupPercent,priceOverride:null})}/>
      <SourceNumber showLabel label="折扣优惠（%）" value={input.discountPercent} original={initial.input.discountPercent} onChange={discountPercent=>patch({discountPercent})}/>
-     <PriceField label="折前单价（元）" currency="CNY" price={price} calculated={sale?.unitCny} onChange={change}/>
-     <PriceField label="折前单价（美元）" currency="USD" price={price} calculated={sale?.unitUsd} onChange={change}/>
-     <PriceField label="最终对客单价 · CNY" currency="CNY" stage="final" price={price} calculated={amounts?.cny} onChange={change}/>
-     <PriceField label="最终对客单价 · USD" currency="USD" stage="final" price={price} calculated={amounts?.usd} onChange={change}/>
+     <PriceField desk label="折前单价（元）" currency="CNY" price={price} calculated={sale?.unitCny} onChange={change}/>
+     <PriceField desk label="折前单价（美元）" currency="USD" price={price} calculated={sale?.unitUsd} onChange={change}/>
+     <PriceField desk label="最终对客单价 · CNY" currency="CNY" stage="final" price={price} calculated={amounts?.cny} onChange={change}/>
+     <PriceField desk label="最终对客单价 · USD" currency="USD" stage="final" price={price} calculated={amounts?.usd} onChange={change}/>
      {(['title','customerModel','sales','reference','terms'] as const).map((field,i)=>{
       const v=input.business??{title:s.customerName,customerModel:s.model,sales:'',reference:'',terms:'',currency};
       const label=['客户抬头','对客款号 / 色号','业务员','询价单号','报价条款'][i];

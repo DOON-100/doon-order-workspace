@@ -19,7 +19,7 @@ const sheetSchema=z.object({
  acknowledged:z.boolean(),items:z.array(itemSchema).min(1).max(1000)
 }).strict();
 export const ieSourceRfqSchema=z.object({
- sheets:z.array(sheetSchema).max(64),
+ sheets:z.array(sheetSchema).max(64),netPrecision:z.literal(10).optional(),
  purchase:z.array(z.object({id,vendorKey:z.string().min(2).max(500)}).strict()).max(1000).optional(),
  applied:z.array(z.object({id,price:amount}).strict()).max(1000)
 }).strict();
@@ -69,23 +69,35 @@ export function rfqSelection(materials:RfqMaterial[],selected:readonly string[])
  return rows;
 }
 
-export function rfqNet({price,tax}:Pick<RfqItem,'price'|'tax'>){
+function draftPrice({price,tax}:Pick<RfqItem,'price'|'tax'>){
  if(price===null||tax===null)return null;
  const net=convertedPrice({basePrice:price,currency:'CNY',taxBasis:tax===13?'inclusive':'exclusive',taxRate:tax/100},1);
  return typeof net==='number'?net:null;
 }
 
-type Quote={sheet:RfqSheet;item:RfqItem;net:number};
-function indexedQuotes(sheets:RfqSheet[],verify=false){
+// V21 含税回价先折算到十位，乘用量后到分。材料编辑字段沿用原有六位协议。
+function preciseNet(item:Pick<RfqItem,'price'|'tax'>,draft:number,precise:boolean){
+ return precise&&item.tax===13&&item.price!==null?Number((item.price/1.13).toFixed(10)):draft;
+}
+export function rfqNet(item:Pick<RfqItem,'price'|'tax'>,precise=true){
+ const price=draftPrice(item);
+ return price===null?null:preciseNet(item,price,precise);
+}
+export function rfqLineAmount(net:number,usage:number,count=1){
+ return Math.round((net*usage*count+1e-9)*100)/100;
+}
+type Quote={sheet:RfqSheet;item:RfqItem;net:number;draft:number};
+function indexedQuotes(sheets:RfqSheet[],precise=true,verify=false){
  const index=new Map<string,Quote[]>();
  for(const sheet of sheets)for(const item of sheet.items){
-  const net=rfqNet(item);
-  if(net===null){
+  const draft=draftPrice(item);
+  if(draft===null){
    if(verify&&item.price!==null)throw Error('请核对回价单价和税别，仅支持未税或含税 13%。');
    continue;
   }
   const list=index.get(item.id)??[];
-  list.push({sheet,item,net});
+  const net=preciseNet(item,draft,precise);
+  list.push({sheet,item,net,draft});
   index.set(item.id,list);
  }
  return index;
@@ -100,11 +112,11 @@ function extremes(list:Quote[]){
  return {best,low};
 }
 
-export function rfqComparison(materials:RfqMaterial[],sheets:RfqSheet[]){
- const index=indexedQuotes(sheets);
+export function rfqComparison(materials:RfqMaterial[],sheets:RfqSheet[],precise=true){
+ const index=indexedQuotes(sheets,precise);
  return materials.map(row=>{
   const quotes=index.get(row.id)??[],{best,low}=extremes(quotes);
-  const gap=best&&low&&row.usage!=null?ieCostMultiply([ieCostSum([best.net,-low.net]),row.usage],2):null;
+  const gap=best&&low&&row.usage!=null?rfqLineAmount(best.net-low.net,row.usage):null;
   return {row,quotes,best,low,gap};
  });
 }
@@ -155,22 +167,22 @@ export function mapRfqSibling(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
  return {...sheet,items};
 }
 
-export function rfqVendorByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
- const labels=new Map<string,string>(),auto=autoPrices(input);
- for(const [id,list] of indexedQuotes(input.rfq?.sheets??[])){
+export function appliedRfqQuotes(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+ const picked=new Map<string,Quote>(),auto=autoPrices(input);
+ if(!auto.size)return picked;
+ for(const [id,list] of indexedQuotes(input.rfq?.sheets??[],input.rfq?.netPrecision===10)){
   const {best}=extremes(list);
-  if(best&&auto.get(id)===best.net)labels.set(id,rfqVendorLabel(best.sheet));
+  if(best&&auto.get(id)===best.draft)picked.set(id,best);
  }
- return labels;
+ return picked;
+}
+
+export function rfqVendorByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
+ return new Map(Array.from(appliedRfqQuotes(input),([id,q])=>[id,rfqVendorLabel(q.sheet)]));
 }
 
 export function rfqToolByMaterial(input:Pick<IeSourceInput,'materialEdits'|'rfq'>){
- const amounts=new Map<string,number|null>(),auto=autoPrices(input);
- for(const [id,list] of indexedQuotes(input.rfq?.sheets??[])){
-  const {best}=extremes(list);
-  if(best&&auto.get(id)===best.net)amounts.set(id,best.item.tool);
- }
- return amounts;
+ return new Map(Array.from(appliedRfqQuotes(input),([id,q])=>[id,q.item.tool]));
 }
 
 type ToolOffer={
@@ -197,13 +209,13 @@ export function rfqCatalogTools(input:Pick<IeSourceInput,'materialEdits'|'bom'>,
 
 export function rfqPurchase(source:IeQuoteSource,input:IeSourceInput,count:number|null,excluded?:readonly string[]){
  const selected=new Map(input.rfq?.purchase?.map(row=>[row.id,row.vendorKey]));
- return rfqComparison(rfqMaterials(source,input,excluded),input.rfq?.sheets??[]).map(({row,quotes,low})=>{
+ return rfqComparison(rfqMaterials(source,input,excluded),input.rfq?.sheets??[],input.rfq?.netPrecision===10).map(({row,quotes,low})=>{
   const vendorKey=selected.get(row.id);
   const chosen=vendorKey?quotes.find(q=>rfqVendorKey(q.sheet)===vendorKey):low;
   const stale=!!vendorKey&&!chosen,usage=row.usage;
   const required=usage&&count?ieCostMultiply([usage,count],8):null;
-  const amount=chosen&&usage?ieCostMultiply([chosen.net,usage],2):null;
-  const total=chosen&&usage&&count?ieCostMultiply([chosen.net,usage,count],2):null;
+  const amount=chosen&&usage?rfqLineAmount(chosen.net,usage):null;
+  const total=chosen&&usage&&count?rfqLineAmount(chosen.net,usage,count):null;
   const status=stale?'原选供应商已无有效价格，请重选':!chosen?'待回价':vendorKey?'指定供应商':quotes.length===1?'仅一家报价':'最低未税价';
   return {row,quotes,low,vendorKey,chosen,stale,required,amount,total,status};
  });
@@ -237,9 +249,9 @@ export function normalizeRfq(source:IeQuoteSource,input:IeSourceInput,excluded?:
   if(!priced)throw Error('至少需要一个有效单价，空白不作为零价。');
  }
  if(ids.size)rfqSelection(materials,[...ids]);
- const index=indexedQuotes(rfq.sheets,true),seen=new Set<string>();
+ const index=indexedQuotes(rfq.sheets,rfq.netPrecision===10,true),seen=new Set<string>();
  for(const {id,price} of rfq.applied){
-  if(seen.has(id)||extremes(index.get(id)??[]).best?.net!==price)throw Error('材料回填价与最高未税价不一致。');
+  if(seen.has(id)||extremes(index.get(id)??[]).best?.draft!==price)throw Error('材料回填价与最高未税价不一致。');
   seen.add(id);
  }
 }
@@ -281,21 +293,22 @@ export function applyRfqSheet(source:IeQuoteSource,input:IeSourceInput,sheet:Rfq
  if(!remove)sheets.push(sheetSchema.parse(sheet));
  const touched=new Set([...(previous?.items??[]),...sheet.items].map(i=>i.id));
  const edits=new Map(input.materialEdits.map(edit=>[edit.id,edit]));
- const applied=autoPrices(input),index=indexedQuotes(sheets);
+ const precise=input.rfq?.netPrecision===10||!old.length;
+ const applied=autoPrices(input),index=indexedQuotes(sheets,precise);
  for(const id of touched){
   const edit=edits.get(id);
   if(!applied.has(id)&&(edit?.basePrice!==undefined||edit?.offer))continue;
   const {best}=extremes(index.get(id)??[]);
   if(best){
-   applied.set(id,best.net);
-   edits.set(id,{...edit,id,basePrice:best.net});
+   applied.set(id,best.draft);
+   edits.set(id,{...edit,id,basePrice:best.draft});
   }else if(applied.delete(id)&&edit){
    const {basePrice,offer,...rest}=edit;
    if(rest.usage!==undefined||rest.coefficient!==undefined)edits.set(id,rest);
    else edits.delete(id);
   }
  }
- const rfq=ieSourceRfqSchema.parse({...input.rfq,sheets,applied:Array.from(applied,([id,price])=>({id,price}))});
+ const rfq=ieSourceRfqSchema.parse({...input.rfq,...(precise?{netPrecision:10}:{}),sheets,applied:Array.from(applied,([id,price])=>({id,price}))});
  const next={...input,rfq,materialEdits:[...edits.values()]};
  normalizeRfq(source,next);
  return next;

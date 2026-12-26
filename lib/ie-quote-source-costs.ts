@@ -1,7 +1,7 @@
 import {hasIeCostPrecision,ieCostMultiply,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
 import type {IeSourcePrice,IeSourceSale} from './ie-quote-source';
 
-type SourceMaterial={usage:number|null;basePrice:number|null;coefficient:number|null;perPiece?:boolean;pair?:boolean;skip?:boolean};
+type SourceMaterial={usage:number|null;basePrice:number|null;coefficient:number|null;perPiece?:boolean;quotedAmount?:number;pair?:boolean;skip?:boolean};
 type SourcePlating=
  | {mode:'net';amount:number|null}
  | {mode:'once'|'repeat';first:number|null;quantity:number|null;yieldPercent:number|null;rework:readonly (number|null)[];extra:number|null;scrap:number|null};
@@ -16,14 +16,14 @@ function materialValue(value:number|null):value is number{
 
 // 对账沿用来源精度；缺少成本依据时保留待核对状态。
 export function ieSourceMaterialBreakdown(rows:readonly SourceMaterial[],lossPercent:number|null,precision:2|6){
- const amounts=rows.map(({usage,basePrice,coefficient,perPiece,pair,skip})=>{
+ const amounts=rows.map(({usage,basePrice,coefficient,perPiece,quotedAmount,pair,skip})=>{
   if(skip)return 0;
   if(pair&&basePrice!==null&&materialValue(usage)){
    const amount=ieCostRoundCents(usage*basePrice);
    return materialValue(amount)?amount:null;
   }
   if(perPiece&&materialValue(usage)&&materialValue(basePrice)){
-   const amount=ieCostMultiply([usage,basePrice],2);
+   const amount=quotedAmount??ieCostMultiply([usage,basePrice],2);
    return materialValue(amount)?amount:null;
   }
   if(!materialValue(usage)||!materialValue(basePrice)||!materialValue(coefficient))return null;

@@ -1,11 +1,12 @@
 'use client';
+import {deskNumber} from '@/lib/ie-desk-format';
 
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {BookOpen,Download,FolderOpen,Pencil,Settings} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
-import {ieCostMultiply,ieCostSum} from '@/lib/ie-quote-calculation';
+import {ieCostSum} from '@/lib/ie-quote-calculation';
 import {
- applyRfqSheet,rfqComparison,rfqMaterials,rfqSelection,rfqVendorKey,rfqVendorLabel,
+ applyRfqSheet,rfqComparison,rfqLineAmount,rfqMaterials,rfqSelection,rfqVendorKey,rfqVendorLabel,
  type RfqSheet
 } from '@/lib/ie-source-rfq';
 import {readRfqWorkbook,rfqFileLimit,rfqTemplate} from '@/lib/ie-source-rfq-workbook';
@@ -16,9 +17,11 @@ import type {DeskEditorProps} from './ie-desk-types';
 import {formatIeAmount} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory,type SupplierChoice} from './ie-desk-rfq-suppliers';
+import {Field} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
 import './styles/ie-desk-rfq.css';
 
-type Props=DeskEditorProps&{selected:string[];children?:ReactNode};
+type Props=DeskEditorProps&{selected:string[];children?:ReactNode;openLists:()=>void};
 type Comparison=ReturnType<typeof rfqComparison>;
 type Popup={draft:RfqDraft}|{names:string[];pick:(name:string)=>void}|{error:string}|{remove:RfqSheet}|{suppliers:true}|{download:true};
 const count=(sheet:RfqSheet)=>sheet.items.filter(row=>row.price!==null).length;
@@ -60,7 +63,7 @@ function Matrix({rows,sheets}:{rows:Comparison;sheets:RfqSheet[]}){
  ]);
  const {visible,pager}=useSourcePage(model);
  const choice=(quote:Comparison[number]['best'])=>quote&&<>
-  <b>{formatIeAmount(quote.net)}</b><small>{rfqVendorLabel(quote.sheet)}</small>
+  <b>{deskNumber(quote.net,4)}</b><small>{rfqVendorLabel(quote.sheet)}</small>
  </>;
  return <>
   <div className="ieq-source-scroll">
@@ -76,9 +79,9 @@ function Matrix({rows,sheets}:{rows:Comparison;sheets:RfqSheet[]}){
      {sheets.map(s=>{
       const quote=quotes.find(v=>v.sheet===s);
       return <td key={rfqVendorKey(s)} className={quote&&quote===best?'desk-rfq-high':''}>
-       {quote&&<><b>{formatIeAmount(quote.net)}</b>
-        <small>{taxLabel(quote.item.tax)} {formatIeAmount(quote.item.price)}
-         {quote.item.tool!==null?' · 模 '+formatIeAmount(quote.item.tool):''}</small></>}
+       {quote&&<><b>{deskNumber(quote.net,4)}</b>
+        <small>{taxLabel(quote.item.tax)} {deskNumber(quote.item.price,4)}
+         {quote.item.tool!==null?' · 模 '+deskNumber(quote.item.tool):''}</small></>}
       </td>;
      })}
      <td>{best?choice(best):<span className="tag w">待回价</span>}</td><td>{choice(low)}</td><td>{gap!==null&&formatIeAmount(gap,2)}</td>
@@ -109,10 +112,10 @@ export default function DeskRfq(props:Props){
  const {detail:{source},input,saving,setAuxDirty,openCatalog,selected,saveRfq}=props;
  const materials=useMemo(()=>rfqMaterials(source,input,props.detail.inquiryExcluded),[source,input,props.detail.inquiryExcluded]);
  const sheets=useMemo(()=>input.rfq?.sheets??[],[input.rfq]);
- const matrix=useMemo(()=>rfqComparison(materials,sheets),[materials,sheets]);
+ const matrix=useMemo(()=>rfqComparison(materials,sheets,input.rfq?.netPrecision===10),[materials,sheets,input.rfq?.netPrecision]);
  const priced=matrix.filter(r=>r.best);
  const subtotal=priced.length&&priced.every(({row})=>row.usage!=null&&row.usage>0)?
-  ieCostSum(priced.map(({row,best})=>ieCostMultiply([best!.net,row.usage!],2))):null;
+  ieCostSum(priced.map(({row,best})=>rfqLineAmount(best!.net,row.usage!))):null;
  const [popup,setPopup]=useState<Popup>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const fileInput=useRef<HTMLInputElement>(null),trigger=useRef<HTMLElement|null>(null),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
@@ -229,7 +232,8 @@ export default function DeskRfq(props:Props){
      <p className="muted">仅询外购配件。板料由 IE 单独核算，客供、委外、自制及半成品不参与比价。</p></div>
     <div className="btnrow">
      <button type="button" onClick={()=>pop({suppliers:true})}><BookOpen size={16}/>供应商清单</button>
-     <button type="button" onClick={openCatalog}><Settings size={16}/>配件报价库</button>
+     <button type="button" disabled={disabled} onClick={props.openLists}><Settings size={16}/>IE 清单管理</button>
+     <button type="button" onClick={openCatalog}>配件报价库</button>
      <button type="button" disabled={disabled} onClick={prepareDownload}><Download size={16}/>下载询价单</button>
      <button type="button" disabled={disabled} className="primary" onClick={upload}><FolderOpen size={16}/>上传供应商回价</button>
      <input hidden type="file" ref={fileInput} accept=".xlsx,.csv,.tsv" aria-label="供应商回价文件"
@@ -296,12 +300,12 @@ export default function DeskRfq(props:Props){
     {popup&&'download' in popup&&<>
      <DialogTitle>下载配件询价单</DialogTitle>
      <DialogDescription>{source.model}　{selected.length} 项。选择供应商后，Excel 会预填编号及全称，回价时可直接识别。</DialogDescription>
-     <label>供应商 · 留空下载通用询价单
-      <select aria-label="预填供应商" value={prefill} onChange={e=>setPrefill(e.target.value)}>
+     <Field label="供应商 · 留空下载通用询价单">
+      <ServiceSearchSelect aria-label="预填供应商" value={prefill} onChange={e=>setPrefill(e.target.value)}>
        <option value="">通用询价单</option>
        {available.map(v=><option key={rfqVendorKey(v)} value={rfqVendorKey(v)}>{rfqVendorLabel(v)} {v.alias}</option>)}
-      </select>
-     </label>
+      </ServiceSearchSelect>
+     </Field>
      <div className="btnrow"><button className="primary" disabled={disabled||!!prefill&&!selectedVendor} onClick={()=>download(selectedVendor)}>
       <Download size={16}/>下载 Excel</button><button type="button" onClick={()=>close()}>取消</button></div>
     </>}

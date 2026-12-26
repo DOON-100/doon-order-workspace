@@ -6,6 +6,7 @@ import {Textarea} from '@/components/ui/textarea';
 import {normalizeOfferCode,offerState,offerStates} from '@/lib/ie-supplier-lookup';
 import {useSourcePage} from './ie-quote-source-shared';
 import {Choice,Empty,Field,Input} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription} from '@/components/ui/dialog';
 import type {Catalog} from './ie-quote-panel';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
@@ -74,8 +75,9 @@ function PriceFields({item,customers,customerLocked,patch}:{item:Catalog;custome
   <Field wrapLabel label="物料编码"><Input value={item.materialCode||''} onChange={e=>patch({materialCode:e.target.value})}/></Field>
   <Field wrapLabel label="供应商编码"><Input value={item.supplierCode||''} onChange={e=>patch({supplierCode:e.target.value})}/></Field>
   <Field label="适用客户">
-   <Choice label="适用客户" disabled={customerLocked} value={item.customerAccountId||''} onChange={customerAccountId=>patch({customerAccountId})}
-    options={[{value:'',label:'通用价'},...customers.map(c=>({value:c.id,label:customerLabel(c)}))]}/>
+   <ServiceSearchSelect aria-label="适用客户" disabled={customerLocked} value={item.customerAccountId||''} onChange={e=>patch({customerAccountId:e.target.value})}>
+    <option value="">通用价</option>{customers.map(c=><option key={c.id} value={c.id}>{customerLabel(c)}</option>)}
+   </ServiceSearchSelect>
   </Field>
   <Field wrapLabel label="模具费（原币单列）">
    <Input type="number" min="0" step="any" placeholder="未知留空，免收填 0" value={item.toolPrice??''}
@@ -210,7 +212,9 @@ export function IePriceLibraryPanel({catalog,customers=[],canEdit,active=true,on
    <Input aria-label="搜索价格与工艺库" type="search" value={search} placeholder="物料编码、名称、规格、供应商或工艺" onChange={e=>setSearch(e.target.value)}/>
    <Choice label="价格库类别" value={category} onChange={setCategory}
     options={[{value:'all',label:'全部类别'},...Object.entries(labels).map(([value,label])=>({value,label}))]}/>
-   <Choice label="按客户筛选价格" value={scope} onChange={setScope} options={customerOptions}/>
+   <ServiceSearchSelect aria-label="按客户筛选价格" value={scope} onChange={e=>setScope(e.target.value)}>
+    {customerOptions.map(c=><option key={c.value} value={c.value}>{c.label}</option>)}
+   </ServiceSearchSelect>
    <Choice label="按状态筛选价格" value={state} onChange={setState}
     options={[{value:'',label:'全部状态'},...['启用','待核实','未生效','已过期','历史价','已停用'].map(label=>({value:label,label}))]}/>
    <Button variant="outline" size="sm" onClick={clear}>清空筛选</Button>

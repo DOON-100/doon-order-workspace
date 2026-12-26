@@ -1,62 +1,70 @@
 import * as XLSX from 'xlsx';
-import {readIeWorkbookArchive,IE_TEMPLATE_MAX_BYTES} from './ie-quote-workbook';
+import {readNamedListTables} from './ie-list-tables';
 import {entryKey,processEntrySchema,processLabels,type ProcessEntry,type ProcessKind} from './ie-process-settings';
 import {processColumns} from './ie-process-columns';
 
-const normal=(s:string)=>s.normalize('NFKC').replace(/\s/g,'');
-export function readProcessList(kind:ProcessKind,file:string,bytes:Uint8Array){
- if(!bytes.length||bytes.length>IE_TEMPLATE_MAX_BYTES)throw Error('请选择 12 MB 以内的清单。');
- const csv=/\.csv$/i.test(file);
- if(!csv){
-  if(!/\.xlsx$/i.test(file))throw Error('请选择 XLSX 或 CSV。');
-  const files=readIeWorkbookArchive(bytes);
-  if(Object.keys(files).some(k=>/vbaProject|activeX|embeddings|workbook\.bin/i.test(k)))throw Error('请使用不含宏或嵌入程序的清单。');
- }
- let raw='';
- if(csv){
-  try{raw=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
-  catch{raw=new TextDecoder('gb18030',{fatal:true}).decode(bytes);}
-  if(/[\0]|^\s*</.test(raw))throw Error('CSV 内容无效。');
- }
- const book=csv?XLSX.read(raw,{type:'string',raw:true,cellHTML:false,sheetRows:1050}):
-  XLSX.read(bytes,{type:'array',cellFormula:true,cellHTML:false,sheetRows:1050});
+const normal=(s:string)=>s.normalize('NFKC').toUpperCase().replace(/\([^)]*\)|【[^】]*】|\s|[*:_.\-/]/g,'')
+ .replace(/(?:人民币|RMB|CNY|¥|元(?:次|副|付|件|个)?)$/,'');
+type Tables=ReturnType<typeof readNamedListTables>;
+export function readProcessList(kind:ProcessKind,file:string,bytes:Uint8Array,sheetName?:string){
+ return processTableRows(kind,readNamedListTables(file,bytes),sheetName);
+}
+export function processTableRows(kind:ProcessKind,tables:Tables,sheetName?:string){
  const cols=processColumns[kind],name=processLabels[kind],data:ProcessEntry[]=[];
+ const columns=cols.map(([,title,aliases])=>[title,...(aliases?.split('|')??[])].map(normal));
+ const required=kind==='plate'?[0]:kind==='labor'?[0,1]:kind==='out'?[0,3]:cols.slice(0,3).map((_,i)=>i);
  const seen=new Set<string>();
- for(const sheet of book.SheetNames){
-  const table=book.Sheets[sheet];
-  if(!table['!ref'])continue;
-  const range=XLSX.utils.decode_range(table['!fullref']||table['!ref']);
-  if(range.e.r>=1050||range.e.c>=100)throw Error('工作表过大，请使用单页清单模板。');
+ for(const {name:sheet,rows,numbers} of tables){
+  if(sheetName!==undefined&&sheet!==sheetName)continue;
+  if(kind==='labor'||kind==='out'){
+   const headers=rows.slice(0,20).map(row=>row.map(normal));
+   const external=/外发|委外/.test(normal(sheet))||headers.some(h=>['货物名称','计数单位','单价'].every(v=>h.includes(v)));
+   const labor=/人工成本|直接人工/.test(normal(sheet))||headers.some(h=>h.includes('工序工艺路线列表')&&h.some(v=>v.startsWith('标准单位人工成本')));
+   if(kind==='labor'&&external||kind==='out'&&labor)continue;
+  }
   let indexes:number[]|undefined;
-  for(let r=0;r<=range.e.r;r++){
+  let combinedGrade=false;
+  for(const [r,row] of rows.entries()){
    if(!indexes&&r>=30)break;
-   const row=Array.from({length:range.e.c+1},(_,c)=>{
-    const cell=table[XLSX.utils.encode_cell({r,c})];
-    if(!cell)return '';
-    if(cell.f||cell.F||cell.t==='e')throw Error('第 '+(r+1)+' 行含公式或错误，请以纯值导入。');
-    return String(cell.w??cell.v??'').trim();
-   });
    if(!indexes){
     const fields=row.map(normal);
-    const hits=cols.map(([,title,aliases])=>{
-     const names=[title,...(aliases?.split('|')??[])].map(normal);
-     return fields.findIndex(v=>names.includes(v));
+    if(kind==='difficulty'&&fields[7]==='工序难易系数代码'&&fields[8]==='工序难易系数'){
+     indexes=[7,8,-1];combinedGrade=true;continue;
+    }
+    const hits=columns.map(names=>{
+     for(const alias of names){
+      const index=fields.indexOf(alias);
+      if(index>=0)return index;
+     }
+     return -1;
     });
-    if(hits[0]>=0&&hits[1]>=0&&hits.filter(i=>i>=0).length>=Math.min(3,cols.length))indexes=hits;
+    if(required.every(i=>hits[i]>=0))indexes=hits;
     continue;
    }
-   if(!row.some(Boolean))continue;
-   const entry:Record<string,unknown>={kind};
+   if(!indexes.some(i=>row[i]))continue;
+   const entry:Record<string,unknown>={kind,name:'',...(kind==='labor'?{factor:1}:{})};
    cols.forEach(([key],i)=>{
-    const value=row[indexes![i]]??'';
+    const col=indexes![i];
+    const value=row[col]??'';
+    if(combinedGrade&&key==='name'){
+     const pair=value.normalize('NFKC').match(/^(.+?)\s*[*×xX]\s*(\d*\.?\d+)$/);
+     if(!pair)throw Error('第 '+(r+1)+' 行难度请填写名称 × 系数。');
+     entry.name=pair[1];entry.factor=Number(pair[2]);return;
+    }
+    const raw=numbers.get(r+':'+col);
+    if(raw!==undefined&&(key==='price'||key==='factor')){
+     entry[key]=kind==='condition'&&/%$/.test(value)?Number((raw*100).toPrecision(15)):raw;
+     return;
+    }
     if(!value)return;
     if(key==='factor'||key==='price'){
-     const number=kind==='condition'?value.replace(/%$/,''):value;
+     const amount=value.normalize('NFKC').replace(/^¥\s*/,'').replace(/^(\d{1,3}(?:,\d{3})+)(\.\d+)?$/,s=>s.replaceAll(',',''));
+     const number=kind==='condition'?amount.replace(/%$/,''):amount;
      if(!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(number))throw Error('第 '+(r+1)+' 行金额或系数有误。');
      entry[key]=Number(number);
     }else if(key==='tax')entry.tax=/^(?:含税\s*)?13%?$/.test(value)?13:/^(?:未税|0%?)$/.test(value)?0:null;
     else if(key==='bespoke')entry.bespoke=/^(是|按款|按款询价|1)$/.test(value)?true:/^(否|通用|0)$/.test(value)?false:null;
-    else entry[key]=value;
+    else entry[key]=key==='code'?value.normalize('NFKC').toUpperCase():value;
    });
    const result=processEntrySchema.safeParse(entry);
    if(!result.success)throw Error('第 '+(r+1)+' 行'+name+'项目不完整，请按导入模板核对。');

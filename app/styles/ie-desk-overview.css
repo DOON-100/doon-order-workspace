@@ -243,7 +243,7 @@
  .ie-desk .desk-product-links button.link {padding:7px 5px;gap:4px}
 }
 
-.ie-desk .desk-create-form label {
+.ie-desk .desk-create-form :is(label,.desk-picker) {
  display:grid;
  gap:5px;
  min-width:0;
@@ -251,6 +251,9 @@
  font-weight:600;
 }
 .ie-desk .desk-create-form :is(input,textarea,select) {font-weight:400}
+.ie-desk .desk-create-form .desk-picker .small.link {font-size:12px;padding:0;line-height:inherit}
+.ie-desk .desk-create-form .grid2 {align-items:start}
+.ie-desk .desk-create-form .desk-picker p {font-weight:400}
 .ie-desk .desk-create-form textarea {display:block;resize:vertical;margin:4px 0}
 .ie-desk .desk-quick-facts {
  display:grid;

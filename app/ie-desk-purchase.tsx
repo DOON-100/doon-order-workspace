@@ -10,12 +10,13 @@ import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import type {DeskEditorProps} from './ie-desk-types';
 import {taxLabel} from './ie-desk-rfq-dialog';
-import {formatIeAmount} from './ie-manual-cost-cell';
+import {deskNumber} from '@/lib/ie-desk-format';
 import {ReadFailure,useSourcePage} from './ie-quote-source-shared';
 import {request} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
 import './styles/ie-desk-rfq.css';
 
-const display=(v:number|null|undefined)=>v==null?'':formatIeAmount(v);
+const display=(v:number|null|undefined,places:2|4=2)=>v==null?'':deskNumber(v,places);
 const columns=['物料 / 编码','层级及去向','单位','用量 / 副','净需求量','采购供应商','原价 / 税别','未税价','金额 / 副','模具费'];
 const boardColumns=['物料名称','物料编码','层级及去向','单位','用量 / 副','净需求量','IE 参考未税价'];
 
@@ -139,13 +140,13 @@ export default function DeskPurchase(props:DeskEditorProps){
      <tbody>{visible.map(({row,slot,pos,chosen,low,vendorKey,stale,quotes,required,status,tax,amount})=><tr key={row.id}>
       <td><b>{row.name}</b><small>{[row.code,pos].filter(Boolean).join(' · ')}</small></td>
       <td>{slot}</td><td>{row.unit}</td><td>{row.usage}</td><td>{required}</td>
-      <td>{(low||stale)&&<select aria-label={row.name+' 采购供应商'} value={vendorKey??''} disabled={saving}
+      <td>{(low||stale)&&<ServiceSearchSelect aria-label={row.name+' 采购供应商'} value={vendorKey??''} disabled={saving}
        onChange={e=>choose(row.id,e.target.value)}>
        {stale&&<option value={vendorKey} disabled>原供应商无价，请重选</option>}
        <option value="">自动取低{low?' · '+rfqVendorLabel(low.sheet):''}</option>
-       {quotes.map(q=><option key={rfqVendorKey(q.sheet)} value={rfqVendorKey(q.sheet)}>{rfqVendorLabel(q.sheet)}　{display(q.net)}</option>)}
-      </select>}<small className={chosen?'':'orange'}>{status}</small></td>
-      <td>{display(chosen?.item.price)}<small>{tax}</small></td><td><b>{display(chosen?.net)}</b></td>
+       {quotes.map(q=><option key={rfqVendorKey(q.sheet)} value={rfqVendorKey(q.sheet)}>{rfqVendorLabel(q.sheet)}　{display(q.net,4)}</option>)}
+      </ServiceSearchSelect>}<small className={chosen?'':'orange'}>{status}</small></td>
+      <td>{display(chosen?.item.price,4)}<small>{tax}</small></td><td><b>{display(chosen?.net,4)}</b></td>
       <td>{display(amount)}</td><td>{display(chosen?.item.tool)}</td>
      </tr>)}
      {!visible.length&&<tr><td colSpan={10}>暂无外购配件，请先核对 IE 材料明细。</td></tr>}</tbody>

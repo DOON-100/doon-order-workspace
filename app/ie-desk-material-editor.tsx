@@ -1,7 +1,7 @@
 'use client';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
-import {deskCatalog,certainUnit,baseItem,type DeskCatalogResponse,type DeskCatalog,type DeskPart} from '@/lib/ie-desk-catalog';
+import {deskCatalog,certainUnit,baseItem,checkedStandard,emptyStandard,standardLabel,type DeskCatalogResponse,type DeskCatalog,type DeskPart} from '@/lib/ie-desk-catalog';
 import {productionSlots,bomKey,slotTitle,type BomRouting} from '@/lib/ie-production-bom';
 import {deskLinePrice,editableBom,routeFor,type DeskBom,type DeskMaterial} from '@/lib/ie-desk-materials';
 import type {IncomingMaterial} from '@/lib/ie-desk-bom-io';
@@ -9,10 +9,16 @@ import {rfqToolByMaterial} from '@/lib/ie-source-rfq';
 import type {DeskEditorProps} from './ie-desk-types';
 import {getBusinessTeamScope} from './business-team-client';
 import {useSourceRead} from './ie-quote-source-shared';
-import {request} from './ui';
-import {formatIeAmount} from './ie-manual-cost-cell';
+import {Field,request} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
+import {deskNumber} from '@/lib/ie-desk-format';
 
-type Props=DeskEditorProps&{scope:'art'|'inquiry'|'mat'};
+export function useDeskCatalog(){
+ const [failure,setFailure]=useState('');
+ const read=useSourceRead<DeskCatalogResponse>('ie-desk-catalog',getBusinessTeamScope(),setFailure);
+ return {...read,error:failure||read.error,retry:()=>{setFailure('');read.retry();}};
+}
+type Props=DeskEditorProps&{scope:'art'|'inquiry'|'mat';catalogState:ReturnType<typeof useDeskCatalog>};
 const title={art:'从工程图建立 BOM',inquiry:'追加询价配件',mat:'调整报价 BOM'};
 const blank:DeskCatalog={plans:[],parts:[],standards:[],edition:'',sha256:''};
 const supply:BomRouting['supply'][]=['板料','外购','客供','自制','委外'];
@@ -24,9 +30,9 @@ function material(name:string,unit=''):DeskMaterial{
 }
 function amount(value:string){return value===''?null:Number(value);}
 function planned(row:DeskMaterial,c:DeskCatalog,position='',given?:IncomingMaterial){
- const ref=c.standards.find(m=>bomKey(m.name)===bomKey(row.name));
+ const ref=c.standards.find(m=>bomKey(m.name)===bomKey(row.name)&&(!row.materialCode||!m.code||bomKey(row.materialCode)===bomKey(m.code)));
  const unit=certainUnit(row.unit||ref?.unit||'');
- const line={...row,abbr:row.abbr||ref?.abbr||'',unit,unitStatus:unit?'confirmed' as const:'unknown' as const};
+ const line={...row,materialCode:row.materialCode||ref?.code||'',abbr:row.abbr||ref?.abbr||'',unit,unitStatus:unit?'confirmed' as const:'unknown' as const};
  const route=routeFor(line);
  route.pos=position||line.specification;
  route.launch=given?.launch||ref?.launch||'';
@@ -41,8 +47,7 @@ export function DeskMaterialEditor(props:Props){
  const {input,patch,detail,scope}=props;
  const team=getBusinessTeamScope();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const fail=useCallback((m:string)=>setError(m),[]);
- const {value,error:readError,setValue}=useSourceRead<DeskCatalogResponse>('ie-desk-catalog',team,fail);
+ const {value,error:readError,setValue}=props.catalogState;
  const c=value?.catalog??blank;
  const applied=rfqToolByMaterial(input);
  const initial=editableBom(detail.source,input,detail.bomRouting);
@@ -54,14 +59,14 @@ export function DeskMaterialEditor(props:Props){
  const [incoming,setIncoming]=useState<IncomingMaterial[]|null>(null);
  const [replace,setReplace]=useState(false);
  const [manage,setManage]=useState<DeskCatalog|null>(null);
- const [rule,setRule]=useState({name:'',abbr:'',unit:'',slot:'' as BomRouting['slot'],launch:''});
+ const [rule,setRule]=useState(emptyStandard);
  const [part,setPart]=useState<DeskPart>({name:'',position:'',abbr:'',group:'基础',unit:'',hint:'',source:'IE 增补'});
  const file=useRef<HTMLInputElement>(null);
  const mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const show=!!draft||!!manage||!!incoming;
  const active=()=>mounted.current&&team===getBusinessTeamScope();
- const close=()=>{setDraft(null);setManage(null);setIncoming(null);setError('');setReplace(false);};
+ const close=()=>{setDraft(null);setManage(null);setRule(emptyStandard());setIncoming(null);setError('');setReplace(false);};
  function select(id:string){
   setPlan(id);const plan=c.plans.find(p=>p.id===id);
   setChecked(new Set(plan?.parts.filter(i=>baseItem(c.parts[i]))));
@@ -150,11 +155,17 @@ export function DeskMaterialEditor(props:Props){
   <section className="card sp stack">
    <div className="wrap"><h3>按商品编码带出用料</h3><small>{c.edition}</small></div>
    <div className="desk-cols two">
-    <label>商品类别<select aria-label="商品类别" value={product} onChange={e=>{setProduct(e.target.value);select('');}}>
-     <option value="">选择商品编码</option>{choices.map(k=><option key={k}>{k}</option>)}</select></label>
-    <label>结构与拼料方式<select value={planId} onChange={e=>select(e.target.value)}>
-     <option value="">按结构选择用料方案</option>{c.plans.filter(p=>!product||product===p.code+' · '+p.kind)
-      .map(p=><option key={p.id} value={p.id}>{p.title||p.variant}</option>)}</select></label>
+    <Field label="商品类别">
+     <ServiceSearchSelect aria-label="商品类别" value={product} onChange={e=>{setProduct(e.target.value);select('');}}>
+      <option value="">选择商品编码</option>{choices.map(k=><option key={k}>{k}</option>)}
+     </ServiceSearchSelect>
+    </Field>
+    <Field label="结构与拼料方式">
+     <ServiceSearchSelect aria-label="结构与拼料方式" value={planId} onChange={e=>select(e.target.value)}>
+      <option value="">按结构选择用料方案</option>{c.plans.filter(p=>!product||product===p.code+' · '+p.kind)
+       .map(p=><option key={p.id} value={p.id}>{p.title||p.variant}</option>)}
+     </ServiceSearchSelect>
+    </Field>
    </div>
    {plan&&<div className="stack"><small>{plan.hint}</small><div className="btnrow">
     {plan.parts.map(i=>{const p=c.parts[i];return <label key={i} title={p.hint}><input type="checkbox" checked={checked.has(i)} onChange={()=>{
@@ -194,15 +205,20 @@ export function DeskMaterialEditor(props:Props){
      }}/></label>
      <p>{manage.plans.length} 个结构，{manage.parts.length} 项用料，{manage.standards.length} 项标准件</p>
      <div className="btnrow">
-      <select aria-label="标准件清单" value={rule.name} onChange={e=>setRule(manage.standards.find(r=>r.name===e.target.value)??{name:'',abbr:'',unit:'',slot:'',launch:''})}>
-       <option value="">新增标准件</option>{manage.standards.map(r=><option key={r.name}>{r.name}</option>)}
-      </select>
-      {(['name','abbr','unit','launch'] as const).map((key,i)=><input key={key} value={rule[key]} placeholder={['名称','简称','单位','投产计划'][i]}
+      <ServiceSearchSelect aria-label="标准件清单" value={rule.name} onChange={e=>setRule(manage.standards.find(r=>r.name===e.target.value)??emptyStandard())}>
+       <option value="">新增标准件</option>{manage.standards.map(r=><option key={r.name} value={r.name}>{standardLabel(r)}</option>)}
+      </ServiceSearchSelect>
+      {(['name','abbr','unit','code','launch'] as const).map((key,i)=><input key={key} value={rule[key]??''} placeholder={['名称','简称','单位','物料编码','投产计划'][i]}
        onChange={e=>setRule({...rule,[key]:e.target.value})}/>)}
       <select value={rule.slot} onChange={e=>setRule({...rule,slot:e.target.value as BomRouting['slot']})}>
        {productionSlots.map(s=><option key={s} value={s}>{slotTitle(s)}</option>)}
       </select>
-      <button type="button" disabled={!rule.name.trim()} onClick={()=>setManage({...manage,standards:[...manage.standards.filter(r=>r.name!==rule.name),rule]})}>加入或更新标准件</button>
+      <button type="button" disabled={!rule.name.trim()} onClick={()=>{
+       try{
+        const item=checkedStandard(rule);
+        setManage({...manage,standards:[...manage.standards.filter(r=>r.name!==item.name),item]});setError('');
+       }catch(cause){setError((cause as Error).message);}
+      }}>加入或更新标准件</button>
      </div>
      {plan&&<div className="btnrow">
       <b>{plan.title}</b>
@@ -220,6 +236,12 @@ export function DeskMaterialEditor(props:Props){
       {(['ie','pair','library'] as const).map((v,i)=><button key={v} className={draft.mode===v?'soft':''} aria-pressed={draft.mode===v}
        type="button" onClick={()=>setDraft({...draft,mode:v})}>{['IE 核价明细','双供应商表','多供应商取价'][i]}</button>)}
       <button type="button" onClick={()=>{const line=material('');setDraft({...draft,rows:[...draft.rows,line],routes:[...draft.routes,routeFor(line)]});}}>增加一行</button>
+      {!!c.standards.length&&<ServiceSearchSelect aria-label="从配件清单添加" placeholder="搜索名称、简称或编码添加" value="" onChange={e=>{
+       const ref=finding(e.target.value);
+       if(!ref)return;
+       const {line,route}=planned(material(ref.name),c);
+       setDraft({...draft,rows:[...draft.rows,line],routes:[...draft.routes,route]});
+      }}>{c.standards.map(item=><option key={item.name} value={item.name}>{standardLabel(item)}</option>)}</ServiceSearchSelect>}
      </div>
      {draft.mode==='pair'&&<div className="btnrow">{(['A','B'] as const).map(k=><label key={k}>供应商 {k}
       <input value={draft['supplier'+k as 'supplierA'|'supplierB']??''} placeholder="供应商名称" onChange={e=>setDraft({...draft,['supplier'+k]:e.target.value})}/>
@@ -243,7 +265,14 @@ export function DeskMaterialEditor(props:Props){
          <td><input list="desk-parts" placeholder="物料名称" value={r.name} onChange={e=>{
           const name=e.target.value,ref=finding(name);
           if(!ref){update(i,{name});return;}
-          const {line,route:next}=planned({...r,name,unit:'',candidateUnit:'',alternateUnit:'',abbr:''},c,route.pos);
+          const original=initial.rows.find(m=>m.id===r.id)??r;
+          const replacing=bomKey(original.name)!==bomKey(name)||
+           !!ref.code&&!!original.materialCode&&bomKey(ref.code)!==bomKey(original.materialCode);
+          if(replacing&&input.rfq?.sheets.some(sheet=>sheet.items.some(item=>item.id===r.id))){
+           setError('请先撤回该配件回价，再更换标准件。');update(i,{name:original.name});return;
+          }
+          const fresh=replacing?{id:'part-'+newId(),basePrice:null,bidA:null,bidB:null,tool:null,pick:undefined}:{};
+          const {line,route:next}=planned({...r,...fresh,name,materialCode:ref.code??'',unit:'',candidateUnit:'',alternateUnit:'',abbr:''},c,route.pos);
           update(i,line,next);
          }}/></td>
          <td><input value={r.abbr??''} onChange={e=>update(i,{abbr:e.target.value})}/></td>
@@ -258,7 +287,7 @@ export function DeskMaterialEditor(props:Props){
           <option value="high">{draft.mode==='pair'?'自动取高':'价格库'}</option>
           {draft.mode==='pair'&&<><option value="low">自动取低</option><option value="a">A</option><option value="b">B</option></>}
           <option value="manual">手填</option><option value="skip">不计入</option></select></td>
-          <td>{price.price==null?'—':formatIeAmount(price.price,6)}</td></>}
+          <td>{price.price==null?'—':deskNumber(price.price,4)}</td></>}
          <td><select value={route.slot} aria-label={r.name+'层级与领料去向'} onChange={e=>update(i,{},{slot:e.target.value as BomRouting['slot']})}>
           {productionSlots.map(s=><option key={s} value={s}>{slotTitle(s)}</option>)}</select></td>
          <td><select aria-label={r.name+'供应方式'} value={route.supply} onChange={e=>update(i,{},{supply:e.target.value as BomRouting['supply']})}>

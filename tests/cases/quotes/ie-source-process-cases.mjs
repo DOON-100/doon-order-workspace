@@ -20,15 +20,17 @@ async function testDeskQuoteFiles(writeQuoteWorkbook,pass){
  const trial={amounts:source.original,sale:{targetCny:25,targetUsd:25/7,productUsd:357,totalUsd:357},materialAmounts:[6,4],issues:[]};
  const processes={outsourcing:{rows:[{id:'synthetic',name:'内部工序',price:1,quantity:1}]}};
  const parts=['C01','C02'].map(color=>({source:{...source,color},input,trial,version:1,processes}));
- const read=async internal=>XLSX.read(await writeQuoteWorkbook(parts,internal,'USD',true),{type:'array'});
+ const read=async internal=>XLSX.read(await writeQuoteWorkbook(parts,internal,'USD',true),{type:'array',cellNF:true});
  const factory=await read(true);
  assert.equal(factory.SheetNames.length,2);
  for(const sheet of Object.values(factory.Sheets)){
+  assert.equal(sheet.I5.z,'#,##0.00');
   const rows=JSON.stringify(XLSX.utils.sheet_to_json(sheet,{header:1}));
   assert.match(rows,/内部工序/);assert.match(rows,/材料合计/);assert.match(rows,/成本 \/ 副/);
  }
  const client=await read(false);
  assert.deepEqual(client.SheetNames,['Quotation']);
+ assert.equal(client.Sheets.Quotation.H4.z,'#,##0.00');
  const sheet=client.Sheets.Quotation;
  assert.equal(sheet.E4.v,3.57);assert.equal(sheet.H6.v,714);
  assert.equal(sheet.A4.v,'=1+2');assert.equal(sheet.A4.f,undefined);
@@ -39,9 +41,9 @@ async function testDeskQuoteFiles(writeQuoteWorkbook,pass){
 async function testDeskBomImport(pass){
  const bundle=await build({stdin:{contents:[
   'export * from "./lib/ie-desk-quote-output";','export * from "./lib/ie-desk-bom-io";','export * from "./lib/ie-process-workbook";',
-  'export * from "./lib/ie-process-settings";','export * from "./lib/ie-source-process";'
+  'export * from "./lib/ie-process-settings";','export * from "./lib/ie-source-process";','export * from "./lib/ie-desk-parts-io";'
  ].join('\n'),resolveDir:process.cwd()},write:false,bundle:true,format:'esm',platform:'browser',target:'es2022'});
- const {writeQuoteWorkbook,readBomFile,readProcessList,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
+ const {writeQuoteWorkbook,readBomFile,readProcessList,readPartsSheets,rateValues,rateEntry,ieProcessAmount,platingApprovalIssues}=await import(
   'data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].contents).toString('base64'));
  await testDeskQuoteFiles(writeQuoteWorkbook,pass);
  const catalog={standards:[{name:'合成材料甲',unit:'支'},{name:'合成材料乙',unit:'个'}]};
@@ -87,6 +89,47 @@ async function testDeskBomImport(pass){
  const list=(kind,csv)=>readProcessList(kind,'list.csv',new TextEncoder().encode(csv));
  const grade='编号,难度等级,难度系数\nA,合成等级,1.25';
  assert.deepEqual(list('difficulty',grade),[{kind:'difficulty',code:'A',name:'合成等级',factor:1.25}]);
+ assert.deepEqual(readProcessList('difficulty','系数.tsv',new TextEncoder().encode(grade.replaceAll(',','\t'))),list('difficulty',grade));
+ assert.deepEqual(list('difficulty','难度代码,难度名称,难度系数\nA,合成等级,1.25'),list('difficulty',grade));
+ assert.deepEqual(list('labor','工序 / 工艺路线,基准人工（元）\n测试工序,￥2.3'),[{kind:'labor',name:'测试工序',price:2.3,factor:1}]);
+ assert.deepEqual(list('out','外发项目,单价（元）,计数单位,货物名称\n测试外发,1.5,,合成件'),[
+  {kind:'out',name:'测试外发',price:1.5,part:'合成件'}
+ ]);
+ assert.deepEqual(list('plate','颜色编号,中文描述字段,英文描述字段\nc1,测试色,Test\nC2,,'),[
+  {kind:'plate',code:'C1',name:'测试色',remark:'Test'},{kind:'plate',code:'C2',name:''}
+ ]);
+ assert.throws(()=>list('labor','工序,基准人工,难度系数\n测试,1,0'),/不完整/);
+ const combined='工序/工艺路线列表,标准单位人工成本（元）,,,,,,工序难易系数代码,工序难易系数\n测试,3.4,,,,,,A,合成等级 × 1.25';
+ assert.deepEqual(list('difficulty',combined),list('difficulty',grade));
+ assert.equal(list('labor',combined)[0].price,3.4);
+ assert.throws(()=>list('out',combined),/清单/);
+ assert.throws(()=>list('labor','工序,单价,货物名称,计数单位\n测试,1,合成件,支'),/清单/);
+ const precision=XLSX.utils.book_new();
+ const sheet=XLSX.utils.aoa_to_sheet([['难度代码','难度名称','难度系数'],[1,'合成难度',1.234567]]);
+ sheet.A2.z='000';sheet.C2.z='0.00';
+ XLSX.utils.book_append_sheet(precision,sheet,'难度');
+ const raw=XLSX.write(precision,{type:'array',bookType:'xlsx'});
+ assert.deepEqual(readProcessList('difficulty','难度.xlsx',new Uint8Array(raw)),[
+  {kind:'difficulty',code:'001',name:'合成难度',factor:1.234567}
+ ]);
+ const grades=XLSX.utils.book_new();
+ for(const code of ['A','B'])XLSX.utils.book_append_sheet(grades,XLSX.utils.aoa_to_sheet([
+  ['编号','难度等级','难度系数'],[code,'合成难度',1.2]
+ ]),code);
+ const gradeBytes=XLSX.write(grades,{type:'array',bookType:'xlsx'});
+ assert.deepEqual(readProcessList('difficulty','系数.xlsx',new Uint8Array(gradeBytes),'B').map(row=>row.code),['B']);
+ const standard={name:'合成零件',abbr:'ABC',unit:'副',code:'T-1',slot:'pack',launch:'齐套'};
+ const partList=(csv,ext='csv')=>readPartsSheets('parts.'+ext,new TextEncoder().encode(csv),[standard])[0];
+ const lines='配件名称,字母简称,单位,物料编码,BOM 层级,半成品分类\n合成零件,abc,片,,,\n新配件,abc,粒,001,一级,胶脾';
+ const preview=partList((lines+'\n新配件,abc,粒,001,一级,胶脾').replaceAll(',','\t'),'tsv');
+ assert.deepEqual([preview.added,preview.updated,preview.duplicates,preview.issues.length],[1,1,1,0]);
+ assert.deepEqual(preview.next,[{...standard,unit:'片'},{name:'新配件',abbr:'ABC',unit:'粒',code:'001',slot:'胶脾',launch:''}]);
+ assert.equal(standard.unit,'副');
+ assert.match(partList(lines+'\n新配件,ABC,副,001,一级,胶脾').issues[0],/重复/);
+ assert.match(partList(lines+'\n坏行,X1,个,,,').issues[0],/英文字母/);
+ assert.throws(()=>partList(lines+'\n公式,ABC,=8,,,\n'),/公式/);
+ assert.throws(()=>readPartsSheets('清单.xlsx',workbook(true),[]),/公式/);
+ pass('清单支持 TSV、XLSX 选表，配件按编码或名称合并，保留选填项与前导零，拦截重复冲突和公式');
  assert.throws(()=>list('difficulty',grade+'\na,重复,1.5'),/重复/);
  assert.throws(()=>list('fixed','费用项目,金额\n挂 具,1'),/不完整/);
  const [condition]=list('condition','供应商,电镀条件,加价率 %\n测试供方,测试条件,25%');
@@ -305,5 +348,28 @@ export async function testIeSourceProcesses({rawRecords,rawInsert,rawUpdate,ok,c
  assert.equal(rawRecords().find(r=>r.id===drawing.id).removed,true);
  assert.ok(files.has(key));
  pass('报价工作台 CAD 与电镀凭证校验原件、去重、下载和版本移除，禁止跨款色访问和越权操作');
+ await testDeskStandards({ok,call,actor,rawRecords,pass});
  await testDeskBomImport(pass);
+}
+
+async function testDeskStandards({ok,call,actor,rawRecords,pass}){
+ const plansApi='ie-desk-catalog';
+ const standard={name:'合成测试配件',abbr:'abc',code:'t-1',unit:'支',slot:'pack',launch:'合成计划'};
+ const partsRequest={standards:[standard],version:0};
+ assert.equal((await call(plansApi,partsRequest,actor)).status,403);
+ const standalone=await ok(plansApi,partsRequest);
+ assert.deepEqual(standalone.catalog.standards,[{...standard,abbr:'ABC',code:'T-1'}]);
+ assert.equal((await ok(plansApi,partsRequest)).version,standalone.version);
+ const plan={id:'test-1',family:'',code:'T',kind:'',variant:'',title:'合成方案',hint:'',parts:[0]};
+ const part={name:standard.name,group:'基础',position:'',abbr:'ABC',unit:'支',hint:'',source:'合成'};
+ const full=await ok(plansApi,{version:standalone.version,catalog:{...standalone.catalog,parts:[part],plans:[plan]}});
+ assert.equal((await call(plansApi,{version:standalone.version,standards:[]})).status,409);
+ assert.equal((await call(plansApi,{version:full.version,catalog:standalone.catalog})).status,400);
+ for(const standards of [[standard,{...standard,name:'乙'}],[{...standard,unit:'待补'}],[{...standard,abbr:'A1'}]])
+  assert.equal((await call(plansApi,{version:full.version,standards})).status,400);
+ const removed=await ok(plansApi,{version:full.version,standards:[]});
+ assert.deepEqual(removed.catalog,{...full.catalog,standards:[]});
+ assert.deepEqual((await ok(plansApi,undefined,actor)).catalog,removed.catalog);
+ assert(rawRecords().some(r=>r.kind==='ie_desk_catalog_revision'&&r.version===full.version&&r.catalog.standards.length===1));
+ pass('空库独立新增标准配件，权限、重复和版本冲突检查通过，删除仅更改现行配件清单并保留用料方案和历史版本');
 }

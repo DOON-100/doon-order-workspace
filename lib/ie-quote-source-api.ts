@@ -10,7 +10,8 @@ import {sha256Hex} from './sha256';
 import {inquiryExcluded,readSourceExtras} from './ie-quote-source-extras';
 import {downloadRfq,readDraftBody} from './ie-quote-rfq-evidence';
 import {profileInfo,profilesOf,projectSource} from './ie-desk-profile-record';
-import type {DeskList,DeskSourceDetail} from './ie-desk-management';
+import type {DeskCustomer,DeskList,DeskSourceDetail} from './ie-desk-management';
+import {visibleProspects} from './ie-desk-customers';
 import {deskSource} from './ie-desk-materials';
 
 const text=(value:unknown)=>typeof value==='string'?clean(value):'';
@@ -33,13 +34,17 @@ export function visibleCustomers(req:Request,s:State,m:Member){
   if(!text(account.customer)||counts.get(key(account.customerCode))!==1)continue;
   if(canReadIeQuote(s,m,{customerAccountId:account.id}))byCode.set(key(account.customerCode),account);
  }
- return {byCode,teamId,profiles:profilesOf(s)};
+ const byId=new Map<string,DeskCustomer>();
+ for(const {id,customer,customerCode} of byCode.values())byId.set(id,{id,customer,customerCode});
+ for(const [id,prospect] of visibleProspects(s,m,teamId))byId.set(id,prospect);
+ return {byCode,byId,teamId,profiles:profilesOf(s)};
 }
 
 export function readableSource(row:Entity|undefined,customers:ReturnType<typeof visibleCustomers>,historical=false){
  if(!row)return null;
- const customer=customers.byCode.get(key(row.customerCode));
- if(!customer||key(row.customerName)!==key(customer.customer))return null;
+ // 临时客户只按已保存的 ID 读取，不参与历史原件的编码匹配。
+ const customer=row.customerAccountId?customers.byId.get(row.customerAccountId):customers.byCode.get(key(row.customerCode));
+ if(!customer||key(row.customerCode)!==key(customer.customerCode)||key(row.customerName)!==key(customer.customer))return null;
  const parsed=ieSourceSchema.safeParse(row);
  if(!parsed.success)return null;
  const source:IeQuoteSource=parsed.data;
@@ -202,7 +207,7 @@ export async function ieQuoteSources(req:Request,s:State,m:Member){
    candidateCount:candidates.get(styleKey(customerAccountId,model))?.length??0,
    filenameMismatch:!!source.sourceFilename&&source.filename!==source.sourceFilename};
  });
- return response({items,...(canManage?{canManage,deleted}:{})});
+ return response({items,customers:[...customers.byId.values()],...(canManage?{canManage,deleted}:{})} satisfies DeskList);
 }
 
 export async function previewIeQuoteSource(req:Request,s:State,m:Member,input:unknown){

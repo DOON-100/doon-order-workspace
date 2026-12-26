@@ -11,7 +11,8 @@ import {copyRfqEvidence} from './ie-quote-rfq-evidence';
 import {editableBom} from './ie-desk-materials';
 import {filesFor} from './ie-desk-files-api';
 import {deskFieldsSchema,originalSource,profileFor,profileId,profileInfo,projectSource,type Profile} from './ie-desk-profile-record';
-import type {DeskChangeResult,DeskFields,DeskRef,SyncField} from './ie-desk-management';
+import type {DeskChangeResult,DeskCustomer,DeskFields,DeskRef,SyncField} from './ie-desk-management';
+import {prospectName,resolveProspect} from './ie-desk-customers';
 import {AppError,audit,commit,database,json} from './store';
 import {sha256Json} from './sha256';
 
@@ -21,7 +22,7 @@ const ref=z.object({id,version:version.positive(),draftVersion:version,profileVe
 const code=z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f]*$/);
 const field=z.enum(['materials','labor','outsourcing','fixed','margin']);
 const operation=z.discriminatedUnion('action',[
- z.object({action:z.literal('create'),customerAccountId:id,rfq:deskFieldsSchema.shape.rfq,model:code,
+ z.object({action:z.literal('create'),customerAccountId:id.optional(),prospectName:prospectName.optional(),rfq:deskFieldsSchema.shape.rfq,model:code,
   colors:z.array(code).min(1).max(50),quantity:z.number().int().positive().max(1e9),from:ref.optional()}).strict(),
  z.object({action:z.literal('profile'),target:ref,fields:deskFieldsSchema}).strict(),
  z.object({action:z.literal('archive'),target:ref}).strict(),
@@ -109,7 +110,7 @@ async function history({source,ctx}:Checked,number:number){
  return revision.input as IeSourceInput;
 }
 
-function freshSource(customer:Entity,model:string,color:string,quantity:number):IeQuoteSource{
+function freshSource(customer:DeskCustomer,model:string,color:string,quantity:number):IeQuoteSource{
  return {
   id:newId('ie_source'),kind:'ie_quote_source',version:1,customerAccountId:customer.id,
   customerCode:customer.customerCode,customerName:customer.customer,model,color,quantity,basisOnly:false,
@@ -135,8 +136,11 @@ function copyExtras(c:Session,from:IeQuoteSource,to:IeQuoteSource,keepArt:boolea
  });
 }
 async function create(c:Session,op:Extract<Operation,{action:'create'}>,signature:string){
- const customer=Array.from(c.customers.byCode.values()).find(row=>row.id===op.customerAccountId);
- if(!customer)throw denied();
+ if(!!op.customerAccountId===!!op.prospectName||op.prospectName&&op.from)
+  throw new AppError('请选择一位客户或填写新的临时客户，复制配色时须使用原客户。');
+ const customer=op.prospectName?resolveProspect(c.s,c.m,c.customers.teamId,c.customers.byId,op.prospectName,c.batch.records)
+  :c.customers.byId.get(op.customerAccountId!);
+ if(!customer)throw new AppError('客户不可选。请核对客户授权、工作组、客户状态及编号是否缺失或重复。',403);
  const base=op.from?await c.read(op.from):undefined;
  if(base&&base.source.customerAccountId!==customer.id)throw denied();
  const from=base?.source,template=base?await reviewed(base):undefined;
@@ -298,7 +302,7 @@ async function run(c:Session,op:Operation,signature:string):Promise<DeskChangeRe
 
 export async function manageIeDesk(req:Request,s:State,m:Member){
  const body=payload.safeParse(await req.json().catch(()=>null));
- if(!body.success)throw new AppError('请核对款号、色号、数量及当前版本。');
+ if(!body.success)throw new AppError('请核对客户、款号、色号、数量及当前版本。临时客户名称限 1 至 120 个字符。');
  const {requestId,change}=body.data;
  const c=session(req,s,m);
  const id='ie_desk_op_'+await sha256Json([m.id,requestId]);

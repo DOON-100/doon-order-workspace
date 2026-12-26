@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import type {ExcelFilterModel} from './excel-table';
 import {IeCellNumber} from './ie-manual-cost-cell';
@@ -48,17 +48,23 @@ export function useSourceRead<T>(action:string,team:string,reject:RejectSource){
  const [value,setValue]=useState<T|null>(null);
  const [error,setError]=useState('');
  const [attempt,setAttempt]=useState(0);
+ const pending=useRef<AbortController|null>(null);
+ const refresh=()=>{
+  pending.current?.abort();
+  setError('');setAttempt(n=>n+1);
+ };
  useEffect(()=>{
   const controller=new AbortController();
+  pending.current=controller;
   const active=()=>!controller.signal.aborted&&getBusinessTeamScope()===team;
   if(active())void request(action,undefined,{signal:controller.signal}).then((result:T)=>{
    if(active())setValue(result);
   }).catch(cause=>{
-   if(active())reportFailure(cause,reject,setError);
+   if(active()){setValue(null);reportFailure(cause,reject,setError);}
   });
   return ()=>controller.abort();
  },[action,team,reject,attempt]);
- return {value,setValue,error,retry:()=>{setValue(null);setError('');setAttempt(n=>n+1);}};
+ return {value,setValue,error,refresh,retry:()=>{setValue(null);refresh();}};
 }
 
 export function ReadFailure({message,retry}:{message:string;retry:()=>void}){

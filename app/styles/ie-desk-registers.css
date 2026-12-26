@@ -8,6 +8,7 @@
  min-width:0;
 }
 .ie-desk .desk-register .desk-reg-head{padding:18px 22px}
+.ie-desk .desk-register .desk-reg-head .tools{flex:1 1 600px}
 .ie-desk .desk-client-head{gap:10px;padding:14px 18px}
 .ie-desk .desk-register .tools{flex-wrap:wrap;min-width:0;max-width:100%}
 .ie-desk .desk-register .tools select{width:auto;max-width:100%}
@@ -34,6 +35,14 @@
 .ie-desk .desk-reg-scroll td button.link:not(.small){padding:0;border:none;background:none;text-align:left;font-size:inherit}
 .ie-desk .desk-reg-scroll td button.link:not(.small):hover{text-decoration:underline}
 .ie-desk .desk-reg-scroll td button.small{padding:5px 8px}
+.ie-desk .desk-reg-scroll button.link.desk-archive{color:var(--danger-fg)}
+.ie-desk .desk-reg-scroll table.excel-table[aria-label="报价台账"]:not(.pmc-sheet)>:is(thead,tbody)>tr>:is(th,td){padding-inline:8px}
+.ie-desk .desk-reg-scroll table.excel-table tr>.desk-quote-actions{
+ position:sticky;right:0;z-index:1;background:var(--surface);box-shadow:-1px 0 var(--line);
+}
+.ie-desk .desk-reg-scroll table.excel-table:not(.pmc-sheet)>thead>tr>th.desk-quote-actions{z-index:3}
+.ie-desk .desk-reg-scroll table.excel-table>tbody>tr:hover>.desk-quote-actions{background-color:var(--aqua)}
+.ie-desk .desk-reg-scroll .desk-quote-actions .row{gap:2px}
 .ie-desk .desk-reg-empty{padding:35px;text-align:center;color:var(--muted)}
 .ie-desk .desk-reg-foot{padding:15px 22px;border-top:1px solid var(--line);background:var(--bg)}
 .ie-desk .desk-register .table-footer{

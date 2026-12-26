@@ -1,7 +1,7 @@
 import type {IeQuoteSource,IeSourceInput,IeSourceTrial,IeSourceDetail} from './ie-quote-source';
 import {deskLinePrice,editableBom} from './ie-desk-materials';
 import {ieProcessAmount} from './ie-source-process';
-import {rfqToolByMaterial,rfqVendorByMaterial} from './ie-source-rfq';
+import {appliedRfqQuotes,rfqVendorLabel} from './ie-source-rfq';
 
 export type QuotePart=Pick<IeSourceDetail,'processes'|'bomRouting'>&{source:IeQuoteSource;input:IeSourceInput;trial:IeSourceTrial;version:number};
 export type SheetRows=(number|string|null)[][];
@@ -26,7 +26,7 @@ export function customerRows(parts:QuotePart[],currency:'USD'|'CNY',english:bool
  ];
 }
 export function factoryRows({source:s,input:i,trial:t,version,processes,bomRouting}:QuotePart):SheetRows{
- const bom=editableBom(s,i,bomRouting),tools=rfqToolByMaterial(i);
+ const bom=editableBom(s,i,bomRouting),quotes=appliedRfqQuotes(i);
  const edits=new Map(i.materialEdits.map(r=>[r.id,r])),units=new Map(i.units.map(r=>[r.id,r.unit]));
  const {amounts:a,sale}=t;
  const rows:SheetRows=[
@@ -35,13 +35,12 @@ export function factoryRows({source:s,input:i,trial:t,version,processes,bomRouti
   ['图号',s.drawingNo,'图版',s.drawingVersion,'询价号',i.business?.reference||''],
   ['材料编码','材料名称','规格 / 部位','供应方式','单位','用量','单价','系数','金额 / 副','供应商','模具费','备注']
  ];
- const vendors=rfqVendorByMaterial(i);
  bom.rows.forEach((m,index)=>{
   const edit=edits.get(m.id),r={...m,...edit},p=deskLinePrice(i,m,r.basePrice);
-  const single=vendors.has(m.id)||bom.mode!=='ie';
+  const quote=p.vendor?undefined:quotes.get(m.id),single=quote||bom.mode!=='ie';
   rows.push([m.materialCode||'',r.name,r.specification,bom.routes[index].supply,units.get(m.id)||m.unit,r.usage,
-   p.price,single?'按件':r.coefficient,t.materialAmounts[index],p.vendor||vendors.get(m.id)||edit?.offer?.priceSource||'',
-   tools.has(m.id)?tools.get(m.id)??null:m.tool??null,m.note||'']);
+   quote?.net??p.price,single?'按件':r.coefficient,t.materialAmounts[index],quote?rfqVendorLabel(quote.sheet):p.vendor||edit?.offer?.priceSource||'',
+   quote?quote.item.tool:m.tool??null,m.note||'']);
  });
  rows.push(['材料合计',a.material,'损耗率 %',i.fees.lossPercent,'损耗',a.loss]);
  for(const [key,label] of [['plating','电镀'],['labor','直接人工'],['outsourcing','外发工序'],['fixed','固定成本']] as const){
@@ -63,6 +62,14 @@ export async function writeQuoteWorkbook(parts:QuotePart[],internal:boolean,curr
   [{name:english?'Quotation':'客户报价单',rows:customerRows(parts,currency,english)}];
  for(const {name,rows} of sheets){
   const sheet=XLSX.utils.aoa_to_sheet(rows);
+  rows.forEach((row,r)=>row.forEach((value,c)=>{
+   if(typeof value!=='number')return;
+   const cell=sheet[XLSX.utils.encode_cell({r,c})];
+   if(!internal){cell.z=c===3?'#,##0':'#,##0.00';return;}
+   if(r===1&&c===8){cell.z='#,##0';return;}
+   const detail=row.length===12&&[5,6,7].includes(c)||row.length===9&&[4,5,6].includes(c)||row[c-1]==='汇率';
+   cell.z=detail?'#,##0.00####':'#,##0.00';
+  }));
   sheet['!cols']=Array.from({length:Math.max(...rows.map(r=>r.length))},(_,i)=>({wch:i<3?26:16}));
   const label=name.replace(/[\\/:?*\[\]\u0000-\u001f]/g,'-').slice(0,31);
   XLSX.utils.book_append_sheet(book,sheet,label);

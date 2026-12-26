@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 export async function checkDeskProcess({page,button,pass,capture}){
  const grid=page.locator('.desk-process');
  const go=tab=>button(page.locator('.desk-tabs'),tab).click();
+ await page.getByLabel('自动保存',{exact:true}).uncheck();
  async function fill(key,value){
   const cell=grid.locator('td[data-field="'+key+'"]').first();
-  if(await cell.locator('select').count())await cell.locator('select').selectOption('custom');
+  const picker=cell.getByRole('combobox');
+  if(await picker.count()){
+   const query=key==='factor'?'自定义':'手动录入';
+   await picker.fill(query);
+   await page.getByRole('option',{name:new RegExp(query)}).click();
+  }
   await cell.locator('input').first().fill(value);
  }
  const save=async()=>{
@@ -62,7 +68,7 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await basis.selectOption('manual');
  assert.equal(await page.getByLabel('核定完整成本 / 副',{exact:true}).inputValue(),'3');
  await basis.selectOption('detail');
- await grid.getByText('¥2.246',{exact:true}).first().waitFor();
+ await grid.locator('td[data-field="amount"]').getByText('¥2.25',{exact:true}).first().waitFor();
  const stored=await save();
  assert.equal(stored.input.fees.labor,11.3);
  assert.equal(stored.input.fees.outsourcing,1.4);
@@ -85,6 +91,11 @@ export async function checkDeskProcess({page,button,pass,capture}){
  await button(grid,'选择难度系数，第 1 行').click();
  await form.getByRole('button',{name:/测试难度/}).click();
  await grid.getByText('¥13.18',{exact:true}).first().waitFor();
+ const grade=grid.locator('td[data-field="factor"]').first().getByRole('combobox');
+ await grade.fill('syn 难度');
+ await page.getByRole('option',{name:/SYN-G.*测试难度/}).waitFor();
+ await grade.press('Escape');
+ assert.match(await grade.inputValue(),/测试难度/);
  await go('电镀');
  await page.locator('summary').filter({hasText:'电镀设置'}).click();
  page.once('dialog',dialog=>dialog.accept());

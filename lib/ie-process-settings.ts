@@ -9,15 +9,16 @@ const count=z.number().int().nonnegative().max(1e9);
 export const processKinds=['labor','out','difficulty','plate','fixed','condition','rate'] as const;
 export const processLabels={labor:'工序',out:'外发项目',difficulty:'难度系数',plate:'颜色编号',fixed:'固定项目',condition:'电镀条件',rate:'电镀供应商报价'};
 export const processEntrySchema=z.object({
- kind:z.enum(processKinds),name:text.min(1),code:text.optional(),unit:text.optional(),vendor:text.optional(),
+ kind:z.enum(processKinds),name:text,code:text.optional(),unit:text.optional(),vendor:text.optional(),
  part:text.optional(),remark:z.string().trim().max(500).optional(),price:amount.optional(),factor:amount.optional(),
  tax:z.union([z.literal(0),z.literal(13)]).optional(),bespoke:z.boolean().optional(),disabled:z.boolean().optional()
 }).strict().superRefine((entry,ctx)=>{
  const {kind,code,unit,price,factor,vendor,bespoke,name,tax}=entry;
  const bad=(message:string)=>ctx.addIssue({code:'custom',message});
+ if(kind!=='plate'&&!name)bad('请填写项目名称。');
  if((kind==='plate'||kind==='difficulty')&&!code)bad('请填写编号。');
  if((kind==='rate'||kind==='condition')&&!vendor)bad('请填写供应商。');
- if((kind==='out'||kind==='rate'&&!bespoke)&&!unit)bad('请核对报价单位。');
+ if(kind==='rate'&&!bespoke&&!unit)bad('请核对报价单位。');
  if((kind==='labor'||kind==='difficulty')&&!factor)bad('难度系数须大于零。');
  if(kind==='condition'&&factor===undefined)bad('请填写条件加价率。');
  if(kind==='fixed'&&name.normalize('NFKC').replace(/\s/g,'').includes('挂具'))bad('挂具费已单列，请勿在固定明细重复添加。');

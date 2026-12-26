@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
 import {entryKey,processEntrySchema,processLabels,processList,
  type ProcessEntry,type ProcessKind,type ProcessSettings,type ProcessCommand} from '@/lib/ie-process-settings';
@@ -8,7 +8,11 @@ import {getBusinessTeamScope} from './business-team-client';
 import {useSourceRead} from './ie-quote-source-shared';
 import type {DeskEditorProps} from './ie-desk-types';
 import {Field,Input,request} from './ui';
+import type {ListTable} from '@/lib/ie-list-tables';
 import {processColumns} from '@/lib/ie-process-columns';
+import {useDeskCatalog} from './ie-desk-material-editor';
+import {DeskPartsList} from './ie-desk-parts-list';
+import {ServiceSearchSelect} from './service-search-select';
 
 export function useProcessSettings({detail,saving}:DeskEditorProps){
  const team=getBusinessTeamScope(),id=detail.source.id,draftVersion=detail.draft?.version??0;
@@ -53,15 +57,62 @@ export function useProcessSettings({detail,saving}:DeskEditorProps){
 export type SettingsEditor=ReturnType<typeof useProcessSettings>;
 type Props={kind:ProcessKind;settings:SettingsEditor;close:()=>void;add?:boolean;initial?:ProcessEntry[]};
 
-export function ProcessManager({kind,settings,close,add,initial}:Props){
+const bookNames={part:'配件清单',plate:'颜色编号',labor:'工序 / 工艺路线',difficulty:'难度系数',out:'外发项目'} as const;
+type Book=keyof typeof bookNames;
+type CatalogState=ReturnType<typeof useDeskCatalog>;
+type ListsProps={catalogState:CatalogState;close:()=>void};
+
+export function InquiryLists({editor,...props}:ListsProps&{editor:DeskEditorProps}){
+ const settings=useProcessSettings(editor);
+ return <BasicLists {...props} settings={settings} first="part"/>;
+}
+
+export function ProcessManager(props:Props){
+ const {kind,settings,close}=props;
+ if(props.add||props.initial||kind==='fixed'||kind==='rate'||kind==='condition')return <ProcessEditor {...props}/>;
+ return <ProcessLists first={kind} settings={settings} close={close}/>;
+}
+function ProcessLists(props:{first:Book;settings:SettingsEditor;close:()=>void}){
+ const catalogState=useDeskCatalog();
+ return <BasicLists {...props} catalogState={catalogState}/>;
+}
+
+function BasicLists({first,catalogState,settings,close}:ListsProps&{first:Book;settings:SettingsEditor}){
+ const [kind,setKind]=useState(first),[busy,setBusy]=useState(false);
+ const {value,error,retry,setValue}=catalogState;
+ const tabs=<nav className="btnrow" aria-label="IE 基础清单分类">
+  {(Object.keys(bookNames) as Book[]).map(k=>{
+   const count=k==='part'?value?.catalog.standards.length:
+    settings.value?settings.entries.filter(entry=>entry.kind===k&&!entry.disabled).length:undefined;
+   return <button key={k} type="button" className={kind===k?'small soft':'small'} aria-pressed={kind===k}
+    disabled={busy||settings.busy} onClick={()=>setKind(k)}>{bookNames[k]}{count!==undefined?' · '+count:''}</button>;
+  })}
+ </nav>;
+ if(kind!=='part')return <ProcessEditor key={kind} kind={kind} settings={settings} close={close} tabs={tabs}/>;
+ return <Dialog open onOpenChange={next=>{if(!next&&!busy)close();}}>
+  <DialogContent className="ie-desk desk-dialog desk-process-manager" showCloseButton={!busy}>
+   <DialogHeader><DialogTitle>IE 基础清单</DialogTitle>
+    <DialogDescription>配件清单与报价 BOM 共用。修改清单不会改写历史报价。</DialogDescription>
+   </DialogHeader>
+   {tabs}
+   {value?<DeskPartsList value={value} onSaved={setValue} close={close} setBusy={setBusy}/>:
+    error?<div role="alert">{error} <button type="button" onClick={retry}>重新读取</button></div>:<p role="status">正在读取配件清单…</p>}
+  </DialogContent>
+ </Dialog>;
+}
+
+function ProcessEditor({kind,settings,close,add,initial,tabs}:Props&{tabs?:ReactNode}){
  const {entries,value,busy,save,status}=settings;
  const canEdit=!!value?.canEdit;
  const list=entries.filter(item=>item.kind===kind),labels=processColumns[kind];
  const [query,setQuery]=useState('');
  const [error,setError]=useState('');
  const [preview,setPreview]=useState<ProcessEntry[]|undefined>(initial);
- const [focus,setFocus]=useState<ProcessEntry|undefined>(add?{kind,name:'',...(kind==='rate'?{tax:0 as const}:{})}:undefined);
+ const blank:ProcessEntry={kind,name:'',...(kind==='rate'?{tax:0}:kind==='labor'?{factor:1}:{})};
+ const [focus,setFocus]=useState<ProcessEntry|undefined>(add?blank:undefined);
  const [reading,setReading]=useState(false);
+ const [sheets,setSheets]=useState<ListTable[]>();
+ const [sheet,setSheet]=useState('');
  const [chosen,setChosen]=useState<Set<string>>(new Set((initial??[]).map(entryKey)));
  const previous=new Map(list.map(item=>[entryKey(item),item]));
  const [offset,setOffset]=useState(0);
@@ -81,12 +132,22 @@ export function ProcessManager({kind,settings,close,add,initial}:Props){
   if(await save({action:'catalog',entries:rows}))close();
  };
  const patch=(change:Partial<ProcessEntry>)=>setFocus(current=>current&&{...current,...change});
- const read=async(file?:File)=>{
-  if(!file||reading)return;
-  setReading(true);setError('');
+ const read=async(file?:File,selected?:string)=>{
+  if(reading||(!file&&!sheets))return;
+  setReading(true);setError('');setPreview(undefined);
   try{
-   const {readProcessList}=await import('@/lib/ie-process-workbook');
-   const rows=readProcessList(kind,file.name,new Uint8Array(await file.arrayBuffer()));
+   const {processTableRows}=await import('@/lib/ie-process-workbook');
+   let tables=sheets;
+   if(file){
+    setSheets(undefined);setSheet('');
+    if(!file.size||file.size>12*1024*1024)throw Error('请选择 12 MB 以内的清单。');
+    const {readNamedListTables}=await import('@/lib/ie-list-tables');
+    tables=readNamedListTables(file.name,new Uint8Array(await file.arrayBuffer()));
+    if(tables.length>1){setSheets(tables);return;}
+   }
+   if(!tables)return;
+   const rows=processTableRows(kind,tables,selected).map(row=>
+    previous.get(entryKey(row))?.disabled?{...row,disabled:true}:row);
    setPreview(rows);setChosen(new Set(rows.filter(r=>!previous.has(entryKey(r))).map(entryKey)));
    setOffset(0);setQuery('');
   }catch(cause){setError(cause instanceof Error?cause.message:'导入失败，请检查文件格式。');}
@@ -102,10 +163,11 @@ export function ProcessManager({kind,settings,close,add,initial}:Props){
  };
  return <Dialog open onOpenChange={open=>{if(!open&&!busy)close();}}>
   <DialogContent className="ie-desk desk-dialog desk-process-manager">
-   <DialogHeader><DialogTitle>{focus?(add?'新增':'维护')+title:preview?'确认'+title+'清单':title+'清单管理'}</DialogTitle>
+   <DialogHeader><DialogTitle>{focus?(add?'新增':'维护')+title:preview?'确认'+title+'清单':tabs?'IE 基础清单':title+'清单管理'}</DialogTitle>
     <DialogDescription>当前客户专用。新增和调价不会回写已保存的报价。名称、编号或规格变更按新项目登记。</DialogDescription>
    </DialogHeader>
    <fieldset disabled={busy||reading} className="desk-edit stack">
+    {!focus&&!preview&&tabs}
     {focus?<><div className="desk-cols three">
      {labels.map(([key,label])=>{
       if(key==='tax')return <Field label={label} key={key}><select aria-label={label} value={focus.tax??0}
@@ -127,22 +189,26 @@ export function ProcessManager({kind,settings,close,add,initial}:Props){
      <div className="btnrow">
       <Input aria-label="搜索清单" type="search" placeholder="搜索名称、编号或说明" value={query} onChange={e=>{setQuery(e.target.value);setOffset(0);}}/>
       {!preview&&<>
-       {canEdit&&<button type="button" onClick={()=>setFocus({kind,name:'',...(kind==='rate'?{tax:0}:{})})}>新增{title}</button>}
-       <button type="button" className="small" onClick={()=>download()}>导出清单</button>
+       {canEdit&&<button type="button" onClick={()=>setFocus(blank)}>新增{title}</button>}
+       <button type="button" className="small" onClick={()=>download()} disabled={!value}>导出清单</button>
        {canEdit&&<><button type="button" className="small" onClick={()=>download(true)}>下载模板</button>
-        <label>导入清单 <input type="file" accept=".xlsx,.csv" aria-label="导入清单" onChange={e=>{
+        <label>导入清单 <input type="file" accept=".xlsx,.csv,.tsv" aria-label="导入清单" onChange={e=>{
          const file=e.target.files?.[0];e.target.value='';void read(file);
         }}/></label></>}
       </>}
      </div>
+     {sheets&&<ServiceSearchSelect aria-label="清单工作表" placeholder="选择需要导入的工作表" value={sheet}
+      onChange={e=>{setSheet(e.target.value);void read(undefined,e.target.value);}}>
+      {sheets.map(({name})=><option key={name} value={name}>{name}</option>)}
+     </ServiceSearchSelect>}
      {preview&&<p className="hint">默认勾选新增项目，勾选已有项目会更新原清单。请核对供应商、计价单位和价格。</p>}
      <div className="scroll"><table><thead><tr><th>状态</th>{labels.map(([key,label])=><th key={key}>{label}</th>)}<th>操作</th></tr></thead>
       <tbody>{matching.slice(start,start+50).map((row,i)=>{
        const key=entryKey(row),original=previous.get(key);
-       return <tr key={i}><td>{preview?original?'已有':'新增':row.disabled?'停用':'启用'}</td>
+       return <tr key={i}><td>{preview?original?row.disabled?'已有 · 停用':'已有':'新增':row.disabled?'停用':'启用'}</td>
         {labels.map(([field])=><td key={field}>{field==='tax'?row.tax===13?'含税 13%':'未税':field==='bespoke'?row.bespoke?'按款':'通用':
-         <>{String(row[field]??'')}{preview&&field==='price'&&original&&priceText(original)!==priceText(row)&&<small> 原 {priceText(original)}</small>}</>}</td>)}
-        <td>{preview?<input type="checkbox" aria-label={'选择 '+row.name} checked={chosen.has(key)} onChange={e=>{
+         <>{!row[field]&&(kind==='plate'&&field==='name'||kind==='out'&&field==='unit')?'待补':String(row[field]??'')}{preview&&field==='price'&&original&&priceText(original)!==priceText(row)&&<small> 原 {priceText(original)}</small>}</>}</td>)}
+        <td>{preview?<input type="checkbox" aria-label={'选择 '+(row.name||row.code)} checked={chosen.has(key)} onChange={e=>{
          const ids=new Set(chosen);if(e.target.checked)ids.add(key);else ids.delete(key);setChosen(ids);
         }}/>:canEdit&&<div className="btnrow">
          <button type="button" className="small" onClick={()=>setFocus(row)}>修改</button>

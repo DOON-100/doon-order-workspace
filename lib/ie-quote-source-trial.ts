@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {AppError} from './store';
 import {hasIeCostPrecision,ieCostSum,ieCostRoundCents} from './ie-quote-calculation';
 import {deskBomSchema,deskSource,deskLinePrice,excludedFor} from './ie-desk-materials';
-import {rfqToolByMaterial} from './ie-source-rfq';
+import {appliedRfqQuotes,rfqLineAmount,rfqToolByMaterial} from './ie-source-rfq';
 import {ieSourceMaterialBreakdown,ieSourcePlating,ieSourceSale} from './ie-quote-source-costs';
 import {ieProcessFees,ieSourceProcessesSchema,linkedPlating} from './ie-source-process';
 import {iePlatingPlanSchema} from './ie-plating-plan';
@@ -85,9 +85,12 @@ function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:
   if(byId.size)throw new AppError('材料不属于本次核对的来源。');
  }
  const active=new Set(input.rfq?.applied.map(row=>row.id));
+ const quotes=input.rfq?.netPrecision===10&&input.bom?.mode!=='pair'?appliedRfqQuotes(input):undefined;
  const values=materials.map(row=>{
   const choice=deskLinePrice(input,row,row.basePrice);
+  const quote=quotes?.get(row.id);
   return {usage:row.usage,basePrice:choice.price,coefficient:row.coefficient,
+   quotedAmount:quote&&row.usage!=null?rfqLineAmount(quote.net,row.usage):undefined,
    perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair',skip:choice.picked==='skip'};
  });
  const basis=JSON.stringify([version,precision,lossPercent,values]);

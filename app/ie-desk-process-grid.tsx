@@ -15,6 +15,7 @@ import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {formatIeAmount,IeCellNumber} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {Field,Input} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
 import './styles/ie-desk-process.css';
 
 const tables={
@@ -31,7 +32,7 @@ const columns:Record<IeProcessKey,Column[]>={
  plating:[['colorCode','颜色编号'],['name','电镀部位'],['vendor','供应商'],['finish','颜色 / 工艺要求'],['condition','电镀条件'],['unit','报价单位'],
   ['gross','含税原价'],['price','未税单价'],['quantity','用量 / 副'],['amount','金额 / 副']]
 };
-const currency=(n:number|null)=>n===null?'—':'¥'+formatIeAmount(n);
+const currency=(n:number|null)=>n===null?'—':'¥'+formatIeAmount(n,2);
 function newRow(kind:IeProcessKey,values:Partial<IeProcessRow>={}):IeProcessRow{
  return {name:'',price:null,...(kind==='fixed'?{}:{quantity:1}),...(kind==='labor'?{factor:1}:{}),...values,id:clientId()};
 }
@@ -141,10 +142,10 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    const matched=grades.findIndex(g=>g.values.factor===row.factor&&(!row.grade||row.grade===g.values.grade));
    if(custom===row.id||matched<0)return <div className="row tight">{numeric}
     <button type="button" aria-label={'选择难度系数，第 '+(index+1)+' 行'} onClick={()=>{setCustom('');setPicker({mode:'grade',row:row.id});}}><List size={15}/></button></div>;
-   return <select aria-label={title} value={matched} onChange={e=>{
+   return <ServiceSearchSelect aria-label={title} value={String(matched)} onChange={e=>{
     if(e.target.value==='custom'){setCustom(row.id);edit({grade:''});}
     else edit(grades[Number(e.target.value)].values);
-   }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></select>;
+   }}>{grades.map((g,i)=><option key={i} value={i}>{g.label}</option>)}<option value="custom">自定义本行系数…</option></ServiceSearchSelect>;
   }
   const reset={condition:'',conditionRule:undefined,conditionVendor:undefined,defaultSurcharge:undefined,surchargePercent:null};
   const text=plate&&key==='vendor'?<VendorCell key={row.vendor} label={title} value={row.vendor??''} setPending={editor.setAuxDirty} onChange={value=>{
@@ -161,7 +162,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   if(key==='condition'){
    const rules=entries.filter(x=>x.kind==='condition'&&!x.disabled&&x.vendor===row.vendor);
    const current=rules.findIndex(x=>x.name===row.condition);
-   return <>{rules.length&&custom!=='cond-'+row.id?<select aria-label={title} value={current<0?'':current}
+   return <>{rules.length&&custom!=='cond-'+row.id?<ServiceSearchSelect aria-label={title} value={current<0?'':String(current)}
     onChange={e=>{
      if(!e.target.value)return edit(reset);
      if(e.target.value==='custom'){setCustom('cond-'+row.id);edit(reset);return;}
@@ -171,7 +172,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     <option value="">{current<0&&row.condition?row.condition:'不加价'}</option>
     {rules.map((rule,i)=><option key={i} value={i}>{rule.name} +{rule.factor}% · {rule.remark}</option>)}
     <option value="custom">手动录入…</option>
-   </select>:text}
+   </ServiceSearchSelect>:text}
    {row.conditionRule&&<small>{row.conditionRule}</small>}
    {row.condition?.trim()&&<><IeCellNumber label={'加价率 %，第 '+(index+1)+' 行'}
     placeholder="加价 %" value={row.surchargePercent??null} onChange={v=>edit({surchargePercent:v===''?null:Number(v)})}/>
@@ -180,14 +181,15 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   }
   if(fixed||!(plate?key==='colorCode'||key==='vendor':key==='name'))return text;
   const pickMode=key==='vendor'?'vendor':mode;
-  const hit=options.findIndex(o=>o.values.name===row.name&&(labor||o.values.unit===row.unit&&o.values.part===row.part));
+  const hit=options.findIndex(o=>o.values.name===row.name&&(labor||
+   (o.values.unit??'')===(row.unit??'')&&(o.values.part??'')===(row.part??'')&&(o.values.vendor??'')===(row.vendor??'')));
   return <div className="row tight">
-   {plate||!options.length||custom==='name-'+row.id?text:<select aria-label={title} value={hit<0?'':hit}
+   {plate||!options.length||custom==='name-'+row.id?text:<ServiceSearchSelect aria-label={title} value={hit<0?'':String(hit)}
     onChange={e=>e.target.value==='custom'?setCustom('name-'+row.id):edit(options[Number(e.target.value)].values)}>
     {hit<0&&<option value="" disabled>{row.name||pick}</option>}
     {options.map((o,i)=><option key={i} value={i}>{o.label}</option>)}
     <option value="custom">手动录入…</option>
-   </select>}
+   </ServiceSearchSelect>}
    <button type="button" aria-label={'选择'+title} onClick={()=>setPicker({mode:pickMode,row:row.id})}><List size={15}/></button>
   </div>;
  }
@@ -214,11 +216,11 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     </div>
    </div>
    <p className="desk-tip">{hint}</p>
-   {plate&&!!options.length&&<div className="desk-foot wrap"><label>从颜色编号添加电镀部位
-    <select aria-label="从颜色编号添加电镀部位" value="" onChange={e=>append([options[Number(e.target.value)].values])}>
-     <option value="" disabled>选择电镀部位（{options.length} 项）</option>
+   {plate&&!!options.length&&<div className="desk-foot wrap"><Field label="从颜色编号添加电镀部位">
+    <ServiceSearchSelect aria-label="从颜色编号添加电镀部位" value="" placeholder={'选择电镀部位（'+options.length+' 项）'}
+     onChange={e=>append([options[Number(e.target.value)].values])}>
      {options.map((o,i)=><option value={i} key={i}>{o.label}</option>)}
-    </select></label></div>}
+    </ServiceSearchSelect></Field></div>}
    <div className="ieq-source-scroll scroll">
     <ExcelTable aria-label={title+'明细'} filterModel={model}>
      <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>

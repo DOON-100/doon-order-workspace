@@ -13,7 +13,8 @@ type TrialProps={
 const display=(value:number|null|undefined)=>value==null?null:Number(value.toFixed(6));
 const displayAmount=(value:number|null|undefined,suffix='')=>value==null?'待核':money.format(value)+suffix;
 
-export function PriceField({label,currency,stage,price,calculated,onChange}:{
+export function PriceField({label,currency,stage,price,calculated,onChange,desk=false}:{
+ desk?:boolean;
  label:string;currency:IeSourcePrice['currency'];stage?:'final';price:IeSourcePrice|null;
  calculated:number|null|undefined;onChange:(value:IeSourcePrice|null)=>void;
 }){
@@ -23,7 +24,7 @@ export function PriceField({label,currency,stage,price,calculated,onChange}:{
   <Field label={label}>
    <div className="ieq-manual-number">
     <Input aria-label={label} type="number" min={0} step="any" placeholder={cleared?'留空恢复建议价':'待核'}
-     value={cleared?'':manual?price.unitPrice:display(calculated)??''}
+     value={cleared?'':manual?price.unitPrice:desk&&calculated!=null?calculated.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false}):display(calculated)??''}
      onFocus={event=>event.target.select()} onBlur={()=>setCleared(false)}
      onChange={event=>{
       const empty=event.target.value==='';

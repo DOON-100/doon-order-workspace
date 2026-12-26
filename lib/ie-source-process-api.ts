@@ -5,7 +5,7 @@ import {newId,now,type Entity,type Member,type State} from './domain';
 import {iePolicyMember,ieQuotePolicy,isIeEngineeringMember,canConfigureIeQuotes,canFinalApproveIeSales} from './ie-quote-access';
 import {profileFor} from './ie-desk-profile-record';
 import {readableSource,requireSource,visibleCustomers} from './ie-quote-source-api';
-import {readSourceExtras} from './ie-quote-source-extras';
+import {readProcessBook,readSourceExtras} from './ie-quote-source-extras';
 import {readSourceDraft,sourceDraftContext} from './ie-quote-source-draft';
 import {ieSourceTargetCny} from './ie-quote-source-costs';
 import {ieSourceProcessesSchema,platingApprovalIssues} from './ie-source-process';
@@ -98,6 +98,7 @@ async function presented(ctx:Context){
   const candidates=await originals(ctx,false);
   if(candidates.length&&new Set(candidates.map(c=>c.catalogHash)).size===1)
    ctx.data.inheritedCatalog=(await readSourceExtras(candidates[0].source)).processCatalog;
+  if(!candidates.length)ctx.data.inheritedCatalog=await readProcessBook();
  }
  return response(ctx.data);
 }

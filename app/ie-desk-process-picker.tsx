@@ -79,7 +79,7 @@ export function ProcessPicker({title,options,multiple,close,choose,manage,histor
     {matches.map(({option:{values,label,hint},index})=><button type="button" key={index} aria-pressed={selected.includes(index)}
      onClick={()=>multiple?setSelected(items=>items.includes(index)?items.filter(item=>item!==index):[...items,index]):choose([options[index]])}>
      <span>{label}{hint&&<small>{hint}</small>}</span>
-     {values.price!=null&&<strong>¥{formatIeAmount(values.price)}</strong>}
+     {values.price!=null&&<strong>¥{formatIeAmount(values.price,2)}</strong>}
     </button>)}
     {!matches.length&&<p role="status">{options.length?'没有匹配的项目。':'暂无可选记录，可新增一行手动填写。'}</p>}
    </div>

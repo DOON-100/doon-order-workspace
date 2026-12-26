@@ -7,6 +7,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {sourceFixture} from '../tests/helpers/ie-quote-source-fixture.mjs';
+import {checkDeskLedgerArchive} from '../tests/helpers/ie-desk-ledger-browser.mjs';
 
 const output=await fs.realpath('test-output');
 const dist=await fs.realpath(process.env.DOON_BUILD_DIR||'test-output/ie-source-build');
@@ -76,10 +77,17 @@ async function exercise(context){
  await active(source.model,source.color);
  assert(await auto.isChecked());
  await button(desk,'新建报价').click();
+ const account=field(dialog,'客户编码');
+ await account.fill('syn 报价客');
+ await page.getByRole('option',{name:/SYN-01.*合成报价客户/}).waitFor();
+ await account.press('Enter');
+ assert.match(await account.inputValue(),/SYN-01/);
+ assert(await dialog.isVisible());
  await dialog.getByPlaceholder('度昂款号').fill('SYN-CREATED');
  await manage(dialog,'创建报价');
  await active('SYN-CREATED','C1');
- await field(picks,'款号').selectOption({label:source.model});
+ await field(picks,'款号').fill(source.model.toLowerCase());
+ await page.getByRole('option',{name:source.model,exact:true}).click();
  await active(source.model,source.color);
  console.log('PASS 新建报价后留在原工作台，可直接切换同客户款号');
 
@@ -93,7 +101,8 @@ async function exercise(context){
  await button(tabs,'核价总览').click();
  await desk.getByRole('heading',{name:'合成配色说明'}).waitFor();
  await button(picks,'新增配色').click();
- assert.equal(await dialog.locator('select:disabled').inputValue(),customer.id);
+ assert(await account.isDisabled());
+ assert.match(await account.inputValue(),/SYN-01/);
  await dialog.getByRole('textbox',{name:'新色号'}).fill(source.color);
  await button(dialog,'创建配色').click();
  await dialog.getByRole('alert').filter({hasText:'重复'}).waitFor();
@@ -164,6 +173,71 @@ async function exercise(context){
  assert.equal(manual.input.marginPercent,29);
  assert.equal(saves,3);
  console.log('PASS 自动保存失败保留输入且不反复重试，关闭后可手动保存');
+ await checkDeskLedgerArchive({page,desk,dialog,source,colors,active,manage,button});
+ await button(desk,'新建报价').click();
+ await account.fill('测试未建档客户');
+ await page.getByText(/未找到客户，可选择上方/).waitFor();
+ await account.press('Escape');
+ assert(await dialog.isVisible());
+ await button(dialog,'填写清单外客户').click();
+ assert.equal(await field(dialog,'清单外客户名称').inputValue(),'测试未建档客户');
+ await dialog.getByPlaceholder('度昂款号').fill('SYN-OUTSIDE');
+ await manage(dialog,'创建报价');
+ await active('SYN-OUTSIDE','C1');
+ const selected=field(picks,'客户编码');
+ const code=await selected.inputValue();
+ assert.match(code,/LS-.+测试未建档客户/);
+ await page.reload();
+ await picks.waitFor();
+ await selected.fill('未建档');
+ await page.getByRole('option',{name:/测试未建档客户/}).click();
+ await active('SYN-OUTSIDE','C1');
+ assert.equal(await selected.inputValue(),code);
+ console.log('PASS 客户与款号模糊检索，找不到可沿用输入新建清单外客户，刷新后仍可选用');
+ await button(tabs,'按款询价').click();
+ await button(desk,'IE 清单管理').click();
+ await button(dialog,'新增配件').click();
+ for(const [label,text] of [['物料名称','合成镜脚'],['字母简称','HJ'],['单位','支'],['物料编码','SYN-001']])
+  await field(dialog,label).fill(text);
+ const book=await result('ie-desk-catalog',()=>button(dialog,'保存').click());
+ assert.equal(book.catalog.standards[0].name,'合成镜脚');
+ await field(dialog,'搜索配件清单').fill('镜脚');
+ await dialog.getByText('合成镜脚',{exact:true}).waitFor();
+ for(const title of ['颜色编号','工序 / 工艺路线','难度系数','外发项目','配件清单']){
+  const item=dialog.getByRole('navigation',{name:'IE 基础清单分类'}).getByRole('button',{name:title});
+  await item.click();
+  await dialog.locator('[aria-pressed="true"]').filter({hasText:title}).waitFor();
+ }
+ await dialog.getByText('合成镜脚',{exact:true}).waitFor();
+ await button(dialog,'关闭').click();
+ await button(desk,'IE 清单管理').click();
+ await dialog.getByText('合成镜脚',{exact:true}).waitFor();
+ await button(dialog,'关闭').click();
+ console.log('PASS 询价入口支持五类 IE 基础清单切换、配件新增、检索和重新打开');
+ for(const [title,content] of [
+  ['颜色编号','颜色编号,中文描述字段,英文描述字段\nSYN-01,,Test'],
+  ['工序 / 工艺路线','工序 / 工艺路线,基准人工（元）\n合成新工序,1.23'],
+  ['难度系数',',,,,,,,工序难易系数代码,工序难易系数\n,,,,,,,A,合成难度 × 1.5'],
+  ['外发项目','外发项目,单价（元）,计数单位,货物名称\n合成外发,0.4,件,测试件']
+ ]){
+  await button(desk,'IE 清单管理').click();
+  await dialog.getByRole('navigation',{name:'IE 基础清单分类'}).getByRole('button',{name:title}).click();
+  await field(dialog,'导入清单').setInputFiles({name:'list.csv',mimeType:'text/csv',buffer:Buffer.from(content)});
+  await button(dialog,'确认保存 1 项').waitFor();
+  if(title==='颜色编号')await dialog.getByText('待补',{exact:true}).waitFor();
+  await result('ie-process-settings-save',()=>button(dialog,'确认保存 1 项').click());
+  await dialog.waitFor({state:'hidden'});
+ }
+ await button(tabs,'直接人工').click();
+ const processGrid=desk.locator('.desk-process');
+ await button(processGrid,'选择工序').first().click();
+ await dialog.getByRole('button',{name:/合成新工序/}).click();
+ await button(dialog,'加入报价 · 1').click();
+ const amount=processGrid.locator('td[data-field="amount"]').last();
+ assert.equal(Number(await processGrid.locator('td[data-field="price"] input').last().inputValue()),1.23);
+ await processGrid.locator('td[data-field="quantity"] input').last().fill('2');
+ await amount.getByText('¥2.46',{exact:true}).waitFor();
+ console.log('PASS 原版四类清单预览导入、色号待补、工序单价与默认系数联动核价');
  assert.deepEqual(errors,[]);
 }
 let server,browser;

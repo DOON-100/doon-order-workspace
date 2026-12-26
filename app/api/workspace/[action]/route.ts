@@ -91,6 +91,9 @@ export const dynamic='force-dynamic';
 const directoryContextReadKinds=['member','customer_account','customer_project_team','sales_entry_grant','ar_access_grant','customer_quote_access','ie_quote_policy'] as const;
 const navigationReadKinds=[...directoryContextReadKinds,'service_record','customer_workflow_identity'] as const;
 const teamDirectoryReadKinds=[...navigationReadKinds,'project_finance_grant','order'] as const;
+const deskDirectoryReadKinds=(req:Request)=>[
+ ...(req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds),'ie_quote_prospect'
+];
 const quoteRequestReadKinds=['member','customer_account','customer_quote_access','ar_access_grant','ie_quote_policy','quote_request','quote_request_attachment','ie_quote'] as const;
 const drawingReadKinds=['engineering_drawing','engineering_drawing_event','engineering_drawing_detail','engineering_drawing_person'] as const;
 const sopReadKinds=['engineering_drawing','engineering_drawing_deleted','engineering_sop','engineering_sop_attachment','engineering_sop_upload'] as const;
@@ -367,17 +370,17 @@ export async function GET(req:Request,ctx:Context){try{
  if(action==='delivery-dashboard-export')return await readAtWorkspaceRevision(workspaceDataSnapshot,(s,m)=>deliveryDashboardExport(req,s,m));
  const team=!!req.headers.get(businessTeamHeader)?.trim();
  const deskRead=deskReads.get(action);
- if(deskRead)return await readAtWorkspaceRevision(()=>snapshot(deskKinds(action,team?teamDirectoryReadKinds:directoryContextReadKinds)),(s,m)=>deskRead(req,s,m));
+ if(deskRead)return await readAtWorkspaceRevision(()=>snapshot(deskKinds(action,deskDirectoryReadKinds(req))),(s,m)=>deskRead(req,s,m));
  if(action==='ie-quote-library'){
-  const kinds=ieQuoteLibraryKinds(req,[...(team?teamDirectoryReadKinds:directoryContextReadKinds),'ie_quote_source_profile']);
+  const kinds=ieQuoteLibraryKinds(req,[...deskDirectoryReadKinds(req),'ie_quote_source_profile']);
   return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteLibrary(req,s,m));
  }
  if(action==='ie-production-bom'){
-  const directory=team?teamDirectoryReadKinds:directoryContextReadKinds;
+  const directory=deskDirectoryReadKinds(req);
   return await readAtWorkspaceRevision(()=>snapshot([...directory,'ie_production_bom','ie_quote_source_draft','ie_quote_source_profile']),(s,m)=>ieProductionBom(req,s,m));
  }
  if(action==='ie-quote-sources'){
-  const directory=team?teamDirectoryReadKinds:directoryContextReadKinds;
+  const directory=deskDirectoryReadKinds(req);
   const kinds=[...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_source_profile'];
   if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source');
   return await readAtWorkspaceRevision(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m));
@@ -457,14 +460,14 @@ export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
  const deskWrite=deskWrites.get(action);
  if(deskWrite){
-  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
-  const s=await snapshot(deskKinds(action,directory,true));
+  const s=await snapshot(deskKinds(action,deskDirectoryReadKinds(req),true));
   return await deskWrite(req,s,await actor(s));
  }
  if(action==='ie-quote-price-lookup'||action==='ie-quote-price-import'){
   const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
   const kinds=[...directory,'ie_quote_catalog'];
   if(action==='ie-quote-price-lookup'){
+   kinds.push('ie_quote_prospect');
    const input:unknown=await req.json().catch(()=>null);
    return await readAtWorkspaceRevision(()=>snapshot(kinds),async(s,m)=>supplierPriceLookup(req,s,m,input));
   }
@@ -477,18 +480,18 @@ export async function POST(req:Request,ctx:Context){try{
   return await importIeQuoteSources(req,s,await actor(s));
  }
  if(action==='ie-production-bom-save'){
-  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const directory=deskDirectoryReadKinds(req);
   const s=await snapshot([...directory,'ie_production_bom','ie_quote_source_draft','ie_quote_source_profile']);
   return await saveIeProductionBom(req,s,await actor(s));
  }
  if(action==='ie-quote-source-save'){
-  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const directory=deskDirectoryReadKinds(req);
   const s=await snapshot([...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_catalog','ie_quote_catalog_revision','ie_quote_source_profile','supplier']);
   return await saveIeQuoteSource(req,s,await actor(s));
  }
  if(action==='ie-quote-source-preview'){
   const input:unknown=await req.json().catch(()=>{throw new AppError('来源试算输入格式无效。');});
-  const directory=req.headers.get(businessTeamHeader)?.trim()?teamDirectoryReadKinds:directoryContextReadKinds;
+  const directory=deskDirectoryReadKinds(req);
   return await readAtWorkspaceRevision(()=>snapshot([...directory,'ie_quote_source_profile']),(s,m)=>previewIeQuoteSource(req,s,m,input));
  }
  if(action==='ie-quote-preview'){

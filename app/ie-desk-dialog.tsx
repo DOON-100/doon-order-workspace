@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber as money} from '@/lib/ie-desk-format';
 
 import {useRef,useState} from 'react';
 import {Copy,Save} from 'lucide-react';
@@ -12,6 +13,7 @@ import {useSourceTrial,type SourceEditor} from './ie-quote-source-panel';
 import {useSourceRead,ReadFailure} from './ie-quote-source-shared';
 import type {DeskProps} from './ie-desk';
 import {useDeskChange} from './ie-desk-change';
+import {ServiceSearchSelect} from './service-search-select';
 import {DeskQuoteSheet} from './ie-desk-quote-sheet';
 import {downloadBusinessTeamFile,getBusinessTeamScope} from './business-team-client';
 
@@ -23,7 +25,6 @@ type Props=Pick<DeskProps,'customers'|'openTools'>&{
  list:DeskList;refreshSource:(id:string)=>void;saving:boolean;setSaving:(v:boolean)=>void;changed:boolean;
 };
 type ActionProps=Props&ReturnType<typeof useDeskChange>;
-const money=(value:number|null|undefined)=>value==null?'—':value.toFixed(2);
 const key=(v:string)=>v.normalize('NFKC').trim().toUpperCase();
 
 function suggestColors(source:IeSourceSummary,others:IeSourceSummary[],count=1){
@@ -81,36 +82,56 @@ function NewQuote(props:ActionProps){
  const [names,setNames]=useState(()=>source?copyModel?source.color:suggestColors(source,siblings):'C1');
  const [model,setModel]=useState(copyModel?'':source?.model??'');
  const [customerId,setCustomerId]=useState(source?.customerAccountId??customer);
+ const [manual,setManual]=useState(false);
+ const [prospect,setProspect]=useState('');
+ const search=useRef('');
+ const outside=manual&&!clone;
  const namesRef=useRef<HTMLTextAreaElement>(null);
  const quantities=new Map(props.library.filter(row=>row.kind==='draft').map(row=>[row.sourceId+':'+row.version,row.quantity]));
  const quantityOf=(row:IeSourceSummary)=>row.id===active?.id?context?.input.quantity??row.quantity:
   quantities.get(row.id+':'+row.draftVersion)??row.quantity;
  const [quantity,setQuantity]=useState(()=>source?String(quantityOf(source)??''):'300');
  async function submit(fields:FormData){
+  if(outside?!prospect.trim():!customerId){setFailure(outside?'请填写客户名称。':'请从搜索结果选择客户，或填写清单外客户。');return;}
   const colors=names.split(/[,，、;；\r\n]+/).map(s=>s.trim()).filter(Boolean);
   if(!colors.length||colors.length>50||colors.some(v=>v.length>120)){setFailure('请填写 1 至 50 个色号，每个最多 120 个字符。');return;}
-  const used=new Set(list.items.filter(row=>row.customerAccountId===customerId&&key(row.model)===key(model)).map(row=>key(row.color)));
+  const used=new Set(list.items.filter(row=>!outside&&row.customerAccountId===customerId&&key(row.model)===key(model)).map(row=>key(row.color)));
   for(const color of colors){
    if(used.has(key(color))){setFailure('色号 '+color+' 已存在或重复，请核对。');return;}
    used.add(key(color));
   }
   if(copyModel&&source&&key(model)===key(source.model)){setFailure('请填写新的款号。');return;}
-  const result=await apply({action:'create',customerAccountId:customerId,model:model.trim(),colors,
-   quantity:Number(fields.get('quantity')),rfq:String(fields.get('rfq')??'').trim(),from:source?deskRef(source):undefined});
+  const result=await apply({action:'create',model:model.trim(),colors,
+   quantity:Number(fields.get('quantity')),rfq:String(fields.get('rfq')??'').trim(),
+   ...(outside?{prospectName:prospect.trim()}:{customerAccountId:customerId,from:source?deskRef(source):undefined})});
   if(result)refreshSource(result.ids[0]);
  }
  const qty=<label>{clone?'每色数量 / 副':'订单数量 / 副'}<input name="quantity" type="number" required min={1} max={1000000000} step={1}
   value={quantity} onChange={e=>setQuantity(e.target.value)}/></label>;
  return <form className="stack desk-create-form" onSubmit={e=>{e.preventDefault();void submit(new FormData(e.currentTarget));}}>
   <div className="grid2">
-   {source&&<label>复制哪个配色<select aria-label="复制哪个配色" value={source.id} onChange={e=>{
+   {source&&<div className="desk-picker">复制哪个配色<ServiceSearchSelect aria-label="复制哪个配色" value={source.id} onChange={e=>{
     const next=siblings.find(s=>s.id===e.target.value);
     if(next){setFailure('');setSourceId(next.id);setQuantity(String(quantityOf(next)??''));setNames(copyModel?next.color:suggestColors(next,siblings));}
-   }}>{siblings.map(v=><option key={v.id} value={v.id}>{v.color||'未填色号'}　{quantityOf(v)??'—'} 副</option>)}</select></label>}
+   }}>{siblings.map(v=><option key={v.id} value={v.id}>{v.color||'未填色号'}　{quantityOf(v)??'—'} 副</option>)}</ServiceSearchSelect></div>}
    {clone&&qty}
-   <label>客户编码<select required value={customerId} onChange={e=>setCustomerId(e.target.value)} disabled={clone}>
-    <option value="">请选择客户</option>{customers.map(c=><option key={c.id} value={c.id}>{c.customerCode} · {c.customer}</option>)}
-   </select></label>
+   <div className="desk-picker">
+    <div className="between"><span>{outside?'清单外客户':'客户编码'}</span>
+     {!clone&&list.customers&&<button type="button" className="small link" onClick={()=>{
+      if(!outside&&search.current)setProspect(search.current.trim().slice(0,120));
+      setFailure('');setManual(!manual);
+     }}>{outside?'返回客户清单':'填写清单外客户'}</button>}
+    </div>
+    {outside?<><input autoFocus required aria-label="清单外客户名称" placeholder="客户名称或简称" maxLength={120}
+     value={prospect} onChange={e=>{setProspect(e.target.value);setFailure('');}}/>
+     <p className="hint">仅用于报价，自动分配临时编码，不新增正式客户。</p></>:
+     <ServiceSearchSelect aria-label="客户编码" required disabled={clone} value={customerId} placeholder="输入客户编码或名称"
+      emptyText="未找到客户，可选择上方的「填写清单外客户」。"
+      onSearch={value=>{search.current=value;setCustomerId('');setFailure('');}}
+      onChange={e=>{search.current='';setCustomerId(e.target.value);setFailure('');}}>
+      {customers.map(c=><option key={c.id} value={c.id}>{[c.customerCode,c.customer,c.prospect?'清单外':''].filter(Boolean).join(' · ')}</option>)}
+     </ServiceSearchSelect>}
+   </div>
    <label>询价单号 / RFQ<input key={'rfq'+source?.id} name="rfq" maxLength={500} defaultValue={source?.rfq??''}/></label>
    <label>款号<input required placeholder="度昂款号" maxLength={120} readOnly={clone&&!copyModel} value={model} onChange={e=>setModel(e.target.value)}/></label>
    {!clone&&<label>色号<input required value={names} onChange={e=>setNames(e.target.value)} placeholder="输入新色号"/></label>}
@@ -229,9 +250,7 @@ function Management(props:ActionProps){
   if(result)refreshSource(result.ids[0]);
  }
  async function archive(){
-  if(!active||!window.confirm('删除 '+active.model+' · '+active.color+'？报价与历史将保留在已删除配色中，可由管理员恢复。'))return;
-  const result=await apply({action:'archive',target:deskRef(active)});
-  if(result)refreshSource('');
+  if(active&&await props.archiveColor(active))refreshSource('');
  }
  return <div className="stack">
   <div className="btnrow">

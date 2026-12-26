@@ -2,7 +2,8 @@
 
 import {useEffect,useRef,useState} from 'react';
 import {clientId} from '@/lib/client-id';
-import type {DeskChange,DeskChangeResult} from '@/lib/ie-desk-management';
+import {deskRef,type DeskChange,type DeskChangeResult} from '@/lib/ie-desk-management';
+import type {IeSourceSummary} from '@/lib/ie-quote-source';
 import {getBusinessTeamScope} from './business-team-client';
 import {request} from './ui';
 
@@ -33,5 +34,14 @@ export function useDeskChange(setSaving:(value:boolean)=>void){
    if(mounted.current&&team===getBusinessTeamScope())setSaving(false);
   }
  }
- return {apply,failure,setFailure};
+ async function archiveColor(source:IeSourceSummary){
+  const name=[source.customerCode,source.model,source.color||'未填色号'].join(' · ');
+  if(!window.confirm('删除报价「'+name+'」？仅删除这个配色，报价和历史版本保留，可在「数据管理 → 已删除配色」中恢复。'))return false;
+  const result=await apply({action:'archive',target:deskRef(source)});
+  if(!result)return false;
+  if(result.ids.length===1&&result.ids[0]===source.id)return true;
+  setFailure('删除结果未确认，请重新读取。');
+  return false;
+ }
+ return {apply,archiveColor,failure,setFailure};
 }

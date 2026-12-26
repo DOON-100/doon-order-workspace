@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 export async function checkDeskRfq({page,button,pass,capture}){
  const table=name=>page.getByRole('table',{name,exact:true});
  const dialog=page.getByRole('dialog');
+ await page.getByLabel('自动保存',{exact:true}).uncheck();
  const submit=async label=>{
   const [response]=await Promise.all([
    page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/workspace/ie-quote-source-save'),
@@ -28,7 +29,11 @@ export async function checkDeskRfq({page,button,pass,capture}){
  await button(page,'确认建议单位（1）').click();
  assert.equal(await table('配件询价清单').getByRole('checkbox',{checked:true}).count(),1);
  await button(page,'下载询价单').click();
- await dialog.getByLabel('预填供应商').selectOption('#SYN-V0');
+ const prefill=dialog.getByRole('combobox',{name:'预填供应商'});
+ await prefill.fill('syn-v0 甲厂');
+ await page.getByRole('option',{name:/SYN-V0.*合成配件甲厂/}).waitFor();
+ await prefill.press('Enter');
+ assert.match(await prefill.inputValue(),/合成配件甲厂/);
  const template=await download(button(dialog,'下载 Excel')),book=XLSX.read(template,{type:'buffer'});
  const sheet=book.Sheets['配件询价单'];
  assert.equal(sheet.A4.v,'DEMO-3102');assert.equal(sheet.B4.v,'R1');
@@ -44,7 +49,9 @@ export async function checkDeskRfq({page,button,pass,capture}){
  await dialog.getByText('核对供应商回价',{exact:true}).waitFor();
  const verify=dialog.getByRole('checkbox',{name:/已核实本次回价/});
  if(await verify.count())await verify.check();
- await dialog.getByText('10.00',{exact:true}).waitFor();
+ await dialog.getByText('11.3000',{exact:true}).waitFor();
+ await dialog.getByText('10.0000',{exact:true}).waitFor();
+ await dialog.getByText('0.00',{exact:true}).waitFor();
  const sibling=dialog.getByRole('checkbox',{name:/同时更新同款待核价配色 C04 的匹配项/});
  await sibling.waitFor();
  assert.equal(await sibling.isChecked(),false,'不应默认覆盖同款其他配色');
@@ -73,8 +80,8 @@ export async function checkDeskRfq({page,button,pass,capture}){
  assert.equal(second.input.materialEdits.find(m=>m.id==='m1').basePrice,10);
  const matrix=table('供应商横向比价');
  await matrix.waitFor();await matrix.scrollIntoViewIfNeeded();
- assert.match(await matrix.innerText(),/8\.00/);
- assert.match(await matrix.innerText(),/10\.00/);
+ assert.match(await matrix.innerText(),/8\.0000\b/);
+ assert.match(await matrix.innerText(),/10\.0000\b/);
  await capture(page,'desk-rfq');
  const exported=XLSX.read(await download(button(page,'导出比价表')),{type:'buffer'});
  assert.equal(exported.SheetNames[0],'配件横向比价');
@@ -83,8 +90,9 @@ export async function checkDeskRfq({page,button,pass,capture}){
  const purchase=table('外购配件明细');
  const vendor=purchase.getByRole('combobox',{name:/采购供应商$/}).first();
  await vendor.waitFor();
- assert.match(await vendor.locator('option:checked').innerText(),/自动取低.*合成配件乙厂/);
- await vendor.selectOption('#SYN-V0');
+ assert.match(await vendor.inputValue(),/自动取低.*合成配件乙厂/);
+ await vendor.fill('件甲');
+ await page.getByRole('option',{name:/SYN-V0.*合成配件甲厂/}).click();
  await purchase.getByText('指定供应商',{exact:true}).waitFor();
  const purchased=XLSX.read(await download(button(page,'下载采购 BOM')),{type:'buffer'});
  const parts=purchased.Sheets['外购配件'];
@@ -116,6 +124,13 @@ export async function checkDeskRfq({page,button,pass,capture}){
  const nav=page.locator('.desk-nav');
  await button(nav,'报价台账').click();
  await table('报价台账').waitFor();
+ assert.equal(await button(table('报价台账'),'删除').count(),0,'未获删除权限时不得显示台账删除按钮');
+ const client=page.getByRole('combobox',{name:'按客户筛选台账'});
+ await client.fill('光学 syn-01');
+ await page.getByRole('option',{name:/SYN-01.*光学/}).click();
+ assert.match(await client.inputValue(),/光学/);
+ await client.fill('全部');
+ await page.getByRole('option',{name:'全部客户',exact:true}).click();
  await page.getByLabel('搜索报价台账',{exact:true}).fill('DEMO-3102');
  const ledger=async name=>{
   const book=XLSX.read(await download(button(page,'导出'+name)),{type:'buffer'});

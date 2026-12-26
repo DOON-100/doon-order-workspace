@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber as fmt} from '@/lib/ie-desk-format';
 
 import {useEffect,useMemo,useState} from 'react';
 import {BookOpen,Download,FileText,FolderOpen,List,Plus} from 'lucide-react';
@@ -13,10 +14,12 @@ import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {IePriceLibraryPanel,type DeskPriceActions} from './ie-price-library-panel';
 import type {Catalog} from './ie-quote-panel';
-import {money,ReadFailure,show,useSourcePage,useSourceRead} from './ie-quote-source-shared';
+import {ReadFailure,show,useSourcePage,useSourceRead} from './ie-quote-source-shared';
 import {Pager} from './pager';
+import {ServiceSearchSelect} from './service-search-select';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory} from './ie-desk-rfq-suppliers';
 import {deskSource,excludedFor} from '@/lib/ie-desk-materials';
+import {useDeskChange} from './ie-desk-change';
 import {request} from './ui';
 import {adoptSourceOffers,SupplierPricePicker,type LookupSelection} from './ie-supplier-price-picker';
 import type {SupplierOfferChoice} from '@/lib/ie-supplier-price-api';
@@ -29,12 +32,12 @@ type Props={
  select:(id:string)=>void;openTools:(page:'library'|'catalog'|'engineering')=>void;revision:number;
  customers:Customer[];accounts?:CustomerAccount[];catalog:Catalog[];canEdit:boolean;
  currentId?:string;openBom?:()=>void;newQuote?:(customerAccountId?:string)=>void;openCustomers?:()=>void;
+ archive?:{saving:boolean;setSaving:(saving:boolean)=>void;done:(sourceId:string)=>void};
  onSaved:()=>Promise<void>;onDirtyChange:(dirty:boolean)=>void;onError:(cause:unknown)=>void;
 };
 type Cell=string|number|null|undefined;
 const norm=(value:string)=>value.normalize('NFKC').trim().toUpperCase();
-const fmt=(v:number|null|undefined,places=2)=>v==null?'—':v.toFixed(places);
-const pct=(v:number|null|undefined)=>v==null?'—':money.format(v)+'%';
+const pct=(v:number|null|undefined)=>v==null?'—':fmt(v)+'%';
 const distinct=(values:string[])=>Array.from(new Set(values.filter(Boolean))).sort((a,b)=>a.localeCompare(b,'zh-CN',{numeric:true}));
 const valuesOf=(row:{values:Cell[]})=>row.values;
 const single=<T extends string|number>(values:(T|null|undefined)[])=>{
@@ -105,11 +108,12 @@ function costValues({source:s,row,values,status}:Quote){
   b?.grossMarginPercent,b?.tooling,b?.total,status,b?.issues,b?.sales,row?.number,row?.version];
 }
 const quoteLabels=['客户','询价单号','款号','配色','材料','电镀','人工','外发','固定','模具分摊','总成本','毛利率','出厂价 ¥','对客单价','状态'];
-function Ledger({quotes,select,openTools,currentId,customerId,back}:Pick<Props,'select'|'openTools'|'currentId'>&{
+function Ledger({quotes,select,openTools,currentId,archive,customerId,back}:Pick<Props,'select'|'openTools'|'currentId'|'archive'>&{
  quotes:Quote[];customerId?:string;back?:()=>void;
 }){
  const [customer,setCustomer]=useState(customerId??''),[query,setQuery]=useState(''),[stage,setStage]=useState('');
- const customers=useMemo(()=>new Map(quotes.map(({source:s})=>[s.customerAccountId,s.customerCode])),[quotes]);
+ const {archiveColor,failure}=useDeskChange(archive?.setSaving??(()=>{}));
+ const customers=useMemo(()=>new Map(quotes.map(({source:s})=>[s.customerAccountId,[s.customerCode,s.customerName].filter(Boolean).join(' · ')])),[quotes]);
  const results=useMemo(()=>quotes.filter(q=>(!customer||customer===q.source.customerAccountId)&&
   (!stage||q.status===stage)&&q.search.includes(norm(query))),[quotes,customer,query,stage]);
  const model=useSortedExcelColumnFilters(results,valuesOf);
@@ -128,10 +132,10 @@ function Ledger({quotes,select,openTools,currentId,customerId,back}:Pick<Props,'
   <section className="card">
    <div className="wrap desk-reg-head">
     <div className="row tools">
-     <select aria-label="按客户筛选台账" value={customer} onChange={e=>setCustomer(e.target.value)}>
+     <ServiceSearchSelect aria-label="按客户筛选台账" value={customer} onChange={e=>setCustomer(e.target.value)}>
       <option value="">全部客户</option>
-      {[...customers].map(([id,code])=><option key={id} value={id}>{code}</option>)}
-     </select>
+      {[...customers].map(([id,label])=><option key={id} value={id}>{label}</option>)}
+     </ServiceSearchSelect>
      <input type="search" aria-label="搜索报价台账" placeholder="搜索客户、询价单号或款号" value={query} onChange={e=>setQuery(e.target.value)}/>
      <select aria-label="按状态筛选台账" value={stage} onChange={e=>setStage(e.target.value)}>
       <option value="">全部状态</option>{['待核价','核价草稿','待补全'].map(s=><option key={s}>{s}</option>)}
@@ -139,17 +143,22 @@ function Ledger({quotes,select,openTools,currentId,customerId,back}:Pick<Props,'
     </div>
     <span className="muted" role="status">{models.size} 款　{model.rows.length} 条报价</span>
    </div>
+   {failure&&<p className="desk-error" role="alert">{failure}</p>}
    <div className="desk-reg-scroll">
     <ExcelTable aria-label="报价台账" filterModel={model}>
-     <thead><tr>{quoteLabels.map((title,i)=><th key={title} className={i>=4&&i<=13?'num':''}>{title}</th>)}<th data-excel-no-filter="">操作</th></tr></thead>
+     <thead><tr>{quoteLabels.map((title,i)=><th key={title} className={i>=4&&i<=13?'num':''}>{title}</th>)}<th className="desk-quote-actions" data-excel-no-filter="">操作</th></tr></thead>
      <tbody>{visible.map(({source:s,values,status})=><tr key={s.id} className={currentId===s.id?'desk-reg-current':''}>
       {values.map((v,i)=><td key={quoteLabels[i]} data-filter-value={v??''} className={i>=4&&i<=13?'num':''}>
        {i===2?<button className="link" onClick={()=>select(s.id)}>{s.model||'查看详情'}</button>:i===3?<><b>{show(s.color)}</b>{s.description&&'　'+s.description}</>:
         i===14?<span className={'tag '+(status==='待补全'?'w':'g')}>{status}</span>:
          i===11?pct(typeof v==='number'?v:null):typeof v==='number'?
-          i===12?<b className="green">{fmt(v)}</b>:i===10?<b>{fmt(v)}</b>:fmt(v):show(v)}
+          i===12?<b className="green">{fmt(v)}</b>:i===10?<b>{fmt(v,s.basisOnly?3:2)}</b>:fmt(v):show(v)}
       </td>)}
-      <td><button className="link small" onClick={()=>select(s.id)}>打开</button></td>
+      <td className="desk-quote-actions"><div className="row tight">
+       <button type="button" className="link small" onClick={()=>select(s.id)}>打开</button>
+       {archive&&<button type="button" className="link small desk-archive" disabled={archive.saving}
+        onClick={async()=>{if(await archiveColor(s))archive.done(s.id);}}>删除</button>}
+      </div></td>
      </tr>)}</tbody>
     </ExcelTable>
     {!visible.length&&<p className="desk-reg-empty">没有符合条件的记录</p>}
@@ -161,7 +170,7 @@ function Ledger({quotes,select,openTools,currentId,customerId,back}:Pick<Props,'
 }
 
 const clientHeaders=['客户编码','客户名称','业务负责人','报价币种','汇率','毛利率','款式 / 配色','有客价'];
-function Clients({customers,accounts,quotes,select,openTools,currentId,newQuote,openCustomers}:Props&{quotes:Quote[]}){
+function Clients({customers,accounts,quotes,select,openTools,currentId,archive,newQuote,openCustomers}:Props&{quotes:Quote[]}){
  const [search,setSearch]=useState(''),[scope,setScope]=useState(''),[owner,setOwner]=useState(''),[selected,setSelected]=useState('');
  const [page,setPage]=useState(0);
  const directory=useMemo(()=>{
@@ -190,7 +199,7 @@ function Clients({customers,accounts,quotes,select,openTools,currentId,newQuote,
  const current=Math.min(page,Math.max(0,Math.ceil(model.rows.length/25)-1));
  const visible=model.rows.slice(current*25,current*25+25);
  if(selected&&directory.some(r=>r.c.id===selected))return <Ledger customerId={selected} back={()=>setSelected('')}
-  quotes={quotes} select={select} openTools={openTools} currentId={currentId}/>;
+  quotes={quotes} select={select} openTools={openTools} currentId={currentId} archive={archive}/>;
  return <div className="stack desk-register">
   <div className="wrap">
    <div><h1>客户档案</h1><p className="hint sm">共 {directory.length} 家 · 有报价 {directory.filter(r=>r.hasRecords).length} 家 · 中台授权客户</p></div>
@@ -208,10 +217,10 @@ function Clients({customers,accounts,quotes,select,openTools,currentId,newQuote,
      <option value="name">名称待补 {directory.filter(r=>!r.c.customer).length}</option>
      <option value="sales">业务待补 {directory.filter(r=>!r.sales).length}</option>
     </select>
-    <select aria-label="业务筛选" value={owner} onChange={e=>setOwner(e.target.value)}>
+    <ServiceSearchSelect aria-label="业务筛选" value={owner} onChange={e=>setOwner(e.target.value)}>
      <option value="">全部业务</option>
      {distinct(directory.map(r=>r.sales??'')).map(v=><option key={v}>{v}</option>)}
-    </select>
+    </ServiceSearchSelect>
     <button className="flat small" onClick={()=>{setSearch('');setScope('');setOwner('');model.clearFilters();}}>重置</button>
    </div>
    <div className="desk-reg-scroll">
@@ -376,7 +385,13 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
  const offers=useMemo(()=>offerRows(rows,customers),[rows,customers]);
  const supplierDirectory=useSupplierDirectory();
  const directoryRows=useMemo(()=>supplierChoices(offers.map(row=>row.item),[],supplierDirectory.value??undefined),[offers,supplierDirectory.value]);
- const vendors=useMemo(()=>distinct(offers.map(r=>r.item.supplier||'')),[offers]);
+ const vendors=useMemo(()=>{
+  const names=distinct(offers.map(r=>r.item.supplier||''));
+  const labels=new Map(names.map(name=>[name,new Set([name])]));
+  for(const {item} of offers)if(item.supplier&&item.supplierCode)labels.get(item.supplier)?.add(item.supplierCode);
+  for(const row of directoryRows)if(row.alias)labels.get(row.vendor)?.add(row.alias);
+  return [...labels].map(([name,terms])=>({name,label:[...terms].join(' · ')}));
+ },[offers,directoryRows]);
  const source=sources.find(s=>s.id===currentId);
  const filtered=useMemo(()=>{
   const terms=norm(query).split(/\s+/).filter(Boolean);
@@ -423,15 +438,15 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
     <div className="wrap desk-reg-head">
      <div className="row tools">
       <input className="desk-offer-search" type="search" aria-label="搜索供应商报价" placeholder="搜索供应商、编码、品名或规格" value={query} onChange={e=>setQuery(e.target.value)}/>
-      <select aria-label="按供应商筛选" value={supplier} onChange={e=>setSupplier(e.target.value)}>
+      <ServiceSearchSelect aria-label="按供应商筛选" value={supplier} onChange={e=>setSupplier(e.target.value)}>
        <option value="">全部供应商</option>
-       {vendors.map(name=><option key={name}>{name}</option>)}
-      </select>
-      <select aria-label="适用范围" value={scope} onChange={e=>setScope(e.target.value)}>
+       {vendors.map(({name,label})=><option key={name} value={name}>{label}</option>)}
+      </ServiceSearchSelect>
+      <ServiceSearchSelect aria-label="适用范围" value={scope} onChange={e=>setScope(e.target.value)}>
        <option value="">全部适用范围</option>
        <option value="*">仅通用价格</option>
-       {customers.map(c=><option key={c.id} value={c.id}>{c.customerCode} 可用范围</option>)}
-      </select>
+       {customers.map(c=><option key={c.id} value={c.id}>{[c.customerCode,c.customer].filter(Boolean).join(' · ')} 可用范围</option>)}
+      </ServiceSearchSelect>
       <select aria-label="按供应商价格状态筛选" value={state} onChange={e=>setState(e.target.value)}>
        <option value="">全部状态</option>
        {['可用','待核实','已过期','未生效','历史价','已停用'].map(label=><option key={label}>{label}</option>)}
@@ -474,7 +489,7 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
 export default function IeDeskRegisters(props:Props){
  const {view,sources,library,select,openTools,customers,catalog,canEdit,onDirtyChange,onSaved,onError}=props;
  const quotes=useMemo(()=>registerQuotes(sources,library),[sources,library]);
- if(view==='list')return <Ledger quotes={quotes} select={select} openTools={openTools} currentId={props.currentId}/>;
+ if(view==='list')return <Ledger quotes={quotes} select={select} openTools={openTools} currentId={props.currentId} archive={props.archive}/>;
  if(view==='clients')return <Clients {...props} quotes={quotes}/>;
  return <IePriceLibraryPanel catalog={catalog} customers={customers} canEdit={canEdit} onDirtyChange={onDirtyChange}
   onSaved={onSaved} onError={onError} renderDesk={actions=><Offers {...props} actions={actions}/>}/>;

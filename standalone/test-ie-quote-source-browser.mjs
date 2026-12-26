@@ -968,7 +968,7 @@ async function checkSupplierPrices(page,outsider,before,writes){
  const afterSave=snapshot();
  await tab(page,'价格速查').click();
  const search=field(page,'搜索价格与工艺库'),catalog=table(page,'价格与工艺库');
- await field(page,'按客户筛选价格').click();
+ await field(page,'按客户筛选价格').fill(account.customerCode);
  await page.getByRole('option',{name:account.customerCode+' · '+account.customer,exact:true}).click();
  await search.fill('SYN-UNMATCHED');
  await page.getByText('匹配 0 / 2 项',{exact:true}).waitFor();
@@ -1052,7 +1052,8 @@ async function checkDeskOperations(engineer){
    await page.goto(origin+'/ie-quotes?tab=desk');
    await page.locator('.desk-product').waitFor();
    const model=additional[index].model;
-   await page.locator('.desk-model').selectOption(model);
+   await page.locator('.desk-model').fill(model);
+   await page.getByRole('option',{name:model,exact:true}).click();
    await page.locator('.desk-product').waitFor();
    assert.equal(await page.locator('.desk-model').inputValue(),model);
    await run({page,button,pass,capture});

@@ -9,6 +9,7 @@ import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {useSourcePage,useSourceRead} from './ie-quote-source-shared';
 import {Field,Input,request} from './ui';
+import {ServiceSearchSelect} from './service-search-select';
 
 export type SupplierChoice=Pick<IeDirectorySupplier,'vendor'|'vendorCode'|'tax'|'active'|'alias'>;
 export function supplierChoices(catalog:Catalog[],sheets:RfqSheet[],directory?:IeDirectory){
@@ -45,16 +46,15 @@ export function DeskPriceVendor({catalog,item,patch}:{catalog:Catalog[];item:Cat
  const directory=useSupplierDirectory();
  const list=supplierChoices(catalog,[],directory.value??undefined).filter(row=>row.active);
  const selected=list.find(row=>row.vendor===item.supplier&&(item.supplierCode||'')===row.vendorCode);
- return <Field wrapLabel label="按供应商档案带出">
-  <select value={selected?rfqVendorKey(selected):''} onChange={event=>{
+ return <Field label="按供应商档案带出">
+  <ServiceSearchSelect aria-label="按供应商档案带出" placeholder="选择编号、全称或简称" value={selected?rfqVendorKey(selected):''} onChange={event=>{
    const row=list.find(r=>rfqVendorKey(r)===event.target.value);
    if(!row)return;
    patch({supplier:row.vendor,supplierCode:row.vendorCode,
     ...(row.tax===null?{}:{taxBasis:row.tax===13?'inclusive':'exclusive',taxRate:row.tax/100})});
   }}>
-   <option value="" disabled>选择编号、全称或简称</option>
    {list.map(row=><option key={rfqVendorKey(row)} value={rfqVendorKey(row)}>{rfqVendorLabel(row)} {row.alias}</option>)}
-  </select>
+  </ServiceSearchSelect>
   {directory.error&&<small role="alert">{directory.error}</small>}
  </Field>;
 }

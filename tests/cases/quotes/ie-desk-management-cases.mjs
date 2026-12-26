@@ -139,6 +139,106 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  const policy=rows.find(row=>row.kind==='ie_quote_policy');
  await exerciseFlow({ok,call,pass,rawInsert,rawRecords,account,read,save,engineer,outsider,
   reviewer:identity(policy.reviewerMemberId),approver:identity(policy.finalApproverMemberId)});
+ await exerciseProspects({ok,call,pass,rawInsert,rawRecords,account,customer2,engineer,outsider,send,denied,save,read,ref});
+}
+
+async function exerciseProspects({ok,call,pass,rawInsert,rawRecords,account,customer2,engineer,outsider,send,denied,save,read,ref}){
+ const action='ie-desk-manage',sources='ie-quote-sources';
+ const team={'X-Workspace-Team':'synthetic-desk-team'},ungrouped={'X-Workspace-Team':'__ungrouped'};
+ const missing={...account,id:'synthetic-blank-code',customer:'合成无编号客户',customerCode:''};
+ const duplicate={...account,id:'synthetic-code-a',customerCode:'SYN-DUP-01',customer:'合成重码客户甲'};
+ for(const row of [missing,duplicate,{...duplicate,id:'synthetic-code-b',customerCode:' ｓｙｎ－ＤＵＰ－０１ ',customer:'合成重码客户乙'}])rawInsert(row);
+ const formal=()=>rawRecords().filter(r=>['customer_account','customer_project_team'].includes(r.kind));
+ const before=formal();
+ const directory=(await ok(sources,undefined,engineer)).customers;
+ assert.deepEqual(directory.find(c=>c.id===account.id),{id:account.id,customer:account.customer,customerCode:account.customerCode});
+ assert(!directory.some(c=>[missing.id,duplicate.id,'synthetic-code-b'].includes(c.id)));
+ const base={action:'create',rfq:'',model:'SYN-LEAD',colors:['C01'],quantity:100};
+ const change={...base,prospectName:'　合成　ＡＢＣ 客商　'};
+ await denied(change,outsider);
+ for(const attempt of [base,{...change,customerAccountId:account.id},{...change,prospectName:' '},
+  {...change,prospectName:'a\u0000b'},{...change,prospectName:'x'.repeat(121)},{...change,teamId:'fake'}]){
+  await denied(attempt,engineer,400);
+ }
+ for(const prospectName of [account.customer,'ＳＹＮ－ＤＥＳＫ',missing.customer,duplicate.customer])
+  await denied({...base,prospectName},engineer,409);
+ for(const id of [missing.id,duplicate.id])await denied({...base,customerAccountId:id},engineer);
+ await denied({...change,colors:['C1','c1']},engineer,409);
+ const records=()=>rawRecords().filter(r=>r.kind==='ie_quote_prospect');
+ assert.deepEqual(records(),[]);
+ const requestId=randomUUID(),created=await send(change,engineer,requestId);
+ assert.deepEqual(await send(change,engineer,requestId),created);
+ const first=await read(created.ids[0]);
+ assert.equal(first.source.customerName,'合成 ABC 客商');
+ assert.match(first.source.customerCode,/^LS-[A-F0-9]{10}$/);
+ const customerAccountId=first.source.customerAccountId;
+ const list=await ok(sources,undefined,engineer);
+ assert.deepEqual(list.customers.find(c=>c.id===customerAccountId),
+  {id:customerAccountId,customer:'合成 ABC 客商',customerCode:first.source.customerCode,prospect:true});
+ assert.equal(records().length,1);
+ assert.equal(records()[0].teamId,'__ungrouped');
+ assert.equal(rawRecords().filter(r=>r.kind==='audit'&&r.targetId===customerAccountId).length,1);
+ assert(!(await ok('ie-quotes',undefined,engineer)).customers.some(c=>c.id===customerAccountId));
+ assert.deepEqual(formal(),before);
+ pass('清单外按名称新建报价，空名、重复编号、正式名称冲突和越权均拦截，幂等重试不改客户清单及分组');
+
+ const other=await send({...change,prospectName:'合成abc客商',model:'SYN-OTHER'},engineer);
+ assert.equal((await read(other.ids[0])).source.customerAccountId,customerAccountId);
+ assert.equal(records().length,1);
+ await denied({...change,prospectName:'合成abc客商'},engineer,409);
+ await denied({...change,from:ref(first)},engineer,400);
+ await denied({...base,from:ref(first),customerAccountId:account.id},engineer);
+ const reviewed=await save(first,{marginPercent:25});
+ const next=await send({...base,customerAccountId,from:ref(reviewed),colors:['C02']},engineer);
+ const copied=await read(next.ids[0]);
+ assert.equal(copied.input.marginPercent,25);
+ assert.equal(copied.source.customerAccountId,customerAccountId);
+ await ok('ie-quote-source-preview',copied.input,engineer);
+ const id=first.source.id,query='?id='+id;
+ const library=(await ok('ie-quote-library',undefined,engineer)).items;
+ const saved=library.find(r=>r.kind==='draft'&&r.sourceId===id&&r.version===2);
+ assert.equal(saved.customerName,first.source.customerName);
+ const historical='ie-quote-library?kind=draft&id='+saved.id+'&version=1';
+ assert.equal((await ok(historical,undefined,engineer)).row.customerCode,first.source.customerCode);
+ for(const path of [historical,sources+query,'ie-desk-files'+query,'ie-production-bom'+query,'ie-desk-flow'+query]){
+  await ok(path,undefined,engineer);
+  assert.equal((await call(path,undefined,undefined,'GET',team)).status,403);
+ }
+ const {basisKey,version,draftVersion}=await ok('ie-desk-flow'+query,undefined,engineer);
+ const output={targets:[{id,basisKey,version,draftVersion}],internal:true,currency:'CNY'};
+ await ok('ie-desk-output',output,engineer);
+ assert.equal((await call('ie-desk-output',{...output,internal:false},engineer)).status,403);
+ pass('临时客户规范化复用，支持自动保存、试算、加色与版本回读，复制、工序资料、投产和正式出单仍验证授权');
+
+ const response=await call(sources,undefined,undefined,'GET',team);
+ assert.equal(response.status,200);
+ const scopedList=await response.json();
+ assert(!scopedList.customers.some(c=>c.id===customerAccountId||c.id===customer2.id));
+ assert(!scopedList.items.some(r=>r.customerAccountId===customerAccountId));
+ const scopedWrite=(change)=>call(action,{requestId:randomUUID(),change},undefined,'POST',team);
+ assert.equal((await scopedWrite({...base,customerAccountId})).status,403);
+ for(const prospectName of [change.prospectName,customer2.customer,customer2.customerCode]){
+  const response=await scopedWrite({...base,prospectName});
+  assert.equal(response.status,409);
+  assert(!(await response.text()).includes(customer2.customer));
+ }
+ const grouped=await scopedWrite({...base,prospectName:'合成指定组临时客商'});
+ assert.equal(grouped.status,200);
+ const groupedQuery='?id='+(await grouped.json()).ids[0];
+ assert.equal((await call(sources+groupedQuery,undefined,undefined,'GET',team)).status,200);
+ assert.equal((await call(sources+groupedQuery,undefined,undefined,'GET',ungrouped)).status,403);
+ assert.equal(records().length,2);
+ const offer={category:'material',name:'合成通用零件',specification:'SYN',materialCode:'SYN-97811',
+  supplier:'合成供应商',supplierCode:'SYN-TEST',unit:'件',basePrice:2,standardSeconds:null,
+  priceSource:'合成价格表',effectiveDate:'2020-01-01',active:true,currency:'CNY',taxBasis:'exclusive'};
+ const price=await ok('ie-quote-catalog-save',offer,engineer);
+ await ok('ie-quote-catalog-save',{...offer,customerAccountId:account.id},engineer);
+ const lookup={customerAccountId,quantity:100,index:0,
+  lines:[{code:offer.materialCode,name:offer.name,specification:offer.specification,unit:'件',usage:1}]};
+ assert.deepEqual((await ok('ie-quote-price-lookup',lookup,engineer)).items.map(x=>x.id),[price.catalog.id]);
+ assert.equal((await call('ie-quote-price-lookup',lookup,undefined,'POST',team)).status,403);
+ assert.deepEqual(formal(),before);
+ pass('临时客户按分组隔离，不可用重名跨组新建，速查仅返回通用价，正式客户专价不复用');
 }
 
 async function exerciseFlow({ok,call,pass,rawInsert,rawRecords,account,read,save,engineer,outsider,reviewer,approver}){

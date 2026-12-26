@@ -12,7 +12,7 @@ import type {IeRfqTarget,IeSourceDetail} from '@/lib/ie-quote-source';
 import {hasIeCostPrecision} from '@/lib/ie-quote-calculation';
 import {getBusinessTeamScope} from './business-team-client';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
-import {formatIeAmount} from './ie-manual-cost-cell';
+import {deskNumber} from '@/lib/ie-desk-format';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import type {DeskEditorProps} from './ie-desk-types';
 import {Field,Input,request} from './ui';
@@ -73,16 +73,17 @@ function TaxChoice({label,value,empty,change}:{label:string;value:Tax;empty:stri
  </select>;
 }
 
-function ReplyLines({materials,items,manual,tax,update}:{
+function ReplyLines({materials,items,manual,tax,update,precise}:{
+ precise:boolean;
  materials:RfqMaterial[];items:RfqItem[];manual:boolean;tax:Tax;update:(id:string,patch:Partial<RfqItem>)=>void;
 }){
  const rows=useMemo(()=>{
   const byId=new Map(materials.map(row=>[row.id,row]));
   return items.map(item=>{
-   const material=byId.get(item.id),net=rfqNet({...item,tax:item.tax??tax});
+   const material=byId.get(item.id),net=rfqNet({...item,tax:item.tax??tax},precise);
    return {item,material,net};
   });
- },[materials,items,tax]);
+ },[materials,items,tax,precise]);
  const model=useSortedExcelColumnFilters(rows,({item,material,net})=>[
   [material?.name,material?.code,material?.spec].join(' '),item.unit,item.price,taxLabel(item.tax??tax),net,item.tool,item.note
  ]);
@@ -90,7 +91,7 @@ function ReplyLines({materials,items,manual,tax,update}:{
  const number=(row:RfqItem,key:'price'|'tool',label:string)=>manual?
   <Input type="number" value={row[key]??''} min={0} max={1e8} step="any" placeholder="留空"
    aria-label={label+' '+row.row} onChange={e=>update(row.id,{[key]:e.target.value===''?null:Number(e.target.value)})}/>:
-  row[key]===null?'':formatIeAmount(row[key]);
+  row[key]===null?'':deskNumber(row[key],key==='price'?4:2);
  return <div>
   <div className="ieq-source-scroll">
    <ExcelTable filterModel={model} aria-label="供应商回价明细">
@@ -100,7 +101,7 @@ function ReplyLines({materials,items,manual,tax,update}:{
      <td>{item.unit}</td>
      <td>{number(item,'price','单价')}</td>
      <td>{manual?<TaxChoice label={'税别 '+item.row} value={item.tax} empty="随整表" change={value=>update(item.id,{tax:value})}/>:taxLabel(item.tax)}</td>
-     <td><b className={net===null?'orange':'green'}>{item.price===null?'':net===null?'待选税别':formatIeAmount(net)}</b></td>
+     <td><b className={net===null?'orange':'green'}>{item.price===null?'':net===null?'待选税别':deskNumber(net,4)}</b></td>
      <td>{number(item,'tool','模具费')}</td>
      <td>{manual?<Input aria-label={'供应商备注 '+item.row} maxLength={1000} value={item.note} onChange={e=>update(item.id,{note:e.target.value})}/>:item.note}</td>
     </tr>)}</tbody>
@@ -200,7 +201,7 @@ export function RfqReview(props:ReviewProps){
    {missing&&<label className="desk-note warning">
     <input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/> 文件缺少部分款号或单位，我确认对应本款且单价按所列 BOM 单位。
    </label>}
-   <ReplyLines materials={materials} items={items} tax={tax} manual={manual}
+   <ReplyLines precise={!sheets.length||input.rfq?.netPrecision===10} materials={materials} items={items} tax={tax} manual={manual}
     update={(id,patch)=>{setAlso('');setItems(old=>old.map(item=>item.id===id?{...item,...patch}:item));}}/>
    {message&&<div className="hint" role="status">{message}</div>}
    {!!matching.length&&<label>

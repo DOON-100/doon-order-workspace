@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber as format} from '@/lib/ie-desk-format';
 
 import {useRef,useState} from 'react';
 import {Copy,Expand,Folder,Info,Layers,Pencil,Plus,SlidersHorizontal,Table2} from 'lucide-react';
@@ -17,8 +18,6 @@ import {OriginalFilePreviewDialog} from './original-file-preview-dialog';
 import './styles/ie-desk-overview.css';
 
 type Amount=number|null|undefined;
-const format=(value:Amount,places=2)=>value==null||!Number.isFinite(value)?'—':
- value.toLocaleString('en-US',{minimumFractionDigits:places,maximumFractionDigits:places});
 const currencyAmount=(n:Amount,currency='CNY')=>n==null?'—':(currency==='USD'?'$':'¥')+format(n);
 const percent=(n:Amount)=>n==null?'—':format(n)+'%';
 const sum=(a:Amount,b:Amount)=>a==null||b==null?null:ieCostSum([a,b]);

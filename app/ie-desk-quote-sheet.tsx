@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber} from '@/lib/ie-desk-format';
 import {useEffect,useRef,useState} from 'react';
 import type {IeSourceDetail} from '@/lib/ie-quote-source';
 import {customerRows,factoryRows,writeQuoteWorkbook,type QuotePart,type SheetRows} from '@/lib/ie-desk-quote-output';
@@ -35,7 +36,7 @@ function printRows(rows:SheetRows){
 }
 function display(v:string|number|null,i:number,j:number,internal:boolean){
  if(v==null)return '—';
- if(typeof v==='number'&&!internal&&i>=3&&j>=4)return v.toFixed(2);
+ if(typeof v==='number'&&!internal&&i>=3&&j>=4)return deskNumber(v);
  return String(v);
 }
 
@@ -111,7 +112,7 @@ export function DeskQuoteSheet({context,internal}:{context:DeskEditorProps;inter
      const saved=context.library.find(b=>r.draftVersion?b.kind==='draft'&&b.sourceId===r.id&&b.sourceVersion===r.version&&b.version===r.draftVersion:b.kind==='source'&&b.id===r.id);
      const cny=current?current.trial.sale.targetCny:saved?.breakdown?.targetCny;
      const usd=current?current.trial.sale.targetUsd:saved?.breakdown?.currency==='USD'?saved.breakdown.targetPrice:undefined;
-     const fmt=(v:number|null|undefined)=>v==null?'—':v.toFixed(2);
+     const fmt=deskNumber;
      return <tr key={r.id}><td>{r.color}</td><td><span className="tag">{r.draftVersion?'已保存 V'+r.draftVersion:'来源原价'}</span></td>
       <td>{fmt(current?current.trial.amounts.cost:saved?.cost)}</td><td>{fmt(cny)}</td><td>{currency} {fmt(currency==='USD'?usd:cny)}</td></tr>;
     })}</tbody></table></div>

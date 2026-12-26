@@ -91,8 +91,16 @@
 .ie-desk>header button:focus-visible {outline-color:#bcf3dd}
 .ie-desk .desk-context {margin-bottom:16px}
 .ie-desk .desk-picks {max-width:100%;min-width:0;gap:12px 9px}
-.ie-desk .desk-picks select:first-child {font-size:15px;color:#1a6259}
-.ie-desk .desk-picks select {width:auto;max-width:210px;font-weight:600}
+.ie-desk .cp-search-input {min-width:0;max-width:100%}
+.ie-desk .cp-search-input>input {padding-right:34px;text-overflow:ellipsis}
+.ie-desk .cp-search-input>button {padding:0;border:0;background:transparent;color:var(--accent)}
+.ie-desk .desk-picks .cp-search-input {width:clamp(170px,17vw,280px)}
+.ie-desk .desk-picks .cp-search-input:first-child input {font-size:15px;font-weight:600;color:var(--accent)}
+.ie-desk .desk-register .tools .cp-search-input {width:210px;flex:0 1 210px}
+.ie-desk .desk-process td .row>.cp-search-input {flex:1 1 130px}
+.ie-desk .desk-process td .cp-search-input>input {padding-right:30px}
+.ie-desk .desk-process .desk-foot .field {flex:1 1 220px;max-width:480px}
+.ie-desk .desk-cols.two .field {min-width:0}
 .ie-desk .desk-picks .desk-model {font-size:27px;font-weight:720;letter-spacing:-.4px;background-color:transparent;border:0;padding:0 30px 0 0;max-width:290px;min-height:36px}
 .ie-desk .desk-colors {gap:4px;background:#e7edef;padding:4px;border-radius:10px;max-width:100%;overflow:auto}
 .ie-desk .desk-colors button {border:1px solid transparent;background:none;color:#526575;font-size:14px;padding:6px 12px}

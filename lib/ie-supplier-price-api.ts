@@ -3,6 +3,7 @@ import {today} from './business-date';
 import {businessTeamHeader,filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
 import {all,recordOfKind,type CustomerAccount,type Member,type State} from './domain';
 import {canFillIeQuote,canReadIeAccount} from './ie-quote-access';
+import {visibleProspects} from './ie-desk-customers';
 import {ieCatalogIsCnyExclusive,isSupplierOffer} from './ie-price-catalog';
 import {lookupSupplierPrices,normalizeOfferCode,type SupplierPriceContext,type SupplierPriceMatch} from './ie-supplier-lookup';
 import type {IeCatalog,IeQuoteFields,IeQuoteLine} from './ie-quotes';
@@ -60,7 +61,10 @@ export function supplierPriceLookup(req:Request,s:State,m:Member,body:unknown){
  const parsed=requestSchema.safeParse(body);
  if(!parsed.success)throw new AppError('请核对客户、数量和材料信息。');
  const {customerAccountId,quantity,lines,index,targets}=parsed.data;
- requirePriceCustomer(req,s,m,customerAccountId);
+ if(recordOfKind(s,'ie_quote_prospect',customerAccountId)){
+  if(!visibleProspects(s,m,requireBusinessTeamScope(req,s,m)).has(customerAccountId))
+   throw new AppError('客户不在当前报价授权范围内。',403);
+ }else requirePriceCustomer(req,s,m,customerAccountId);
  const selected=index===undefined?targets:[index];
  if(!selected||targets&&index!==undefined||new Set(selected).size!==selected.length||selected.some(i=>i>=lines.length))
   throw new AppError('请指定有效的材料行。');

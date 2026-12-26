@@ -5,7 +5,8 @@ import {BookOpen,Calculator,Clock3,Database,FileText,FolderOpen,Infinity as Loop
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
-import type {DeskList} from '@/lib/ie-desk-management';
+import type {DeskCustomer,DeskList} from '@/lib/ie-desk-management';
+import {ServiceSearchSelect} from './service-search-select';
 import {deskSource} from '@/lib/ie-desk-materials';
 import type {Catalog} from './ie-quote-panel';
 import {SourceReview,type SourceEditor} from './ie-quote-source-panel';
@@ -24,7 +25,7 @@ const nav=[
 ] as const;
 type View=typeof nav[number][0];
 export type DeskProps={
- customers:{id:string;customer:string;customerCode:string}[];accounts?:CustomerAccount[];catalog:Catalog[];
+ customers:DeskCustomer[];accounts?:CustomerAccount[];catalog:Catalog[];
  revision:number;selection:string;onSelect:(id:string)=>void;
  onDirtyChange:(dirty:boolean)=>void;onSaved:()=>Promise<void>;onError:(cause:unknown)=>void;
  openTools:(page:'engineering'|'library'|'catalog')=>void;openCustomers:()=>void;
@@ -117,7 +118,7 @@ function AutoSave({editor,enabled}:{editor:SourceEditor;enabled:boolean}){
 function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;saving:boolean;setDirty:(v:boolean)=>void;
  auxDirty:boolean;setAuxDirty:(v:boolean)=>void;
  setSaving:(v:boolean)=>void;refresh:()=>void}){
- const {customers,catalog,accounts,openTools,revision,selection,onSelect,reject,saving,dirty,setDirty,setSaving}=props;
+ const {catalog,accounts,openTools,revision,selection,onSelect,reject,saving,dirty,setDirty,setSaving}=props;
  const team=getBusinessTeamScope();
  const list=useSourceRead<DeskList>('ie-quote-sources',team,reject);
  const history=useSourceRead<{items:IeQuoteLibraryRow[]}>('ie-quote-library',team,reject);
@@ -131,9 +132,10 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const [readRevision,setReadRevision]=useState(revision);
  const [epoch,setEpoch]=useState(0);
  const sources=list.value?.items??[],library=history.value?.items??[];
+ const customers=list.value?.customers??props.customers;
  const active=sources.find(row=>row.id===selection)??sources.find(row=>row.artworkBox)??sources[0];
  const siblings=active?sources.filter(v=>v.model===active.model&&v.customerAccountId===active.customerAccountId):[];
- const customerOptions=new Map(sources.map(row=>[row.customerAccountId,row.customerCode]));
+ const customerOptions=new Map(sources.map(row=>[row.customerAccountId,[row.customerCode,row.customerName].filter(Boolean).join(' · ')]));
  const models=new Map(sources.filter(v=>v.customerAccountId===active?.customerAccountId).map(v=>[v.model,v.model]));
  const {auxDirty,setAuxDirty}=props;
  const mayLeave=()=>!saving&&(!(dirty||auxDirty)||window.confirm('放弃本轮未保存的修改？'));
@@ -209,14 +211,14 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
     {active&&view==='work'&&<>
      <div className="wrap desk-context">
       <div className="row desk-picks">
-       <select aria-label="客户编码" value={active.customerAccountId}
+       <ServiceSearchSelect aria-label="客户编码" value={active.customerAccountId}
         onChange={e=>{const first=sources.find(v=>v.customerAccountId===e.target.value);if(first)select(first.id);}}>
         {[...customerOptions].map(([id,code])=><option key={id} value={id}>{code}</option>)}
-       </select>
-       <select aria-label="款号" className="desk-model" value={active.model}
+       </ServiceSearchSelect>
+       <ServiceSearchSelect aria-label="款号" inputClassName="desk-model" value={active.model}
         onChange={e=>{const first=sources.find(v=>v.customerAccountId===active.customerAccountId&&v.model===e.target.value);if(first)select(first.id);}}>
         {[...models.keys()].map(model=><option key={model}>{model}</option>)}
-       </select>
+       </ServiceSearchSelect>
        <span className="tag w">{active.draftVersion?'核价草稿':active.basisOnly?'仅供参考':'待核价'}</span>
        <i/><div className="desk-colors" aria-label="同款配色">
         {siblings.map(v=><button key={v.id} aria-pressed={v.id===active.id} onClick={()=>select(v.id)}>{v.color||v.drawingNo||'未填色号'}</button>)}
@@ -258,6 +260,10 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  if(list.error)return display(<ReadFailure message={list.error} retry={list.retry}/>);
  if(!list.value)return display(<p role="status">正在读取报价资料…</p>);
  if(view!=='work')return display(<DeskRegisters view={view} sources={sources} library={library} select={select}
+  archive={list.value.canManage?{saving,setSaving,done:id=>{
+   list.setValue(prev=>prev&&({...prev,items:prev.items.filter(row=>row.id!==id)}));
+   list.refresh();history.refresh();
+  }}:undefined}
   revision={revision} customers={customers} accounts={accounts} catalog={catalog} canEdit openTools={tools}
   currentId={active?.id} openBom={active?()=>change('work',active.id,'mat'):undefined}
   onSaved={props.onSaved} onDirtyChange={setDirty} onError={props.onError}

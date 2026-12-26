@@ -1,4 +1,5 @@
 'use client';
+import {deskNumber} from '@/lib/ie-desk-format';
 import {useCallback,useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogTitle,DialogHeader,DialogDescription} from '@/components/ui/dialog';
@@ -99,7 +100,7 @@ export function DeskSalesBatch(props:DeskEditorProps){
     <td><input type="checkbox" aria-label={'统一定价 '+item.color} checked={selected.includes(item.id)} disabled={busy||!!preview.length||!saved||!item.draftVersion}
      onChange={e=>setSelected(e.target.checked?[...selected,item.id]:selected.filter(id=>id!==item.id))}/></td>
     <td>{item.color}</td><td>{(item.id===current?props.input.quantity:saved?.quantity??item.quantity)??'—'}</td>
-    <td>{money(item.id===current?props.trial?.amounts.cost:saved?.cost)}</td>
+    <td>{deskNumber(item.id===current?props.trial?.amounts.cost:saved?.cost,item.basisOnly?3:2)}</td>
     <td>{money(item.id===current?props.trial?.sale.targetCny:saved?.breakdown?.targetCny)}</td>
     <td>{money(currency==='CNY'?item.id===current?props.trial?.amounts.cny:saved?.cny:item.id===current?props.trial?.amounts.usd:saved?.usd)}</td><td>{currency}</td><td>{item.draftVersion?'V'+item.draftVersion:'未保存'}</td>
     <td><button type="button" className="link small" disabled={item.id===current} onClick={()=>select(item.id)}>打开配色</button></td>

@@ -7,8 +7,10 @@ export type DeskFields={
 export type DeskProfileInfo=DeskFields&{version:number};
 export type DeskSourceDetail=IeSourceDetail&{profile?:DeskProfileInfo};
 export type DeskRef={id:string;version:number;draftVersion:number;profileVersion:number};
+export type DeskCustomer={id:string;customer:string;customerCode:string;prospect?:boolean};
 export type DeskList={
  items:(IeSourceSummary&{profileVersion?:number})[];
+ customers?:DeskCustomer[];
  canManage?:boolean;
  deleted?:Array<DeskRef&{model:string;color:string;customerCode:string}>;
 };
@@ -17,7 +19,8 @@ export const syncLabels={
 } as const;
 export type SyncField=keyof typeof syncLabels;
 export type DeskChange=
- |{action:'create';customerAccountId:string;rfq:string;model:string;colors:string[];quantity:number;from?:DeskRef}
+ |({action:'create';rfq:string;model:string;colors:string[];quantity:number}&(
+    {customerAccountId:string;prospectName?:never;from?:DeskRef}|{prospectName:string;customerAccountId?:never;from?:never}))
  |{action:'profile';target:DeskRef;fields:DeskFields}
  |{action:'archive'|'undelete';target:DeskRef}
  |{action:'restore';target:DeskRef;version:number}
