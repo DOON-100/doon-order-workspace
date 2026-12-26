@@ -5,6 +5,19 @@
 .ie-desk .desk-process td[data-field=condition] input+input {margin-top:4px}
 .ie-desk .desk-process td .row>button {flex:none}
 .ie-desk .desk-process td .row :is(input,select) {min-width:0}
+.ie-desk .desk-process .desk-plating-table {min-width:1450px}
+.ie-desk .desk-process .desk-plating-table td[data-field=name] {width:13%}
+.ie-desk .desk-process .desk-plating-table td[data-field=vendor] {width:280px;min-width:266px}
+.ie-desk .desk-plate-supplier {display:grid;grid-template-columns:minmax(0,1fr);flex:1;min-width:200px}
+.ie-desk .desk-plate-supplier :is(input,output) {grid-area:1/1}
+.ie-desk .desk-plate-supplier input {height:100%}
+.ie-desk .desk-plate-supplier output {
+ display:flex;align-items:center;pointer-events:none;z-index:1;
+ margin:1px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface);
+ line-height:1.4;white-space:normal;overflow-wrap:anywhere;
+}
+.ie-desk .desk-plate-supplier input:focus+output {visibility:hidden}
+.ie-desk .desk-plate-supplier output,.ie-desk .desk-plate-vendors,.ie-desk-current-rate output {color:var(--brand);font-weight:600;overflow-wrap:anywhere}
 .ie-desk .desk-process td[data-field=amount] {text-align:right}
 .ie-desk-process-picker {max-height:94dvh;overflow:auto;grid-template-columns:minmax(0,1fr)}
 .ie-desk-process-options {overflow:auto;min-height:90px;max-height:min(45vh,440px);border:1px solid var(--border);border-radius:var(--r-md)}
@@ -18,6 +31,15 @@
 .ie-desk-process-options label>b {min-width:24px;text-align:center;border:1px solid var(--border);border-radius:var(--r-sm)}
 .ie-desk-process-options small {display:block;color:var(--text-2)}
 .ie-desk-process-options p {padding:20px;text-align:center;color:var(--text-2)}
+.ie-desk-current-rate {background:var(--subtle);padding:8px 12px;border-radius:var(--r-sm);overflow-wrap:anywhere}
+.ie-desk-current-rate div {color:var(--text-2);font-size:13px}
+.ie-desk-picked-rates .grid {max-height:15dvh;overflow:auto}
+.ie-desk-picked-rates .grid button {
+ display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;
+ background:var(--subtle);color:var(--brand);border-radius:var(--r-sm);padding:6px 10px;
+ text-align:left;overflow-wrap:anywhere;
+}
+.ie-desk-picked-rates button svg,.ie-desk-process-options strong {flex:none}
 .ie-desk.desk-dialog.desk-process-manager {width:min(1040px,94vw)}
 .ie-desk .desk-labor-library {display:grid;grid-template-columns:minmax(210px,28%) minmax(0,1fr);align-items:start;gap:16px}
 .ie-desk .desk-labor-library .stack {min-width:0}

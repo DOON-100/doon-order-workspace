@@ -35,6 +35,8 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  assert.equal(blank.source.materials.length,0);
  assert.equal(blank.source.model,create.model);
  assert.equal(blank.input.quantity,300);
+ assert.equal(blank.source.lossPercent,10);
+ assert.equal(blank.input.fees.lossPercent,10);
  assert.equal(blank.draft.version,1);
  assert.equal(blank.trial.amounts.cost,null);
  {

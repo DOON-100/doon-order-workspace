@@ -91,7 +91,7 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await table('报价 BOM 用料').waitFor();
  assert.equal(await edit('损耗比',nose).inputValue(),'10');
  assert.equal(await edit('损耗比',4).inputValue(),'10');
- assert.equal(await wholeLoss.inputValue(),'0');
+ assert.equal(await wholeLoss.inputValue(),'10');
  assert.equal(await price(nose).inputValue(),'2.7500');
  await setPrice(nose,'');
  await price(nose).blur();
@@ -162,6 +162,7 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await button(tabs,'BOM 材料').click();
  await table('报价 BOM 用料').waitFor();
  assert.deepEqual(saved.input.bom.rows.map(row=>row.lossPercent),[10,10,10,10,10,10]);
+ assert.equal(saved.input.fees.lossPercent,10);
  const amount=async(locator,value)=>{
   await locator.filter({hasText:value}).waitFor();
   assert.equal(await locator.innerText(),value);
@@ -169,6 +170,9 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await amount(edit('未税金额',nose),'6.50');
  await amount(edit('带损耗金额',nose),'7.15');
  for(const [i,value] of [[1,'1'],[4,'2'],[5,'3'],[6,'4']])await setPrice(i,value);
+ await amount(field(desk,'全表未税总价'),'27.50');
+ await amount(field(desk,'带损耗总价'),'30.25');
+ await amount(field(desk,'含全部损耗总价'),'33.275');
  for(const [i,value] of [[1,'0'],[nose,'20']]){
   await edit('损耗比',i).fill(value);
   await edit('损耗比',i).press('Enter');
@@ -177,6 +181,13 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  await amount(edit('带损耗金额',nose),'7.80');
  await amount(field(desk,'全表未税总价'),'27.50');
  await amount(field(desk,'带损耗总价'),'30.70');
+ await wholeLoss.fill('0');
+ await wholeLoss.blur();
+ await amount(field(desk,'含全部损耗总价'),'30.70');
+ const zeroLoss=await result('ie-quote-source-save',()=>button(desk.locator('.desk-team'),'保存核价草稿').click());
+ assert.equal(zeroLoss.input.fees.lossPercent,0);
+ assert.equal(zeroLoss.trial.materialTotal,30.7);
+ assert.equal(await wholeLoss.inputValue(),'0');
  await wholeLoss.fill('10');
  await wholeLoss.blur();
  await amount(field(desk,'含全部损耗总价'),'33.77');
@@ -195,5 +206,5 @@ export async function checkInquiryEditing({page,desk,dialog,tabs,button,field,re
  assert.deepEqual(sheet('报价 BOM')[nose].slice(10,13),[6.5,20,7.8]);
  assert.deepEqual(sheet('损耗汇总')[1],[27.5,30.7,10,33.77]);
  await list.screenshot({path:'test-output/ie-desk-bom-loss.png',animations:'disabled'});
- console.log('PASS 报价 BOM 新增行默认损耗 10%，逐行可调至零，整单损耗按带损耗小计计入，保存回读与报价一致，询价和采购不显示损耗');
+ console.log('PASS 报价 BOM 新单逐行和整单各默认损耗 10%，复合为 21%，两项均可调至零，保存回读和导出与核价一致，询价和采购不显示损耗');
 }

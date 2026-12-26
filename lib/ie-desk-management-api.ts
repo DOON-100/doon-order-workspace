@@ -115,7 +115,7 @@ function freshSource(customer:DeskCustomer,model:string,color:string,quantity:nu
   id:newId('ie_source'),kind:'ie_quote_source',version:1,customerAccountId:customer.id,
   customerCode:customer.customerCode,customerName:customer.customer,model,color,quantity,basisOnly:false,
   drawingNo:'',drawingVersion:'',filename:'工作台新建',sourceFilename:'',sheet:color,sheetIndex:1,sha256:'',
-  precision:6,lossPercent:0,materials:[],plating:{mode:'pending',first:null,yieldPercent:null,rework:null,extra:null,scrap:null},
+  precision:6,lossPercent:10,materials:[],plating:{mode:'pending',first:null,yieldPercent:null,rework:null,extra:null,scrap:null},
   labor:null,outsourcing:null,fixed:null,rack:null,fx:null,marginPercent:null,
   original:{material:null,plating:null,loss:null,cost:null,cny:null,usd:null}
  };

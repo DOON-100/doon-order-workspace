@@ -50,7 +50,8 @@ function VendorNames({id}:{id:string}){
 
 function VendorCell({label,value,list,onChange,setPending}:{label:string;value:string;list:string;onChange:(name:string)=>boolean;setPending:(pending:boolean)=>void}){
  const [draft,setDraft]=useState(value);
- return <Input aria-label={label} maxLength={240} value={draft} list={list} autoComplete="off" placeholder="搜索或填写供应商"
+ return <div className="desk-plate-supplier">
+  <Input aria-label={label} maxLength={240} value={draft} list={list} autoComplete="off" placeholder="搜索或填写供应商"
   onChange={e=>{setDraft(e.target.value);setPending(e.target.value!==value);}} onBlur={()=>{
    setPending(false);
    const next=draft.trim();
@@ -58,7 +59,9 @@ function VendorCell({label,value,list,onChange,setPending}:{label:string;value:s
   }} onKeyDown={e=>{
    if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.blur();}
    if(e.key==='Escape'){setDraft(value);setPending(false);}
-  }}/>;
+  }}/>
+  {value&&<output aria-label={'当前'+label}>{value}</output>}
+ </div>;
 }
 
 export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor:DeskEditorProps;settings:SettingsEditor}){
@@ -80,6 +83,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  const options=useMemo(()=>processOptions(editor,kind,mode,entries),[editor.catalog,detail.source,input.quantity,entries,kind,mode]);
  const grades=useMemo(()=>labor?processOptions(editor,kind,'grade',entries):[],[labor,kind,entries]);
  const pickerOptions=picker?.mode==='vendor'?processOptions(editor,kind,'vendor',entries):picker?.mode==='grade'?grades:options;
+ const currentRate=plate&&picker?.row?rows.find(row=>row.id===picker.row):undefined;
  const manage=()=>setManager({kind:picker?.mode==='grade'?'difficulty':picker?.mode==='vendor'?'rate':listKind});
  const model=useSortedExcelColumnFilters(rows,r=>cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key]));
  const {visible,pager}=useSourcePage(model);
@@ -98,10 +102,17 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  function choose(items:ProcessOption[]){
   if(picker?.row){
    const old=rows.find(r=>r.id===picker.row);
-   if(plate&&picker.mode==='vendor'&&(old?.price!=null||old?.name&&items[0].values.name&&items[0].values.name!==old.name)&&
-     !window.confirm('更换电镀报价后需重新核对单位和用量，确认切换？'))return;
    const values=items[0].values;
-   update(picker.row,plate&&picker.mode==='vendor'&&values.name&&values.name!==old?.name?
+   if(!old)return;
+   const history=picker.mode==='history';
+   if(plate&&(history||picker.mode==='vendor')&&(old.price!=null||old.vendor||old.finish||old.condition||
+    old.name&&(history||values.name&&values.name!==old.name))&&
+    !window.confirm('切换至「'+(values.vendor||'未指定供应商')+'」的电镀报价？请重新核对单位和用量。'))return;
+   if(plate&&history){
+    // 历史明细中缺少的字段不能继承当前供应商的税价和加价条件。
+    const replacement={name:'',price:null,...values,id:old.id};
+    change({rows:rows.map(row=>row.id===old.id?replacement:row)});
+   }else update(picker.row,plate&&picker.mode==='vendor'&&values.name&&values.name!==old.name?
     {...values,colorCode:''}:values);
   }
   else append(items.map(item=>item.values));
@@ -202,7 +213,8 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     {options.map((o,i)=><option key={i} value={i}>{o.label}</option>)}
     <option value="custom">手动录入…</option>
    </ServiceSearchSelect>}
-   <button type="button" aria-label={'选择'+title} onClick={()=>setPicker({mode:pickMode,row:row.id})}><List size={15}/></button>
+   <button type="button" aria-label={'选择'+title} title={plate&&key==='vendor'?'从电镀供应商报价库选择':undefined}
+    onClick={()=>setPicker({mode:pickMode,row:row.id})}><List size={15}/></button>
   </div>;
  }
  return <>
@@ -243,7 +255,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     <span className="hint">共 {options.length} 项，可搜索并批量勾选</span>
    </div>}
    <div className="ieq-source-scroll scroll">
-    <ExcelTable aria-label={title+'明细'} filterModel={model}>
+    <ExcelTable aria-label={title+'明细'} filterModel={model} className={plate?'desk-plating-table':undefined}>
      <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
      <tbody>{visible.map(row=>{
       const index=rows.indexOf(row);
@@ -276,8 +288,9 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   </section>
   {manager&&<ProcessManager {...manager} settings={settings} close={()=>setManager(undefined)}/>}
   {picker&&(picker.mode==='history'?<HistoryPicker sourceId={detail.source.id} kind={kind} multiple={!picker.row} remaining={500-rows.length}
-   close={()=>setPicker(null)} manage={manage} choose={choose}/>:
+   currentRate={currentRate} close={()=>setPicker(null)} manage={manage} choose={choose}/>:
    <ProcessPicker title={picker.mode==='vendor'?'电镀供应商报价库':picker.mode==='grade'?'选择难度系数':pick}
+    rates={picker.mode==='vendor'} currentRate={picker.mode==='vendor'?currentRate:undefined}
     multiple={!picker.row} plating={plate} remaining={500-rows.length} close={()=>setPicker(null)} manage={manage} options={pickerOptions} choose={choose}
     history={picker.mode==='grade'?undefined:()=>setPicker({...picker,mode:'history'})}/>)}
  </>;

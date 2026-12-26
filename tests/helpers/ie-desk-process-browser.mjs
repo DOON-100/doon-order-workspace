@@ -171,6 +171,20 @@ export async function checkDeskProcess({page,button,pass,capture}){
  });
  await button(form,'确认保存 3 项').click();
  await form.waitFor({state:'hidden'});
+ const vendorA='合成精密电镀表面处理有限公司甲厂',vendorB='合成精密电镀表面处理有限公司乙厂';
+ await button(grid,'电镀供应商报价库').click();
+ await button(form,'导入或维护清单').click();
+ await form.getByLabel('导入清单',{exact:true}).setInputFiles({
+  name:'synthetic-plating-rates.csv',mimeType:'text/csv',
+  buffer:Buffer.from([
+   '供应商,颜色 / 工艺要求,适用部位,报价单位,原单价,税别',
+   vendorA+',合成亮金,合成甲,副,1.25,未税',
+   vendorA+',合成哑金,合成甲,副,2.25,未税',
+   vendorB+',合成银,合成乙,副,3.25,未税'
+  ].join('\n'))
+ });
+ await button(form,'确认保存 3 项').click();
+ await form.waitFor({state:'hidden'});
  await button(grid,'从颜色编号添加电镀部位').click();
  const search=form.getByLabel('搜索清单',{exact:true});
  const all=form.getByRole('checkbox',{name:'全选筛选结果'});
@@ -202,4 +216,39 @@ export async function checkDeskProcess({page,button,pass,capture}){
   await form.waitFor({state:'hidden'});
  }
  pass('颜色编号支持键盘勾选、筛选全选及跨筛选保留，按勾选顺序加入电镀明细，单行替换保持单选。');
+ const chooseVendor=button(grid,'选择供应商，第 2 行');
+ await chooseVendor.click();
+ await form.getByRole('button',{name:/合成哑金/}).click();
+ await form.waitFor({state:'hidden'});
+ const vendors=grid.locator('td[data-field="vendor"] input');
+ assert.equal(await vendors.nth(1).inputValue(),vendorA);
+ const current=grid.getByLabel('当前供应商，第 2 行',{exact:true});
+ await current.waitFor();
+ assert.ok((await current.innerText()).includes(vendorA));
+ await current.scrollIntoViewIfNeeded();
+ const bounds=await current.boundingBox();
+ assert.ok(bounds.width>=180&&bounds.height<=90,'供应商全名应横向显示，避免被挤成竖排文字');
+ await capture(page,'desk-plating-current');
+ await chooseVendor.click();
+ assert.ok((await form.getByLabel('本行供应商',{exact:true}).innerText()).includes(vendorA));
+ const active=form.getByRole('button',{pressed:true});
+ assert.equal(await active.count(),1);
+ assert.match(await active.innerText(),/合成哑金/);
+ await capture(page,'desk-plating-selected');
+ await button(form,'取消').click();
+ await form.waitFor({state:'hidden'});
+ await button(grid,'电镀供应商报价库').click();
+ await search.fill('甲厂 亮金');
+ await form.getByRole('checkbox',{name:/合成亮金/}).check();
+ await search.fill('乙厂');
+ await form.getByRole('checkbox',{name:/合成银/}).check();
+ const selected=form.getByRole('group',{name:'已选电镀报价'});
+ await selected.waitFor();
+ const names=await selected.innerText();
+ assert.ok(names.includes(vendorA)&&names.includes(vendorB));
+ await capture(page,'desk-plating-suppliers');
+ await button(form,'加入报价 · 2').click();
+ await form.waitFor({state:'hidden'});
+ assert.deepEqual(await vendors.evaluateAll(nodes=>nodes.slice(3).map(node=>node.value)),[vendorA,vendorB]);
+ pass('电镀明细显示供应商全名，重开时仅标记当前工艺报价，跨筛选多选保留已选厂商并按顺序带入。');
 }

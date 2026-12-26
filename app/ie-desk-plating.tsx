@@ -153,6 +153,7 @@ export function PlateApproval({editor,settings}:Props){
  const expired=!!plan.validUntil&&plan.validUntil<today();
  const canShow=!!signatures?.approval&&!issues.length&&!expired&&cost!=null;
  const group=input.processes?.plating;
+ const vendors=[...new Set((group??detail.processes?.plating)?.rows.map(row=>row.vendor?.trim()).filter(Boolean))];
  const total=group&&ieProcessTotal('plating',group.rows);
  const reconcile=group?.manual&&!!group.rows.length&&input.fees.plating!==null&&(total==null||Math.abs(total-input.fees.plating)>.005);
  const unit=price===null?null:Math.round((price+1e-9)*100)/100;
@@ -174,6 +175,7 @@ export function PlateApproval({editor,settings}:Props){
   window.setTimeout(()=>frame.remove(),60_000);
  };
  return <>
+  <div className="hint">明细供应商　<output className="desk-plate-vendors" aria-label="明细供应商">{vendors.join('、')||'未选择'}</output></div>
   <div className="desk-cols three">
    {(Object.keys(planLabels) as (keyof typeof planLabels)[]).map(key=><Field key={key} label={planLabels[key]}>
     <Input aria-label={planLabels[key]} value={plan[key]??''} maxLength={500} onChange={e=>update({[key]:e.target.value})}/></Field>)}
