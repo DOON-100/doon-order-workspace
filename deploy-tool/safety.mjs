@@ -127,6 +127,9 @@ os.setgid(account.pw_gid)
 os.setuid(account.pw_uid)
 if mode!='frontend' and active.parent==releases and old.exists():
  assert not old.is_symlink()
+ # API 6 起，旧供应商门户脚本及其样式只留在原回退目录。
+ def retired_portal_assets(folder,names):
+  return [name for name in names if re.fullmatch(r'supplier-portal-[A-Za-z0-9_-]{8}\.(?:js|css)',name)]
  lock=old/'.publish-lock'
  lock.mkdir()
  try:
@@ -135,7 +138,8 @@ if mode!='frontend' and active.parent==releases and old.exists():
    assert src.is_dir() and not src.is_symlink()
    for entry in src.rglob('*'):
     assert not entry.is_symlink() and (entry.is_dir() or entry.is_file())
-   shutil.copytree(src,new/part,copy_function=os.link)
+   ignore=retired_portal_assets if mode=='combined' and api>=6 else None
+   shutil.copytree(src,new/part,copy_function=os.link,ignore=ignore)
  finally:
   lock.rmdir()
 publisher=(active if mode=='frontend' else incoming)/'lan-dist'/'frontend-release.mjs'

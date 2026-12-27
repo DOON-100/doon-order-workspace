@@ -111,6 +111,10 @@ Path.resolve=lambda self,*args,**kw: resolve(Path(cfg['active']) if str(self).re
  await switchVersion(full);
  const read=async name=>(await verifyActiveFrontend(path.join(root,'frontend-release-'+name))).version;
  assert.equal(await read('A'),'release-a');
+ const asset=(release,name)=>path.join(root,'frontend-release-'+release,'assets',name);
+ const retired=['supplier-portal-a_1B-H7y.js','supplier-portal-01234567.css'];
+ const retained=['srm-workspace-01234567.js','supplier-portal-report-01234567.js','other-01234567.css'];
+ for(const name of [...retired,...retained])await fs.writeFile(asset('A',name),name);
  const [{prior}]=await switchVersion(front);
  assert.equal(prior.pid,123);
  assert.equal(await read('A'),'release-b');
@@ -142,4 +146,12 @@ Path.resolve=lambda self,*args,**kw: resolve(Path(cfg['active']) if str(self).re
  await switchVersion(last);
  assert.equal(await read('D'),'release-e');
  assert.equal(await read('A'),'release-c');
+ const combined=await install('release-F','combined',back.releaseDir);
+ await switchVersion(combined);
+ assert.equal(await read('F'),'release-f');
+ for(const name of retired){
+  await assert.rejects(fs.access(asset('F',name)),{code:'ENOENT'});
+  for(const version of ['A','D'])assert.equal(await fs.readFile(asset(version,name),'utf8'),name);
+ }
+ for(const name of retained)assert.equal(await fs.readFile(asset('F',name),'utf8'),name);
 });
