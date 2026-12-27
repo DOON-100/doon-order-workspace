@@ -163,7 +163,7 @@ function seedPmcOrders(){
   for(const [index,orderNo,quantity,received,kit] of [
    [1,'SYN-MES-002',100,100,'2026-12-03'],
    [2,'SYN-MES-060',120,85,''],
-   [3,'SYN-MES-010',20,'',''],
+   [3,'SYN-MES-010',35000,'',''],
    [4,'SYN-MES-012',70,null,''],
   ]){
    const id=`synthetic-pmc-order-${index}`,plannedDate='2026-12-06';
@@ -712,7 +712,31 @@ try{
  assert.equal(await kpiCards.filter({hasText:'订单平均周期'}).locator('.pmc-dash-kpi-val').innerText(),'—');
  const shortageKpi=kpiCards.filter({hasText:'订单总欠数'});
  const shortageValue=shortageKpi.locator('.pmc-dash-kpi-val');
- assert.match(await shortageValue.innerText(),/^55\s*副$/);
+ assert.match(await shortageValue.innerText(),/^35,035\s*副$/);
+ const kpiWidget=dashboard.locator('.pmc-dash-widget').filter({has:page.getByRole('heading',{name:/核心生产指标/})});
+ async function checkKpiLayout(columns){
+  const layout=await kpiCards.evaluateAll(cards=>({
+   columns:new Set(cards.map(card=>card.offsetLeft)).size,
+   overflow:cards.filter(card=>[card,...card.children].some(node=>
+    node.scrollWidth>node.clientWidth+1||node.scrollHeight>node.clientHeight+1
+   )).map(card=>card.innerText),
+  }));
+  assert.deepEqual(layout,{columns,overflow:[]});
+ }
+ await checkKpiLayout(6);
+ const kpiMenu=kpiWidget.getByRole('button',{name:/核心生产指标.*菜单/});
+ await kpiMenu.press('Enter');
+ await page.getByRole('group',{name:'快捷宽度'}).getByRole('button',{name:'1/2',exact:true}).press('Enter');
+ await page.keyboard.press('Escape');
+ await checkKpiLayout(3);
+ const handle=kpiWidget.locator('.pmc-dash-resize-e');
+ await handle.scrollIntoViewIfNeeded();
+ const box=await handle.boundingBox();
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+ await page.mouse.down();
+ await page.mouse.move(5,box.y+box.height/2,{steps:5});
+ await page.mouse.up();
+ await checkKpiLayout(2);
  await shortageKpi.click();
  const shortages=page.getByRole('dialog',{name:'订单入仓欠数明细',exact:true});
  await shortages.waitFor();
@@ -731,10 +755,13 @@ try{
  assert.match(calculated,/SYN-MES-060/);
  assert.match(calculated,/35\s*副/);
  assert.match(calculated,/SYN-MES-010/);
- assert.match(calculated,/20\s*副/);
+ assert.match(calculated,/35,000\s*副/);
  assert.doesNotMatch(calculated,/SYN-MES-002|SYN-MES-012|SYN-MES-058/);
  await page.keyboard.press('Escape');
  await shortages.waitFor({state:'hidden'});
+ await dashboard.getByRole('button',{name:'恢复默认布局',exact:true}).click();
+ await checkKpiLayout(6);
+ pass('MES KPI cards keep long values, units and descriptions inside their borders after keyboard resizing, dragging and reset.');
  assert.deepEqual(fingerprint(),beforeDetail);
  pass('PMC 入仓欠数按未完工工单关联的订单去重，空白入仓量按零计算，缺台账和未关联工单单独列出并可搜索。');
  const ranges=page.getByRole('group',{name:'统计时间范围',exact:true});
@@ -751,7 +778,7 @@ try{
  const summaryText=await pmcSummary.innerText();
  assert.match(summaryText,/来源\s*·\s*PMC 排期总表\s*·\s*已关联 4 单/);
  assert.match(summaryText,/56 张 MES 工单/);
- assert.match(summaryText,/入仓欠数\s*55\s*副/);
+ assert.match(summaryText,/入仓欠数\s*35,035\s*副/);
  assert.match(summaryText,/可计算/);
  assert.match(summaryText,/待核实/);
  assert.match(summaryText,/入仓准时\s*1 单按期/);
@@ -816,7 +843,7 @@ try{
  await statusFilters.getByRole('button',{name:'全部在制 (2)',exact:true}).click();
  await assertOrders('全部在制',['SYN-MES-059','SYN-MES-060']);
  await department.selectOption('');
- assert.match(await shortageValue.innerText(),/^55\s*副$/);
+ assert.match(await shortageValue.innerText(),/^35,035\s*副$/);
  await ranges.getByRole('button',{name:'近90天',exact:true}).click();
  assert.equal(syntheticHttpRequests,requestsBeforeRangeSelection);
  pass('Verified overdue orders replace OTD. Counts, age groups and order details agree across time and department filters.');
@@ -914,6 +941,7 @@ try{
  };
  await page.setViewportSize({width:390,height:844});await page.reload();await page.getByRole('heading',{name:'MES 看板',exact:true}).waitFor();
  await pmcSummary.waitFor();await assertNoPageOverflow();
+ await checkKpiLayout(1);
  await ledger.click();await table.waitFor();await assertNoPageOverflow();
  await page.screenshot({path:path.join(root,'mes-dashboard-mobile.png'),fullPage:true});pass('Mobile layout contains the PMC summary and wide source tables without overflowing the page.');
  const mesData=await api('workspace/mes-dashboard-data');assert.equal(mesData.orderResults.length,1);assert.equal(mesData.procedureResults.length,1);assert.equal(mesData.reports.filter(r=>r.wtaid==='SYN-RESULT').length,1);pass('Native unpaged report results feed the existing report ledger once, without adding a tab or changing the dashboard.');

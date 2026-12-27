@@ -1,3 +1,28 @@
+[data-mes-dashboard] .pmc-dash-kpis {
+  container: mes-kpis / inline-size;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+/* 六项指标按模块宽度均分为 6、3、2 或 1 列，按卡宽 160px、间距 12px 换行。 */
+[data-mes-dashboard] .pmc-dash-kpi {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+
+  @container mes-kpis (width < 1020px) { grid-column: span 2; }
+  @container mes-kpis (width < 504px) { grid-column: span 3; }
+  @container mes-kpis (width < 332px) { grid-column: 1 / -1; }
+}
+
+[data-mes-dashboard] .pmc-dash-kpi-val {
+  font-size: clamp(18px, 16cqi, 24px);
+}
+
+[data-mes-dashboard] .pmc-dash-kpi-sub {
+  white-space: normal;
+  word-break: keep-all;
+  text-wrap: balance;
+}
+
 .mes-dept-pill {
   font-size: 11px;
   font-weight: 600;
