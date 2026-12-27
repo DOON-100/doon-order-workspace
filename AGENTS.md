@@ -58,6 +58,7 @@
 
 ## 验收与交付
 
+- 用户未指定保存位置时，生成或导出的业务表格默认保存在当前项目根目录（与本文件同级）。工具先写入临时目录时，交付前将成品复制到项目根目录并核对文件。回复中提供最终文件的本地链接。业务表格仅保留在本机，不提交到 Git。
 - 原生发版 CI 默认按[改动模块](docs/development/native-ci.md)选择测试，比较同分支上次成功的对应包，公共基础、权限、未知范围、三域及以上或缺少基线时自动完整回归。新增模块必须登记可独立执行的测试与跨域影响。不得手动缩减自动选择范围。
 - 本地业务改动运行 `node tests/run.mjs` 和 `node node_modules/typescript/bin/tsc --noEmit`。原生运行时改动显式设置 `DOON_BUILD_DIR=test-output/<新目录>`，运行 `npm run build:native` 和 `node standalone/test.mjs`。分包、交叉版本及回退见[原生构建](docs/development/native-ci.md)。按改动补充专项测试。
 - 界面改动用合成数据在浏览器实际点击入口、检查键盘、加载、空态、错误和权限。报告区分源码、组件、浏览器及线上验收范围。性能按[首屏约定](docs/development/first-screen-performance.md)固定机器、数据、角色及样本，记录可操作耗时和未通过场景。
