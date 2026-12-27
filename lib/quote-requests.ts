@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {recordOfKind,all,optionalDay,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount,readableCustomerQuoteAccounts} from './customer-quote-access';
-import {canFillIeQuote,canReadIeQuote,iePolicyMember} from './ie-quote-access';
+import {canEnterIeDesk,canFillIeQuote,canReadIeQuote,iePolicyMember} from './ie-quote-access';
 import {currentIeQuote,type IeQuote} from './ie-quotes';
 import {paymentTermsReadOnly} from './payment-terms';
 
@@ -21,7 +21,7 @@ export const requestAccount=(s:State,r:Pick<QuoteRequest,'customerAccountId'>)=>
 export function canWriteQuoteRequest(s:State,m:Member){return m.active&&!['viewer','programmer','supplier','finance'].includes(m.role)&&!paymentTermsReadOnly(s,m);}
 export function canCreateQuoteRequestFor(s:State,m:Member,a:CustomerAccount){return !!a.active&&canWriteQuoteRequest(s,m)&&canMaintainCustomerQuoteAccount(s,m,a);}
 export function assignedQuoteEngineer(s:State,m:Member,r:RequestAccess){return m.active&&r.status!=='draft'&&r.assigneeId===m.id&&iePolicyMember(s,'engineer')?.id===m.id;}
-export function availableQuoteEngineer(s:State){const engineer=iePolicyMember(s,'engineer');return engineer&&canWriteQuoteRequest(s,engineer)&&canFillIeQuote(s,engineer)?engineer:undefined;}
+export function availableQuoteEngineer(s:State){const engineer=iePolicyMember(s,'engineer');return engineer&&canEnterIeDesk(s,engineer)&&canWriteQuoteRequest(s,engineer)&&canFillIeQuote(s,engineer)?engineer:undefined;}
 export function canReadQuoteRequest(s:State,m:Member,r:RequestAccess){
  if(!m.active||m.role==='supplier'||!requestAccount(s,r))return false;
  if(m.role==='admin')return true;
@@ -31,10 +31,10 @@ export function canReadQuoteRequest(s:State,m:Member,r:RequestAccess){
  return readableCustomerQuoteAccounts(s,m).some(a=>a.id===r.customerAccountId)||!!quote&&quote.customerAccountId===r.customerAccountId&&canReadIeQuote(s,m,quote);
 }
 export function canEditQuoteRequest(s:State,m:Member,r:QuoteRequest){const a=requestAccount(s,r);return !!a&&r.status==='draft'&&(r.requestedById===m.id||m.role==='admin')&&canCreateQuoteRequestFor(s,m,a);}
-export function canStartQuoteRequest(s:State,m:Member,r:RequestAccess){return r.status==='submitted'&&canReadQuoteRequest(s,m,r)&&canWriteQuoteRequest(s,m)&&canFillIeQuote(s,m)&&(m.role==='admin'||assignedQuoteEngineer(s,m,r))&&!!requestAccount(s,r)?.active;}
+export function canStartQuoteRequest(s:State,m:Member,r:RequestAccess){return r.status==='submitted'&&canEnterIeDesk(s,m)&&canReadQuoteRequest(s,m,r)&&canWriteQuoteRequest(s,m)&&canFillIeQuote(s,m)&&(m.role==='admin'||assignedQuoteEngineer(s,m,r))&&!!requestAccount(s,r)?.active;}
 export function quoteRequestProgress(s:State,m:Member,r:RequestAccess,q:Pick<IeQuote,'customerAccountId'|'status'>|undefined){
  const quote=q?.customerAccountId===r.customerAccountId&&canReadIeQuote(s,m,q)?q:undefined;
- return {status:quote?.status==='released'?'quoted':r.status,quoteStatus:quote?.status||'',canOpenQuote:!!quote,canStart:canStartQuoteRequest(s,m,r)};
+ return {status:quote?.status==='released'?'quoted':r.status,quoteStatus:quote?.status||'',canOpenQuote:!!quote&&canEnterIeDesk(s,m),canStart:canStartQuoteRequest(s,m,r)};
 }
 export function publicQuoteRequest(s:State,m:Member,r:QuoteRequest){
  const q=r.ieQuoteId?currentIeQuote(s,r.ieQuoteId):undefined;

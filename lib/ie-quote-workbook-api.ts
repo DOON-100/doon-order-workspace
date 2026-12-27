@@ -3,7 +3,7 @@ import {z} from 'zod';
 import {all,newId,now,type Member,type State} from './domain';
 import {actor,AppError,audit,bucket,commit,json,snapshot} from './store';
 import {sha} from './workbooks';
-import {canConfigureIeQuotes,canReadIeQuote} from './ie-quote-access';
+import {canConfigureIeQuotes,canEnterIeDesk,canReadIeQuote} from './ie-quote-access';
 import {currentIeQuote,ieQuoteIssues,ieQuoteVersion,releasedIeSnapshot,type IeQuote} from './ie-quotes';
 import {ieQuoteTemplate,ieTemplateFingerprint,ieTemplateStatus,type IeQuoteTemplate} from './ie-quote-template';
 import {IE_TEMPLATE_MAX_BYTES,IeWorkbookError,inspectIeQuoteTemplate,prepareIeQuoteTemplate,prepareSavedIeQuoteWorkbook,type IeWorkbookTemplate} from './ie-quote-workbook';
@@ -38,6 +38,7 @@ export async function buildIeQuoteWorkbookAttachment(s:State,m:Member,q:IeQuote)
 export async function ieWorkbookGet(action:string,url:URL,s:State,m:Member):Promise<Response|null>{
  if(!['ie-quote-template-status','ie-quote-template-file','ie-quote-export','ie-quote-draft-export'].includes(action))return null;
  const q=quoted(s,m,url.searchParams.get('id')||'',Number(url.searchParams.get('version')));
+ if(action==='ie-quote-export'&&q.status!=='released'&&!canEnterIeDesk(s,m))throw new AppError('未授权',403);
  if(action==='ie-quote-template-status')return json({templateStatus:ieTemplateStatus(s,m,q)});
  if(action==='ie-quote-template-file'){
   const kind=url.searchParams.get('kind');if(kind!=='source'&&kind!=='prepared')throw new AppError('请选择源 Excel 原件或已整理打印副本。');

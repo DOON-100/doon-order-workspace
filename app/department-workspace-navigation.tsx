@@ -13,7 +13,7 @@ import type {PlanningNavigationItem} from '@/lib/production-planning';
 import {departmentWorkspaceNavigation,departmentWorkspaceNavigationContext,matchDepartmentWorkspaceNavigation} from '@/lib/department-workspace-navigation';
 import './styles/department-workspace-navigation.css';
 
-type Props={items:readonly PlanningNavigationItem[];member?:Member;view:string;activeView:string;icons:Record<string,LucideIcon>;onNavigate:WorkspaceNavigate;context?:WorkspaceNavigationContext;collapsed?:boolean;agentStudioUrl?:string};
+type Props={items:readonly PlanningNavigationItem[];member?:Member;ieDeskAccess?:boolean;view:string;activeView:string;icons:Record<string,LucideIcon>;onNavigate:WorkspaceNavigate;context?:WorkspaceNavigationContext;collapsed?:boolean;agentStudioUrl?:string};
 
 const HOVER_OPEN_DELAY=120,HOVER_CLOSE_DELAY=360;
 const quoteDeskLink={href:'/ie-quotes?tab=desk',target:'_blank',rel:'noopener noreferrer',title:'报价工作台（新标签页）'};
@@ -47,7 +47,7 @@ function QuoteDeskLinkDialog({close}:{close:()=>void}){
  </Dialog>;
 }
 
-export function DepartmentWorkspaceNavigation({items,member,view,activeView,icons,onNavigate,context={},collapsed=false,agentStudioUrl}:Props){
+export function DepartmentWorkspaceNavigation({items,member,ieDeskAccess=false,view,activeView,icons,onNavigate,context={},collapsed=false,agentStudioUrl}:Props){
  const [showQuoteLink,setShowQuoteLink]=useState(false);
  const groups=departmentWorkspaceNavigation(items,member).filter(group=>group.id!=='management'||member?.role==='admin').map(group=>({...group,children:group.children.filter(item=>!['process-rfq','sales'].includes(item.id)).map(item=>item.id==='communications'?{...item,label:'微信'}:item)})).filter(group=>group.children.length>0);
  const active=matchDepartmentWorkspaceNavigation(groups,view,context,activeView),activeDepartment=active?.department.id,activeItem=active?.item.id;
@@ -92,7 +92,7 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
    </button>;
    const children=<div id={contentId} className="department-navigation-children" hidden={!isExpanded}>
     <SidebarMenu>{group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;return <SidebarMenuItem className="nav-child" key={item.id}>
-     {item.view==='ie-quotes'?<SidebarMenuButton asChild className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view}>
+     {item.view==='ie-quotes'&&ieDeskAccess?<SidebarMenuButton asChild className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view}>
       <a {...quoteDeskLink} onClick={()=>setShowQuoteLink(true)}>{isExpanded&&<ChildIcon size={15} aria-hidden="true"/>}<span>{item.label}</span></a>
      </SidebarMenuButton>:<SidebarMenuButton className={'nav-item '+(isCurrent?'active':'')} aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab} onClick={()=>onNavigate(item.view,departmentWorkspaceNavigationContext(item,context))}>
       {isExpanded&&<ChildIcon size={15} aria-hidden="true"/>}<span>{item.label}</span>
@@ -111,7 +111,7 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
       onMouseLeave={(event:ReactMouseEvent)=>{if(isInsidePanel(event.relatedTarget))return;if(navigationRef.current?.contains(event.relatedTarget as Node))return;scheduleClose(HOVER_CLOSE_DELAY,group.id);}}>
       <div className="department-navigation-flyout-head">{group.label}</div>
       {group.children.map(item=>{const ChildIcon=icons[item.icon]||FolderOpen,isCurrent=item.id===activeItem;
-       if(item.view==='ie-quotes')return <a key={item.id} {...quoteDeskLink} role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} onClick={()=>{setOpenDepartment(null);setShowQuoteLink(true);}}>
+       if(item.view==='ie-quotes'&&ieDeskAccess)return <a key={item.id} {...quoteDeskLink} role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} onClick={()=>{setOpenDepartment(null);setShowQuoteLink(true);}}>
         <ChildIcon size={15} aria-hidden="true"/><span>{item.label}</span>
        </a>;
        return <button key={item.id} type="button" role="menuitem" className="department-navigation-flyout-item" aria-current={isCurrent?'page':undefined} data-nav-id={item.id} data-nav-view={item.view} data-nav-tab={item.context?.tab}
@@ -123,6 +123,6 @@ export function DepartmentWorkspaceNavigation({items,member,view,activeView,icon
    </SidebarMenuItem>;
   })}</SidebarMenu>
  </nav>
- {showQuoteLink&&items.some(item=>item.id==='ie-quotes')&&<QuoteDeskLinkDialog close={()=>setShowQuoteLink(false)}/>}
+ {ieDeskAccess&&showQuoteLink&&items.some(item=>item.id==='ie-quotes')&&<QuoteDeskLinkDialog close={()=>setShowQuoteLink(false)}/>}
  </>;
 }

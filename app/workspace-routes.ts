@@ -37,7 +37,8 @@ export const panels={
  ReportsPanel:workspacePanel(()=>import('./support-panels').then(m=>m.ReportsPanel),'reports'),
  MetricCards:workspacePanel(()=>import('./metric-details').then(m=>m.MetricCards),'reports','orders','mine'),
  MetricDetails:workspacePanel(()=>import('./metric-details').then(m=>m.MetricDetails)),
- IeQuotePanel:workspacePanel(()=>import('./ie-quote-panel').then(m=>m.IeQuotePanel),'ie-quotes'),
+ // 原生入口的预加载早于权限读取，报价工作台只在授权后挂载时加载。
+ IeQuotePanel:workspacePanel(()=>import('./ie-quote-panel').then(m=>m.IeQuotePanel)),
  UnifiedCommunicationPanel:workspacePanel(()=>import('./unified-communication-panel').then(m=>m.UnifiedCommunicationPanel),'communications'),
  HandoffSettingsPanel:workspacePanel(()=>import('./handoff-framework-panel').then(m=>m.HandoffSettingsPanel),'settings','maintenance'),
 };

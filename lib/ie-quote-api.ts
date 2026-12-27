@@ -22,7 +22,7 @@ import {supplierIdentities} from './ie-supplier-directory';
 import {supplierMatcher} from './ie-source-rfq-suppliers';
 import {ieSupplierEvidenceGet,ieSupplierEvidencePost,requireIeSupplierEvidence} from './ie-supplier-evidence';
 import {validateIeMaterialNameReferences,latestIeMaterialNameCatalog,materialPartChecklist} from './ie-material-names';
-import {canConfigureIeQuotes,canFillIeQuote,canReadIeAccount,canReadIeQuote,canUseIeQuotes,ieCapabilities,iePolicyInput,iePolicyMember,ieQuotePolicy,isIeApprover,publicIePolicy,type IeQuotePolicy} from './ie-quote-access';
+import {canEnterIeDesk,ieDeskMembers,canConfigureIeQuotes,canFillIeQuote,canReadIeAccount,canReadIeQuote,canUseIeQuotes,ieCapabilities,iePolicyInput,iePolicyMember,ieQuotePolicy,isIeApprover,publicIePolicy,type IeQuotePolicy} from './ie-quote-access';
 import {canReviewIeQuote,currentIeQuote,ieQuoteInput,ieQuoteIssues,ieQuotePreparedByIds,ieQuoteReviewRouting,ieQuoteVersion,ieProcessSchema,latestReleasedIeVersion,publicIeQuote,type IeCatalog,type IeQuote,type IeQuoteFields,type IeQuoteRevision,type IeTooling} from './ie-quotes';
 
 const id=z.string().trim().min(1).max(120),version=z.number().int().positive(),change=z.object({id,version}).strict();
@@ -173,7 +173,14 @@ export async function previewIeDraft(req:Request,s:State,m:Member,input:unknown)
 }
 function publicTooling(t:IeTooling){const {id,version,customerAccountId,name,reference,chargeStatus,evidence,updatedAt,updatedBy}=t;return {id,version,customerAccountId,name,reference,chargeStatus,evidence,updatedAt,updatedBy};}
 
+export function requireIeDesk(s:State,m:Member){
+ if(!canEnterIeDesk(s,m))throw new AppError('未授权',403);
+ return m;
+}
+
 export async function ieQuoteGet(action:string,url:URL,s:State,m:Member,req?:Request):Promise<Response|null>{
+ // 已发布的业务交接、原件与客户审批通知继续分别检查客户、版本和收件人。
+ if(action.startsWith('ie-')&&!['ie-quote-handoffs','ie-quote-handoff','ie-quote-export','ie-quote-attachment','ie-quote-notification-preview','ie-quote-notification-history'].includes(action))requireIeDesk(s,m);
  const supplierEvidence=await ieSupplierEvidenceGet(action,url,s,m);if(supplierEvidence)return supplierEvidence;
  const priceImport=await iePriceImportGet(action,url,s,m,req);if(priceImport)return priceImport;
  const handoff=ieHandoffGet(action,url,s,m);if(handoff)return handoff;
@@ -204,6 +211,7 @@ export async function ieQuoteGet(action:string,url:URL,s:State,m:Member,req?:Req
  });
 }
 export async function ieQuotePost(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
+ if(action.startsWith('ie-')&&!['ie-quote-handoff-accept','ie-quote-notification-push'].includes(action))requireIeDesk(s,m);
  const supplierEvidence=await ieSupplierEvidencePost(action,req,s,m);if(supplierEvidence)return supplierEvidence;
  const priceImport=await iePriceImportPost(action,req,s,m);if(priceImport)return priceImport;
  const handoff=await ieHandoffPost(action,req,s,m);if(handoff)return handoff;
@@ -272,7 +280,7 @@ async function savePolicy(req:Request,s:State,m:Member){
  const ids=[input.engineerMemberId,input.reviewerMemberId,input.finalApproverMemberId];if(new Set(ids).size!==3)throw new AppError('工程主管、生产副总、总经理必须绑定三位不同成员。');
  if(ids.some(id=>!all(s,'member').some(v=>v.id===id&&v.active&&v.role!=='supplier')))throw new AppError('只能绑定有效的内部成员。');
  if(all(s,'ie_quote').some(q=>q.status==='submitted'))throw new AppError('存在待复核工程报价，请先完成或退回后再调整绑定，避免改变审批责任。',409);
- const p:IeQuotePolicy={...before,...input,id:before?.id||newId('ie_quote_policy'),kind:'ie_quote_policy',version:input.version+1,updatedAt:now(),updatedBy:m.name};
+ const p:IeQuotePolicy={...before,...input,deskMemberIds:before?ieDeskMembers(before):[input.engineerMemberId],id:before?.id||newId('ie_quote_policy'),kind:'ie_quote_policy',version:input.version+1,updatedAt:now(),updatedBy:m.name};
  const records=[p,audit(m,p,before,'绑定工程报价角色','IE 工程报价',p),...await adminPolicyReceipt(m,'ie-quote-policy',envelope.token,input,p)];await commit(s.revision,records);return json({ok:true,policy:publicIePolicy(mergeState(s,records),m)});
 }
 async function saveTooling(req:Request,s:State,m:Member){

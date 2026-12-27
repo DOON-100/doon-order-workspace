@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
+export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  const at='2026-10-01T00:00:00.000Z';
  const actor=(name,role='production',displayName=name)=>{const key='ie_test_'+name;const m={id:key,kind:'member',userId:key,email:key+'@test.invalid',name:displayName,role,customers:[],active:true,createdAt:at};rawInsert(m);return {m,user:{userId:m.userId,email:m.email,displayName:m.name,fullName:m.name}};};
  const engineer=actor('synthetic-engineer'),reviewer=actor('synthetic-reviewer'),manager=actor('synthetic-manager'),intruder=actor('synthetic-other'),sameName=actor('synthetic-same-name','production','synthetic-engineer');
@@ -12,6 +12,11 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  assert.equal((await call('ie-quote-policy',binding,intruder.user)).status,403);
  assert.equal((await call('ie-quote-policy',{...binding,reviewerMemberId:engineer.m.id})).status,400);
  p=(await ok('ie-quote-policy',binding)).policy;
+ const policy=rawRecords().find(r=>r.kind==='ie_quote_policy');
+ assert.deepEqual(policy.deskMemberIds,[engineer.m.id]);
+ for(const person of [reviewer,manager])assert.equal((await call('ie-quotes',undefined,person.user)).status,403);
+ // 分别验收入口限制和已获准进入的复核、终审账号的业务操作。
+ rawUpdate({...policy,deskMemberIds:[engineer.m.id,reviewer.m.id,manager.m.id]});
  assert.equal((await call('ie-quotes',undefined,sameName.user)).status,403);
  const list=await ok('ie-quotes',undefined,engineer.user);assert.equal(list.capabilities.canCreate,true);assert.deepEqual(list.policy.members,[]);
  assert.equal((await ok('ie-quotes')).capabilities.canCreate,true);
@@ -203,7 +208,12 @@ export async function testIeQuotes({ok,call,pass,rawRecords,rawInsert}){
  if(access){const member=rawRecords().find(r=>r.kind==='member'&&r.active&&r.userId&&access.memberIds.includes(r.id)&&r.role!=='admin');if(member){
   const owned={...a,id:'ie_test_sales_customer',customer:'IE 业务范围合成客户',customerCode:'IE-SALES-TEST',quoteMemberIds:[member.id],salesMemberIds:[member.id],serviceMemberIds:[]};rawInsert(owned);
   const mine=(await ok('ie-quote-save',{...draft,customerAccountId:owned.id,quoteNo:'IE-SALES-READ'},engineer.user)).quote;
-  const user={userId:member.userId,email:member.email,displayName:member.name,fullName:member.name},view=await ok('ie-quotes',undefined,user);
+  const user={userId:member.userId,email:member.email,displayName:member.name,fullName:member.name};
+  assert.equal((await call('ie-quotes',undefined,user)).status,403);
+  assert.equal((await call(`ie-quote-export?id=${mine.id}&version=${mine.version}`,undefined,user)).status,403);
+  const accessPolicy=rawRecords().find(r=>r.kind==='ie_quote_policy');
+  rawUpdate({...accessPolicy,deskMemberIds:[...accessPolicy.deskMemberIds,member.id]});
+  const view=await ok('ie-quotes',undefined,user);
   assert(view.quotes.some(row=>row.id===mine.id&&row.lines[0].materials[0].basePrice===2.5));assert(!view.quotes.some(row=>row.id===q.id));assert.equal((await call('ie-quote?id='+q.id,undefined,user)).status,403);assert.equal((await call('ie-quote-save',draft,user)).status,403);
   assert.equal((await call('ie-quote-preview',draft,user)).status,403);
   assert.equal((await call('ie-quote-preview',fields(mine),user)).status,403);
@@ -234,5 +244,6 @@ if(process.argv[1]&&new URL(import.meta.url).pathname.toLowerCase().endsWith(pro
   }catch(e){return Response.json({error:e.message},{status:e.status||500});}
  };
  const ok=async(...args)=>{const r=await call(...args),b=await r.json();assert.equal(r.status,200,JSON.stringify(b));return b;};
- await testIeQuotes({ok,call,pass:console.log,rawRecords,rawInsert});console.log('IE synthetic API checks passed.');
+ const rawUpdate=record=>{globalThis.__ieTestState.records[globalThis.__ieTestState.records.findIndex(r=>r.id===record.id)]=structuredClone(record);};
+ await testIeQuotes({ok,call,pass:console.log,rawRecords,rawInsert,rawUpdate});console.log('IE synthetic API checks passed.');
 }

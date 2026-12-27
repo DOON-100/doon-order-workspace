@@ -128,14 +128,17 @@ const {testKingdeeSync}=await import('./kingdee-sync-cases.mjs');await testKingd
 const {testCollaborationFixes}=await import('./collaboration-fixes.mjs');await testCollaborationFixes({ok,call,state,original,admin,clerk,sales,pass,preview});
 const {testFactoryOrderTable}=await import('./factory-order-table.mjs');await testFactoryOrderTable({ok,call,state,pass,admin,clerk});
 const {testCustomerQuotes}=await import('./cases/quotes/customer-quote-cases.mjs');await testCustomerQuotes({ok,call,state,admin,clerk,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
-const {testIeQuotes}=await import('./ie-quote-cases.mjs');await testIeQuotes({ok,call,state,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
-const {testIePriceImports}=await import('./ie-price-import-cases.mjs');await testIePriceImports({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
 const ieHarness={ok,call,state,pass,files,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record)),rawUpdate:record=>db.prepare('UPDATE records SET data=? WHERE id=? AND kind=?').run(JSON.stringify(record),record.id,record.kind)};
+const {testIeQuotes}=await import('./ie-quote-cases.mjs');await testIeQuotes(ieHarness);
+const {testIePriceImports}=await import('./ie-price-import-cases.mjs');await testIePriceImports({ok,call,pass,rawRecords:()=>db.prepare('SELECT data FROM records ORDER BY rowid').all().map(r=>JSON.parse(r.data)),rawInsert:record=>db.prepare('INSERT INTO records (id,kind,data) VALUES (?,?,?)').run(record.id,record.kind,JSON.stringify(record))});
+
 const {testIeToolingChargeSources}=await import('./ie-quote-cases.mjs');await testIeToolingChargeSources(ieHarness);
 await import('./ie-supplier-lookup.mjs');
 const {testIeQuoteSources}=await import('./cases/quotes/ie-quote-source-cases.mjs');await testIeQuoteSources(ieHarness);
 const {testSrm}=await import('./cases/quotes/srm-cases.mjs');await testSrm(ieHarness);
 execFileSync(process.execPath,['tests/customer-rfq-history.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/ie-desk-access.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/ie-desk-entry.mjs'],{stdio:'inherit',windowsHide:true});
 const {testIeSourceProcesses}=await import('./cases/quotes/ie-source-process-cases.mjs');await testIeSourceProcesses(ieHarness);
 const {testIeSourceRfq}=await import('./cases/quotes/ie-source-rfq-cases.mjs');await testIeSourceRfq(ieHarness);
 const {testIeProductionBom}=await import('./cases/quotes/ie-production-bom-cases.mjs');await testIeProductionBom(ieHarness);

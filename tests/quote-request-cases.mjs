@@ -9,7 +9,8 @@ export async function testQuoteRequests({api,identity,admin,rawRecords,rawInsert
  const team={id:id('team'),kind:'customer_project_team',name:'Synthetic RFQ team',active:true,customerIds:[account.id],leaderIds:[],salesMemberIds:[sales.id],serviceMemberIds:[]};
  for(const r of [sales,other,engineer,reviewer,manager,sameName,viewer,programmer,finance,readonly,account,accountB,team,{id:id('readonly_grant'),kind:'ar_access_grant',active:true,memberId:readonly.id,readOnly:true}])rawInsert(r);
  const oldPolicy=rawRecords().find(r=>r.kind==='ie_quote_policy'),oldAccess=rawRecords().find(r=>r.kind==='customer_quote_access');assert(oldPolicy&&oldAccess,'IE fixtures must run before quotation request cases');
- const policy={...oldPolicy,engineerMemberId:engineer.id,reviewerMemberId:reviewer.id,finalApproverMemberId:manager.id},access={...oldAccess,memberIds:[...new Set([...oldAccess.memberIds,sales.id,other.id,viewer.id,programmer.id,finance.id])]};
+ const policy={...oldPolicy,engineerMemberId:engineer.id,reviewerMemberId:reviewer.id,finalApproverMemberId:manager.id,deskMemberIds:[engineer.id,reviewer.id]};
+ const access={...oldAccess,memberIds:[...new Set([...oldAccess.memberIds,sales.id,other.id,viewer.id,programmer.id,finance.id])]};
  rawUpdate(policy);rawUpdate(access);
  const asUser=m=>m?.kind==='member'?{userId:m.userId,email:m.email,displayName:m.name,fullName:m.name}:m;
  const request=(action,body,who=sales,teamId='')=>identity.run(asUser(who),()=>api[body===undefined?'GET':'POST'](new Request('https://orders.test/api/workspace/'+action,{method:body===undefined?'GET':'POST',headers:{...(body instanceof FormData?{}:{'Content-Type':'application/json'}),...(teamId?{'X-Workspace-Team':teamId}:{})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)}),{params:Promise.resolve({action:action.split('?')[0]})}));

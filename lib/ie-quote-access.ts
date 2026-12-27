@@ -1,8 +1,8 @@
 import {z} from 'zod';
-import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
+import {recordOfKind,all,personnelTypeOf,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount} from './customer-quote-access';
 
-export type IeQuotePolicy=Entity & {kind:'ie_quote_policy';version:number;engineerMemberId:string;reviewerMemberId:string;finalApproverMemberId:string;updatedAt:string;updatedBy:string};
+export type IeQuotePolicy=Entity & {kind:'ie_quote_policy';version:number;engineerMemberId:string;reviewerMemberId:string;finalApproverMemberId:string;deskMemberIds?:string[];updatedAt:string;updatedBy:string};
 export const iePolicyInput=z.object({version:z.number().int().nonnegative(),engineerMemberId:z.string().trim().min(1).max(120),reviewerMemberId:z.string().trim().min(1).max(120),finalApproverMemberId:z.string().trim().min(1).max(120)}).strict();
 export function ieQuotePolicy(s:State):IeQuotePolicy|null{
  const rows=all(s,'ie_quote_policy');if(rows.length!==1)return null;
@@ -14,6 +14,18 @@ export function iePolicyMember(s:State,role:'engineer'|'reviewer'|'finalApprover
  const policy=ieQuotePolicy(s),id=policy?.[`${role}MemberId`];return all(s,'member').find(m=>m.id===id&&m.active&&m.role!=='supplier') as Member|undefined;
 }
 export const canConfigureIeQuotes=(m:Member)=>m.active&&m.role==='admin';
+// 旧策略以原主填人的稳定成员 ID 初始化。普通角色调整保留原名单，不让准入随岗位移交。
+export function ieDeskMembers(policy:IeQuotePolicy):string[]{
+ const ids=policy.deskMemberIds;
+ if(ids===undefined)return [policy.engineerMemberId];
+ return Array.isArray(ids)&&ids.every(id=>typeof id==='string'&&id.trim()===id&&id.length>0)?ids:[];
+}
+export function canEnterIeDesk(s:State,m:Member){
+ if(!m.active||personnelTypeOf(m)!=='internal'||m.role==='supplier')return false;
+ if(canConfigureIeQuotes(m))return true;
+ const policy=ieQuotePolicy(s);
+ return !!policy&&ieDeskMembers(policy).includes(m.id);
+}
 export function isIeEngineeringMember(s:State,m:Member){return !!m.active&&!!ieQuotePolicy(s)&&[iePolicyMember(s,'engineer')?.id,iePolicyMember(s,'reviewer')?.id].includes(m.id);}
 export function canFillIeQuote(s:State,m:Member){return !!m.active&&!!ieQuotePolicy(s)&&(canConfigureIeQuotes(m)||isIeEngineeringMember(s,m)||iePolicyMember(s,'finalApprover')?.id===m.id);}
 export function isIeApprover(s:State,m:Member){return !!m.active&&[iePolicyMember(s,'reviewer')?.id,iePolicyMember(s,'finalApprover')?.id].includes(m.id);}

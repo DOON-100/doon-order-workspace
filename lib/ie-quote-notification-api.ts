@@ -1,3 +1,4 @@
+import {canEnterIeDesk} from './ie-quote-access';
 import {z} from 'zod';
 import {env} from 'cloudflare:workers';
 import {recordOfKind,all,newId,now,type Member,type State} from './domain';
@@ -17,6 +18,7 @@ export const ieNotificationPushInput=z.object({target:z.enum(['engineering','sal
 const configuredTransport=():IeNotificationTransport|null=>{const transport=(env as unknown as {IE_MAIL?:IeNotificationTransport}).IE_MAIL;return transport&&typeof transport.send==='function'?transport:null;};
 async function prepareNotification(s:State,m:Member,quoteId:string,quoteVersion:number,transport:IeNotificationTransport|null,target:'engineering'|'sales_approval'='engineering'){
  let attachment:Awaited<ReturnType<typeof buildIeQuoteWorkbookAttachment>>|null=null,problem='',salesProblem='';
+ if(target==='engineering'&&!canEnterIeDesk(s,m))throw new AppError('未授权',403);
  const sales=target==='sales_approval'?recordOfKind(s,'customer_quote',quoteId) as CustomerQuote|undefined:undefined;
  if(target==='sales_approval'&&(!sales||!canReadCustomerQuote(s,m,sales)))return {preview:null,attachment:null};
  if(sales&&sales.version!==quoteVersion)throw new AppError('客户报价已有新版本，请刷新并重新预览审批邮件。',409);

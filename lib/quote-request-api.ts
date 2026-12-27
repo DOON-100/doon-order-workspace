@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {recordOfKind,all,indexReadState,newId,now,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {actor,AppError,audit,bucket,commit,database,json,snapshot} from './store';
 import {businessTeamData,businessTeamHeader,filterBusinessTeamRows,ungroupedBusinessTeam} from './business-team-scope';
-import {canReadIeQuote,iePolicyMember,ieQuotePolicy} from './ie-quote-access';
+import {canEnterIeDesk,canReadIeQuote,iePolicyMember,ieQuotePolicy} from './ie-quote-access';
 import {latestIeMaterialNameCatalog,materialPartChecklist} from './ie-material-names';
 import {buildIeQuotePersistenceRecords} from './ie-quote-api';
 import {calculateIeQuote,currentIeQuote,ieQuoteInput,type IeQuote} from './ie-quotes';
@@ -35,7 +35,7 @@ type TaskRecord=Omit<QuoteRequestTask,keyof ReturnType<typeof quoteRequestProgre
 
 export async function quoteRequestTasks(s:State,m:Member){
  internal(m);
- if(iePolicyMember(s,'engineer')?.id!==m.id)return json({requests:[]});
+ if(!canEnterIeDesk(s,m)||iePolicyMember(s,'engineer')?.id!==m.id)return json({requests:[]});
  // 本人待办跨工作组。CROSS JOIN 让 SQLite 从单据引用的附件 ID 出发查主键，避免逐单扫描所有附件。
  const {results}=await database().prepare(`
   SELECT r.id, json_extract(r.data,'$.version') version, json_extract(r.data,'$.requestNo') requestNo,
