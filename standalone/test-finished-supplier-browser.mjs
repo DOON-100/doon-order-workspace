@@ -99,6 +99,54 @@ try{
  const baselineConfirmation=company.waitForResponse(r=>r.url().endsWith('/finished-supplier-baseline-confirm')&&r.request().method()==='POST');await panel.getByRole('button',{name:'确认完整期初并开放数量协作',exact:true}).click();const baselineConfirmed=await baselineConfirmation;assert.equal(baselineConfirmed.status(),200,JSON.stringify(await baselineConfirmed.json()));await panel.getByRole('heading',{name:'公司登记',exact:true}).waitFor();
  records=await api('workspace/finished-supplier-data');const confirmedMeiluo=records.tasks.find(t=>t.id===pendingMain.id);assert.equal(confirmedMeiluo.baselineStatus,'confirmed');assert.equal(confirmedMeiluo.stocked,0);assert.equal(confirmedMeiluo.remaining,80);assert(!confirmedMeiluo.acceptedAt);assert.equal(confirmedMeiluo.promisedDate,'');assert.equal(records.shipments.find(s=>s.taskId===pendingMain.id).quantity,2);
  assert.equal(await panel.getByText('手机填报入口').count(),0);
+ const primary=await browser.newPage();
+ primary.on('pageerror',e=>errors.push(e.message));
+ let passwordPosts=0;
+ primary.on('request',request=>{
+  if(request.method()==='POST'&&request.url()===origin+'/api/auth/password')passwordPosts++;
+ });
+ const loginName=primary.getByLabel('登录账号',{exact:true});
+ const loginPassword=primary.getByLabel('登录密码',{exact:true});
+ const changeHeading=primary.getByRole('heading',{name:'设置个人密码',exact:true});
+ async function loginPrimary(){
+  await loginName.fill('jinbo_primary');
+  await loginPassword.fill(firstPassword);
+  await primary.getByRole('button',{name:'登录',exact:true}).click();
+  await changeHeading.waitFor();
+ }
+ async function fillChangeForm(){
+  await primary.getByLabel('当前密码',{exact:true}).fill(firstPassword);
+  await primary.getByLabel('新密码',{exact:true}).fill(personal);
+  await primary.getByLabel('确认新密码',{exact:true}).fill(personal);
+ }
+ await primary.goto(origin+'/login');
+ await loginPrimary();
+ await primary.reload();
+ await changeHeading.waitFor();
+ await primary.getByText('jinbo_primary',{exact:true}).waitFor();
+ assert.equal((await primary.request.get(origin+'/api/workspace/srm-data')).status(),403);
+ const switchAccount=primary.getByRole('button',{name:'退出并切换账号',exact:true});
+ await primary.route('**/api/auth/logout',route=>route.fulfill({status:503,json:{error:'退出暂不可用'}}),{times:1});
+ await switchAccount.click();
+ await primary.getByRole('alert').filter({hasText:'退出失败'}).waitFor();
+ await fillChangeForm();
+ await switchAccount.press('Enter');
+ await loginName.waitFor();
+ assert.equal(new URL(primary.url()).pathname,'/login');
+ assert.equal(await loginName.inputValue(),'');
+ assert.equal(await loginPassword.inputValue(),'');
+ assert.equal(passwordPosts,0);
+ assert.equal((await (await primary.request.get(origin+'/api/auth/session')).json()).user,null);
+ await loginPrimary();
+ for(const name of ['当前密码','新密码','确认新密码'])assert.equal(await primary.getByLabel(name,{exact:true}).inputValue(),'');
+ await fillChangeForm();
+ await primary.getByRole('button',{name:'保存密码并进入',exact:true}).click();
+ await primary.getByRole('complementary',{name:'供应商协作导航'}).waitFor();
+ assert.equal(new URL(primary.url()).pathname,'/srm');
+ assert.equal(passwordPosts,1);
+ assert.equal((await primary.request.get(origin+'/api/workspace/srm-data')).status(),200);
+ await primary.close();
+ pass('首次改密刷新后显示登录账号，切换账号清空表单并退出会话，再次登录仍须改密后进入 SRM。');
  const mobile=await browser.newContext({viewport:{width:390,height:844}});await useCookie(mobile,backup.cookie);
  const page=await mobile.newPage();page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+'/finished-outsourcing');
  await page.getByRole('navigation',{name:'供应商协作导航'}).or(page.getByRole('complementary',{name:'供应商协作导航'})).first().waitFor({state:'attached'});
