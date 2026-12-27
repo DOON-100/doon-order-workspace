@@ -23,17 +23,17 @@ function authorized({teamId,customerId,draft}:Pick<PageForm,'teamId'|'customerId
 // 只投影表单字段。草稿箱的存储键、历史订单、原图和同步凭据不属于页面快照。
 function pageForm(form:PageForm):PageForm{
   const {id,teamId,customerId,draft,status,savedAt,choosing,remoteId,version,previousId,sourceId,rowIds}=form
-  const {order,lines,note,pColumns,autoLensColumns,zhOverrides,enOverrides,layoutReady}=draft
+  const {order,lines,note,optionalColumns,pColumns,autoLensColumns,zhOverrides,enOverrides,layoutReady}=draft
   if(!customerId&&!teamId)return {
     id:'',teamId,customerId:'',status:'empty',
-    draft:{order:newOrder(),lines:[newLine()],pColumns:[],zhOverrides:{},layoutReady:false}
+    draft:{order:newOrder(),lines:[newLine()],optionalColumns:[],pColumns:[],zhOverrides:{},layoutReady:false}
   }
   return {
     id,teamId,status,savedAt,choosing,customerId,
     ...customerId?{remoteId,version,previousId,sourceId,rowIds:rowIds?.length===lines.length?rowIds:undefined}:{},
     draft:{
       order:customerId?order:{...order,customer:'',salesperson:''},
-      pColumns,autoLensColumns,zhOverrides,enOverrides,layoutReady,
+      optionalColumns,pColumns,autoLensColumns,zhOverrides,enOverrides,layoutReady,
       lines:lines.map(line=>line.image?{...line,image:'[image]'}:line),
       note:note&&{text:note.text,images:note.images.map(()=>'[image]')}
     }

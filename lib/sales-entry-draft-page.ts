@@ -74,7 +74,7 @@ function normalizeCurrent(form:PageForm,pageTeam:string):PageForm {
     draft.note?.text || draft.note?.images.length || !draft.lines.every(isBlankLine) ||
     form.remoteId || form.previousId || form.sourceId) throw denied()
   return {id:'',teamId:'',customerId:'',status:'empty',
-    draft:{order:newOrder(),lines:[newLine()],pColumns:[],zhOverrides:{},layoutReady:false}}
+    draft:{order:newOrder(),lines:[newLine()],optionalColumns:[],pColumns:[],zhOverrides:{},layoutReady:false}}
 }
 
 export function reportEntryPage(input:SalesEntryPageInput,bytes:number,m:Member,scope:SalesEntryScope):SalesEntryPageAck {

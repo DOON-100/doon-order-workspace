@@ -32,7 +32,8 @@ export function registerSalesEntry(sales: Command, foundation: () => FoundationS
       command.action(async options => result(name, await foundation().salesEntry().list(options)));
     } else if (action === 'edit-preview' || action === 'edit-apply' || action === 'fill-preview' || action === 'fill-apply') {
       const fill = action.startsWith('fill-');
-      command.requiredOption('--input <file>', fill ? '含 customerId、id 和 operations 的 JSON 文件，customerPo 可省略，图片 file 相对于此文件' : '含 id 和 operations 的 JSON 文件，图片 file 相对于此文件')
+      command.requiredOption('--input <file>', (fill ? '含 customerId、id 和 operations 的 JSON 文件，customerPo 可省略' : '含 id 和 operations 的 JSON 文件') +
+        '，可传 optionalColumns 调整表头，图片 file 相对于此文件')
         .requiredOption('--version <number>', fill ? '继续填写用对应草稿的当前版本，新建用 0' : '正在编辑的草稿版本');
       if (action.endsWith('-apply')) command.requiredOption('--preview-hash <sha256>', '原预览返回的 previewHash')
         .requiredOption('--request-id <uuid>', '本次提交的幂等 UUID');
@@ -43,7 +44,7 @@ export function registerSalesEntry(sales: Command, foundation: () => FoundationS
       if (action === 'empty-cells') command.option('--sheet <sheet>', 'header、lines 或 note');
       if (action === 'empty-cells' || action === 'cell-get')
         command.option('--field <field>', '字段名或工艺代码').option('--channel <channel>', '工艺原文 source 或人工改译 zh、en');
-      if (action === 'cell-get') command.option('--path <path>', '例如 header.customerPo、lines.<rowId>.P10.zh 或 note.images.1')
+      if (action === 'cell-get') command.option('--path <path>', '例如 header.customerPo、optionalColumns.sku、lines.<rowId>.P10.zh 或 note.images.1')
         .option('--row <number>', '明细行号，从 1 开始').option('--row-id <id>', '明细稳定行 ID')
         .option('--output <file>', '仅图片格，下载到新文件');
       command.action(async (id, options) => result(name, await foundation().salesEntry().read(action, id, options)));

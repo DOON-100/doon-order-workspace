@@ -1,6 +1,7 @@
 import {
-  analyze, inactiveLensColor, isSampleOrder, isUrgentDelivery, lensPartFor, lensTypeFor,
-  newLine, salesPoIssue, salesPoPrefix, syncUrgentNote, type SalesDraft
+  analyze, hasHiddenOptionalValues, inactiveLensColor, isSampleOrder, isUrgentDelivery, lensPartFor, lensTypeFor,
+  newLine, optionalColumnFields, optionalLensMaterials, salesPoIssue, salesPoPrefix, selectedOptionalColumns,
+  syncUrgentNote, type OptionalColumn, type SalesDraft
 } from './sales-order-entry'
 import {draftSchema, isSalesEntryImageOperation, salesEntryMaxRows, type SalesEntryDraftDetail, type SalesEntryDraftOperation} from './sales-order-entry-contract'
 import {writableHeaderFields as headerFields, writableLineFields as lineFields} from './sales-entry-draft-rules'
@@ -22,6 +23,7 @@ function cellValues({draft,rowIds}:DraftContent) {
   for (const [name,value] of Object.entries(draft.order)) {
     if (headerFields.has(name)||name==='customer') values.set('header.'+name,value as Value)
   }
+  for (const field of selectedOptionalColumns(draft)) values.set('optionalColumns.'+field,true)
   values.set('note.text',draft.note?.text??'')
   draft.note?.images.forEach((image,i)=>values.set('note.images.'+(i+1),image))
   draft.lines.forEach((line,i)=>{
@@ -72,11 +74,11 @@ export async function projectCells(detail:SalesEntryDraftDetail,cellMeta:CellMet
   for (const [i,image] of (draft.note?.images??[]).entries()) {
     imageHashes['note.images.'+(i+1)]=(await imageInfo(image)).sha256
   }
-  return {...detail,digest,cellMeta,imageHashes,columns:pOptions,issues:report.issues,
-    computed:report.resolved.map(({sourceRow,sourceAmount,productionQty,lossQty})=>({
-      rowId:rowIds[sourceRow],sourceAmount,productionQty,lossQty
+  return {...detail,digest,cellMeta,imageHashes,columns:pOptions,optionalLensMaterials,issues:report.issues,
+    computed:report.resolved.map(({sourceRow,sourceAmount,productionQty,lossQty,lensType})=>({
+      rowId:rowIds[sourceRow],sourceAmount,productionQty,lossQty,lensType
     })),
-    draft:{...draft,lines:draft.lines.map(line=>({...line,image:mask(line.image)})),
+    draft:{...draft,optionalColumns:report.optionalColumns,lines:draft.lines.map(line=>({...line,image:mask(line.image)})),
       note:draft.note&&{...draft.note,images:draft.note.images.map(mask)}}}
 }
 
@@ -163,13 +165,16 @@ export async function newRowId(id:string,version:number,alias:string) {
 
 type Edit = {index:number;key:string}
 type CellChange = Edit & {before:Value;after:Value;beforeSha256?:string;sha256?:string;bytes?:number}
-export async function editDraftCells(detail:SalesEntryDraftDetail,operations:SalesEntryDraftOperation[],
+type DraftEdit = {operations:SalesEntryDraftOperation[];optionalColumns?:OptionalColumn[];fill:boolean}
+export async function editDraftCells(detail:SalesEntryDraftDetail,{operations,optionalColumns,fill}:DraftEdit,
   processed?:(count:number,changed:number,skipped:number)=>void) {
   const {draft:before,previous}=detail
   const draft=structuredClone(before),rowIds=detail.rowIds.slice()
   const positions=new Map(rowIds.map((id,i)=>[id,i]))
   const rows=new Set<number>(),explicit=new Set<string>(),seen=new Set<string>()
   const changes:CellChange[]=[],skipped:Edit[]=[]
+  const previousOptionalColumns=selectedOptionalColumns(before)
+  const writtenFields=new Set<string>()
   let fixedPoYear=detail.fixedPoYear
   for (const alias of new Set(operations.map(o=>o.rowId).filter((r):r is string=>!!r?.startsWith('new:')))) {
     if (draft.lines.length>=salesEntryMaxRows) throw new AppError('单张订单最多 '+salesEntryMaxRows+' 行。')
@@ -207,11 +212,12 @@ export async function editDraftCells(detail:SalesEntryDraftDetail,operations:Sal
       fixedPoYear=draft.order.billDate.slice(0,4)
     }
     setCell(draft,op,row,after)
+    if (op.sheet==='lines' && after) writtenFields.add(op.field)
     // 图片正文只写入草稿对象，预览、回执和通知仅使用占位符及原图摘要。
     changes.push(image?{index,key,before:prior?'[image]':'',after:after?'[image]':'',beforeSha256,...uploaded}
       :{index,key,before:prior,after})
   }
-  processed?.(operations.length,changes.length,skipped.length)
+  if (operations.length) processed?.(operations.length,changes.length,skipped.length)
   if (operations.some(o=>o.rowId?.startsWith('new:')&&o.op==='clear'))
     throw new AppError('新增行不能用于清空操作。')
   for (const [i,id] of rowIds.entries()) {
@@ -224,8 +230,16 @@ export async function editDraftCells(detail:SalesEntryDraftDetail,operations:Sal
       draft.autoLensColumns=[...draft.autoLensColumns??[],code]
     }
   }
-  if (detail.choosing && draft.pColumns.length!==before.pColumns.length)
+  // 按整批修改后的值判断，允许核对并清空最后一格后在同一批取消表头。
+  const selected=optionalColumnFields.filter(field=>writtenFields.has(field) || optionalColumns?.includes(field) ||
+    (fill || !optionalColumns) && previousOptionalColumns.includes(field))
+  const columnsChanged=selected.join()!==previousOptionalColumns.join()
+  const {choosing}=detail
+  if (choosing && (draft.pColumns.length!==before.pColumns.length || columnsChanged ||
+    before.optionalColumns && selected.some(field=>writtenFields.has(field) && !choosing.includes(field))))
     throw new AppError('网页有未确认的表头调整，请先核对表头。',409)
+  if (columnsChanged) draft.optionalColumns=selected
+  if (hasHiddenOptionalValues(draft)) throw new AppError('不能取消有内容的基础列，请核对并清空该列后再调整表头。')
   verifyTranslations(before,draft,rows,explicit,rowIds)
   const {order}=draft
   if (previous?.status==='approved' && (order.billDate.slice(0,4)!==previous.billDate.slice(0,4) ||
@@ -262,5 +276,5 @@ export async function editDraftCells(detail:SalesEntryDraftDetail,operations:Sal
       issue.field==='deliveryDate'&&explicit.has('header.urgent')) throw new AppError(issue.text)
   }
   const content:DraftContent={draft:parsed.data,rowIds,previous,source:detail.source,choosing:detail.choosing,fixedPoYear}
-  return {content,changes,protected:skipped,report}
+  return {content,changes,protected:skipped,report,previousOptionalColumns,columnsChanged}
 }

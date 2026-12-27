@@ -1,6 +1,7 @@
 import {
-  currentSalesFormatVersion, customerGrades, lensTypes, materials, newLine, newOrder, orderNoteImageLimit, orderNoteTextLimit,
-  orderTypes, qualityGrades, styleCodes, transactionTypes, unitTypes, type SalesLine, type SalesOrder
+  currentSalesFormatVersion, customerGrades, lensTypes, materials, newLine, newOrder, optionalColumnDefinitions,
+  optionalLensMaterials, orderNoteImageLimit, orderNoteTextLimit, orderTypes, qualityGrades, selectedOptionalColumns,
+  styleCodes, transactionTypes, unitTypes, type SalesLine, type SalesOrder
 } from './sales-order-entry'
 import {draftSchema, salesEntryMaxOperations, salesEntryMaxRows} from './sales-order-entry-contract'
 import {pOptions} from './sales-order-translate'
@@ -33,13 +34,14 @@ const header=[
   {...text,field:'deliveryDate',label:'默认要求交期',...delivery},
   {...flag,field:'urgent',label:'整单加急',rule:'会联动整单备注，已有备注受原值保护。'}
 ] satisfies {field:keyof SalesOrder;[key:string]:unknown}[]
+const optionalFields=optionalColumnDefinitions.map(({field,zh,en})=>({...text,field,label:zh,en}))
 const line=[
   {field:'image',label:'产品图',type:'image',writable:true,requiredForApproval:false},
   {...required,field:'drawing',label:'图纸号'},
-  {...text,field:'model',label:'客款号'},
+  ...optionalFields,
   {...required,field:'material',label:'基材',choices:materials},
-  {...required,field:'lensType',label:'镜片类型',choices:labeled(lensTypes),
-    rule:'白片对应 P38，太阳片对应 P39。只填其中一列有效原文时可推断类型，不能填写另一类型的镜片色。'},
+  {...text,field:'lensType',label:'镜片类型',choices:labeled(lensTypes),optionalMaterials:optionalLensMaterials,
+    rule:'挂架基材（'+optionalLensMaterials.join('、')+'）可不填镜片，其他基材必填。白片对应 P38，太阳片对应 P39。只填其中一列有效原文时可推断类型，不能填写另一类型的镜片色。'},
   {...required,field:'color',label:'度昂色号'},
   {...required,field:'unit',label:'单位',choices:choices(unitTypes),default:row.unit},
   {...required,field:'quantity',label:'数量',format:'integer',min:1,max:1e9,rule:'含损耗生产数量也不能超过 10 亿。'},
@@ -60,6 +62,8 @@ export function salesEntryRules(teamId:string) {
       {...text,field:'text',label:'整单备注',maxLength:orderNoteTextLimit},
       {field:'images',label:'备注图片',type:'image[]',maxItems:orderNoteImageLimit,writable:true,requiredForApproval:false}
     ],
+    optionalColumns:{fields:optionalFields,default:[],legacyDefault:selectedOptionalColumns({}),
+      rule:'在输入顶层传字段名数组。新建默认全关，补填只增加列，编辑可调整整组。写入时自动启用对应列，有值的列须清空后再取消。仅调整列时传 operations 空数组。均为原文，不翻译。'},
     parts:pOptions,
     partCells:{sheet:'lines',fieldFrom:'parts.code',type:'string',maxLength:fields.lines.element.shape.pFields.valueSchema.maxLength,
       writable:true,channels:['source','zh','en'],defaultChannel:'source',lensCodes:{optical:'P38',sun:'P39'},
@@ -70,7 +74,7 @@ export function salesEntryRules(teamId:string) {
       file:'相对于输入 JSON 所在目录的图片文件，使用 file 代替 value。',
       fill:'产品图用 lines 的 image 和行 ID。备注图用 note 的 images.1 至 images.4，依次追加。已填图片自动跳过。',
       edit:'替换用 set 和 file，移除用 clear，均需在 expected 指定原图 SHA-256。备注图从最后一张开始移除。'},
-    limits:{maxRows:salesEntryMaxRows,maxOperations:salesEntryMaxOperations,minOperations:1,maxRequestBytes:32*1024*1024},
+    limits:{maxRows:salesEntryMaxRows,maxOperations:salesEntryMaxOperations,minOperations:0,maxRequestBytes:32*1024*1024},
     approval:{minNonEmptyLines:1,layoutReady:true,
       rule:'草稿可暂缺审核必填项。审核前确认表头，逐行检查非空明细及预览返回的 issues。无依据的内容留空，不能用 0 代替未知价格。'},
     lookup:{required:['customerId'],optional:['customerPo','po'],
@@ -79,6 +83,6 @@ export function salesEntryRules(teamId:string) {
       fill:{ops:['set'],excluded:['header.customerPo'],expectedAllowed:false,
         rule:'已存在的行和表头只补空值，保留已填内容，包括 0 和 false。同一格每批只能操作一次。'},
       edit:{ops:['set','clear'],rule:'改值或清空需传匹配的 expected，清空不传 value。仅在核实原值后使用。'},
-      apply:'先预览，核对 changes、protected 和 issues。提交使用同一输入、目标版本、预览哈希和唯一请求号。遇到未同步的人工编辑或版本冲突，重新读取并核对。'}
+      apply:'先预览，核对 previousOptionalColumns、optionalColumns、changes、protected 和 issues。提交使用同一输入、目标版本、预览哈希和唯一请求号。遇到未同步的人工编辑或版本冲突，重新读取并核对。'}
   }
 }

@@ -54,12 +54,14 @@ function batch(action: Action, data: Row) {
   if (data.skipped) warnings.push('保留已有内容 ' + data.skipped + ' 格，不得自动改用编辑覆盖。');
   if (data.issueCount) warnings.push('有 ' + data.issueCount + ' 项校验提示，请在审核前核对。');
   if (data.suggestedPo?.endsWith('-')) warnings.push('生产单号仅预填了前缀，审核前须补全。');
-  if (data.verified) return step('completed',data.changed ? '草稿已保存并回读核验。' : '草稿无改动，已回读核验。',[],{warnings});
-  if (!data.changed) return step('completed','预览未发现需要写入的变更，无需提交。',[],{warnings});
+  const modified = data.changed || data.columnsChanged;
+  if (data.verified) return step('completed',modified ? '草稿已保存并回读核验。' : '草稿无改动，已回读核验。',[],{warnings});
+  if (!modified) return step('completed','预览未发现需要写入的变更，无需提交。',[],{warnings});
+  if (data.columnsChanged) warnings.push('本次将调整可选表头，请核对 previousOptionalColumns 和 optionalColumns。');
   if (data.page?.nextOffset != null)
     return step('ready','请先查看后续变更，或通过 --output 查看完整预览。',[action],{warnings});
   const edit = action === 'edit-preview';
-  if (edit) warnings.push('仅可改动用户已明确授权的目标格和值。目标不明确时先询问，原值不符时停止。');
+  if (edit) warnings.push('仅可改动用户已明确授权的表头、目标格和值。目标不明确时先询问，原值不符时停止。');
   return step('ready','核对全部预览和授权范围后，使用相同输入、版本、预览摘要和唯一请求号提交。',
     [edit ? 'edit-apply' : 'fill-apply'],{warnings});
 }

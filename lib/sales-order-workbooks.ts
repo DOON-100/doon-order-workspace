@@ -1,4 +1,4 @@
-import {addSalesDays,analyze,salesDate,translateOrderNoteForEnglish,validSalesDate,type SalesDraft} from './sales-order-entry'
+import {addSalesDays,analyze,optionalColumnDefinitions,salesDate,translateOrderNoteForEnglish,validSalesDate,type SalesDraft} from './sales-order-entry'
 import {isTbc,pOptions,translate,translateToEnglish,unitNames,validEnTranslation,validZhTranslation,zhKey} from './sales-order-translate'
 import {baseGlossary} from './sales-order-glossary'
 import {KINGDEE_SALES_TEMPLATE_HEADERS} from './sales-order-kingdee-fields'
@@ -22,7 +22,7 @@ export function salesOrderNoteText(text:string,kind:SheetKind,report:Analysis) {
   return kind==='customer' && report.format.datedUrgency ? translateOrderNoteForEnglish(text) : text
 }
 
-function orderColumns({resolved,pColumns}:Analysis,english:boolean,legacy=false) {
+function orderColumns({resolved,pColumns,optionalColumns,format}:Analysis,english:boolean,legacy=false) {
   const fields:Field[] = []
   const hasPart = (code:string) => legacy || resolved.some(row=>!!row.pFields[code]?.trim())
   function column(key:ItemKey,zh:string,en:string,width:number) {
@@ -36,7 +36,13 @@ function orderColumns({resolved,pColumns}:Analysis,english:boolean,legacy=false)
   column('item','件号','Item',8)
   if (resolved.some(row=>row.image)) column('image','图片','Image',16.5)
   column('drawing','图纸号','Drawing No.',14)
-  if (legacy || !resolved.length || resolved.some(row=>!!row.model.trim())) column('model','客款号','Model Code',12)
+  if (format.version<4) {
+    if (legacy || !resolved.length || resolved.some(row=>!!row.model.trim())) column('model','客款号','Model Code',12)
+  } else {
+    for (const {field,zh,en,width} of optionalColumnDefinitions) {
+      if (optionalColumns.includes(field) && resolved.some(row=>row[field]?.trim())) column(field,zh,en,Math.ceil(width/7))
+    }
+  }
   if (pColumns.includes('P67')) part('P67')
   column('color','度昂色号','Doon Colour Code',11)
   column('material','材料代码','Base Material',11)
@@ -105,7 +111,7 @@ export function buildSalesOrderPreview(draft:SalesDraft,kind:SheetKind,glossary=
       if (key==='unit' && english) return unitNames[line.unit] || line.unit
       if (key==='requestedDelivery' && english && line.urgent) return line.requestedDelivery.replace(/^加急/,'URGENT')
       if (key==='requestedDelivery' && isTbc(line.requestedDelivery)) return english ? 'TBC' : '待复'
-      return line[key as ItemKey]
+      return line[key as ItemKey]??''
     })
   })
   return {columns,rows}

@@ -3,7 +3,7 @@ import {all, newId, now, recordOfKind, type Entity, type Member, type State} fro
 import {AppError, audit, bucket, commit, json} from './store'
 import {sha256Hex,sha256Json} from './sha256'
 import {markRevisionRollback,publishWithNewObjects} from './workspace-object-publication'
-import {analyze,newLine,newOrder} from './sales-order-entry'
+import {analyze,currentSalesFormatVersion,hasHiddenOptionalValues,newLine,newOrder} from './sales-order-entry'
 import {
   applyEntryEditsSchema,deleteEntryDraftSchema,previewEntryEditsSchema,saveEntryDraftSchema,
   applyEntryFillSchema,findEntryDraftSchema,previewEntryFillSchema,productionNumberKey,salesEntryNumberMatch,
@@ -133,7 +133,7 @@ async function initialDraft(scope:SalesEntryScope,input:FillInput):Promise<Sales
   const rows=input.operations.some(op=>op.sheet==='lines')?[]:[await newRowId(id,0,'blank')]
   return {id,teamId,customerId,customerPo,customer:order.customer,version:0,po:'',orderType:'',
     lineCount:0,totalQuantity:0,total:0,savedAt:'',origin:'cli',rowIds:rows,
-    draft:{order,lines:rows.map(()=>newLine()),pColumns:[],zhOverrides:{},layoutReady:true}}
+    draft:{order,lines:rows.map(()=>newLine()),optionalColumns:[],pColumns:[],zhOverrides:{},layoutReady:true}}
 }
 
 export async function readEntryDraft(action:string,params:URLSearchParams,s:State,m:Member,scope:SalesEntryScope,revalidateSession?:()=>boolean) {
@@ -232,6 +232,9 @@ function webContent(input:SaveInput,scope:SalesEntryScope,old?:Snapshot):DraftCo
   const rowIds=input.rowIds??input.draft.lines.map((_,i)=>old?.rowIds[i]??crypto.randomUUID())
   if (rowIds.length!==input.draft.lines.length || new Set(rowIds).size!==rowIds.length) throw new AppError('草稿行编号缺失或重复。')
   const draft=input.reuseImages&&old?restoredDraft(input,old):input.draft
+  if (!draft.optionalColumns && old?.draft.optionalColumns?.some(field=>field!=='model'))
+    throw new AppError('当前页面缺少已保存的基础表头，请刷新后重新读取草稿。',409)
+  if (hasHiddenOptionalValues(draft)) throw new AppError('未选的基础列仍有内容，请调整表头后核对。')
   if (new Set(draft.pColumns).size!==draft.pColumns.length) throw new AppError('工艺表头重复。')
   for (const key of [...Object.keys(draft.zhOverrides),...Object.keys(draft.enOverrides??{})]) {
     if (!rowIds[Number(key.split(':')[0])]) throw new AppError('草稿译文行不存在。')
@@ -246,13 +249,15 @@ function webContent(input:SaveInput,scope:SalesEntryScope,old?:Snapshot):DraftCo
 async function planEdits(m:Member,scope:SalesEntryScope,current:SalesEntryDraftDetail,digest:string,input:EditInput|FillInput,
   candidates:Awaited<ReturnType<typeof prepareFill>>,
   progress?:ReturnType<typeof beginDraftFill>) {
-  const {content,changes,protected:protectedCells,report}=await editDraftCells(current,input.operations,progress?.processed)
+  const {operations,optionalColumns}=input
+  const {content,changes,protected:protectedCells,report,previousOptionalColumns,columnsChanged}=
+    await editDraftCells(current,{operations,optionalColumns,fill:'customerPo' in input},progress?.processed)
   const {order}=content.draft
   const prior=current.draft.order
   const year=order.billDate.slice(0,4)
   const headerChanged=year!==prior.billDate.slice(0,4)||order.orderType!==prior.orderType
   let suggestedPo:string|undefined
-  if (changes.length && content.previous?.status!=='approved' && content.fixedPoYear===undefined &&
+  if ((changes.length || !current.version) && content.previous?.status!=='approved' && content.fixedPoYear===undefined &&
       (!order.po || headerChanged)) {
     suggestedPo=await scope.suggestPo(current.customerId,year,order.orderType)
     order.po=suggestedPo
@@ -261,11 +266,11 @@ async function planEdits(m:Member,scope:SalesEntryScope,current:SalesEntryDraftD
     id:input.id,version:input.version+1,token:input.id}
   checkWebSaveSize(webSave)
   const mode='customerPo' in input?(input.version===0?'create':'fill'):undefined
-  const previewHash=await sha256Json({rules:1,actorId:m.id,base:digest,teamId:input.teamId,
+  const previewHash=await sha256Json({rules:1,salesFormatVersion:currentSalesFormatVersion,actorId:m.id,base:digest,teamId:input.teamId,
     mode,...'customerPo' in input?{customerId:input.customerId,customerPo:input.customerPo,po:input.po}:{},
-    id:input.id,version:input.version,operations:input.operations,content,candidates})
+    id:input.id,version:input.version,operations,optionalColumns,content,candidates})
   const plan={teamId:input.teamId,id:input.id,version:input.version,previewHash,mode,
-    suggestedPo,
+    suggestedPo,previousOptionalColumns,optionalColumns:report.optionalColumns,columnsChanged,
     changed:changes.length,skipped:protectedCells.length,changes,protected:protectedCells,
     issues:report.issues,totalQuantity:report.totalQuantity,total:report.total}
   return {content,plan}
@@ -308,6 +313,9 @@ export async function writeEntryDraft(action:string,body:unknown,s:State,m:Membe
       ...(!target && !input.customerPo && !input.po?{newDraft:newDraft()}:{})})
   }
   const input=mutationInput(action,body)
+  if ('operations' in input && !input.operations.length &&
+    (!input.optionalColumns || input.version===0 && !input.optionalColumns.length))
+    throw new AppError('请提供单元格操作或表头调整，新建时至少填写一格或选择一列。')
   if (input.mode==='save' && (input.ownerId || input.reuseImages) && input.ownerId!==m.id) throw denied()
   if (input.mode==='save' && input.reuseImages && (!input.version || input.afterToken))
     throw new AppError('仅可从已确认版本的同一份草稿复用图片。')
@@ -374,7 +382,7 @@ export async function writeEntryDraft(action:string,body:unknown,s:State,m:Membe
       validateCustomer(scope,customerId,content)
       if (input.mode==='preview') return json({...result.plan,digest})
       if (result.plan.previewHash!==input.previewHash) throw conflict()
-      if (!result.plan.changed) {
+      if (!result.plan.changed && !result.plan.columnsChanged) {
         progress?.phase('unchanged')
         return json({...result.plan,digest})
       }

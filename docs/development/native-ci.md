@@ -44,7 +44,7 @@ node scripts/native-ci.mjs run
 | `backend` | `node standalone/build-server.mjs` | Node 服务、API、后台任务和锁定依赖，解压后挂载临时合成前端运行 HTTP 测试，不打包合成前端 |
 | `combined`（默认） | `node standalone/build.mjs` | 联合构建，另测账号、网关、代码校验工具和解压后的完整 HTTP 流程 |
 
-MES 数据源变更将前后端兼容版本从 API 3 提升到 API 4。新版移除 9 个旧查询来源并新增加工中工单（`activeTasks`）。从 API 3 升级时必须构建、验收并发布 `combined` 联合包，回退时也应切回上一套前后端。单独更新前端或后端前，须确认当前前后端和待安装包的 `apiVersion` 一致。
+前后端兼容版本 API 5 增加销售开单可选基础列及挂架镜片规则。旧服务会拒绝新增的草稿字段，旧网页不能完整展示或重导新版订单。API 4 调整了 MES 数据源，移除 9 个旧查询来源并新增加工中工单（`activeTasks`）。跨兼容版本升级须构建、验收并发布 `combined` 联合包，回退时切回上一套前后端并保留数据，新版草稿和单据应使用匹配的版本打开。单独更新前端或后端前，须确认当前前后端和待安装包的 `apiVersion` 一致。
 
 本地先设置 `DOON_BUILD_DIR=test-output/<新目录>`，每次使用新目录。只允许在干净的 Linux x64 工作区生成供发布的压缩包。将 `DOON_RELEASE_MODE` 设为构建时选择的模式后运行 `node scripts/package-native-release.mjs`。若未设置则按联合包核对。脚本需要 npm 和 tar，已有 `test-output/native-release` 时拒绝覆盖。Windows 可运行 `node tests/native-release.mjs` 与 `node --test deploy-tool/safety.test.mjs`，检查合成归档和切换流程。
 

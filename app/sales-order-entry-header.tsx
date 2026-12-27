@@ -1,10 +1,10 @@
 import {useMemo, useState, type ReactNode} from 'react'
-import {ArrowRight, Check, ListFilter, Search} from 'lucide-react'
+import {ArrowRight, Check, ListFilter, Search, X} from 'lucide-react'
 import {Card} from '@/components/ui/card'
 import {Badge} from '@/components/ui/badge'
 import {Button} from '@/components/ui/button'
 import {DatePickerInput,normalizedPickerDate,type DatePickerInputProps} from '@/components/ui/date-picker-input'
-import {addSalesDays,customerGrades,isSampleOrder,isSalesEntryAccount,isUrgentDelivery,orderTypes,qualityGrades,salesEntryCustomer,styleCodes,validSalesDate,type SalesOrder} from '@/lib/sales-order-entry'
+import {addSalesDays,customerGrades,isSampleOrder,isSalesEntryAccount,isUrgentDelivery,optionalColumnDefinitions,orderTypes,qualityGrades,salesEntryCustomer,styleCodes,validSalesDate,type SalesLine,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryCustomer,SalesEntryData} from '@/lib/sales-order-entry-contract'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {Field,Input} from './ui'
@@ -12,7 +12,9 @@ import {SalesEntryPicker} from './sales-order-entry-picker'
 
 export const choices=(values:string[])=>values.map(value=>({value,label:value||'不填'}))
 const styles=styleCodes.map(([value,description])=>({value,label:value+' · '+description}))
-const groups=[...new Set(pOptions.map(p=>p.group))]
+const basic=optionalColumnDefinitions.map(({field,zh,en})=>({code:field,zh,en,group:'基础信息'}))
+const headers=[...basic,...pOptions]
+const groups=[...new Set(headers.map(p=>p.group))]
 
 function SalesEntryDate({ariaLabel,value,onChange,minDate,disabled}:DatePickerInputProps) {
   const tbc=minDate!==undefined && isTbc(value)
@@ -89,34 +91,50 @@ export function OrderHeader({order,customerId,data,onCustomer,onChange,mode,poHi
   </Card>
 }
 
-export function HeaderPicker({enabled,selected,ready,onSelect,onConfirm,onEdit}:{
-  enabled:boolean; selected:string[]; ready:boolean; onSelect:(codes:string[])=>void; onConfirm:()=>void; onEdit:()=>void
+export function HeaderPicker({enabled,selected,lines,ready,onSelect,onConfirm,onEdit}:{
+  enabled:boolean; selected:string[]; lines:SalesLine[]; ready:boolean; onSelect:(codes:string[])=>void; onConfirm:()=>void; onEdit:()=>void
 }) {
   const [query,setQuery]=useState('')
+  const [warning,setWarning]=useState('')
   const filter=query.trim().toLowerCase()
-  const toggle=(code:string)=>onSelect(pOptions.filter(p=>p.code===code?!selected.includes(code):selected.includes(p.code)).map(p=>p.code))
-  const start=<Button disabled={!enabled} onClick={onConfirm}>开始填表<ArrowRight/></Button>
+  const chosen=headers.filter(p=>selected.includes(p.code))
+  const basicCount=basic.filter(p=>selected.includes(p.code)).length
+  function select(next:string[]){
+    for(const {code,zh} of basic){
+      if(!selected.includes(code)||next.includes(code))continue
+      const count=lines.filter(line=>line[code]?.trim()).length
+      if(count)return setWarning(zh+' 列已有 '+count+' 行数据，请先清空该列内容，再取消此表头。')
+    }
+    setWarning('')
+    onSelect(next)
+  }
+  const toggle=(code:string)=>select(headers.filter(p=>p.code===code?!selected.includes(code):selected.includes(p.code)).map(p=>p.code))
+  const start=<Button disabled={!enabled} onClick={()=>{setWarning('');setQuery('');onConfirm()}}>开始填表<ArrowRight/></Button>
   return <Card className="soe-section gap-0 border-border py-0">
-    <header><h3>选择表头 <Badge variant="secondary">{selected.length} 个颜色列</Badge></h3><span>固定列始终保留，只需勾选这张单要用的颜色和工艺列</span>
+    <header><h3>选择表头 <Badge variant="secondary">基础列 {basicCount} 个</Badge> <Badge variant="secondary">工艺列 {selected.length-basicCount} 个</Badge></h3><span>勾选本单需要的基础信息和工艺列，可全部不选。</span>
       <div className="row-actions min-w-0">
         {enabled && !ready && <div className="search max-w-full"><Search size={15}/><Input aria-label="搜索表头" placeholder="搜索 P 编号或中英文名称" value={query} onChange={e=>setQuery(e.target.value)}/></div>}
         {ready?<Button variant="outline" size="sm" onClick={onEdit}><ListFilter/>调整表头</Button>:start}
       </div>
     </header>
     {!enabled?<div className="soe-hint"><span>请先选择客户和订单类别</span></div>:<>
+      {warning&&!ready&&<p className="error mx-4" role="alert">{warning}</p>}
       {!ready && <div className="soe-groups divide-y divide-border px-4.5 py-1">
         {groups.map(group=>{
-          const fields=pOptions.filter(p=>p.group===group && [p.en,p.zh,p.code,p.group].some(t=>t.toLowerCase().includes(filter)))
+          const fields=headers.filter(p=>p.group===group && [p.en,p.zh,p.code,p.group].some(t=>t.toLowerCase().includes(filter)))
           return fields.length>0 && <div key={group} className="grid gap-2 py-3 @[821px]:grid-cols-[8rem_1fr]">
             <h4 className="font-semibold leading-7">{group}</h4><div className="row-actions min-w-0">
             {fields.map(p=><Button key={p.code} size="sm" variant={selected.includes(p.code)?'secondary':'outline'} title={p.en} aria-pressed={selected.includes(p.code)} onClick={()=>toggle(p.code)}>
-              <small className="tabular-nums">{p.code}</small>{p.zh}{selected.includes(p.code)&&<Check size={13}/>}
+              {p.group!=='基础信息'&&<small className="tabular-nums">{p.code}</small>}{p.zh}{selected.includes(p.code)&&<Check size={13}/>}
             </Button>)}
           </div></div>
         })}
       </div>}
-      <div className="row-actions min-w-0 border-t border-border px-4.5 py-4">{selected.length?pOptions.filter(p=>selected.includes(p.code)).map(p=><Badge variant="secondary" key={p.code} title={p.code+' · '+p.en}>{p.zh}</Badge>):<span>未选工艺列，可直接使用基础表头。</span>}
-        {!ready && selected.length>0 && <Button variant="ghost" size="sm" onClick={()=>onSelect([])}>清空选择</Button>}
+      <div className="row-actions min-w-0 border-t border-border px-4.5 py-4">{chosen.length?chosen.map(p=>
+        ready?<Badge variant="secondary" key={p.code} title={p.en}>{p.zh}</Badge>:
+          <Button key={p.code} size="xs" variant="secondary" aria-label={'取消选择'+p.zh} title={p.en} onClick={()=>toggle(p.code)}>{p.zh}<X/></Button>
+      ):<span>当前仅使用固定表头。</span>}
+        {!ready && selected.length>0 && <Button variant="ghost" size="sm" onClick={()=>select([])}>清空选择</Button>}
       </div>
     </>}
   </Card>

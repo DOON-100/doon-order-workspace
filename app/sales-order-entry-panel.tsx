@@ -12,7 +12,7 @@ import {useDirtyChange} from './use-dirty-change'
 import {Textarea} from '@/components/ui/textarea'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
 import {clientId} from '@/lib/client-id'
-import {analyze,isUrgentDelivery,manualCustomerId,newLine,newOrder,orderNoteImageLimit,orderNoteTextLimit,salesEntryCustomer,salesPoIssue,salesPoPrefix,syncUrgentNote,transactionTypes,type Issue,type SalesDraft,type SalesOrder} from '@/lib/sales-order-entry'
+import {analyze,hasHiddenOptionalValues,isUrgentDelivery,lensTypes,manualCustomerId,newLine,newOrder,optionalColumnDefinitions,optionalColumnFields,orderNoteImageLimit,orderNoteTextLimit,salesEntryCustomer,salesPoIssue,salesPoPrefix,selectedOptionalColumns,syncUrgentNote,transactionTypes,type Issue,type SalesDraft,type SalesOrder} from '@/lib/sales-order-entry'
 import type {SalesEntryApprove,SalesEntryCustomer,SalesEntryData,SalesEntryDetail,SalesEntryDraftDetail,SalesEntryDraftSummary,SalesEntryGlossary,SalesEntryNumber,SalesEntryRow,SalesEntryTranslations} from '@/lib/sales-order-entry-contract'
 import {glossaryKey,hasChinese,preservesCodes,validEnTranslation,validZhTranslation} from '@/lib/sales-order-translate'
 import {buildSalesOrderXlsx,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
@@ -46,8 +46,11 @@ function canOpenDraft(data:SalesEntryData,item:DraftOrder,teamId:string) {
   return !linked||data.orders.some(row=>row.id===linked.id&&row.teamId===teamId&&row.customerId===item.customerId)
 }
 const fresh=():LocalOrder=>({
-  customerId:'',dirty:false,draft:{order:newOrder(),lines:Array.from({length:8},newLine),pColumns:[],layoutReady:false,zhOverrides:{}}
+  customerId:'',dirty:false,draft:{order:newOrder(),lines:Array.from({length:8},newLine),optionalColumns:[],pColumns:[],layoutReady:false,zhOverrides:{}}
 })
+function splitHeaders(selected:string[]){
+  return {optionalColumns:optionalColumnFields.filter(key=>selected.includes(key)),pColumns:selected.filter(key=>key.startsWith('P'))}
+}
 const detailsPath=(r:SalesEntryRow,v=r.version)=>'sales-entry-detail?'+new URLSearchParams({id:r.id,version:String(v)})
 type Modal='review'|'detail'|'glossary'|'draft-preview'
 type Props={userId?:string;userName:string;refreshId:number;onDirtyChange:(dirty:boolean)=>void}
@@ -172,11 +175,15 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const glossary=approved?.glossary??data?.glossary
   const teamName=data?.teams.find(t=>t.id===teamId)?.name
   const ready=draft.layoutReady&&!choosing
+  const selectedHeaders=choosing
+    ?draft.optionalColumns===undefined?['model',...choosing]:choosing
+    :[...report.optionalColumns,...draft.pColumns]
   const hasChanges=dirty||choosing!==current.initialChoosing
   const canSaveDraft=hasSalesDraftContent(draft,customerId,choosing)
   const checks=useMemo(()=>glossary&&ready&&(kind==='pmc'||kind==='customer')?previewChecks(report,draft,glossary):undefined,[draft,report,glossary,ready,kind])
   const unknown=kind==='pmc'?(checks?.missingZh||[]):kind==='customer'?(checks?.missingEn||[]):[]
-  const previewLayout=useMemo(()=>[serial,kind,report.pColumns.join(),report.resolved.some(l=>l.image),report.resolved.some(l=>l.remark.trim())].join('-'),[serial,kind,report])
+  const previewLayout=useMemo(()=>[serial,kind,report.pColumns.join(),report.optionalColumns.filter(key=>report.resolved.some(l=>l[key]?.trim())).join(),
+    report.resolved.some(l=>l.image),report.resolved.some(l=>l.remark.trim())].join('-'),[serial,kind,report])
   function close(){
     setDetail(undefined);setPreviewDraft(undefined);setModal(undefined);setError('')
   }
@@ -551,15 +558,27 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
       return edit({order:{...next,po:''},...notePatch},{fixedPoYear:undefined})
     edit({order:next,...notePatch})
   }
+  function changeSelection(codes:string[]){
+    if(!choosing)return edit(splitHeaders(codes))
+    if(draft.optionalColumns===undefined)edit({optionalColumns:report.optionalColumns})
+    setChoosing(codes)
+  }
   async function confirmHeader(){
     if(choosing){
-      const dropped=draft.pColumns.filter(code=>!choosing.includes(code))
+      const {optionalColumns,pColumns}=splitHeaders(selectedHeaders)
+      if(hasHiddenOptionalValues({...draft,optionalColumns})){
+        setError('未选的基础列仍有内容，请保留该列或先清空数据。')
+        return
+      }
+      const dropped=draft.pColumns.filter(code=>!pColumns.includes(code))
       if(dropped.some(code=>draft.lines.some(line=>line.pFields[code]))&&
         !await confirmAction({title:'移除的工艺列已有内容，确认清除这些列的数据？',danger:true}))return
-      if(choosing.join()!==draft.pColumns.join()){
-        const lines=draft.lines.map(line=>({...line,pFields:Object.fromEntries(Object.entries(line.pFields).filter(([key])=>choosing.includes(key)))}))
-        edit({...changeSalesLines(draft,lines),pColumns:choosing,autoLensColumns:draft.autoLensColumns?.filter(code=>choosing.includes(code))})
-      }
+      if(dropped.length||pColumns.length!==draft.pColumns.length){
+        const lines=draft.lines.map(line=>({...line,pFields:Object.fromEntries(Object.entries(line.pFields).filter(([key])=>pColumns.includes(key)))}))
+        edit({...changeSalesLines(draft,lines),optionalColumns,pColumns,autoLensColumns:draft.autoLensColumns?.filter(code=>pColumns.includes(code))})
+      }else if(optionalColumns.join()!==report.optionalColumns.join())edit({optionalColumns})
+      // 打开调整面板已可能触发自动保存。原样确认也要同步撤销待确认状态。
+      else if(sync.enabled&&(sync.confirmed?.choosing||sync.saving||sync.error))edit({})
       setChoosing(undefined)
     }else edit({layoutReady:true})
     requestAnimationFrame(()=>editor.current?.scrollIntoView({block:'start'}))
@@ -704,6 +723,7 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
   const newer=link&&remoteDrafts.find(row=>row.id===link.id&&row.version>link.version)
   const draftStatus=sync.enabled&&!sync.error&&(sync.saving?'保存中…':newer?'有新的填写内容':sync.synced?'已保存':'')
   const previewLines=previewDraft&&analyze(previewDraft.draft).resolved
+  const previewColumns=previewDraft?optionalColumnDefinitions.filter(c=>selectedOptionalColumns(previewDraft.draft).includes(c.field)):[]
   const {customer:label,po:draftPo,orderType:draftType,totalQuantity}=previewDraft?.summary??{}
   const modalProps={close,error,busy}
   return <div ref={root} className="sales-order-entry soe-page @container grid min-w-0 grid-cols-1 gap-4.5" aria-busy={busy}>
@@ -784,9 +804,8 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
           poHint={suggest&&number.isPending?'正在查询序号…':customerConflict?'请核对客户编号':suggest&&number.isError?'查询失败，请手填单号':undefined}
           onChange={changeHeader} issue={issue?.field}/>
         {customerConflict&&<p role="alert" className="error">{customerConflict}</p>}
-        <HeaderPicker selected={choosing??draft.pColumns} enabled={!!customer&&!needsCustomer&&!!order.orderType} ready={ready}
-          onSelect={codes=>choosing?setChoosing(codes):edit({pColumns:codes})}
-          onConfirm={confirmHeader} onEdit={()=>setChoosing(draft.pColumns)}/>
+        <HeaderPicker key={serial} selected={selectedHeaders} lines={draft.lines} enabled={!!customer&&!needsCustomer&&!!order.orderType} ready={ready}
+          onSelect={changeSelection} onConfirm={confirmHeader} onEdit={()=>setChoosing(draft.optionalColumns?selectedHeaders:draft.pColumns)}/>
       </fieldset>
       {issue&&<p role="alert" className="error sticky top-1 z-10">{issue.row===null?'':'第 '+(issue.row+1)+' 行，'}{issue.text}</p>}
       {ready&&<>
@@ -843,13 +862,15 @@ export function SalesOrderEntryPanel({userId,userName,refreshId,onDirtyChange}:P
         ['客户',label],['生产单号',draftPo||'未填'],['订单类别',draftType||'未选'],['单据日期',previewDraft.draft.order.billDate],
         ['已填明细',previewLines.length+' 行'],['总数量',totalQuantity],['总金额','US$ '+usd(previewDraft.summary.total)]
       ]}/>
+      {!!previewColumns.length&&<div className="row-actions text-xs text-muted-foreground">已选基础列
+        {previewColumns.map(c=><Badge variant="secondary" key={c.field}>{c.zh}</Badge>)}</div>}
       {!!previewDraft.draft.pColumns.length&&<div className="row-actions text-xs text-muted-foreground">已选工艺列
         {previewDraft.draft.pColumns.map(code=><Badge variant="secondary" key={code}>{code}</Badge>)}</div>}
       {previewLines.length?<div className="max-h-[42vh] overflow-auto">
         <Table enhance={false}>
-          <TableHeader><TableRow>{['#','图纸号','客款号','基材','度昂色号','数量','单价(USD)','交期'].map(h=><TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader>
+          <TableHeader><TableRow>{['#','图纸号',...previewColumns.map(c=>c.zh),'基材','镜片类型','度昂色号','数量','单价(USD)','交期'].map(h=><TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader>
           <TableBody>{previewLines.slice(0,20).map(row=><TableRow key={row.item}>
-            {[row.item,row.drawing,row.model,row.material,row.color,row.quantity,row.sourcePrice,row.requestedDelivery]
+            {[row.item,row.drawing,...previewColumns.map(c=>row[c.field]),row.material,lensTypes.find(([key])=>key===row.lensType)?.[1],row.color,row.quantity,row.sourcePrice,row.requestedDelivery]
               .map((value,i)=><TableCell key={i}>{value===''?'—':value??'—'}</TableCell>)}
           </TableRow>)}</TableBody>
         </Table>

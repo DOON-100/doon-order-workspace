@@ -71,7 +71,7 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     assert(result.next.message);
     assert(result.next.actions.every(name => salesEntryCommands.some(cmd => cmd.name === name)));
     if (action === 'draft-find' && !result.data.target) assert.equal(result.next.status, 'needs_confirmation');
-    else if (action.endsWith('-apply') || (action.endsWith('-preview') && !result.data.changed)) {
+    else if (action.endsWith('-apply') || (action.endsWith('-preview') && !result.data.changed && !result.data.columnsChanged)) {
       assert.equal(result.next.status, 'completed');
       assert.deepEqual(result.next.actions, []);
     }
@@ -86,6 +86,11 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert.equal(rules.parts.length,67);
   assert.equal(rules.header.find(field=>field.field==='customer').writable,false);
   assert.equal(rules.line.find(field=>field.field==='quantity').requiredForApproval,true);
+  const optionalFields = ['modelName','model','customerColor','sku'];
+  const clips = ['GJ','GJ-AC','GJ-TI','GJ-AC+TI'];
+  assert.deepEqual(rules.optionalColumns.fields.map(item=>item.field),optionalFields);
+  assert.deepEqual(rules.optionalColumns.default,[]);
+  assert.deepEqual(rules.line.find(item=>item.field==='lensType').optionalMaterials,clips);
   assert.deepEqual(rules.partCells.channels,['source','zh','en']);
   assert.deepEqual(rules.lookup.required,['customerId']);
   assert.deepEqual(rules.lookup.optional,['customerPo','po']);
@@ -155,9 +160,9 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     assert.equal(result.customerId, customerId);
     return result;
   }
-  async function plan(customerPo, target, operations, po) {
+  async function plan(customerPo, target, operations, po, optionalColumns) {
     const file = path.join(dir, 'sales-entry-fill-' + target.id + '.json');
-    await fs.writeFile(file, JSON.stringify({id:target.id, customerId, customerPo, operations, po}));
+    await fs.writeFile(file, JSON.stringify({id:target.id, customerId, customerPo, operations, po, optionalColumns}));
     const args = ['--input', file, '--version', String(target.version)];
     const preview = await run('fill-preview', ...args);
     assert.match(preview.previewHash, /^[0-9a-f]{64}$/);
@@ -378,6 +383,49 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   assert(batch.page.rows.every(value=>value.bytes===large.length && value.sha256===sha(large)));
   pass();
 
+  const mixedPo = 'SYN-MIXED-OPTIONAL', sku = '000aB-SYN-MIXED';
+  const emptyHeader = await plan(mixedPo,(await find(mixedPo)).target,[],undefined,['modelName']);
+  assert.equal(emptyHeader.preview.changed,0);
+  assert.equal(emptyHeader.preview.columnsChanged,true);
+  const first = await emptyHeader.apply();
+  assert.equal(first.verified,true);
+  const firstDraft = await webDraft(first.id);
+  assert.deepEqual(firstDraft.draft.optionalColumns,['modelName']);
+  const mixedRows = [...clips,'AC'].map((material,i)=>({
+    material, drawing:'SYN-CLIP-'+i, ...(i===0 && {sku,customerColor:'001',model:'0A'}),
+  }));
+  const mixed = await plan(mixedPo,first,mixedRows.flatMap((row,i)=>Object.entries(row).map(([field,value])=>({
+    sheet:'lines',rowId:i ? 'new:'+i : firstDraft.rowIds[0],op:'set',field,value,
+  }))));
+  assert.deepEqual(mixed.preview.previousOptionalColumns,['modelName']);
+  assert.deepEqual(mixed.preview.optionalColumns,optionalFields);
+  const savedMixed = await mixed.apply();
+  assert.equal(savedMixed.verified,true);
+  const web = await webDraft(savedMixed.id);
+  assert.deepEqual(web.draft.optionalColumns,optionalFields);
+  assert.deepEqual(web.draft.pColumns,[]);
+  assert.equal(web.draft.lines[0].sku,sku);
+  const actual = await run('draft-show',savedMixed.id);
+  assert.deepEqual(actual.record.optionalColumns,optionalFields);
+  assert.deepEqual(actual.page.rows.map(row=>row.lensType),Array(5).fill(''));
+  assert.equal((await run('cell-get',savedMixed.id,'--row','1','--field','sku')).cell.value,sku);
+  const emptyLenses = await run('empty-cells',savedMixed.id,'--field','lensType');
+  assert.deepEqual(emptyLenses.page.rows.map(row=>row.requiredForApproval),[false,false,false,false,true]);
+  const changed = await run('changes',savedMixed.id,'--since-version','1','--limit','100');
+  assert.equal(changed.page.rows.find(row=>row.key==='optionalColumns.sku')?.value,true);
+  const args = ['--input',input,'--version',String(savedMixed.version)];
+  await fs.writeFile(input,JSON.stringify({id:savedMixed.id,operations:[],optionalColumns:[]}));
+  await assert.rejects(foundation.salesEntry().edit('edit-preview',{team:'t1',input,version:String(savedMixed.version)}),{code:'REQUEST_REJECTED'});
+  await fs.writeFile(input,JSON.stringify({id:savedMixed.id,operations:[],optionalColumns:optionalFields.slice(1)}));
+  const headerEdit = await run('edit-preview',...args);
+  assert.equal(headerEdit.columnsChanged,true);
+  assert.equal(headerEdit.changed,0);
+  const headerResult = await run('edit-apply',...args,'--preview-hash',headerEdit.previewHash,'--request-id',randomUUID());
+  assert.equal(headerResult.version,savedMixed.version+1);
+  assert.deepEqual((await webDraft(savedMixed.id)).draft.optionalColumns,optionalFields.slice(1));
+  assert.equal((await run('cell-get',savedMixed.id,'--path','optionalColumns.modelName')).cell.value,false);
+  pass();
+
   // Publish a temporary page using a separate synthetic web session. The two CLI commands only read it.
   const webLogin = await fetch(origin + '/api/auth/login', {
     method:'POST', headers:{Origin:origin,'Content-Type':'application/json'},
@@ -390,8 +438,8 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   const {draftPageOwnerId:ownerId} = await workspace.json();
   assert(ownerId);
   const pageId = randomUUID(), localId = 'SYN-PERSONAL', teamId = 't1';
-  const currentForm = {id:'',teamId,customerId,status:'editing',draft:{...draft,
-    order:{...order,customerPo:'SYN-PAGE-CURRENT'},lines:[{...line,image:'[image]',remark:'SYN-PAGE-PRIVATE'}]}};
+  const currentForm = {id:'',teamId,customerId,status:'editing',draft:{...draft,optionalColumns:['sku'],
+    order:{...order,customerPo:'SYN-PAGE-CURRENT'},lines:[{...line,sku,image:'[image]',remark:'SYN-PAGE-PRIVATE'}]}};
   const local = {...currentForm,id:localId,status:'local',draft:{...draft,
     order:{...order,customerPo:'SYN-PAGE-LOCAL'},note:{text:'SYN-LOCAL-NOTE',images:['[image]']}}};
   const pageState = {view:'new',mode:'new',modal:'',preview:'pmc',visible:true,
@@ -412,6 +460,8 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
   const page = await run('page-show',pageId);
   assert.equal(page.scope.readOnly,true);
   assert.equal(page.record.status,'editing');
+  assert.deepEqual(page.record.optionalColumns,['sku']);
+  assert.equal(page.page.rows[0].sku,sku);
   assert.equal(page.page.rows[0].image,'[image]');
   assert.equal(page.page.rows[0].remark,currentForm.draft.lines[0].remark);
   const personal = await run('page-show',pageId,'--draft',localId);
@@ -436,7 +486,7 @@ export async function verifySalesEntry({services, dir, origin, env, root, pass, 
     }
     const uploads = db.prepare("SELECT * FROM cli_operations WHERE command LIKE 'sales entry %'").all();
     const auditText = JSON.stringify(uploads);
-    for (const secret of [productPath,notePath,'data:image/',sha(png),sha(jpeg),photoPo])
+    for (const secret of [productPath,notePath,'data:image/',sha(png),sha(jpeg),photoPo,mixedPo,sku])
       assert(!auditText.includes(secret));
   } finally { db.close(); }
   assert.deepEqual(tested, new Set(salesEntryCommands.map(c => c.name)));

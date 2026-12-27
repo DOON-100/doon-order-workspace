@@ -1,10 +1,15 @@
 import {z} from 'zod'
 import type {CustomerAccount} from './domain'
-import {orderNoteTextLimit,orderNoteImageLimit,transactionTypes,type analyze} from './sales-order-entry'
+import {hasHiddenOptionalValues,optionalColumnFields,orderNoteTextLimit,orderNoteImageLimit,transactionTypes,type analyze} from './sales-order-entry'
 
 const field=z.string().max(256), id=field.trim().min(1), text=z.string().max(1000)
 const version=z.number().int().positive(), glossaryVersion=z.number().int().nonnegative()
 const pCode=z.string().regex(/^P(?:[1-9]|[1-5]\d|6[0-7])$/)
+const optionalColumn=z.enum(optionalColumnFields)
+const optionalColumns=z.array(optionalColumn).max(optionalColumnFields.length)
+  .refine(keys=>new Set(keys).size===keys.length,'基础表头重复。')
+const choosing=z.array(z.union([pCode,optionalColumn])).max(67+optionalColumnFields.length)
+  .refine(keys=>new Set(keys).size===keys.length).optional()
 const mutation={teamId:id,token:z.string().uuid()}
 const imageData=z.string().max(2_796_240)
 const translations=z.record(z.string().regex(/^\d{1,3}:P(?:[1-9]|[1-5]\d|6[0-7])$/),text)
@@ -20,11 +25,12 @@ export const draftSchema=z.object({
     collection:field,orderType:field,styleCode:field,transactionType:field.refine(value=>transactionTypes.includes(value)).optional(),customerGrade:field,qualityGrade:field,reviewedAt:field.optional(),formatVersion:version.optional()
   }).strict(),
   lines:z.array(z.object({
-    image:imageData,drawing:field,model:field,color:field,material:field,lensType:field,
+    image:imageData,drawing:field,model:field,modelName:field.optional(),customerColor:field.optional(),sku:field.optional(),
+    color:field,material:field,lensType:field,
     quantity:field,sourcePrice:field,unit:field,requestedDelivery:field,urgent:z.boolean(),remark:z.string().max(4000),
     pFields:z.record(pCode,text)
   }).strict()).min(1).max(salesEntryMaxRows),
-  pColumns:z.array(pCode).max(67),
+  optionalColumns:optionalColumns.optional(),pColumns:z.array(pCode).max(67),
   // 仅用于翻单和修订保留输入列次序，导出仍按工艺排序。
   autoLensColumns:z.array(z.string().regex(/^P3[89]$/)).max(2).optional(),
   zhOverrides:translations,enOverrides:translations.optional(),
@@ -60,6 +66,9 @@ export type SalesEntryRow = Omit<z.infer<typeof statusSchema>,'token'|'status'> 
   lineCount:number
   drawings:string
   models:string
+  modelNames?:string
+  customerColors?:string
+  skus?:string
   reviewer:string
   reviewedBy:string
   reviewedAt:string
@@ -136,9 +145,9 @@ const pageForm=z.object({
   id:localFormId,teamId:field.trim(),customerId:field.trim(),remoteId:z.string().uuid().optional(),
   version:z.number().int().nonnegative().optional(),savedAt:field.optional(),
   status:z.enum(['empty','local','editing','saving','synced','conflict','error','approved']),
-  draft:draftSchema.refine(draft=>draft.lines.every(line=>!line.image||line.image==='[image]') &&
+  draft:draftSchema.refine(draft=>!hasHiddenOptionalValues(draft) && draft.lines.every(line=>!line.image||line.image==='[image]') &&
     (!draft.note||draft.note.images.every(image=>image==='[image]'))),
-  choosing:z.array(pCode).max(67).optional(),rowIds:z.array(z.string().uuid()).max(1000).optional(),
+  choosing,rowIds:z.array(z.string().uuid()).max(1000).optional(),
   previousId:id.optional(),sourceId:id.optional()
 }).strict().refine(form=>!form.rowIds || (form.rowIds.length===form.draft.lines.length &&
   new Set(form.rowIds).size===form.rowIds.length))
@@ -172,7 +181,7 @@ export const saveEntryDraftSchema=z.object({
   afterToken:mutation.token.optional(),reuseImages:z.literal(true).optional(),
   rowIds:z.array(z.string().uuid()).max(1000).optional(),
   previous:savedOrder.optional(),source:savedOrder.optional(),fixedPoYear:z.string().max(4).optional(),
-  choosing:z.array(pCode).max(67).optional()
+  choosing
 }).strict()
 export const deleteEntryDraftSchema=z.object({...draftTarget,token:mutation.token}).strict()
 const maxCellText=4000
@@ -195,7 +204,7 @@ const editOperation=z.object({
 })
 export type SalesEntryDraftOperation=z.infer<typeof editOperation>
 export const previewEntryEditsSchema=z.object({
-  ...draftTarget,operations:z.array(editOperation).min(1).max(salesEntryMaxOperations)
+  ...draftTarget,optionalColumns:optionalColumns.optional(),operations:z.array(editOperation).max(salesEntryMaxOperations)
 }).strict()
 export const applyEntryEditsSchema=previewEntryEditsSchema.extend({
   token:mutation.token,previewHash:z.string().regex(/^[a-f0-9]{64}$/)
@@ -221,7 +230,7 @@ export const findEntryDraftSchema=z.object({
   teamId:id,customerId:id,customerPo:field.trim().default(''),po:field.trim().refine(value=>!!productionNumberKey(value)).optional()
 }).strict()
 export const previewEntryFillSchema=findEntryDraftSchema.extend({
-  id:draftTarget.id,version:version.or(z.literal(0)),operations:previewEntryEditsSchema.shape.operations
+  id:draftTarget.id,version:version.or(z.literal(0)),optionalColumns:optionalColumns.optional(),operations:previewEntryEditsSchema.shape.operations
 })
 export const applyEntryFillSchema=previewEntryFillSchema.extend({
   token:mutation.token,previewHash:applyEntryEditsSchema.shape.previewHash

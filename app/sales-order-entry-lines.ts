@@ -1,4 +1,4 @@
-import {lensPartFor,lensTypes,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
+import {isLensRequired,lensPartFor,lensTypeFor,lensTypes,type SalesDraft,type SalesLine} from '@/lib/sales-order-entry'
 import {zhKey} from '@/lib/sales-order-translate'
 
 export type GridSnapshot = Pick<SalesDraft,'lines'|'pColumns'|'autoLensColumns'|'zhOverrides'|'enOverrides'>
@@ -6,6 +6,7 @@ export type GridSnapshot = Pick<SalesDraft,'lines'|'pColumns'|'autoLensColumns'|
 export function translationSources(line:SalesLine,columns:string[]) {
   // 两种镜片的译文各自保留，切换后再选回原类型仍可恢复默认镜片的手工改译。
   const fields={...line.pFields}
+  if (!isLensRequired(line.material) && !lensTypeFor(line,columns)) return fields
   for (const [type] of lensTypes) {
     const lens=lensPartFor(type,line.pFields)
     if (lens&&(line.lensType===type||columns.includes(lens.code))) fields[lens.code]=lens.value

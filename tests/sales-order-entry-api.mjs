@@ -69,7 +69,7 @@ try {
   assert.equal((await (await h.request('data?scope=navigation',undefined,alice)).json()).canUseSalesEntry,true)
   assert.equal((await (await h.request('data?scope=navigation',undefined,h.viewer)).json()).canUseSalesEntry,false)
   const data=await ok('')
-  assert.equal(data.salesFormatVersion,3)
+  assert.equal(data.salesFormatVersion,4)
   assert.equal(data.draftImageReuse,true)
   assert.equal(data.teamId,teamId)
   assert.equal(data.customers.length,1)
@@ -89,7 +89,12 @@ try {
   assert.deepEqual(rules.operations.fill.excluded,['header.customerPo'])
   assert.equal(rules.header.find(c=>c.field==='salesperson').choicesFrom,'customers.salespeople')
   assert.deepEqual(rules.line.filter(c=>c.requiredForApproval).map(c=>c.field).sort(),
-    ['color','drawing','lensType','material','quantity','sourcePrice','unit'])
+    ['color','drawing','material','quantity','sourcePrice','unit'])
+  const optionalFields=['modelName','model','customerColor','sku']
+  assert.deepEqual(rules.optionalColumns.fields.map(c=>c.field),optionalFields)
+  assert.deepEqual(rules.optionalColumns.default,[])
+  assert.deepEqual(rules.optionalColumns.legacyDefault,['model'])
+  assert.deepEqual(rules.line.find(c=>c.field==='lensType').optionalMaterials,['GJ','GJ-AC','GJ-TI','GJ-AC+TI'])
   assert.deepEqual(rules.line.find(c=>c.field==='lensType').choices.map(c=>c.value),['optical','sun'])
   assert.equal(rules.line.find(c=>c.field==='image').writable,true)
   assert.equal(rules.line.find(c=>c.field==='sourcePrice').scale,6)
@@ -135,6 +140,12 @@ try {
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,image:'data:image/png;base64,YQ=='}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,sourcePrice:''}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,autoLensColumns:['P10']}})
+  for(const optionalColumns of [[],['model','model'],['model','P1'],['model','drawing']]){
+    await fails(400,'-approve',{...approve,draft:{...draft,optionalColumns}})
+  }
+  for(const patch of [{sku:'0001'},{lensType:''},{material:'GJ',lensType:'unknown'},{modelName:'a'.repeat(257)}]){
+    await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,...patch}]}})
+  }
   await fails(400,'-approve',{...approve,draft:{...draft,order:{...order,reviewedAt:'2026-01-15T00:00:00Z',formatVersion:2},
     lines:[{...line,urgent:true,requestedDelivery:'2026-01-01'}]}})
   await fails(400,'-approve',{...approve,draft:{...draft,lines:[{...line,pFields:{P10:'Black SYN-123'}}]}})
@@ -157,7 +168,8 @@ try {
   assert.equal(first.row.reviewer,approve.reviewer)
   assert.equal(first.row.total,4.01)
   assert.equal(first.draft.order.reviewedAt,first.row.reviewedAt)
-  assert.equal(first.draft.order.formatVersion,3)
+  assert.equal(first.draft.order.formatVersion,4)
+  assert.deepEqual(first.draft.optionalColumns,['model'])
   assert.deepEqual(await ok('-approve',approve),first)
   assert.equal(h.files.size,2)
   await fails(409,'-approve',{...approve,reviewer:'修改签名'})
@@ -184,12 +196,18 @@ try {
   for(const invalid of [{...note,text:'x'.repeat(2001)},{...note,images:Array(5).fill(image)},{...note,images:['data:image/png;base64,YQ==']},{...note,images:['data:image/png;base64,iVBORw0KGgo=']},{...note,images:['https://example.invalid/image.png']}]){
     await fails(400,'-approve',{...approve,token:token(),glossaryVersion:1,draft:{...draft,note:invalid}})
   }
-  const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,draft:{...draft,note,lines:[{...line,quantity:'4'}]}}
+  const revision={...approve,token:token(),id,version:1,revision:1,glossaryVersion:1,
+    draft:{...draft,note,optionalColumns:optionalFields,lines:[{...line,quantity:'4',material:'GJ-AC+TI',lensType:'',
+      modelName:'SYN-MIX',customerColor:'00Bb',sku:'000042'}]}}
   await fails(403,'-approve',revision,bob)
   await fails(400,'-approve',withPo(revision,'2026-SYN-CODE-014'))
   await fails(409,'-approve',withPo(revision,po,'2027-01-15'))
   const second=await ok('-approve',revision)
   assert.equal(second.row.po,po)
+  assert.deepEqual(second.draft.optionalColumns,optionalFields)
+  assert.equal(second.draft.lines[0].lensType,'')
+  assert.deepEqual((await ok('')).orders.map(r=>[r.modelNames,r.models,r.customerColors,r.skus]),[['SYN-MIX','SYN-M','00Bb','000042']])
+  assert.deepEqual((await ok(detail)).draft.lines,revision.draft.lines)
   assert.equal(second.glossary.black,'新黑')
   assert.deepEqual((await ok(detail+'&version=2')).draft.note,note)
   await fails(409,'-approve',{...revision,draft:{...revision.draft,note:{...note,text:'changed'}}})

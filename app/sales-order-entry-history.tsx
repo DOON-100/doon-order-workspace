@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react'
 import {Download,Plus} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {Dialog,DialogContent,DialogHeader,DialogDescription,DialogTitle,DialogFooter} from '@/components/ui/dialog'
-import {analyze,isUrgentDelivery,orderTypes} from '@/lib/sales-order-entry'
+import {analyze,isUrgentDelivery,lensTypes,optionalColumnDefinitions,orderTypes} from '@/lib/sales-order-entry'
 import type {SalesEntryDetail,SalesEntryGlossary,SalesEntryRow} from '@/lib/sales-order-entry-contract'
 import {clientId} from '@/lib/client-id'
 import type {KingdeeAccount,SheetKind} from '@/lib/sales-order-workbooks'
@@ -61,7 +61,8 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
   const actions:HistoryAction[]=trash?['view','restore']:['view','copy','revise','void']
   const [page,setPage]=useState(0)
   const matches=useMemo(()=>orders.filter(r=>(!type||type===r.orderType)&&
-    [r.po,r.customer,r.customerPo,r.salesperson,r.drawings,r.models,r.reviewer,r.reviewedBy].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[orders,type,query])
+    [r.po,r.customer,r.customerPo,r.salesperson,r.drawings,r.modelNames,r.models,r.customerColors,r.skus,r.reviewer,r.reviewedBy]
+      .join(' ').toLowerCase().includes(query.trim().toLowerCase())),[orders,type,query])
   const model=useSortedExcelColumnFilters(matches,values),{rows}=model
   useEffect(()=>setPage(0),[matches,model.sort.value,model.filters])
   const current=Math.min(page,Math.max(0,Math.ceil(rows.length/20)-1))
@@ -77,7 +78,7 @@ export function SalesHistory({orders,trash,act,busy,onNew,canReopen}:{
   return <WorkspaceHistoryCard title={trash?'销售订单回收站':'历史销售订单'} countLabel={orders.length+' 单'}
     description={trash?'点「恢复」可修改单号，审核通过后回到历史订单。':'审核通过后自动归档，可查看版本、重新下载或复制翻单。'}
     actions={<Button size="sm" disabled={busy} onClick={onNew}><Plus/>新建销售订单</Button>}
-    searchLabel={'搜索'+title} placeholder="单号、客户、业务员、图纸号、客款号或审核人" query={query} onQuery={setQuery}
+    searchLabel={'搜索'+title} placeholder="单号、客户、业务员、图纸号、客款名、客款号、客色号、SKU 或审核人" query={query} onQuery={setQuery}
     filters={<SalesEntryPicker aria-label="筛选订单类别" options={[{value:'',label:'全部订单类别'},...choices(orderTypes)]} value={type} onChange={setType}/>}
     regionLabel={title+'列表'}
     footer={<>
@@ -108,21 +109,23 @@ export function FrozenOrder({data,changeVersion,download,busy}:{
   const [kind,setKind]=useState<SheetKind>('customer')
   const {draft,row,versions,glossary}=data,{order}=draft
   const report=useMemo(()=>analyze(draft),[draft])
+  const optional=optionalColumnDefinitions.filter(c=>report.optionalColumns.includes(c.field))
   const defaultDue=order.urgent&&!isUrgentDelivery(order.deliveryDate)?('加急 '+order.deliveryDate).trim():order.deliveryDate
   return <>
     <div className="row-actions min-w-0">{versions.map(v=><Button key={v} size="sm" variant={v===row.version?'default':'outline'} disabled={busy||v===row.version} onClick={()=>changeVersion(v)}>v{v}</Button>)}</div>
     <SalesFacts items={[['客户',row.customer],['订单类别',row.orderType],['类别代码',row.styleCode],['业务员',row.salesperson],
         ['客户 PO',row.customerPo],['系列',order.collection],['默认交期',defaultDue],['品质等级',order.qualityGrade],
         ['单据日期',row.billDate],['订单数量',String(row.totalQuantity)],['总金额 (US$)',usd(row.total)],['签核人',row.reviewer],
-        ['审核账号',row.reviewedBy],['审核时间',dateTime(row.reviewedAt)],['工艺列',draft.pColumns.join('、')]]}/>
+        ['审核账号',row.reviewedBy],['审核时间',dateTime(row.reviewedAt)],['可选基础列',optional.map(c=>c.zh).join('、')],['工艺列',draft.pColumns.join('、')]]}/>
     {report.format.version<3&&!report.format.useProductionNo&&<p className="error sticky top-1 z-10" role="status">
       该旧版订单未完整记录导出格式。请对照原件核对双语表头、金蝶客户订单号和加急交期，再使用下载文件。
     </p>}
     <PreviewTabs kind={kind} setKind={setKind}/>
     <details className="max-h-[38vh] divide-y divide-border overflow-auto wrap-anywhere"><summary className="cursor-pointer text-secondary-foreground">查看原始明细和损耗计算依据</summary>
       {report.resolved.map(line=><div className="whitespace-pre-wrap py-2.5" key={line.sourceRow}>
-        <b>第 {line.sourceRow+1} 行　{line.drawing}　{line.model}</b>
-        <p>{line.material} · {line.color} · {line.lensType==='sun'?'太阳片':'白片'} · {line.quantity} {line.unit} × US$ {line.sourcePrice} · {line.lossRule}</p>
+        <b>第 {line.sourceRow+1} 行　{line.drawing}</b>
+        {optional.map(({field,zh})=><span key={field}>　{zh}　{line[field]||'—'}</span>)}
+        <p>{line.material} · {line.color} · {lensTypes.find(([value])=>value===line.lensType)?.[1]??'—'} · {line.quantity} {line.unit} × US$ {line.sourcePrice} · {line.lossRule}</p>
         <p>要求交期　{line.requestedDelivery||'未填写'}</p>
         {Object.entries(draft.lines[line.sourceRow].pFields).filter(([,v])=>v).map(([key,v])=><span key={key}>{key}　{v}　</span>)}
         {line.remark&&<p>备注　{line.remark}</p>}

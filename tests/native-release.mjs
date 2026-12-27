@@ -97,8 +97,10 @@ try {
     }
     const release={format:'doon-native-release-v2',mode,commit:'c'.repeat(40),platform:'linux',architecture:'x64',apiVersion:API_VERSION,files:await inventory(stage)};
     const manifest=path.join(stage,'release.json'),archive=path.join(root,archiveName(release));
-    await fs.writeFile(manifest,JSON.stringify({...release,apiVersion:3}));
-    await assert.rejects(verifyPackage(stage),/Incompatible API version/);
+    for(const apiVersion of [3,4]){
+      await fs.writeFile(manifest,JSON.stringify({...release,apiVersion}));
+      await assert.rejects(verifyPackage(stage),/Incompatible API version/);
+    }
     await fs.writeFile(manifest,JSON.stringify(release));
     assert.equal((await verifyPackage(stage)).mode,mode);
     assert.throws(()=>checkLayout({...release,mode:mode==='frontend'?'combined':'frontend'}));

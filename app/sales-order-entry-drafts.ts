@@ -27,9 +27,9 @@ type Action = {save:SavedSalesDraft} | {remove:SavedSalesDraft}
 type Result = {items:SavedSalesDraft[];replaced?:boolean;conflict?:string}
 type Pending = {key:string;item:SavedSalesDraft}
 
-export function hasSalesDraftContent({order,lines,pColumns,layoutReady,note}:SalesDraft,customerId:string,choosing?:string[]) {
+export function hasSalesDraftContent({order,lines,optionalColumns,pColumns,layoutReady,note}:SalesDraft,customerId:string,choosing?:string[]) {
   return !!(customerId || order.customer.trim() || order.po.trim() || order.customerPo.trim() ||
-    pColumns.length || choosing?.length || layoutReady || note?.text.trim() || note?.images.length || lines.some(line=>!isBlankLine(line)))
+    optionalColumns?.length || pColumns.length || choosing?.length || layoutReady || note?.text.trim() || note?.images.length || lines.some(line=>!isBlankLine(line)))
 }
 
 const prefix='doon:sales-entry-exit-draft:v2:'

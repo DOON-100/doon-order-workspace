@@ -6,8 +6,9 @@ import {Button} from '@/components/ui/button'
 import {normalizedPickerDate} from '@/components/ui/date-picker-input'
 import {Tabs, TabsList, TabsTrigger} from '@/components/ui/tabs'
 import {
-  type analyze, inactiveLensColor, isBlankLine, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
-  normalizeMoney, normalizeUnit, parseMaterial, unitTypes, type Issue, type SalesDraft, type SalesLine
+  type analyze, inactiveLensColor, isBlankLine, isLensRequired, lensTypeFor, lensTypes, lineAmount, materials, newLine, normalizeLens,
+  normalizeMoney, normalizeUnit, optionalColumnDefinitions, parseMaterial, selectedOptionalColumns, unitTypes,
+  type Issue, type SalesDraft, type SalesLine
 } from '@/lib/sales-order-entry'
 import {isTbc,pOptions} from '@/lib/sales-order-translate'
 import {ExcelTable, useExcelColumnFilters, type ExcelSortState} from './excel-table'
@@ -49,14 +50,15 @@ type GridProps = {
   disabled?: boolean
 }
 const maxRows = 1000, pageSize = 30, maxHistory = 60, typingMergeMs = 800
-const baseColumns:Column[] = [
+const itemColumns:Column[] = [
   {field:'item',en:'Item',zh:'件号',width:74},
   {field:'image',en:'Image',zh:'图片',width:90},
-  {field:'drawing',en:'Drawing No.',zh:'图纸号',width:117,required:true},
-  {field:'model',en:'Model Code',zh:'客款号',width:108},
+  {field:'drawing',en:'Drawing No.',zh:'图纸号',width:117,required:true}
+]
+const baseColumns:Column[] = [
   {field:'material',en:'Base Material',zh:'基材',width:155,required:true,placeholder:'选择基材',
     options:materials.map(({value,label}) => ({value,label:value+' · '+label}))},
-  {field:'lensType',en:'Lens Type',zh:'镜片类型',width:155,required:true,placeholder:'选择镜片',
+  {field:'lensType',en:'Lens Type',zh:'镜片类型',width:155,placeholder:'选择镜片',
     options:lensTypes.map(([value,label]) => ({value,label}))},
   {field:'color',en:'Doon Colour Code',zh:'度昂色号',width:137,required:true},
   {field:'unit',en:'Unit',zh:'单位',width:98,placeholder:'选单位',
@@ -100,7 +102,7 @@ function readValue(line:SalesLine,column:Column,pColumns:string[]) {
     case 'part': return inactiveLensColor(column.code!,lensTypeFor(line,pColumns)) ? '' : line.pFields[column.code!] || ''
     case 'lensType': return lensTypeFor(line,pColumns)
     case 'amount': return lineAmount(line)?.toFixed(2) || ''
-    default: return line[column.field]
+    default: return line[column.field] ?? ''
   }
 }
 
@@ -129,10 +131,10 @@ function pasteValue(line:SalesLine,column:Column,raw:string,row:number) {
   return editValue(line,column,value)
 }
 
-const Editor = memo(function Editor({row,column,value,disabled,change}:{
-  row:number;column:Column;value:string;disabled:boolean;change:(row:number,column:Column,value:string)=>void
+const Editor = memo(function Editor({row,column,value,disabled,change,optionalLens}:{
+  row:number;column:Column;value:string;disabled:boolean;change:(row:number,column:Column,value:string)=>void;optionalLens:boolean
 }) {
-  const props = {'aria-label':column.zh+'，第 '+(row+1)+' 行',value,disabled,placeholder:column.placeholder}
+  const props = {'aria-label':column.zh+'，第 '+(row+1)+' 行',value,disabled,placeholder:optionalLens?'选填':column.placeholder}
   if (column.options) return <SalesEntryPicker {...props} options={column.options} onChange={next=>change(row,column,next)}/>
   return <EntryGridInput {...props} title={value} maxLength={maxLength(column)} numeric={column.numeric}
     multiline={!column.numeric} onChange={next=>change(row,column,next)}/>
@@ -142,14 +144,16 @@ const textOrder = new Intl.Collator('zh-CN',{numeric:true})
 const valuesOf = (record:{values:string[]}) => record.values
 
 export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuantity,resolved},issue,disabled = false}:GridProps) {
-  const {lines,pColumns,autoLensColumns,zhOverrides,enOverrides} = draft
+  const {lines,pColumns,optionalColumns,autoLensColumns,zhOverrides,enOverrides} = draft
   const columns = useMemo<Column[]>(() => {
+    const selected = selectedOptionalColumns({optionalColumns})
+    const optional = optionalColumnDefinitions.filter(column=>selected.includes(column.field))
     const parts = pOptions.filter(p => pColumns.includes(p.code)).map<Column>(({code,zh,en}) =>
       ({field:'part',code,en,zh,width:167}))
     const manual = parts.filter(column => !autoLensColumns?.includes(column.code!))
     const appended = (autoLensColumns ?? []).flatMap(code => parts.filter(column => column.code === code))
-    return [...baseColumns,...manual,...moneyColumns,...appended]
-  },[pColumns,autoLensColumns])
+    return [...itemColumns,...optional,...baseColumns,...manual,...moneyColumns,...appended]
+  },[optionalColumns,pColumns,autoLensColumns])
   const records = useMemo(() => lines.map((line,row) => ({
     row,line,values:columns.map(column => {
       if (column.field === 'item') return String(row+1)
@@ -247,13 +251,13 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     const snapshot = {lines,pColumns,autoLensColumns,zhOverrides,enOverrides}
     return [...stack.slice(1-maxHistory),{snapshot,area}]
   }
-  function commitLines(next:SalesLine[],key='') {
+  function commitLines(next:SalesLine[],key='',notice='') {
     const now = Date.now()
     const merge = key && key===typing.current.key && now-typing.current.at<=typingMergeMs
     typing.current = {key,at:now}
     setHistory({undo:merge ? history.undo : remember(history.undo),redo:[]})
     onChange(changeSalesLines(draft,next))
-    setStatus({})
+    setNotice(notice)
   }
   function restoreHistory(action:'undo'|'redo') {
     const stack = history[action], entry = stack.at(-1)
@@ -268,8 +272,17 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     if (sheet && point) setPage(Math.max(0,Math.floor(position(point)/pageSize)))
     focusField.current = sheet && point ? 'cell' : 'root'
   }
+  function lensNotice(row:number,next:SalesLine) {
+    const before=lines[row]
+    if (!before || before.material===next.material || isLensRequired(next.material)) return ''
+    const lens=lensTypeFor(before,pColumns)
+    return lens && lens===lensTypeFor(next,pColumns) ? '改为挂架后已保留原镜片类型，请核对。' : ''
+  }
   function replaceLine(row:number,patch:Partial<SalesLine>,key='') {
-    if (!disabled && lines[row]) commitLines(lines.map((item,i)=>i===row ? {...item,...patch} : item),key)
+    if (disabled || !lines[row]) return
+    const next = lines.slice()
+    next[row]={...lines[row],...patch}
+    commitLines(next,key,lensNotice(row,next[row]))
   }
   useImperativeHandle(ref,()=> (row,field,value)=>{
     if (field==='P38'||field==='P39') {
@@ -376,12 +389,12 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
         const raw = fill ? valueAt(source,col) : action==='clear' ? '' : fixed
         const seed = selected.length===1 && (column.field==='color' || action==='series')
         const second = fill && multi && !singleDrag && (seed || bottom>top+1) ? valueAt(top+1,col).trim() : ''
-        const next = fill && (second || action==='series') && ['drawing','model','color','part'].includes(column.field)
+        const next = fill && (second || action==='series') && ['drawing','model','customerColor','sku','color','part'].includes(column.field)
           ? series(raw,second) : undefined
         return {column,raw,second,next}
       })
       const numbered = targets.some(t=>t.next)
-      if (action==='series' && !numbered) return setNotice('请选择含数字的图纸号、客款号、色号或工艺编码（如 C1、C01）')
+      if (action==='series' && !numbered) return setNotice('请选择含数字的图纸号、客款号、客色号、SKU、度昂色号或工艺编码（如 C1、C01）')
       const pair = numbered && targets.length===1 && bottom===top+1 && !!targets[0].second
       const extend = (auto && !above) || pair
       const begin = wholeColumn ? 0 : pair ? top+2 : fill ? source+1 : firstRow
@@ -391,7 +404,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
 
       const skipBlank = extend && rows.slice(begin).some(record=>!isBlankLine(record.line))
       const result = lines.slice()
-      let offset = pair ? 1 : 0, filled = 0, warning = ''
+      let offset = pair ? 1 : 0, filled = 0, warning = '', lensWarning = ''
       for (let i=begin;i<=end;i++) {
         const row = rows[i]?.row ?? i
         let item = result[row] ?? newLine()
@@ -416,14 +429,16 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
           item = pasteValue(item,column,raw,row)
           filled++
         }
+        lensWarning ||= lensNotice(row,item)
         result[row] = item
       }
       if (fill && !filled) return setNotice(warning || '没有需要填充的单元格')
-      commitLines(result)
-      if (fill) setNotice(warning+(numbered?'已按序列填充 ':'已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回')
+      let notice=warning+lensWarning
+      if (fill) notice+=(numbered?'已按序列填充 ':'已填充 ')+filled+' 个单元格，可按 Ctrl + Z 撤回'
       if (matrix) setArea({start:from,end:{row:rows[end]?.row ?? end,col:selected[matrix[0].length-1]}})
       if (parsed && (!matrix || end>begin || targets.length>1))
-        setNotice((matrix?'已粘贴 ':'已填入 ')+(end-begin+1)+' 行 × '+targets.length+' 列，可按 Ctrl + Z 撤回')
+        notice+=(matrix?'已粘贴 ':'已填入 ')+(end-begin+1)+' 行 × '+targets.length+' 列，可按 Ctrl + Z 撤回'
+      commitLines(result,'',notice)
     } catch (error) {
       setStatus({error:(error as Error).message+' 本次未修改任何单元格。'})
     }
@@ -510,7 +525,8 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
     }
     const inactive = inactiveLensColor(keyOf(column),lensTypeFor(item,pColumns))
     return inactive ? <span className="soe-inactive" title="此行使用另一种镜片">—</span> :
-      <Editor row={row} column={column} change={change} value={value} disabled={disabled}/>
+      <Editor row={row} column={column} change={change} value={value} disabled={disabled}
+        optionalLens={column.field==='lensType'&&!isLensRequired(item.material)}/>
   }
 
   const fillProps = {type:'button',variant:'outline',size:'sm',disabled:disabled || !active || (!multi && active.start.col<2),
@@ -524,7 +540,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
   return <div ref={root} tabIndex={-1} className="soe-editor entry-grid grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3" data-image-busy={reading!==null||undefined}
     onPaste={paste} onKeyDown={keydown} onKeyUp={()=>{pasteAsText.current=null}}>
     <div className="soe-grid-head row-actions min-w-0">
-      <span>颜色和工艺直接填写中文（未确定可填 <strong>待复</strong>，英文单自动转为 TBC）。自动添加的镜片色列位于表格最右侧。空行不计入订单。</span>
+      <span>颜色和工艺可填中文（<strong>待复</strong> 转为 TBC）。挂架的镜片类型选填，其他基材必填。自动添加的镜片色列位于最右侧。空行不计入订单。</span>
       <div className="row-actions min-w-0">
         <Tabs value={mode} onValueChange={next=>showRow(index,next)}>
           <TabsList aria-label="明细填写方式">
@@ -542,6 +558,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
         event.target.value = ''
       }}/>
     {status.error && <p className="error" role="alert">{status.error}</p>}
+    {!sheet && status.notice && <p role="status" className="soe-hint">{status.notice}</p>}
     {sheet ? <>
       <EntryGridTools selection={active
           ? multi ? (bottom-top+1)+' 行 × '+(right-left+1)+' 列' : '第 '+(index+1)+' 行 · '+columns[active.start.col].zh
@@ -563,7 +580,7 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
         拖动或双击十字柄向下填充 · 色号选 C1、C2 两格按 Ctrl + D 续号 · 其他编码用「序列递增」· Shift + 单击框选 · Ctrl + Shift + V 粘到一格 · Ctrl + Z 撤回 · 点击件号设置交期
       </div>
       <div className="soe-table-scroll">
-        <ExcelTable key={pColumns.join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
+        <ExcelTable key={columns.map(keyOf).join(',')} ref={table} className="soe-grid" filterModel={filterModel} aria-label="客户英文订单表">
           <EntryGridHeader columns={columns}/>
           <tbody onCopy={event=>{
             if (!multi) return
@@ -642,7 +659,12 @@ export function SalesOrderEntryGrid({ref,draft,onChange,summary:{total,totalQuan
       <div className="soe-row-form grid gap-3.5 py-4">
         {columns.slice(1).map(column => <div key={keyOf(column)} data-field={keyOf(column)}
           aria-invalid={issue?.row === index && issue.field === keyOf(column) || undefined}>
-          <Field label={[column.code,column.zh,column.required?'*':''].filter(Boolean).join(' ')}>{editor(index,column)}</Field>
+          <Field label={[column.code,column.zh,column.required||column.field==='lensType'&&isLensRequired(line.material)?'*':''].filter(Boolean).join(' ')}>{editor(index,column)}</Field>
+          {column.field==='lensType'&&!isLensRequired(line.material)&&lensTypeFor(line,pColumns)&&(
+            lensTypeFor({...line,lensType:''},pColumns)
+              ?<small className="text-muted-foreground">请先清空对应的主架镜片颜色，再清空镜片类型。</small>
+              :<Button type="button" variant="link" size="xs" disabled={disabled} onClick={()=>replaceLine(index,{lensType:''})}>清空镜片类型</Button>
+          )}
         </div>)}
         <SalesDelivery billDate={draft.order.billDate} value={line.requestedDelivery} urgent={line.urgent}
           onChange={(requestedDelivery,urgent)=>replaceLine(index,{requestedDelivery,urgent})}

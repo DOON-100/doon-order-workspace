@@ -20,12 +20,12 @@ type Stamp = {version: number; origin: 'web' | 'cli'; at: string; actorId: strin
 type Snapshot = {
   id: string; customerId: string; teamId: string; version: number; digest: string; imageHashes?: Record<string, string>;
   draft: {
-    order: Row; lines: Row[]; pColumns: string[]; autoLensColumns?: string[];
+    order: Row; lines: Row[]; pColumns: string[]; autoLensColumns?: string[]; optionalColumns?: string[];
     zhOverrides: Record<string, string>; enOverrides?: Record<string, string>;
     note?: {text: string; images: string[]}; layoutReady: boolean;
   };
   rowIds: string[]; cellMeta: Record<string, Stamp>; columns: Row[]; issues: Row[];
-  computed: Row[]; previous?: unknown; source?: unknown; fixedPoYear?: string; choosing?: string[];
+  computed: Row[]; optionalLensMaterials?: string[]; previous?: unknown; source?: unknown; fixedPoYear?: string; choosing?: string[];
 };
 const summaryFields = fields('id teamId customerId version savedAt po customerPo customer orderType lineCount totalQuantity total origin');
 const formFields = fields('id teamId customerId remoteId version savedAt status choosing previousId sourceId');
@@ -33,7 +33,8 @@ const formSummaryFields = [...formFields, ...fields('po customerPo customer orde
 const formStatuses = ['empty', 'local', 'editing', 'saving', 'synced', 'conflict', 'error', 'approved'];
 const pageRoute = '/api/workspace/sales-entry-page-state';
 const headerFields = fields('po customerPo salesperson billDate deliveryDate urgent collection orderType styleCode transactionType customerGrade qualityGrade');
-const lineFields = fields('drawing model color material lensType quantity sourcePrice unit requestedDelivery urgent remark');
+const optionalFields = fields('modelName model customerColor sku');
+const lineFields = ['drawing', ...optionalFields, ...fields('color material lensType quantity sourcePrice unit requestedDelivery urgent remark')];
 const computedFields = fields('sourceAmount productionQty lossQty');
 const processField = /^P(?:[1-9]|[1-5]\d|6[0-7])$/;
 const digest = /^[a-f0-9]{64}$/i;
@@ -45,7 +46,8 @@ const customerSchema: WriteSchema = {
 };
 const inputSchema: WriteSchema = {
   id: ref,
-  operations: {type: 'array', min: 1, max: 10000, required: true, items: {type: 'object', properties: {
+  optionalColumns: {type:'array', max:optionalFields.length, items:{type:'string', enum:optionalFields}},
+  operations: {type: 'array', max: 10000, required: true, items: {type: 'object', properties: {
     op: {...ref, enum: ['set', 'clear']}, sheet: {...ref, enum: ['header', 'lines', 'note']},
     field: ref, rowId: {...ref, required: false}, channel: {type: 'string', enum: channels},
     value: {type: 'json'}, expected: {type: 'json'}, file: {type:'string', min:1, max:4096},
@@ -88,7 +90,19 @@ function validateOperation(op: Row, index: number, mode?: FillMode) {
   if (op.op === 'set' ? typeof op.value !== type : op.value !== undefined || op.expected === undefined)
     reject('赋值须提供正确类型的 value，清空须提供 expected 且不传 value。');
   if (op.op === 'set' && typeof op.value === 'string' && !op.value.trim()) reject('清空须使用 clear。');
-  if ([op.expected, op.value].some(v => typeof v === 'string' && v.length > 4000)) reject('内容过长。');
+  const limit = optionalFields.includes(op.field) ? 256 : 4000;
+  if ([op.expected, op.value].some(v => typeof v === 'string' && v.length > limit)) reject('内容过长。');
+}
+
+function validColumns(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(field => optionalFields.includes(field)) && new Set(value).size === value.length;
+}
+
+function selectedColumns(draft: Snapshot['draft']) {
+  // Snapshots from older clients always displayed the customer model column.
+  if (draft.optionalColumns === undefined) return ['model'];
+  if (!validColumns(draft.optionalColumns)) return failResponse();
+  return draft.optionalColumns;
 }
 
 function checkOutput(options: Options) {
@@ -126,6 +140,9 @@ function checkSnapshot(data: Row, team: string, id: string): Snapshot {
     !Array.isArray(data.computed) || !Array.isArray(data.issues)) return failResponse();
   object(data.draft.order);
   object(data.cellMeta);
+  selectedColumns(data.draft);
+  if (data.optionalLensMaterials !== undefined && (!Array.isArray(data.optionalLensMaterials) ||
+      data.optionalLensMaterials.some((value: unknown) => typeof value !== 'string' || !value))) return failResponse();
   if (data.draft.lines.some((line:Row)=>!line || !['','[image]'].includes(line.image)) ||
       data.draft.note && (!Array.isArray(data.draft.note.images) || data.draft.note.images.some((image:unknown)=>image!=='[image]')))
     return failResponse();
@@ -160,6 +177,8 @@ function getCell(data: Snapshot, key: string, historical = false) {
   if (parts[0] === 'header' && parts.length === 2 &&
       (headerFields.includes(parts[1]) || Object.hasOwn(draft.order, parts[1])))
     return cell(draft.order[parts[1]] ?? (parts[1] === 'urgent' ? false : ''));
+  if (parts[0] === 'optionalColumns' && parts.length === 2 && optionalFields.includes(parts[1]))
+    return cell(selectedColumns(draft).includes(parts[1]));
   if (key === 'note.text') return cell(draft.note?.text ?? '');
   if (/^note\.images\.[1-9]\d*$/.test(key)) {
     const noteIndex = number(parts[2], '备注图片序号');
@@ -172,7 +191,8 @@ function getCell(data: Snapshot, key: string, historical = false) {
       const line = draft.lines[index], info = {rowId, row: index + 1};
       if (processField.test(field) && channels.includes(channel) && (parts.length === 3 || channel !== 'source'))
         return cell(processValue(data, index, field, channel), {...info, channel});
-      if (parts.length === 3 && (field === 'image' || lineFields.includes(field))) return cell(line[field], info);
+      if (parts.length === 3 && (field === 'image' || lineFields.includes(field)))
+        return cell(line[field] ?? (field === 'urgent' ? false : ''), info);
       if (parts.length === 3 && computedFields.includes(field))
         return cell(data.computed.find(row => row.rowId === rowId)?.[field] ?? null, {...info, computed: true});
     }
@@ -192,19 +212,29 @@ function emptyCells(data: Snapshot, options: Options) {
   const {draft} = data;
   const header = !channel && (!sheet || sheet === 'header') ? headerFields.filter(f => f !== 'urgent') : [];
   const note = !channel && (!sheet || sheet === 'note');
-  const lines = !sheet || sheet === 'lines' ? [...(channel ? [] : lineFields.filter(f => f !== 'urgent')), ...draft.pColumns] : [];
+  const selected = selectedColumns(draft);
+  const base = lineFields.filter(f => f !== 'urgent' && (!optionalFields.includes(f) || selected.includes(f)));
+  const lines = !sheet || sheet === 'lines' ? [...(channel ? [] : base), ...draft.pColumns] : [];
+  if (field && optionalFields.includes(field) && !selected.includes(field) && (!sheet || sheet === 'lines')) return [];
   if (field !== undefined && !(header.includes(field) || note && field === 'text' || lines.includes(field)))
     invalid('字段不属于当前表单的可录入列。');
   for (const name of header) if (!field || field === name) check('header.' + name, draft.order[name]);
   if (note && (!field || field === 'text')) check('note.text', draft.note?.text);
+  const resolvedLens = new Map(data.computed.map(row => [row.rowId, row.lensType]));
   for (const [index, line] of draft.lines.entries()) {
     const rowId = data.rowIds[index];
+    const lensType = resolvedLens.get(rowId) ?? line.lensType;
+    const lensOptional = data.optionalLensMaterials?.includes(line.material) ?? false;
     for (const name of lines) {
-      if (field && field !== name || name === 'P38' && line.lensType === 'sun' || name === 'P39' && line.lensType === 'optical') continue;
+      if (field && field !== name || name === 'P38' && lensType === 'sun' || name === 'P39' && lensType === 'optical') continue;
+      if (lensOptional && !lensType && (name === 'P38' || name === 'P39')) continue;
       const translation = channel === 'zh' || channel === 'en';
       if (translation && !line.pFields[name]?.trim()) continue;
-      const value = processField.test(name) ? processValue(data, index, name, channel ?? 'source') : line[name];
-      check('lines.' + rowId + '.' + name + (translation ? '.' + channel : ''), value, {row: index + 1, rowId, field: name});
+      const value = processField.test(name) ? processValue(data, index, name, channel ?? 'source') :
+        name === 'lensType' ? lensType : line[name];
+      const required = name === 'lensType' ? !lensOptional : optionalFields.includes(name) ? false : undefined;
+      check('lines.' + rowId + '.' + name + (translation ? '.' + channel : ''), value,
+        {row: index + 1, rowId, field: name, requiredForApproval:required});
     }
   }
   return result;
@@ -234,7 +264,8 @@ function draftPage(data: Snapshot, options: Options, scope: Row) {
   const record = {
     ...pick(data, summaryFields), digest: data.digest, imageHashes: data.imageHashes,
     order: draft.order, note: draft.note, layoutReady: draft.layoutReady,
-    pColumns: draft.pColumns, autoLensColumns: draft.autoLensColumns,
+    optionalColumns: selectedColumns(draft), pColumns: draft.pColumns, autoLensColumns: draft.autoLensColumns,
+    optionalLensMaterials: data.optionalLensMaterials,
     columns: data.columns, choosing: data.choosing, previous: data.previous, source: data.source, fixedPoYear: data.fixedPoYear,
   };
   const rows = formRows(draft, data.rowIds, data.computed);
@@ -268,6 +299,7 @@ function pageDraft(form: Row) {
   const {lines, note} = draft;
   object(draft.order);
   object(draft.zhOverrides);
+  selectedColumns(draft);
   if (draft.enOverrides !== undefined) object(draft.enOverrides);
   if (!Array.isArray(draft.pColumns) || !Array.isArray(lines) || lines.some(line => !line ||
       !['', '[image]'].includes(line.image) || !line.pFields) ||
@@ -278,14 +310,32 @@ function pageDraft(form: Row) {
   return {draft, rowIds};
 }
 
-function verifyEdit(data: Row, team: string, id: string, version: number, mode?: FillMode, previewHash?: string) {
+function verifyEdit(data: Row, team: string, payload: {id:string;version:number;operations:Row[];optionalColumns?:string[]}, mode?: FillMode, previewHash?: string) {
+  const {id,version,operations,optionalColumns:requested} = payload;
   if (data?.teamId !== team || data.id !== id || !digest.test(data.digest) || !digest.test(data.previewHash) ||
       !Array.isArray(data.issues) || !Array.isArray(data.changes) || !Array.isArray(data.protected) ||
       data.changed !== data.changes.length || data.skipped !== data.protected.length ||
       data.suggestedPo !== undefined && (typeof data.suggestedPo !== 'string' || !data.suggestedPo.trim() || data.suggestedPo.length > 256) ||
-      (mode && data.mode !== mode) || (mode === 'create' && !data.changed) ||
-      (previewHash ? data.previewHash !== previewHash || data.version !== version + (data.changed ? 1 : 0) : data.version !== version)) failResponse();
+      (mode && data.mode !== mode)) failResponse();
+  const {previousOptionalColumns:before, optionalColumns:after} = data;
+  const writes = operations.filter(op => op.sheet === 'lines' && optionalFields.includes(op.field));
+  const hasColumns = before !== undefined || after !== undefined;
+  if (hasColumns || requested !== undefined || writes.some(op => op.field !== 'model')) {
+    if (!validColumns(before) || !validColumns(after)) failResponse();
+    if (mode === 'create' && before.length) failResponse();
+    const expected = new Set(requested);
+    if (mode === 'fill' || !requested) for (const field of before) expected.add(field);
+    for (const op of writes) if (op.op === 'set') expected.add(op.field);
+    if (expected.size !== after.length || after.some(field => !expected.has(field))) failResponse();
+  }
+  const columnsChanged = hasColumns && before.join() !== after.join();
+  if (data.columnsChanged !== undefined && data.columnsChanged !== columnsChanged) failResponse();
+  const modified = data.changed > 0 || columnsChanged;
+  if (mode === 'create' && !modified || (previewHash
+      ? data.previewHash !== previewHash || data.version !== version + (modified ? 1 : 0)
+      : data.version !== version)) failResponse();
   return {...pick(data, fields('id version digest previewHash changed skipped totalQuantity total suggestedPo')), ...(mode && {mode}),
+    ...(hasColumns && {previousOptionalColumns:before, optionalColumns:after, columnsChanged}),
     issueCount: data.issues.length, issues: data.issues.slice(0, 20)};
 }
 
@@ -384,7 +434,7 @@ export class SalesEntryService {
     const base = {scope, ...pageRevision(data)};
     if (options.output) return {...base, file: await saveJson(options.output, {...base, record: {...form, draft, rowIds}})};
     const {order, note, layoutReady, pColumns, autoLensColumns} = draft;
-    const record = {...form, order, note, layoutReady, pColumns, autoLensColumns};
+    const record = {...form, order, note, layoutReady, optionalColumns:selectedColumns(draft), pColumns, autoLensColumns};
     return paged({...base, record}, formRows(draft, rowIds), options);
   }
 
@@ -473,17 +523,21 @@ export class SalesEntryService {
         invalid('提交必须提供预览摘要和本次操作 UUID。');
     } else checkOutput(options);
     const input = await readWriteInput(options.input, fill ? {...inputSchema, ...customerSchema} : inputSchema, 8 * 1024 * 1024);
-    const id = input.id as string, operations = input.operations as Row[];
+    const id = input.id as string, operations = input.operations as Row[], optionalColumns = input.optionalColumns as string[] | undefined;
     if (!uuid.test(id)) invalid('输入须提供草稿 UUID。');
+    if (optionalColumns && new Set(optionalColumns).size !== optionalColumns.length)
+      throw new CliError('INVALID_INPUT', 'optionalColumns 不可重复选择同一列。', 2);
+    if (!operations.length && (!optionalColumns || mode === 'create' && !optionalColumns.length))
+      throw new CliError('INVALID_INPUT', '请提供操作或要调整的可选表头。新建时至少需有一项操作或一列。', 2);
     const lookup = fill ? customerInput(input, options.po) : undefined;
     operations.forEach((op, index) => validateOperation(op, index, mode));
     const {api, session, team, detail} = await this.connection(options.team);
     const images = await prepareImages(options.input,operations);
-    const payload = {teamId: team, id, version, operations, ...lookup};
+    const payload = {teamId: team, id, version, operations, optionalColumns, ...lookup};
     if (!apply) {
       const route = fill ? '/api/workspace/sales-entry-draft-fill-preview' : '/api/workspace/sales-entry-draft-edit-preview';
       const {data} = await api.request(route, session, payload, {team});
-      const base = {scope: {teamId: team, customerId: lookup?.customerId, pagination: 'client'}, ...verifyEdit(data, team, id, version, mode)};
+      const base = {scope: {teamId: team, customerId: lookup?.customerId, pagination: 'client'}, ...verifyEdit(data, team, payload, mode)};
       verifyImages(data,images,uuid);
       if (options.output) return {...base, file: await saveJson(options.output, data)};
       const rows = [...data.changes, ...data.protected.map((row: Row) => ({...row, protected: true}))];
@@ -492,11 +546,19 @@ export class SalesEntryService {
     const route = fill ? '/api/workspace/sales-entry-draft-fill-apply' : '/api/workspace/sales-entry-draft-edit-apply';
     const {data} = await api.request(route, session, {...payload, token: requestId, previewHash}, {team});
     try {
-      const result = verifyEdit(data, team, id, version, mode, previewHash);
+      const result = verifyEdit(data, team, payload, mode, previewHash);
       const receipts = verifyImages(data,images,uuid);
       const current = await detail(id);
       if (current.version !== data.version || current.digest !== data.digest || (lookup && current.customerId !== lookup.customerId)) failResponse();
       if (data.suggestedPo !== undefined && current.draft.order.po !== data.suggestedPo) failResponse();
+      if (data.optionalColumns !== undefined && selectedColumns(current.draft).join() !== data.optionalColumns.join()) failResponse();
+      for (const change of data.changes) {
+        const op = operations[change.index];
+        if (!op || op.sheet !== 'lines' || !optionalFields.includes(op.field)) continue;
+        const cell: Row = getCell(current, change.key);
+        if (!cell.rowId || !change.key.endsWith('.' + op.field) || !op.rowId.startsWith('new:') && op.rowId !== cell.rowId ||
+            cell.value !== change.after || change.after !== (op.op === 'clear' ? '' : op.value)) failResponse();
+      }
       if (receipts.size && !current.imageHashes) failResponse();
       for (const [key,sha256] of receipts) {
         const cell = getCell(current,key,true);

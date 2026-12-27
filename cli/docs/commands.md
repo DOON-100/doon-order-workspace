@@ -1,6 +1,6 @@
 # CLI 命令目录
 
-由命令登记自动生成，客户端版本 0.55.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
+由命令登记自动生成，客户端版本 0.56.0。所有命令均支持 `--json`；帮助支持 `--help`。本目录只列实际命令，栏目状态不代表员工授权。
 
 | 用法 | 行为 | 副作用 |
 | --- | --- | --- |
@@ -272,7 +272,7 @@
 | `doon sales prices source-upload --input <file> --file <file>` | 按来源摘要归档价格原件 | business-write |
 | `doon sales prices source-download <archiveId> <fileId> --output <file>` | 管理员核验并下载价格原件 | local-file-and-session-last-seen |
 | `doon sales prices export [--customer <id>] [--view sku|history] --output <file.xlsx>` | 导出授权价格摘录 | local-file-and-session-last-seen |
-| `doon sales entry rules --team <id> [--output <file.json>]` | 查看工作组销售开单规则，包含表头、明细和全部工艺列 | business-read-and-optional-local-file |
+| `doon sales entry rules --team <id> [--output <file.json>]` | 查看工作组开单规则，含可选表头、明细、按基材判断的镜片要求和工艺列 | business-read-and-optional-local-file |
 | `doon sales entry progress --team <id>` | 一次查询本人的开单填写进度和最近结果。预览不通知，网页未打开也会直接保存草稿 | business-read-and-session-last-seen |
 | `doon sales entry page-state --team <id> [--output <file.json>]` | 查看本人销售开单各标签页、当前表单及本机草稿箱摘要 | business-read-and-optional-local-file |
 | `doon sales entry page-show <pageId> --team <id> [--draft <local-id>] [--limit <number>] [--offset <number>] [--output <file.json>]` | 逐行查看当前表单或本机草稿的只读快照，图片只显示有无 | business-read-and-optional-local-file |
@@ -281,12 +281,12 @@
 | `doon sales entry draft-list --team <id> [--limit <number>] [--offset <number>]` | 查询本人工作组中可访问的开单草稿 | business-read-and-session-last-seen |
 | `doon sales entry draft-show <id> --team <id> [--limit <number>] [--offset <number>] [--output <file.json>]` | 查看表头、备注、工艺列、逐行内容和计算结果，可另存完整草稿 | business-read-and-optional-local-file |
 | `doon sales entry cell-get <id> --team <id> [--path <path>] [--row-id <id>] [--row <number>] [--field <field>] [--channel <channel>] [--output <file>]` | 读取单元格和修改来源，图片显示原图摘要并可核验下载 | business-read-and-optional-local-file |
-| `doon sales entry empty-cells <id> --team <id> [--sheet <sheet>] [--field <field>] [--channel <channel>] [--limit <number>] [--offset <number>]` | 查找草稿中未填写的可录入格 | business-read-and-session-last-seen |
-| `doon sales entry changes <id> --team <id> --since-version <number> [--limit <number>] [--offset <number>]` | 查询指定版本后各单元格的最后变更，包括已清空的格子 | business-read-and-session-last-seen |
-| `doon sales entry fill-preview --team <id> --input <file> --version <number> [--limit <number>] [--offset <number>] [--output <file.json>] [--po <production-no>]` | 预览新建或补填及自动预填的生产单号，已有内容和图片保留 | business-preview-and-optional-local-file |
-| `doon sales entry fill-apply --team <id> --input <file> --version <number> --preview-hash <sha256> --request-id <uuid> [--po <production-no>]` | 按预览补填或新建草稿，回读核验版本、预填生产单号和图片 | business-write |
-| `doon sales entry edit-preview --team <id> --input <file> --version <number> [--limit <number>] [--offset <number>] [--output <file.json>]` | 预览批量补填、替换或清空，图片改动按原图摘要核对 | business-preview-and-optional-local-file |
-| `doon sales entry edit-apply --team <id> --input <file> --version <number> --preview-hash <sha256> --request-id <uuid>` | 按原预览和版本提交草稿修改，回读核验版本和图片 | business-write |
+| `doon sales entry empty-cells <id> --team <id> [--sheet <sheet>] [--field <field>] [--channel <channel>] [--limit <number>] [--offset <number>]` | 查找当前已启用的空格，按基材标记镜片类型是否必填 | business-read-and-session-last-seen |
+| `doon sales entry changes <id> --team <id> --since-version <number> [--limit <number>] [--offset <number>]` | 查询指定版本后可选表头和单元格的最后变更，包括已清空的格子 | business-read-and-session-last-seen |
+| `doon sales entry fill-preview --team <id> --input <file> --version <number> [--limit <number>] [--offset <number>] [--output <file.json>] [--po <production-no>]` | 预览新建、补填、启用可选表头及预填生产单号，保留已有内容和图片 | business-preview-and-optional-local-file |
+| `doon sales entry fill-apply --team <id> --input <file> --version <number> --preview-hash <sha256> --request-id <uuid> [--po <production-no>]` | 按预览补填或新建草稿，回读核验版本、可选表头、预填生产单号和图片 | business-write |
+| `doon sales entry edit-preview --team <id> --input <file> --version <number> [--limit <number>] [--offset <number>] [--output <file.json>]` | 预览调整可选表头、批量补填、替换或清空，图片改动按原图摘要核对 | business-preview-and-optional-local-file |
+| `doon sales entry edit-apply --team <id> --input <file> --version <number> --preview-hash <sha256> --request-id <uuid>` | 按原预览和版本提交草稿修改，回读核验版本、可选表头和图片 | business-write |
 | `doon sales quotes file-schema --type <type>` | 查询文件上传字段 | local-read |
 | `doon sales quotes file-list <quoteId> --version <number>` | 查询指定报价版本的文件与模板状态 | business-read-and-session-last-seen |
 | `doon sales quotes file-upload --type <type> --input <file> --file <file> [--version <number>]` | 上传指定类别报价文件并回读 | business-write |

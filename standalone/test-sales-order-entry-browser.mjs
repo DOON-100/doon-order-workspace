@@ -164,7 +164,7 @@ async function checkImmediateExit(sales,scenario) {
   const customerPo='SYN-CLOSE-'+scenario
   const lookup={customerId,teamId,customerPo}
   const {target}=await api(sales,'workspace/sales-entry-draft-find',lookup)
-  const input={...lookup,...target,operations:[
+  const input={...lookup,...target,optionalColumns:pending?['model']:[],operations:[
     {op:'set',sheet:'header',field:'orderType',value:'样板单'},
     {op:'set',sheet:'lines',rowId:'new:1',field:'color',value:'SYN-KEEP'}
   ]}
@@ -544,6 +544,88 @@ async function paste(input,text) {
   await pasteInPlace(input,text)
 }
 
+async function checkOptionalColumns(panel,editor,proof,cell,button) {
+  const option=label=>panel.locator('.soe-groups').getByRole('button',{name:label,exact:true})
+  const columns=()=>editor.locator('[data-soe-row="0"] td[data-field]').evaluateAll(cells=>cells.map(td=>td.dataset.field))
+  const start=button('开始填表'),adjust=button('调整表头'),review=button('一键审核')
+  for(const field of ['客款名','客款号','客色号','SKU'])assert.equal(await option(field).getAttribute('aria-pressed'),'false')
+  const search=panel.getByLabel('搜索表头')
+  await search.fill('sku')
+  assert.equal(await option('客款号').count(),0)
+  await option('SKU').click()
+  await start.click()
+  await editor.waitFor()
+  assert.deepEqual((await columns()).slice(2,6),['drawing','sku','material','lensType'])
+
+  const materials=['GJ','GJ-AC','GJ-TI','GJ-AC+TI']
+  await paste(cell(0,'drawing'),materials.map((m,i)=>['H'+i,'0007'+i,m,'','C0'+i,'PCS','30','1.50'].join('\t')).join('\r\n'))
+  for(const i of materials.keys()){
+    assert.equal(await cell(i,'sku').inputValue(),'0007'+i)
+    assert.equal(await cell(i,'lensType').inputValue(),'')
+    assert.equal(await cell(i,'lensType').getAttribute('placeholder'),'选填')
+    assert.equal(await cell(i,'quantity').inputValue(),'30')
+  }
+  assert.equal(await editor.locator('[data-field="P38"],[data-field="P39"]').count(),0)
+  assert.equal(await proof.locator('[data-field="P38"],[data-field="P39"]').count(),0)
+  await review.click()
+  const dialog=page.getByRole('dialog',{name:'开单自动审核'})
+  await dialog.getByRole('button',{name:'返回核对'}).click()
+  await dialog.waitFor({state:'hidden'})
+  await pick('基材，第 1 行','TI · 钛架')
+  assert.equal(await cell(0,'lensType').getAttribute('placeholder'),'选择镜片')
+  await review.click()
+  await panel.getByRole('alert').filter({hasText:'第 1 行，请选择镜片类型'}).waitFor()
+  await page.waitForFunction(()=>document.activeElement?.closest('[data-field]')?.dataset.field==='lensType')
+  await pick('镜片类型，第 1 行','白片')
+  await pick('基材，第 1 行','GJ · 挂架')
+  await editor.getByText(/已保留原镜片类型/).waitFor()
+  assert.equal(await cell(0,'lensType').inputValue(),'白片')
+  await editor.getByRole('tab',{name:'逐行填写'}).click()
+  await editor.getByRole('button',{name:'清空镜片类型'}).click()
+  assert.equal(await editor.getByRole('combobox',{name:'镜片类型，第 1 行'}).inputValue(),'')
+  await editor.getByRole('tab',{name:'在线表格'}).click()
+  for(let i=0;i<4;i++)await cell(0,'drawing').press('Control+z')
+  assert.equal(await cell(0,'lensType').getAttribute('placeholder'),'选填')
+  assert.equal(await cell(0,'lensType').inputValue(),'')
+  assert.equal(await cell(0,'P38').count(),0)
+  await adjust.click()
+  await option('SKU').click()
+  await panel.getByRole('alert').filter({hasText:'SKU 列已有 4 行数据'}).waitFor()
+  assert.equal(await option('SKU').getAttribute('aria-pressed'),'true')
+  for(const field of ['客色号','客款号','客款名'])await option(field).click()
+  await panel.locator('.soe-groups').locator('..').screenshot({path:path.join(artifacts,'optional-headers.png'),animations:'disabled'})
+  await start.click()
+  await editor.waitFor()
+  assert.deepEqual((await columns()).slice(2,8),['drawing','modelName','model','customerColor','sku','material'])
+  assert.equal(await cell(0,'sku').inputValue(),'00070')
+  await paste(cell(0,'modelName'),'Aurora A\tST-01\tBLK-01\t00080')
+  await cell(0,'sku').click()
+  await editor.getByRole('button',{name:'序列递增',exact:true}).click()
+  assert.equal(await cell(3,'sku').inputValue(),'00083')
+  await page.keyboard.press('Control+z')
+  assert.equal(await cell(3,'sku').inputValue(),'00073')
+  await editor.screenshot({path:path.join(artifacts,'clip-lines.png'),animations:'disabled'})
+  for(const tab of ['客户确认单（英文）','PMC 生产单（中文）']){
+    await panel.getByRole('tab',{name:tab}).click()
+    for(const [key,value] of Object.entries({modelName:'Aurora A',model:'ST-01',customerColor:'BLK-01',sku:'00080'}))
+      assert.equal(await proof.locator('tbody td[data-field="'+key+'"]').first().innerText(),value)
+  }
+  const skuFilter=editor.getByRole('button',{name:'筛选SKU',exact:true})
+  await skuFilter.click()
+  const filter=page.getByRole('dialog',{name:'筛选SKU',exact:true})
+  await filter.getByRole('checkbox',{name:'00071',exact:true}).uncheck()
+  await filter.getByRole('button',{name:'确定',exact:true}).click()
+  assert.equal(await cell(1,'sku').count(),0)
+  await editor.getByRole('button',{name:'清除全部筛选'}).click()
+  assert.equal(await cell(1,'sku').inputValue(),'00071')
+  await editor.getByRole('button',{name:'全选本页'}).click()
+  await editor.getByRole('button',{name:'清空选区'}).click()
+  await adjust.click()
+  for(const field of ['客款名','客色号','SKU'])await option(field).click()
+  assert.equal(await option('客款号').getAttribute('aria-pressed'),'true')
+  console.log('PASS 独立基础列搜索、调整防丢、SKU 前导零及筛选、四种挂架无镜片、普通架校验与切换撤回、双语预览')
+}
+
 async function copySelection(input) {
   return input.evaluate(node=>{
     const data=new DataTransfer()
@@ -744,6 +826,7 @@ try {
   await panel.getByLabel('TBC 待复',{exact:true}).check()
   assert(await requested.locator('input').isDisabled())
   assert(await requested.locator('button').isDisabled())
+  await checkOptionalColumns(panel,editor,proof,cell,button)
   await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
   assert.equal(await editor.count(),0)
   assert.equal(await proof.count(),0)
@@ -1323,6 +1406,7 @@ try {
   // 同一单据从当前表单、离页备份和 CLI 查看时仍是同一份草稿。
   const draftPo=prefix+'0052'
   await po.fill(draftPo)
+  await panel.locator('.soe-groups').getByRole('button',{name:'客款号',exact:true}).click()
   await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
   await start.click()
   await editor.waitFor()
@@ -1419,15 +1503,18 @@ try {
   const webDraft=await api(sales,cellsPath)
   const firstId=webDraft.rowIds[0]
   assert.equal(webDraft.draft.lines[0].drawing,'DRAFT-A1-LATEST')
+  assert.deepEqual(webDraft.draft.optionalColumns,['model'])
   assert.equal(webDraft.cellMeta['lines.'+firstId+'.drawing'].origin,'web')
   const patch={...target,operations:[
     {op:'set',sheet:'lines',rowId:firstId,field:'drawing',value:'KEEP-ORIGINAL'},
     {op:'set',sheet:'lines',rowId:firstId,field:'quantity',value:'12',expected:'10'},
+    {op:'set',sheet:'lines',rowId:firstId,field:'sku',value:'000CLI-12'},
+    {op:'set',sheet:'lines',rowId:firstId,field:'material',value:'GJ-AC'},
     {op:'set',sheet:'lines',rowId:firstId,field:'remark',value:'SYN-CLI'}
   ]}
   const preview=await api(sales,'workspace/sales-entry-draft-edit-preview',patch)
   assert.equal(preview.skipped,1)
-  assert.equal(preview.changed,2)
+  assert.equal(preview.changed,4)
   assert.equal((await api(sales,cellsPath)).version,target.version)
   await cell(0,'drawing').focus()
   const written=await api(sales,'workspace/sales-entry-draft-edit-apply',{...patch,token:randomUUID(),previewHash:preview.previewHash})
@@ -1435,11 +1522,14 @@ try {
   await page.locator('[data-soe-live][data-applied="false"]').waitFor()
   assert(await cell(0,'drawing').evaluate(node=>node===document.activeElement))
   assert.equal(await cell(0,'quantity').inputValue(),'10')
+  assert.equal(await cell(0,'sku').count(),0)
   await cell(0,'drawing').blur()
   await checkFillProgress(page,written,1)
   await panel.getByText('CLI 填写完成',{exact:true}).waitFor()
   await draftCard(page,draftPo,true)
   assert.equal(await cell(0,'quantity').inputValue(),'12')
+  assert.equal(await cell(0,'sku').inputValue(),'000CLI-12')
+  assert.equal(await cell(0,'lensType').getAttribute('placeholder'),'选填')
   assert.equal(await cell(0,'drawing').inputValue(),'DRAFT-A1-LATEST')
   assert.equal(await editor.locator('[data-soe-row="0"] [data-field="remark"] textarea').inputValue(),'SYN-CLI')
   assert.equal((await api(sales,cellsPath)).version,target.version+1)
@@ -1452,12 +1542,49 @@ try {
   const checked=await api(sales,cellsPath)
   assert.equal(checked.rowIds[0],firstId)
   assert.equal(checked.draft.lines[0].model,'DM-HUMAN')
+  assert.deepEqual(checked.draft.optionalColumns,['model','sku'])
+  assert.equal(checked.draft.lines[0].sku,'000CLI-12')
+  assert.equal(checked.draft.lines[0].lensType,'')
   assert.equal(checked.draft.lines[0].quantity,'12')
   assert.equal(checked.draft.lines[0].remark,'SYN-CLI')
   assert.equal(checked.cellMeta['lines.'+firstId+'.model'].origin,'web')
   assert.equal(checked.cellMeta['lines.'+firstId+'.remark'].origin,'cli')
   assert.deepEqual((await matchingDrafts()).map(row=>row.id),[form.remoteId])
   console.log('PASS 同一份草稿先由人工填写、CLI 补填、人工再修改，保留焦点、原值、行号和各格来源')
+  const layoutOnly={...target,version:checked.version,optionalColumns:['model','customerColor','sku'],operations:[]}
+  const layoutPlan=await api(sales,'workspace/sales-entry-draft-edit-preview',layoutOnly)
+  assert.equal(layoutPlan.changed,0)
+  assert.equal(layoutPlan.columnsChanged,true)
+  const newLayout=await api(sales,'workspace/sales-entry-draft-edit-apply',{...layoutOnly,token:randomUUID(),previewHash:layoutPlan.previewHash})
+  assert.equal(newLayout.version,checked.version+1)
+  await cell(0,'customerColor').waitFor()
+  assert.equal(await cell(0,'customerColor').inputValue(),'')
+  assert.equal(await cell(0,'sku').inputValue(),'000CLI-12')
+  // 刚打开的同步草稿没有其他人工编辑。原样确认仍要从服务端撤销待调整状态。
+  await button('调整表头').click()
+  await waitForPageState(sales,pageTeam,p=>p.current?.remoteId===target.id&&p.current.status==='synced'&&
+    p.current.version>newLayout.version&&p.current.choosing?.includes('sku'))
+  const stagedLayout=await api(sales,cellsPath)
+  assert(stagedLayout.choosing.includes('sku'))
+  await start.click()
+  await waitForPageState(sales,pageTeam,p=>p.current?.remoteId===target.id&&p.current.status==='synced'&&
+    p.current.version>stagedLayout.version&&!p.current.choosing)
+  assert.equal((await api(sales,cellsPath)).choosing,undefined)
+  await button('调整表头').click()
+  const pendingName=panel.locator('.soe-groups').getByRole('button',{name:'客款名',exact:true})
+  await pendingName.click()
+  await button('暂存草稿').click()
+  await pendingName.waitFor({state:'detached'})
+  const pendingLayout=await api(sales,cellsPath)
+  assert(pendingLayout.choosing.includes('modelName'))
+  assert.deepEqual(pendingLayout.draft.optionalColumns,newLayout.optionalColumns)
+  await continueDraft(page,draftPo)
+  await pendingName.waitFor()
+  assert.equal(await pendingName.getAttribute('aria-pressed'),'true')
+  await start.click()
+  await cell(0,'modelName').waitFor()
+  assert.equal(await cell(0,'sku').inputValue(),'000CLI-12')
+  console.log('PASS CLI 单独开启空列后网页自动加列，暂存未确认表头后恢复勾选，确认后明细未错位')
   // 本机只保留三份，较早的在线草稿仍可直接预览、恢复和删除。
   await button('暂存草稿').click()
   await page.waitForFunction(()=>document.querySelectorAll('.soe-editor').length===0)
@@ -1477,6 +1604,9 @@ try {
   const originalCard=await draftCard(page,draftPo)
   await originalCard.getByRole('button',{name:'预览',exact:true}).click()
   await draftPreview.getByText('DM-HUMAN',{exact:true}).waitFor()
+  await draftPreview.getByText('000CLI-12',{exact:true}).waitFor()
+  await draftPreview.getByRole('columnheader',{name:'客款名',exact:true}).waitFor()
+  await draftPreview.getByRole('columnheader',{name:'客色号',exact:true}).waitFor()
   await draftPreview.getByText('DRAFT-A1-LATEST',{exact:true}).waitFor()
   await draftPreview.getByRole('button',{name:'继续填写',exact:true}).click()
   await draftPreview.waitFor({state:'hidden'})
@@ -1561,10 +1691,14 @@ try {
   await pick('客户',customerCode)
   await pick('订单类别','样板单')
   await pick('客户等级','B')
+  for(const label of ['客款名','客款号','客色号','SKU'])
+    await panel.locator('.soe-groups').getByRole('button',{name:label,exact:true}).click()
   await panel.locator('.soe-groups button').filter({hasText:'P10'}).click()
   await start.click()
   const previewNo=samplePrefix+'991'
-  for(const n of [0,2])await paste(cell(n,'drawing'),['D00'+n,'M001','AC','Demo Lens','C01','PCS','浅玫瑰金','10','2'].join('\t'))
+  const identifiers=['Aurora Mix','ST-MIX-01','Graphite-X','00082400']
+  await paste(cell(0,'drawing'),['D000',...identifiers,'GJ-AC','','C01','PCS','浅玫瑰金','10','2'].join('\t'))
+  await paste(cell(2,'drawing'),['D002','Nova','M001','Rose','00082401','AC','Demo Lens','C01','PCS','浅玫瑰金','10','2'].join('\t'))
   for(const invalid of ['C93-YB-006-01','2090-'+customerCode+'-006',otherPrefix+'006',prefix,prefix+'  ',samplePrefix]){
     await po.fill(invalid)
     await review.click()
@@ -1625,7 +1759,7 @@ try {
   await dialog.getByText(previewNo,{exact:true}).waitFor()
   await dialog.getByRole('button',{name:'审核通过并完成开单'}).click()
   const previewValues=await workbook(download,previewNo)
-  for(const value of ['Light Rose Gold','Pale Rose Gold',63,3.25,32.5])assert(previewValues.includes(value),String(value))
+  for(const value of [...identifiers,'Light Rose Gold','Pale Rose Gold',63,3.25,32.5])assert(previewValues.includes(value),String(value))
   console.log('PASS 预览排序和空行定位、点击改原文、撤回、单格改译、双账套价格联动与英文确认单导出')
   await historyTab(3).click()
   await voidOrder(copiedPo)
@@ -1666,6 +1800,24 @@ try {
   const historyTable=history.getByRole('table',{name:'历史订单',exact:true})
   await sampleRow.getByRole('cell',{name:customerCode,exact:true}).waitFor()
   await sampleRow.getByRole('cell',{name:'B',exact:true}).waitFor()
+  const historySearch=panel.getByLabel('搜索历史订单',{exact:true})
+  for(const id of identifiers){
+    await historySearch.fill(id.toLowerCase())
+    await historyRow(firstPo).waitFor({state:'hidden'})
+    await sampleRow.getByText('样板单',{exact:true}).waitFor()
+    assert.equal(await historyTable.locator('tbody:not([data-excel-ui]) tr').count(),1)
+  }
+  await historySearch.fill('')
+  await historyRow(firstPo).waitFor()
+  await sampleRow.getByRole('button',{name:'查看详情',exact:true}).click()
+  await modal.getByText('查看原始明细和损耗计算依据',{exact:true}).click()
+  await modal.locator('details').getByText(/GJ-AC · C01 · — · 10/).waitFor()
+  const originals=await modal.locator('details').innerText()
+  for(const id of identifiers)assert(originals.includes(id))
+  assert.doesNotMatch(await previewCell('P38',modal.locator('.soe-proof')).innerText(),/白片|Demo Lens/)
+  await page.keyboard.press('Escape')
+  await modal.waitFor({state:'hidden'})
+  console.log('PASS 混合订单四种客户字段在英文工作簿、历史搜索和详情中保留原文，无镜片挂架未生成白片')
   for(const width of [1920,1280,1024,412,1536]){
     await page.setViewportSize({width,height:1024})
     await page.evaluate(async()=>{
@@ -1697,6 +1849,9 @@ try {
   console.log('PASS 历史订单客户和等级分列，同客户可按等级单独筛选，桌面表格和窄屏页面宽度不溢出')
   await sampleRow.getByRole('button',{name:'复制翻单'}).click()
   await waitForPo(samplePrefix+'992')
+  assert.deepEqual(await Promise.all(['modelName','model','customerColor','sku'].map(field=>cell(0,field).inputValue())),identifiers)
+  assert.equal(await cell(0,'lensType').inputValue(),'')
+  assert.equal(await cell(0,'lensType').getAttribute('placeholder'),'选填')
   assert.equal(await panel.getByRole('combobox',{name:'订单类别',exact:true}).inputValue(),'样板单-翻单')
   const caseVariant=prefix+'yb-006-01'
   await po.fill(caseVariant)

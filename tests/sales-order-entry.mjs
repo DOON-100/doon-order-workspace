@@ -177,6 +177,90 @@ const second = draft.lines[5] = {...first,color:'B2',lensType:'sun',pFields:{P56
   quantity:'51',sourcePrice:'1.005',urgent:true,unit:'对'}
 const report = analyze(draft)
 assert.deepEqual(report.issues,[])
+{
+  const ids={modelName:'Aurora 系列',model:'00M-1',customerColor:'00bLk',sku:'00000123'}
+  const fields=Object.keys(ids)
+  const clips=['GJ','GJ-AC','GJ-TI','GJ-AC+TI']
+  assert.equal(currentSalesFormatVersion,4)
+  assert.deepEqual(sales.optionalColumnFields,fields)
+  assert.deepEqual(sales.optionalLensMaterials,clips)
+  assert.deepEqual(sales.selectedOptionalColumns({}),['model'])
+  assert.deepEqual(sales.selectedOptionalColumns({optionalColumns:[]}),[])
+  const clip={...first,model:'',material:'GJ',lensType:'',pFields:{}}
+  const sample={...draft,optionalColumns:[],lines:[clip],pColumns:[]}
+  const kdCode=buildSalesOrderPreview(sample,'kingdee').rows[0][7]
+  for(let mask=0;mask<16;mask++){
+    const selected=fields.filter((_,i)=>mask&(1<<i))
+    const line={...clip,...Object.fromEntries(selected.map(k=>[k,ids[k]]))}
+    const form={...sample,optionalColumns:selected.toReversed(),lines:[line]}
+    const result=analyze(form)
+    assert.deepEqual(result.issues,[])
+    assert.deepEqual(result.optionalColumns,selected)
+    assert.deepEqual(result.pColumns,[])
+    for(const kind of ['pmc','customer']){
+      const {columns,rows}=buildSalesOrderPreview(form,kind)
+      const keys=columns.map(c=>c.key)
+      assert.deepEqual(keys.filter(k=>fields.includes(k)),selected)
+      assert.deepEqual(keys.slice(2,2+selected.length),selected)
+      assert(!keys.includes('P38')&&!keys.includes('P39'))
+      const {bytes}=buildSalesOrderXlsx(form,kind,baseGlossary,'合成审核')
+      const files=unzipSync(bytes)
+      const lastColumn=XLSX.utils.encode_col(columns.length-(kind==='pmc'?2:1))
+      assert.ok(strFromU8(files['xl/workbook.xml']).includes('!$A$1:$'+lastColumn+'$11<'))
+      assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/fitToWidth="1"/)
+      const book=XLSX.read(bytes,{type:'array'}),sheet=book.Sheets[book.SheetNames[0]]
+      for(const key of selected){
+        const c=keys.indexOf(key)
+        const cell=sheet[XLSX.utils.encode_cell({r:6,c})]
+        assert.equal(rows[0][c],ids[key])
+        assert.equal(cell.t,'s')
+        assert.equal(cell.v,ids[key])
+        assert.equal(cell.f,undefined)
+      }
+      assert.equal(sheet[XLSX.utils.encode_cell({r:7,c:keys.indexOf('quantity')})].v,3)
+    }
+    for(const account of ['doon','moni']){
+      const kd=buildSalesOrderPreview(form,'kingdee',baseGlossary,result,account)
+      assert.equal(kd.columns.length,15)
+      assert.equal(kd.rows[0][7],selected.includes('model')?kdCode.replace('T1-','T1-00M-1-'):kdCode)
+    }
+  }
+  for(const key of fields){
+    assert.equal(isBlankLine({...newLine(),[key]:ids[key]}),false)
+    assert.equal(analyze({...sample,lines:[{...clip,[key]:ids[key]}]}).issues[0].field,'layout')
+    const empty={...sample,optionalColumns:[key]}
+    assert(!buildSalesOrderPreview(empty,'pmc').columns.some(c=>c.key===key))
+  }
+  for(const {value:material} of sales.materials){
+    const result=analyze({...sample,lines:[{...clip,material}]})
+    assert.deepEqual(result.issues.map(x=>x.field),clips.includes(material)?[]:['lensType'])
+  }
+  const mixed={...sample,lines:[clip,{...clip,material:'TI',lensType:'sun'},
+    {...clip,material:'GJ-TI',lensType:'optical'},{...clip,material:'GJ-AC',pFields:{P40:'Green',P58:'Grey'}}],pColumns:['P40','P58']}
+  const check=analyze(mixed)
+  assert.deepEqual(check.issues,[])
+  assert.deepEqual(check.resolved.map(row=>row.lensType),['','sun','optical',''])
+  assert.deepEqual(check.resolved[0].pFields,{})
+  assert.deepEqual(check.resolved[3].pFields,{P40:'Green',P58:'Grey'})
+  for(const kind of ['pmc','customer']){
+    const {columns,rows}=buildSalesOrderPreview(mixed,kind)
+    for(const key of ['P38','P39']){
+      const index=columns.findIndex(c=>c.key===key)
+      assert.equal(rows[0][index],'/')
+      assert.equal(rows[3][index],'/')
+    }
+  }
+  const withParts=pFields=>analyze({...sample,pColumns:['P38','P39'],lines:[{...clip,pFields}]})
+  assert.equal(withParts({P38:'Clear'}).resolved[0].lensType,'optical')
+  assert.equal(withParts({P39:'Grey'}).resolved[0].lensType,'sun')
+  assert.deepEqual(withParts({P38:'/',P39:'—'}).resolved[0].pFields,{})
+  assert.equal(withParts({P38:'Clear',P39:'Grey'}).issues[0].field,'lensType')
+  const v3={...draft,order:{...draft.order,formatVersion:3}}
+  const legacyXlsx=buildSalesOrderXlsx(v3,'pmc',baseGlossary,'合成审核')
+  assert.doesNotMatch(strFromU8(unzipSync(legacyXlsx.bytes)['xl/workbook.xml']),/Print_Area/)
+  assert.equal(analyze({...v3,lines:[clip]}).issues[0].field,'lensType')
+  assert.deepEqual(buildSalesOrderPreview(v3,'customer').rows,buildSalesOrderPreview(draft,'customer').rows)
+}
 assert.deepEqual(report.resolved.map(line=>[line.sourceRow,line.item]),[[2,1],[5,2]])
 assert.equal(report.totalQuantity,54)
 assert.equal(report.totalProductionQty,64)

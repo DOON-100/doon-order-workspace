@@ -5,7 +5,7 @@ import {Textarea} from '@/components/ui/textarea'
 import {useMemo,useRef,useState,type ReactNode} from 'react'
 import {CheckCircle2, CircleAlert} from 'lucide-react'
 import {Tabs,TabsList,TabsTrigger} from '@/components/ui/tabs'
-import {analyze, inactiveLensColor, salesDate, type SalesDraft} from '@/lib/sales-order-entry'
+import {analyze, inactiveLensColor, optionalColumnFields, salesDate, type SalesDraft} from '@/lib/sales-order-entry'
 import {hasChinese,hasTranslatableEnglish,isTbc,orderTypeNames,translate,translateToEnglish,validEnTranslation,validZhTranslation,zhKey} from '@/lib/sales-order-translate'
 import {buildSalesOrderPreview,salesOrderNoteText,type KingdeeAccount,type SheetKind} from '@/lib/sales-order-workbooks'
 import type {SalesEntryRow} from '@/lib/sales-order-entry-contract'
@@ -141,7 +141,7 @@ function EditablePreviewCell({field,label,text,source,part,missing,switchLens,sa
   </td>
 }
 
-const detailFields=new Set(['drawing','model','color','material','unit','quantity','sourcePrice','requestedDelivery','remark'])
+const detailFields=new Set(['drawing',...optionalColumnFields,'color','material','unit','quantity','sourcePrice','requestedDelivery','remark'])
 function PreviewSheet({draft,glossary,report,kind,row,onEdit,onCell,disabled,account,title=sheets[kind]}:PreviewProps & {account?:KingdeeAccount;title?:string}) {
   const {order,note}=draft, english=kind==='customer',kd=kind==='kingdee'
   const {columns,rows}=useMemo(()=>buildSalesOrderPreview(draft,kind,glossary,report,account),[draft,kind,glossary,report,account])

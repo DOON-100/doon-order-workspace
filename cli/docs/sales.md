@@ -32,6 +32,40 @@ doon sales entry rules --team TEAM_ID --output rules.json --json
 
 直接读取时，`data` 保留服务器返回的完整规则。先核对 `teamId` 和 `schemaVersion`，再查 `header` 表头、`line` 明细、`note` 备注、`parts` 工艺列及 `partCells` 原文和改译通道。字段的 `writable` 表示能否录入，`requiredForApproval` 表示审核前是否必填。查重要求、批次上限和允许操作见 `lookup`、`limits` 和 `operations`。用 `--output` 会将完整规则写入新 JSON 文件，并在 `data.file` 返回路径、字节数和 SHA-256 摘要。已有文件不会被覆盖。实际提交时服务器仍会校验权限、版本和业务规则。
 
+### 可选基础列与挂架镜片
+
+`rules` 的 `optionalColumns.fields` 列出可选基础列。每列独立勾选，值为最多 256 个字符的文本。请保留原文、大小写和前导零，不作翻译。新单默认不勾选，旧版草稿未记录选项时沿用客款号。
+
+| 列名 | 字段 | 填写说明 |
+| --- | --- | --- |
+| 客款名 | `modelName` | 客户提供的款式名称 |
+| 客款号 | `model` | 复用原字段，仍按原有规则参与物料编码 |
+| 客色号 | `customerColor` | 独立于必填的度昂色号 `color` |
+| SKU | `sku` | 客户商品编码，不参与金蝶物料编码生成 |
+
+`fill` 和 `edit` 的输入文件顶层可传 `optionalColumns`，同一字段最多出现一次。写入任一可选字段会自动启用该列，已有草稿不传配置时保留原选项。`fill` 合并所选列，保留原有表头。`edit` 可明确指定最终选择，取消列前须清空该列的值。需要同时清空并取消时，逐格提供准确的 `expected`，并核对完整预览。网页有未确认的表头冲突时，先完成网页调整再重新读取。
+
+以下 `edit-preview` 输入仅选择客色号与 SKU，允许先开空列。若要取消全部选项，将 `optionalColumns` 改为 `[]`。新建草稿至少要选择一列或提供一项填写操作。
+
+```json
+{"id":"DRAFT_UUID","optionalColumns":["customerColor","sku"],"operations":[]}
+```
+
+以下 `fill-preview` 输入中，挂架行只启用 SKU，不带入镜片类型。镜片规则按行判断，混合订单也适用。
+
+```json
+{
+  "id":"DRAFT_UUID",
+  "customerId":"CUSTOMER_ID",
+  "operations":[
+    {"op":"set","sheet":"lines","rowId":"new:1","field":"material","value":"GJ-TI"},
+    {"op":"set","sheet":"lines","rowId":"new:1","field":"sku","value":"000A-01"}
+  ]
+}
+```
+
+查看 `rules.line` 中 `lensType` 的 `optionalMaterials`。仅 `GJ`、`GJ-AC`、`GJ-TI`、`GJ-AC+TI` 四种基材允许不填镜片。无镜片时不发送 `lensType`、P38 或 P39 的赋值。P40、P58 单独填写。其他基材审核时仍须有镜片类型。仅 P38 或仅 P39 有有效内容时沿用原推断规则，`draft-show` 的 `computed.lensType` 为推断后的结果，`cell-get` 返回原值。修改基材后核对镜片与工艺原文，不自动清空已有数据。
+
 ### 查看网页和个人草稿箱
 
 同一账号打开销售开单网页后，网页自动上报最新页面状态。CLI 0.50.0 起可按工作组读取本人各个标签页的只读快照。以下命令可查看当前表单、指定本机草稿或将完整快照写入本机新文件。
@@ -111,7 +145,8 @@ doon sales entry changes DRAFT_ID --team TEAM_ID --since-version 2 --json
 
 - `draft-show` 的 `record` 含表头、备注、列定义和版本，`page.rows` 按实际录入行列出 `rowId`、工艺原文、人工改译与计算结果。空白预留行也有稳定行 ID。不要把汇总的有效行数当作总行数。明细行号从 1 开始。按 `page.nextOffset` 继续读取，直到它为 null。版本变化后重新读取。
 - `cell-get` 的路径可用 `header.customerPo`、`note.text`、`lines.行ID.drawing`、`lines.行ID.P10.zh`，或用 `--row-id` / `--row` 加 `--field`。工艺通道默认 `source`，`zh` 和 `en` 读取人工改译。计算字段 `sourceAmount`、`productionQty`、`lossQty` 只读，未知为 null。图片格显示 `[image]`，`lines.行ID.image` 或 `note.images.1` 可用 `--output` 下载，先校验版本和摘要。文件须为新路径。
-- `empty-cells` 检查可录入的空文本和当前已选工艺列，可按 `--sheet header|lines|note`、`--field` 或工艺 `--channel` 缩小范围。空白不一定必填。指定改译通道时仅查有原文且尚无该人工改译的格子。`changes` 按每格最后修改版本筛选，显示当前值和来源，版本下界不含自身。它不提供逐次修改历史。
+- `draft-show` 和 `page-show` 的 `record.optionalColumns` 返回已选基础列，`record.choosing` 保存网页尚未确认的列选择。用 `cell-get --path optionalColumns.sku` 核对 SKU 是否勾选，用 `cell-get --row 1 --field sku` 核对第一行的 SKU 原文。
+- `empty-cells` 只检查当前启用的列，可按 `--sheet header|lines|note`、`--field` 或工艺 `--channel` 缩小范围。镜片类型和可选基础列的空格标注 `requiredForApproval`。挂架未配镜片时跳过 P38 和 P39。指定改译通道时仅查有原文且尚无该人工改译的格子。`changes` 显示每格和每个可选表头在指定版本之后的最后变更及来源，版本下界不含自身。
 - 查询或预览每页默认 20 条，最多 100 条。长行可能减少实际返回条数。校验问题默认显示前 20 项。完整草稿或完整预览使用 `--output 新文件.json`，不要同时指定分页参数。完整草稿位于文件的 `record`，`draft.lines` 与 `rowIds` 下标对应，改译键为从 0 开始的行下标加冒号和工艺代码。图片仍为占位符。
 
 ### 上传、替换和清空图片
@@ -151,7 +186,7 @@ CLI 0.52.0 起可用现有 `fill-preview`、`fill-apply`、`edit-preview`、`edi
 }
 ```
 
-- `header` 可写 `po customerPo salesperson billDate deliveryDate urgent collection orderType styleCode transactionType customerGrade qualityGrade`，`note` 可写 `text`。明细 `lines` 必须使用稳定行 ID，可写 `drawing model color material lensType quantity sourcePrice unit requestedDelivery urgent remark` 与 `P1` 至 `P67`。同批新增行用 `new:1`、`new:2` 等标识，属于同一新增行的格子复用同一标识，保存后重新读取稳定 ID。
+- `header` 可写 `po customerPo salesperson billDate deliveryDate urgent collection orderType styleCode transactionType customerGrade qualityGrade`，`note` 可写 `text`。明细 `lines` 必须使用稳定行 ID，可写 `drawing modelName model customerColor sku color material lensType quantity sourcePrice unit requestedDelivery urgent remark` 与 `P1` 至 `P67`。同批新增行用 `new:1`、`new:2` 等标识，属于同一新增行的格子复用同一标识，保存后重新读取稳定 ID。
 - `urgent` 为布尔值，其他输入均为字符串，包括数量和单价。只有工艺字段接受 `channel`。已有人工改译的原文修改需同时核对相应改译。禁止一批多次操作同一格。默认 `set` 跳过已有内容，明确修改须使用精确的 `expected`。清空使用 `clear` 并提供原值，不传 `value`。原值不符或版本过期时整批拒绝。
 
 ```powershell
@@ -160,7 +195,9 @@ doon sales entry edit-preview --team TEAM_ID --input edits.json --version 2 --ou
 doon sales entry edit-apply --team TEAM_ID --input edits.json --version 2 --preview-hash PREVIEW_HASH --request-id REQUEST_UUID --json
 ```
 
-预览不会改动草稿。`changed` 和 `skipped` 分别统计实际改动和保护跳过的格子，`page.rows` 合并展示，`index` 从 0 开始。完整预览文件分列 `changes` 和 `protected`。检查所有页和问题后，再用同一份输入、版本、`previewHash` 和唯一请求 UUID 提交。没有改动时无需提交。成功后 `verified` 表示 CLI 已回读并核对版本和摘要。冲突时重新查看并预览，结果不明时先核对原草稿和变更，切勿自动重试。CLI 不执行审核、归档、历史修订或单据导出。
+预览不会改动草稿。`changed` 和 `skipped` 分别统计实际改动和保护跳过的格子，`page.rows` 合并展示，`index` 从 0 开始。完整预览文件分列 `changes` 和 `protected`。另请核对 `previousOptionalColumns` 与 `optionalColumns`。仅调整表头时 `changed` 为 0，`columnsChanged` 为 true，提交后仍会增加版本。
+
+检查所有页和问题后，再用同一份输入、版本、`previewHash` 和唯一请求 UUID 提交。没有改动时无需提交。成功后 `verified` 表示 CLI 已回读并核对版本、摘要、列选择及变更的客户标识。冲突时重新查看并预览，结果不明时先核对原草稿和变更，切勿自动重试。CLI 不执行审核、归档、历史修订或单据导出。
 
 ## 批次 1 业务部查询
 

@@ -143,6 +143,24 @@ async function testDraftReconcile() {
   delete changed.draft.zhOverrides['0:P10']
   assert.equal(merge(base,changed,remote).draft.zhOverrides['0:P10'],undefined,'人工改原文后不带入 CLI 给旧原文的翻译')
 
+  // 旧草稿已有客款号。CLI 首次填写 SKU 时，保留网页正在编辑的另一格。
+  const withSku=structuredClone(remote)
+  withSku.draft.optionalColumns=['model','sku']
+  withSku.draft.lines[0].sku='00017'
+  const joined=merge(base,local,withSku)
+  assert.deepEqual(joined.draft.optionalColumns,['model','sku'])
+  assert.equal(joined.draft.lines[0].sku,'00017')
+  assert.equal(joined.draft.lines[0].quantity,'9')
+  assert.equal(merge(base,{...local,choosing:['P10','P39']},withSku),undefined,'网页尚未确认表头')
+  const alternative={...local,draft:{...local.draft,optionalColumns:['model','customerColor']}}
+  assert.equal(merge(base,alternative,withSku),undefined,'两端同时选择了不同的表头')
+  const open={...base,draft:{...base.draft,optionalColumns:['model','sku']}}
+  const writing=structuredClone(open)
+  writing.draft.lines[0].sku='00018'
+  const hide={...remote,draft:{...remote.draft,optionalColumns:['model']}}
+  assert.equal(merge(open,writing,hide),undefined,'远端不能隐藏网页正在填写的列')
+  assert.equal(merge(open,hide,{...writing,version:remote.version,origin:'cli'}),undefined,'网页不能隐藏远端新填的值')
+
   local.rowIds.splice(1,0,inserted)
   local.draft.lines.splice(1,0,{...line,drawing:'SYN-INSERTED'})
   local.draft.zhOverrides['1:P10']='黑'
@@ -235,6 +253,7 @@ async function testFillByCustomerPo() {
   assert.equal(saved.digest,created.digest)
   assert.equal(saved.origin,'cli')
   assert.equal(saved.draft.layoutReady,true)
+  assert.deepEqual(saved.draft.optionalColumns,[])
   assert.equal(saved.draft.order.customerPo,first.customerPo)
   assert.equal(saved.draft.order.po,(await ok('-number?'+new URLSearchParams({
     teamId,customerId,year:saved.draft.order.billDate.slice(0,4),orderType:'大货单'
@@ -352,6 +371,119 @@ async function testFillByCustomerPo() {
   h.put(group)
   await expect(403,find,another)
   await expect(403,fillPreview,head)
+}
+
+async function testOptionalColumns() {
+  const fields=['modelName','model','customerColor','sku']
+  const materials=['GJ','GJ-AC','GJ-TI','GJ-AC+TI']
+  const rules=await ok('-rules')
+  assert.deepEqual(rules.optionalColumns.fields.map(c=>c.field),fields)
+  assert.deepEqual(rules.optionalColumns.default,[])
+  assert.deepEqual(rules.optionalColumns.legacyDefault,['model'])
+  assert.deepEqual(rules.line.find(c=>c.field==='lensType').optionalMaterials,materials)
+  for (const field of fields) {
+    const spec=rules.line.find(c=>c.field===field)
+    assert.equal(spec.writable,true)
+    assert.equal(spec.requiredForApproval,false)
+    assert.equal(spec.type,'string')
+  }
+
+  const plan='-draft-fill-preview',submit='-draft-fill-apply'
+  const id=randomUUID(),lookup={teamId,id,customerId,customerPo:'SYN-COLUMNS'}
+  const target={teamId,id}
+  const read=()=>ok('-draft?'+new URLSearchParams({...target,view:'cells'}))
+  const commit=(input,result)=>({...input,previewHash:result.previewHash,token:randomUUID()})
+  const start={...lookup,version:0,operations:[],optionalColumns:['sku']}
+  const initial=await state()
+  for (const field of fields) {
+    const single=await ok(plan,{...lookup,version:0,operations:[set('lines',field,'0001',{rowId:'new:1'})]})
+    assert.deepEqual(single.optionalColumns,[field])
+    assert.equal(single.changed,1)
+  }
+  for (const optionalColumns of [undefined,[],['model','model'],['color'],['P38']])
+    await expect(400,plan,{...start,optionalColumns})
+  await expect(403,plan,start,outsider)
+  const first=await ok(plan,start)
+  assert.equal(first.changed,0)
+  assert.equal(first.columnsChanged,true)
+  assert.deepEqual(first.previousOptionalColumns,[])
+  assert.deepEqual(first.optionalColumns,['sku'])
+  const seed=commit(start,first)
+  await expect(409,submit,{...seed,optionalColumns:['model']})
+  assert.deepEqual(await state(),initial)
+  const opened=await ok(submit,seed)
+  assert.equal(opened.version,1)
+  assert.deepEqual(await ok(submit,seed),opened)
+  const empty=await read()
+  assert.deepEqual(empty.draft.optionalColumns,['sku'])
+  assert.equal(empty.cellMeta['optionalColumns.sku'].version,1)
+
+  const [rowId]=empty.rowIds
+  const source={modelName:'SYN-原款 Azure',model:'00123',customerColor:'00B-7',sku:'000000009876543212345'}
+  const rows=[...materials,'AC'].flatMap((material,index)=>
+    Object.entries({drawing:'SYN-'+index,color:'SYN-D00'+index,material,quantity:'2',sourcePrice:'1.20'})
+      .map(([field,value])=>set('lines',field,value,{rowId:index?'new:'+index:rowId})))
+  const input={...lookup,version:1,optionalColumns:['customerColor'],operations:[
+    set('header','orderType','大货单'),...rows,
+    ...Object.entries(source).map(([field,value])=>set('lines',field,value,{rowId}))
+  ]}
+  await expect(400,plan,{...input,operations:[set('lines','sku','1',{rowId,channel:'zh'})]})
+  await expect(400,plan,{...input,operations:[set('lines','modelName','A'.repeat(257),{rowId})]})
+  const proposed=await ok(plan,input)
+  assert.equal(proposed.changed,input.operations.length)
+  assert.deepEqual(proposed.previousOptionalColumns,['sku'])
+  assert.deepEqual(proposed.optionalColumns,fields)
+  assert.deepEqual(proposed.issues.filter(issue=>issue.field==='lensType').map(issue=>issue.row),[4])
+  const filling=commit(input,proposed)
+  // 改变显式勾选，即使写入后启用的列完全相同，也必须重新预览。
+  await expect(409,submit,{...filling,optionalColumns:[]})
+  const filled=await ok(submit,filling)
+  const saved=await read()
+  assert.equal(saved.version,2)
+  assert.equal(saved.digest,filled.digest)
+  assert.deepEqual(saved.optionalLensMaterials,materials)
+  assert.deepEqual(saved.draft.optionalColumns,fields)
+  assert.deepEqual(saved.draft.pColumns,[])
+  assert.equal(saved.draft.autoLensColumns,undefined)
+  for (const field of fields) {
+    assert.equal(saved.draft.lines[0][field],source[field])
+    assert.equal(saved.cellMeta['lines.'+rowId+'.'+field].version,2)
+    assert.equal(saved.cellMeta['optionalColumns.'+field].version,field==='sku'?1:2)
+  }
+  const keep={...lookup,version:2,optionalColumns:[],operations:[set('lines','sku','SYN-REPLACEMENT',{rowId})]}
+  const skipped=await ok(plan,keep)
+  assert.equal(skipped.skipped,1)
+  assert.deepEqual(skipped.optionalColumns,fields)
+  assert.equal((await ok(submit,commit(keep,skipped))).version,2)
+
+  const edit={...target,version:2,operations:[],optionalColumns:fields.slice(0,3)}
+  await expect(400,preview,edit)
+  await expect(400,preview,{...edit,optionalColumns:undefined})
+  await expect(403,preview,edit,bob)
+  const restore={...target,customerId,version:2,rowIds:saved.rowIds,token:randomUUID()}
+  await expect(400,save,{...restore,draft:{...saved.draft,optionalColumns:[]}})
+  await expect(409,save,{...restore,draft:{...saved.draft,optionalColumns:undefined}})
+  const clear={op:'clear',sheet:'lines',rowId,field:'sku',expected:source.sku}
+  await expect(409,preview,{...edit,operations:[{...clear,expected:'wrong'}]})
+  const correction={...edit,operations:[clear,set('lines','P38','Clear',{rowId:saved.rowIds[4]})]}
+  const corrected=await ok(preview,correction)
+  assert.equal(corrected.issues.some(issue=>issue.field==='lensType'),false)
+  assert.deepEqual(corrected.optionalColumns,edit.optionalColumns)
+  const correctedResult=await ok(apply,commit(correction,corrected))
+  assert.equal(correctedResult.version,3)
+  const current=await read()
+  assert.equal(current.cellMeta['optionalColumns.sku'].version,3)
+  assert.equal(current.draft.lines[0].sku,'')
+  assert.deepEqual(current.computed.map(row=>row.lensType),['','','','','optical'])
+
+  const add={...edit,version:3,optionalColumns:fields}
+  const beforeWeb=await ok(preview,add)
+  const pending=await ok(save,{...restore,version:3,draft:current.draft,choosing:['P38',...fields]})
+  assert.deepEqual(pending.choosing,['P38',...fields])
+  await expect(409,apply,commit(add,beforeWeb))
+  await expect(409,preview,{...add,version:pending.version})
+  await expect(409,plan,{...lookup,version:pending.version,operations:[set('lines','sku',source.sku,{rowId})]})
+  assert.deepEqual((await read()).draft.optionalColumns,edit.optionalColumns)
 }
 
 async function testOptionalCustomerPo() {
@@ -636,7 +768,13 @@ async function testLiveDrafts() {
 
   // 删除和审核关闭后，已完成的输入也不能继续读取。
   const {result}=await observe(apply,{...last,token:randomUUID(),previewHash:lastPlan.previewHash})
-  await ok(remove,{teamId,id:web.id,version:result.version,token:randomUUID()})
+  const layout={...last,version:result.version,operations:[],optionalColumns:['model','sku']}
+  const layoutPlan=await ok(preview,layout)
+  const adjustment=await observe(apply,{...layout,token:randomUUID(),previewHash:layoutPlan.previewHash})
+  assert.equal(adjustment.run.totalChanges,0,'仅修改表头也要通知页面读取新版')
+  assert.deepEqual(adjustment.persisted.draft.optionalColumns,layout.optionalColumns)
+  assert.equal(adjustment.persisted.cellMeta['optionalColumns.sku'].version,adjustment.result.version)
+  await ok(remove,{teamId,id:web.id,version:adjustment.result.version,token:randomUUID()})
   assert.deepEqual((await watch()).runs,[])
   const ready=await ok(save,{...create,id:randomUUID(),token:randomUUID(),
     draft:{...draft,order:{...order,po:'2026-SYN-CODE-077',customerPo:lookup.customerPo},lines:[line]}})
@@ -941,10 +1079,10 @@ async function testPageState(sourceId) {
   const page=action+'?pageId='+pageId
   const base={teamId,pageId,ownerId}
   const web=await ok(save,{...create,ownerId,id:randomUUID(),token:randomUUID()})
-  const pageDraft={...draft,order:{...order,customerPo:'ＳＹＮ — ＰＡＧＥ'},
-    lines:[{...line,image:'[image]'}],note:{text:'SYN-PRIVATE-PAGE',images:['[image]']}}
+  const pageDraft={...draft,order:{...order,customerPo:'ＳＹＮ — ＰＡＧＥ'},optionalColumns:['model','sku'],
+    lines:[{...line,sku:'000120',image:'[image]'}],note:{text:'SYN-PRIVATE-PAGE',images:['[image]']}}
   const current={id:'',teamId,customerId,remoteId:web.id,version:1,status:'editing',
-    draft:pageDraft,choosing:['P10'],rowIds:web.rowIds}
+    draft:pageDraft,choosing:['model','sku','customerColor','P10'],rowIds:web.rowIds}
   const local={id:'SYN-local:1',teamId,customerId,status:'local',sourceId,
     draft:{...pageDraft,order:{...order,po:'2026-SYN-CODE-873',customerPo:'SYN-LOCAL-ONLY'}}}
   const contents={view:'new',mode:'editing',modal:'',preview:'',visible:true,focus:{field:'P10',row:1},
@@ -964,6 +1102,7 @@ async function testPageState(sourceId) {
   await expect(403,action,{...base,seq:1,state:contents},bob)
   await expect(403,save,{...create,ownerId,id:randomUUID(),token:randomUUID()},bob)
   await expect(400,action,{...base,seq:1,state:{...contents,current:{...current,draft}}})
+  await expect(400,action,{...base,seq:1,state:{...contents,current:{...current,draft:{...pageDraft,optionalColumns:['model']}}}})
   await expect(403,action,{...base,pageId:randomUUID(),seq:1,state:{...contents,current:{...current,previousId:'DENIED'},drafts:[]}})
   await expect(403,action,{...base,pageId:randomUUID(),seq:1,state:{...contents,current:{...current,customerId:'SYN-C2'},drafts:[]}})
   assert.deepEqual(await ok(action,{...base,seq:1}),{accepted:false})
@@ -980,6 +1119,7 @@ async function testPageState(sourceId) {
   assert.equal(summary.seq,3)
   assert.equal(summary.pageId,pageId)
   assert.deepEqual(summary.focus,contents.focus)
+  assert.deepEqual(summary.current.choosing,current.choosing)
   assert.equal(summary.visible,true)
   assert.equal(summary.current.lineCount,1)
   assert.equal(summary.current.totalQuantity,3)
@@ -1022,6 +1162,7 @@ async function testPageState(sourceId) {
   const blank=(await ok(otherPath,undefined,alice,otherTeam)).form
   assert.equal(blank.teamId,otherTeam)
   assert.equal(blank.draft.order.customer,'')
+  assert.deepEqual(blank.draft.optionalColumns,[])
   assert.deepEqual(blank.draft.lines[0].pFields,{})
   await expect(403,action,{...second,seq:3,state:{...contents,current:{...empty,draft:pageDraft},drafts:[]}},alice,'')
   await expect(403,otherPath)
@@ -1165,6 +1306,7 @@ try {
   const cells=await ok(path+'&view=cells')
   assert.ok(!JSON.stringify(cells).includes(image))
   assert.equal(cells.draft.lines[0].image,'[image]')
+  assert.deepEqual(cells.draft.optionalColumns,['model'])
   assert.equal(cells.draft.note.images[0],'[image]')
   assert.ok(cells.digest)
   assert.ok(cells.issues.some(issue=>issue.field==='sourcePrice'))
@@ -1246,7 +1388,7 @@ try {
   const changed=await ok(path+'&view=cells')
   assert.notEqual(changed.digest,cells.digest)
   assert.equal(changed.digest,applied.digest)
-  assert.deepEqual(changed.computed,[{rowId,productionQty:8,lossQty:5,sourceAmount:4.01}])
+  assert.deepEqual(changed.computed,[{rowId,productionQty:8,lossQty:5,sourceAmount:4.01,lensType:'sun'}])
   assert.equal(changed.cellMeta[key+'sourcePrice'].origin,'cli')
   assert.equal(changed.cellMeta['header.customerPo'].version,2)
   assert.deepEqual(changed.cellMeta[key+'P10.zh'],cells.cellMeta[key+'P10.zh'])
@@ -1395,12 +1537,14 @@ try {
   await testImageReuse()
   await testCliImages()
   await testPageState(next.row.id)
+  await testOptionalColumns()
   assert.deepEqual(await ok('-detail?id='+next.row.id),next)
   assert.deepEqual(h.rows().filter(r=>original.rows.some(o=>o.id===r.id)),original.rows)
   const events=h.rows().filter(r=>r.kind==='audit')
   assert.ok(events.length>1)
   assert.ok(events.every(r=>r.actorId===alice.id))
   assert.ok(!JSON.stringify(events).includes('SYN-NOTE'))
+  assert.ok(!JSON.stringify(events).includes('SYN-原款'))
   assert.ok(!JSON.stringify(events).includes(image))
   console.log('销售开单页面和本机草稿可见范围、未同步编辑保护、无客户原 PO 选稿与预填生产单号、草稿补填、实时进度、权限隔离、并发重放、图片及归档回读通过。')
 } finally {

@@ -251,7 +251,7 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
       !versionsOf(s,sourceId).some(item=>item.version===sourceVersion)) throw new AppError('翻单来源或版本不可用。',409)
   }
   // 审核总是执行当前校验，客户端携带的旧归档字段不能触发历史重导规则。
-  const {issues:[issue],outputOrder:order,resolved,total,totalQuantity,totalProductionQty}=analyze({
+  const {issues:[issue],outputOrder:order,resolved,total,totalQuantity,totalProductionQty,optionalColumns}=analyze({
     ...draft,order:{...draft.order,reviewedAt:undefined,formatVersion:currentSalesFormatVersion}
   })
   if (issue) throw new AppError((issue.row===null?'':'第 '+(issue.row+1)+' 行，')+issue.text)
@@ -278,11 +278,12 @@ async function approve(s:State,m:Member,access:Scope,input:SalesEntryApprove,rec
   if (!order.po && po===prefixes.prefix) throw new AppError('没有历史序号，请补填生产单号。')
   const reviewedAt=now(), reviewer=input.reviewer || m.name
   const id=before?.id || newId(orderKind), version=(before?.version ?? 0)+1
-  const distinct=(field:'drawing'|'model')=>[...new Set(resolved.map(line=>line[field].trim()).filter(Boolean))].join(' ')
+  const distinct=(field:'drawing'|typeof optionalColumns[number])=>[...new Set(resolved.map(line=>line[field]?.trim()).filter(Boolean))].join(' ')
   const row:SalesEntryRow={id,teamId,customerId,po,version,revision:(before?.row.revision ?? 0)+1,status:'approved',
     customer,customerGrade,customerPo,billDate,orderType,styleCode,salesperson,reviewer,reviewedAt,reviewedBy:m.name,
-    lineCount:resolved.length,totalQuantity,totalProductionQty,total,drawings:distinct('drawing'),models:distinct('model')}
-  const frozen:SalesDraft={...draft,order:{...order,po,reviewedAt,formatVersion:currentSalesFormatVersion}}
+    lineCount:resolved.length,totalQuantity,totalProductionQty,total,drawings:distinct('drawing'),models:distinct('model'),
+    modelNames:distinct('modelName'),customerColors:distinct('customerColor'),skus:distinct('sku')}
+  const frozen:SalesDraft={...draft,optionalColumns,order:{...order,po,reviewedAt,formatVersion:currentSalesFormatVersion}}
   if (draft.autoLensColumns) frozen.autoLensColumns=[...new Set(draft.autoLensColumns)].filter(code=>draft.pColumns.includes(code))
   const snapshot={row,draft:frozen,glossary}
   const bytes=JSON.stringify(snapshot), sha256=await sha256Hex(bytes), fileKey=newId(versionKind)+'.json'

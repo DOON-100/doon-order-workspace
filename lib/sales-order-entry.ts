@@ -6,7 +6,27 @@ export type SalesLine = SalesDraft['lines'][number]
 
 export const orderNoteTextLimit=2000
 export const orderNoteImageLimit=4
-export const currentSalesFormatVersion=3
+export const currentSalesFormatVersion=4
+
+export const optionalColumnFields=['modelName','model','customerColor','sku'] as const
+export type OptionalColumn=typeof optionalColumnFields[number]
+export const optionalColumnDefinitions=[
+  {field:'modelName',zh:'客款名',en:'Model Name',width:145},
+  {field:'model',zh:'客款号',en:'Model Code',width:108},
+  {field:'customerColor',zh:'客色号',en:'Customer Colour Code',width:147},
+  {field:'sku',zh:'SKU',en:'SKU',width:145}
+] as const satisfies readonly {field:OptionalColumn;zh:string;en:string;width:number}[]
+
+// 旧版录入表固定显示客款号。显式空数组表示本单没有选择基础列。
+export function selectedOptionalColumns(draft:Pick<SalesDraft,'optionalColumns'>):OptionalColumn[] {
+  const selected=draft.optionalColumns
+  return selected ? optionalColumnFields.filter(field=>selected.includes(field)) : ['model']
+}
+
+export function hasHiddenOptionalValues(draft:SalesDraft) {
+  const visible=selectedOptionalColumns(draft)
+  return optionalColumnFields.some(field=>!visible.includes(field)&&draft.lines.some(line=>line[field]?.trim()))
+}
 
 export type Issue = {text:string;field:string;row:number|null}
 
@@ -16,6 +36,10 @@ export const customerGrades = ['AAA','AA','A','B','']
 export const qualityGrades = ['3Q+','3Q','2Q','1Q','Q','']
 export const styleCodes: [string,string][] = [['CP','成品'],['BCP','半成品'],['PJ','配件'],['BC','包装材料'],['SB','色办']]
 export const lensTypes: [string,string][] = [['optical','白片'],['sun','太阳片']]
+export const optionalLensMaterials:readonly string[]=['GJ','GJ-AC','GJ-TI','GJ-AC+TI']
+export function isLensRequired(material:string) {
+  return !optionalLensMaterials.includes(material)
+}
 export const unitTypes = Object.keys(unitNames)
 export const materials = Object.entries({
   AC:'胶架（板料）', TI:'钛架', SS:'不锈钢架', 'AC+TI':'胶配钛', 'TI+AC':'钛配胶',
@@ -87,13 +111,13 @@ export function newOrder(): SalesOrder {
 }
 
 export function newLine(): SalesLine {
-  return {image:'', drawing:'', model:'', color:'', material:'', lensType:'', quantity:'',
+  return {image:'', drawing:'', modelName:'', model:'', customerColor:'', sku:'', color:'', material:'', lensType:'', quantity:'',
     sourcePrice:'', unit:'副', requestedDelivery:'', urgent:false, remark:'', pFields:{}}
 }
 
 export function isBlankLine(line:SalesLine) {
   const {urgent,unit,pFields,...values} = line
-  return !urgent && !Object.values(values).some(value=>value.trim()) && !Object.values(pFields).some(value=>value.trim())
+  return !urgent && !Object.values(values).some(value=>value?.trim()) && !Object.values(pFields).some(value=>value.trim())
 }
 
 export function parseMaterial(raw:string) {
@@ -155,10 +179,13 @@ export function calcProductionQty(orderType:string, quantity:number|null) {
   return {productionQty,lossQty,lossRule:rule+'（'+quantity+' + '+lossQty+' = '+productionQty+'）'}
 }
 
+function specifiedLens(line:SalesLine,columns:string[],key:string) {
+  return columns.includes(key) && !/^(?:[-—–/]+)?$/.test((line.pFields[key] || '').trim())
+}
+
 export function lensTypeFor(line:SalesLine,columns:string[]) {
   if (line.lensType) return line.lensType
-  const specified = (key:string)=>columns.includes(key) && !/^(?:[-—–/]+)?$/.test((line.pFields[key] || '').trim())
-  const optical = specified('P38'), sun = specified('P39')
+  const optical = specifiedLens(line,columns,'P38'), sun = specifiedLens(line,columns,'P39')
   return optical === sun ? '' : optical ? 'optical':'sun'
 }
 
@@ -223,6 +250,7 @@ export function analyze(draft:SalesDraft) {
   if (!customerGrades.includes(order.customerGrade)) issue('请选择有效的客户等级','customerGrade')
   if (!qualityGrades.includes(order.qualityGrade)) issue('请选择有效的品质等级','qualityGrade')
   if (!layoutReady || columns.length!==pColumns.length) issue('请确认本单表头','layout')
+  if (hasHiddenOptionalValues(draft)) issue('未选的基础列仍有内容，请调整表头后核对。','layout')
   if (lines.length>1000) issue('单张订单最多 1000 行','items')
   const items = lines.map((line,index)=>({line,index})).filter(({line})=>!isBlankLine(line))
   if (!items.length) issue('请至少填写一行商品明细','items')
@@ -233,15 +261,18 @@ export function analyze(draft:SalesDraft) {
     const pFields: Record<string,string> = {}
     for (const code of columns) {
       const raw = line.pFields[code]?.trim()
+      if (!lensType && !isLensRequired(line.material) && (code==='P38'||code==='P39') && !specifiedLens(line,columns,code)) continue
       if (raw && !inactiveLensColor(code,lensType)) pFields[code] = isTbc(raw)?'TBC':raw
     }
     if (!line.drawing.trim()) issue('请填写图纸号以生成金蝶编码','drawing',index)
     if (!materials.some(m=>m.value===line.material)) issue('请选择有效的基材','material',index)
     const lens = lensPartFor(lensType,pFields)
-    if (!lens) issue('请选择镜片类型','lensType',index)
-    else {
+    if (lens) {
       selected.add(lens.code)
       pFields[lens.code] = lens.value
+    } else if (lensType || isLensRequired(line.material) || format.version<4 ||
+      (specifiedLens(line,columns,'P38') && specifiedLens(line,columns,'P39'))) {
+      issue('请选择镜片类型','lensType',index)
     }
     if (!line.color.trim()) issue('请填写度昂色号以生成金蝶编码','color',index)
     if (!unitTypes.includes(line.unit)) issue('请选择有效的订单单位','unit',index)
@@ -264,6 +295,6 @@ export function analyze(draft:SalesDraft) {
     return {...line,...production,urgent,item:seq+1,sourceRow:index,lensType,pFields,quantity,sourcePrice,kingdeePrice,
       sourceAmount:amount===null?null:Number(amount)/100,requestedDelivery}
   })
-  return {issues,outputOrder,resolved,format,pColumns:selectedColumns(),
+  return {issues,outputOrder,resolved,format,optionalColumns:selectedOptionalColumns(draft),pColumns:selectedColumns(),
     total:Number(cents)/100,totalQuantity,totalProductionQty:totalQuantity+losses}
 }

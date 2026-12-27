@@ -178,6 +178,8 @@ test('entry page-state lists tabs and scoped summaries without exposing form con
 
 test('entry page-show reads current and local form cells, including unsaved translations, with stable paging and full export', async () => {
   const draft = snapshot().draft;
+  draft.optionalColumns = ['customerColor','sku'];
+  draft.lines[0].sku = '00001a';
   draft.lines.push({...draft.lines[0],remark:'SYNTHETIC\nSECOND',pFields:{P10:'绿'}});
   draft.enOverrides = {'1:P10':'Green'};
   const f = await fixture(({url}) => Response.json({teamId:team,...revision,
@@ -188,6 +190,8 @@ test('entry page-show reads current and local form cells, including unsaved tran
   assert.equal(show.record.status,'editing');
   assert.equal(show.record.remoteId,id);
   assert.deepEqual(show.record.order,draft.order);
+  assert.deepEqual(show.record.optionalColumns,draft.optionalColumns);
+  assert.equal(show.page.rows[0].sku,'00001a');
   assert.deepEqual(show.record.note,draft.note);
   assert.equal(show.page.rows[0].image,'[image]');
   assert.equal(show.page.rows[0].rowId,rowId);
@@ -312,6 +316,93 @@ const plan = {id,teamId:team,version:2,previewHash,digest:before,changed:1,skipp
   changes:[{index:0,key,before:'',after:'SYNTHETIC-DRAWING'}],protected:[{index:1,key:'header.customerPo'}],
   issues:[],totalQuantity:12,total:0};
 const commit = ['--request-id',randomUUID(),'--preview-hash',previewHash];
+
+test('optional entry columns follow the stored selection, source cells and resolved per-row lens rules', async () => {
+  const data = snapshot();
+  const f = await fixture(() => Response.json(data));
+  assert.deepEqual((await f.run('draft-show',id)).data.record.optionalColumns,['model']);
+  data.draft.optionalColumns = ['modelName','customerColor','sku'];
+  data.optionalLensMaterials = ['GJ','GJ-AC','GJ-TI','GJ-AC+TI'];
+  const materials = [...data.optionalLensMaterials,'AC','TI'];
+  data.rowIds = [rowId,...materials.slice(1).map(()=>randomUUID())];
+  data.draft.lines = materials.map((material,index)=>({material,image:'',lensType:'',pFields:index===5 ? {P38:'Blue'} : {},
+    ...(index===0 && {sku:'00012a'})}));
+  data.computed = data.rowIds.map((rowId,index)=>({rowId,lensType:index===5 ? 'optical' : ''}));
+  data.cellMeta = {'optionalColumns.model':data.cellMeta[key], 'optionalColumns.sku':data.cellMeta[key]};
+  const show = (await f.run('draft-show',id)).data;
+  assert.deepEqual(show.record.optionalColumns, data.draft.optionalColumns);
+  assert.equal((await f.run('cell-get',id,'--path','optionalColumns.sku')).data.cell.value,true);
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','sku')).data.cell.value,'00012a');
+  assert.equal((await f.run('cell-get',id,'--row','1','--field','modelName')).data.cell.value,'');
+  const changes = (await f.run('changes',id,'--since-version','1')).data.page.rows;
+  assert.deepEqual(changes.map(row=>[row.key,row.value]),[['optionalColumns.model',false],['optionalColumns.sku',true]]);
+  const empty = (await f.run('empty-cells',id,'--sheet','lines','--limit','100')).data.page.rows;
+  assert(!empty.some(row=>row.field==='model'));
+  assert.equal((await f.run('empty-cells',id,'--field','model')).data.page.total,0);
+  assert.deepEqual(empty.filter(row=>row.field==='sku').map(row=>row.row),[2,3,4,5,6]);
+  assert.deepEqual(empty.filter(row=>row.field==='lensType').map(row=>row.requiredForApproval),[false,false,false,false,true]);
+  assert.deepEqual(empty.filter(row=>row.field==='P38').map(row=>row.row),[5]);
+  for (const bad of [['sku','sku'], ['drawing'], null]) {
+    data.draft.optionalColumns = bad;
+    assert.equal((await f.run('draft-show',id)).error.code,'INVALID_RESPONSE');
+  }
+});
+
+test('column-only edits advance versions, preserve precise selections and require successful readback', async () => {
+  const current = {...snapshot(),version:3,digest:after};
+  const preview = {...plan,changed:0,skipped:0,changes:[],protected:[],previousOptionalColumns:['model'],optionalColumns:[]};
+  current.draft.optionalColumns = [];
+  const f = await fixture(({method,url}) => {
+    if (method === 'GET') return Response.json(current);
+    return Response.json(url.pathname.endsWith('-apply') ? {...preview,version:3,digest:after} : preview);
+  });
+  const input = f.file('columns.json'), args = ['--input',input,'--version','2'];
+  for (const optionalColumns of [['model','model'],['color'],['P38'],['sku',null],false]) {
+    await fs.writeFile(input,JSON.stringify({id,operations:[],optionalColumns}));
+    assert.equal((await f.run('edit-preview',...args)).error.code,'INVALID_INPUT');
+  }
+  for (const value of [42,'z'.repeat(257)]) {
+    assert.equal((await f.run('edit-preview',...await f.input([{...operations[0],field:'sku',value}]))).error.code,'INVALID_INPUT');
+  }
+  assert.equal(f.requests.length,0);
+  await fs.writeFile(input,JSON.stringify({id,operations:[],optionalColumns:[]}));
+  const check = await f.run('edit-preview',...args);
+  assert.deepEqual(f.requests[0].body.optionalColumns,[]);
+  assert.equal(check.data.changed,0);
+  assert.equal(check.data.columnsChanged,true);
+  assert.deepEqual(check.next.actions,['sales entry edit-apply']);
+  assert.equal((await f.run('edit-apply',...args,...commit)).data.verified,true);
+  current.draft.optionalColumns = ['sku'];
+  assert.equal((await f.run('edit-apply',...args,...commit)).error.code,'READBACK_FAILED');
+  preview.previousOptionalColumns = [];
+  assert.equal((await f.run('edit-preview',...args)).next.status,'completed');
+  preview.optionalColumns = ['sku'];
+  assert.equal((await f.run('edit-preview',...args)).error.code,'INVALID_RESPONSE');
+});
+
+test('new entry can select an empty column and auto-enable independent text fields with verified values', async () => {
+  const values = {modelName:'SYN-Name',model:'0000a',customerColor:'C-01',sku:'0000-SKU'};
+  const columns = Object.keys(values);
+  const changes = columns.map((field,index)=>({index,key:'lines.'+rowId+'.'+field,before:'',after:values[field]}));
+  const preview = {...plan,mode:'create',version:0,changed:0,skipped:0,changes:[],protected:[],
+    previousOptionalColumns:[],optionalColumns:['sku']};
+  const current = {...snapshot(),digest:after,version:1};
+  current.draft.optionalColumns = ['sku'];
+  const f = await fixture(({method,url}) => method === 'GET' ? Response.json(current)
+    : Response.json(url.pathname.endsWith('-apply') ? {...preview,version:1,digest:after} : preview));
+  const select = await fillFile(f,0,[],{...lookup,optionalColumns:['sku']});
+  assert.deepEqual((await f.run('fill-preview',...select)).next.actions,['sales entry fill-apply']);
+  assert.equal((await f.run('fill-apply',...select,...commit)).data.verified,true);
+  Object.assign(preview,{optionalColumns:columns,changed:4,changes});
+  current.draft.optionalColumns = columns;
+  Object.assign(current.draft.lines[0],values);
+  const args = await fillFile(f,0,columns.map(field=>({op:'set',sheet:'lines',rowId:'new:1',field,value:values[field]})));
+  assert.deepEqual((await f.run('fill-preview',...args)).data.optionalColumns,columns);
+  assert.equal((await f.run('fill-apply',...args,...commit)).data.verified,true);
+  current.draft.lines[0].sku = 'DIFFERENT';
+  assert.equal((await f.run('fill-apply',...args,...commit)).error.code,'READBACK_FAILED');
+  assert(!(await fs.readFile(f.file('operations.jsonl'),'utf8')).includes(values.sku));
+});
 
 test('image preview verifies original bytes, hides data URLs and binds the readback to the exact image key and hash', async () => {
   const op = {op:'set',sheet:'lines',rowId,field:'image',file:'子目录/合成图.png'};

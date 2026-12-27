@@ -250,12 +250,13 @@ export function writeOrderSheet(sheet:OrderSheet,report:ReturnType<typeof analyz
   }
   const widths = columns.map(({width},i)=>`<col min="${i+1}" max="${i+1}" width="${width}" customWidth="1"/>`)
   const dimension = letter(columns.length-1)+endRow
-  const printArea = note?`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">'${name}'!$A$1:$${letter(last)}$${endRow}</definedName></definedNames>`:''
-  const data = `${xml}<worksheet xmlns="${main}" xmlns:r="${relationship}">${note?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':''}
+  const fitWidth = !kingdee && (report.format.version>=4 || !!note)
+  const printArea = fitWidth?`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">'${name}'!$A$1:$${letter(last)}$${endRow}</definedName></definedNames>`:''
+  const data = `${xml}<worksheet xmlns="${main}" xmlns:r="${relationship}">${fitWidth?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':''}
     <dimension ref="A1:${dimension}"/>
     <sheetViews><sheetView workbookViewId="0"><pane ySplit="${freeze}" topLeftCell="A${freeze+1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
     <sheetFormatPr defaultRowHeight="20"/><cols>${widths.join('')}</cols><sheetData>${lines.join('')}</sheetData>
-    <mergeCells count="${merges.length}">${merges.join('')}</mergeCells>${note?'<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>':''}
+    <mergeCells count="${merges.length}">${merges.join('')}</mergeCells>${fitWidth?'<pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>':''}
     ${images.length?'<drawing r:id="rId1"/>':''}
   </worksheet>`
   const files:Record<string,Uint8Array> = {

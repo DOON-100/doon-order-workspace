@@ -1,5 +1,5 @@
 import {salesEntryMaxRows,type SalesEntryDraftDetail,type SalesEntryRow} from '@/lib/sales-order-entry-contract'
-import {isUrgentDelivery,orderNoteTextLimit,syncUrgentNote} from '@/lib/sales-order-entry'
+import {hasHiddenOptionalValues,isUrgentDelivery,orderNoteTextLimit,selectedOptionalColumns,syncUrgentNote} from '@/lib/sales-order-entry'
 import {zhKey} from '@/lib/sales-order-translate'
 import {translationSources} from './sales-order-entry-lines'
 
@@ -45,9 +45,13 @@ export function reconcileSalesDraft(base:SalesEntryDraftDetail,local:Form,remote
   if(!same(base.choosing,remote.choosing)||a.layoutReady!==c.layoutReady||
     !same(a.pColumns,b.pColumns.slice(0,a.pColumns.length))||!same(a.pColumns,c.pColumns.slice(0,a.pColumns.length))||
     local.choosing&&c.pColumns.length!==a.pColumns.length)return
+  const original=selectedOptionalColumns(a),mineColumns=selectedOptionalColumns(b),incomingColumns=selectedOptionalColumns(c)
+  const remoteLayoutChanged=!same(original,incomingColumns)
+  if(remoteLayoutChanged&&(local.choosing||!same(original,mineColumns)&&!same(mineColumns,incomingColumns)))return
   const pColumns=[...new Set([...b.pColumns,...c.pColumns])]
   const autoLensColumns=[...new Set([...b.autoLensColumns??[],...c.autoLensColumns??[]])]
   const draft:Form['draft']={...b,order:fields(a.order,b.order,c.order),pColumns,lines:[],
+    optionalColumns:remoteLayoutChanged?incomingColumns:b.optionalColumns,
     autoLensColumns:autoLensColumns.length?autoLensColumns:undefined,zhOverrides:{},enOverrides:undefined}
   const fixedPoYear=b.order.po!==a.order.po||local.fixedPoYear!==base.fixedPoYear?local.fixedPoYear:remote.fixedPoYear
   if(fixedPoYear&&fixedPoYear!==draft.order.billDate.slice(0,4))return
@@ -78,6 +82,7 @@ export function reconcileSalesDraft(base:SalesEntryDraftDetail,local:Form,remote
       }
     }
   }
+  if(hasHiddenOptionalValues(draft))return
   const before=a.note?.images??[],mine=b.note?.images??[],theirs=c.note?.images??[]
   // 备注图只有下标。删图可能使后续图片换号，两端同时改动时不能猜测。
   if((mine.length<before.length||theirs.length<before.length)&&
