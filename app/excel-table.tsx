@@ -456,10 +456,10 @@ type ContextMenuState={
   columnLabel:string;
 };
 
-export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel|PagedExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null};
+export type ExcelTableProps=ComponentProps<'table'>&{filterModel?:ExcelFilterModel|PagedExcelFilterModel;enhance?:boolean;filterDisabled?:boolean;toolbarContainer?:HTMLElement|null;persistView?:boolean};
 function assignRef(ref:Ref<HTMLTableElement>|undefined,value:HTMLTableElement|null){if(typeof ref==='function')ref(value);else if(ref)ref.current=value;}
 
-export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,ref,...props}:ExcelTableProps){
+export function ExcelTable({children,className,filterModel,enhance=true,filterDisabled=false,toolbarContainer,persistView=true,ref,...props}:ExcelTableProps){
   const table=useRef<HTMLTableElement|null>(null),scan=useRef<()=>void>(()=>{}),schema=useRef('');
   const sortingDom=useRef(false),origRowOrder=useRef(new WeakMap<HTMLTableRowElement,number>()),origRowSeq=useRef(0);
   const appliedColOrder=useRef(false);
@@ -488,9 +488,9 @@ export function ExcelTable({children,className,filterModel,enhance=true,filterDi
   const bind=useCallback((value:HTMLTableElement|null)=>{table.current=value;assignRef(ref,value);},[ref]);
 
   const storageKey=useMemo(()=>{
-    if(!schemaKey||typeof window==='undefined')return '';
+    if(!persistView||!schemaKey||typeof window==='undefined')return '';
     return makeExcelPrefsKey(window.location.pathname,schemaKey);
-  },[schemaKey]);
+  },[persistView,schemaKey]);
 
   useEffect(()=>{
     if(!storageKey)return;

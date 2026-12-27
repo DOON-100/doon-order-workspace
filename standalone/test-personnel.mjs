@@ -31,7 +31,9 @@ try{
  assert.equal((await ok('/api/auth/session',undefined,externalCookie)).data.user.personnelType,'internal','既有会话逐次读取最新类型');
  await ok('/api/workspace/member',{...member,personnelType:'external'});
  assert.equal((await ok('/api/auth/session',undefined,externalCookie)).data.user.personnelType,'external');
- assert.equal((await ok('/api/workspace/data',undefined,externalCookie)).data.members.find(m=>m.id===member.id).personnelType,'external','成员显示不能把已标注外部的账号当成旧内部成员');
+ assert.equal((await call('/api/workspace/data',undefined,externalCookie)).status,403);
+ assert.equal((await ok('/api/workspace/data')).data.members.find(m=>m.id===member.id).personnelType,'external');
+ assert.equal((await ok('/api/workspace/srm-data',undefined,externalCookie)).data.canQuote,false);
  assert.deepEqual(db.prepare('SELECT id,password_hash,must_change FROM local_accounts WHERE member_id=?').get(member.id),protectedBefore);
  assert.equal((await call('/api/workspace/member',{...member,personnelType:'internal'},externalCookie)).status,403);
  assert.equal((await call('/api/auth/accounts',{username:'syn_bad',name:'SYN',role:'viewer',personnelType:'unknown',password:'SYN-Invalid-2026!'})).status,400);

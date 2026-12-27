@@ -13,7 +13,8 @@ export async function readSession(){
 }
 
 export function openNativeWorkspace(user:SessionUser|null){
- if(!user||user.mustChange||user.role==='supplier'||location.pathname==='/supplier-portal')return;
+ if(!user||user.mustChange||user.personnelType!=='internal')return;
+ if(['/srm','/supplier-portal'].includes(location.pathname))history.replaceState({},'','/personal-tasks');
  const route=workspaceEntryRoute(),{view}=route;
  const start=startWorkspace(user.identity.id,user.role,route);
  const workspace=import('../app/workspace');

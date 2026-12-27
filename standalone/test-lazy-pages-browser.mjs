@@ -64,7 +64,7 @@ try{
  await page.getByRole('button',{name:'登录',exact:true}).waitFor();
  await page.waitForLoadState('networkidle');
  const loginScripts=await page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('.js')).map(r=>new URL(r.name).pathname));
- if(!process.env.DOON_LAZY_BASELINE)assert(!loginScripts.some(url=>/\/workspace-[\w-]{8}\.js$|account-panels-|supplier-portal-/.test(url)),'Login must not download business or account panels: '+loginScripts.join(', '));
+ if(!process.env.DOON_LAZY_BASELINE)assert(!loginScripts.some(url=>/\/workspace-[\w-]{8}\.js$|account-panels-|srm-workspace-/.test(url)),'Login must not download business or account panels: '+loginScripts.join(', '));
  await context.close();
  context=await browser.newContext({viewport:{width:1500,height:1000}});
  const at=cookie.indexOf('=');
@@ -90,7 +90,7 @@ try{
  const firstRequests=[...requests];
  const resources=await page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.endsWith('.js')).map(r=>({url:new URL(r.name).pathname,bytes:r.decodedBodySize,transferBytes:r.encodedBodySize})));
  if(!process.env.DOON_LAZY_BASELINE){
-  for(const module of ['account-panels','service-workspace-panel','ie-quote-panel','ar-redesign-preview-panel','supplier-portal'])assert(!firstRequests.some(url=>url.includes('/assets/'+module+'-')),module+' loaded before being opened');
+  for(const module of ['account-panels','service-workspace-panel','ie-quote-panel','ar-redesign-preview-panel','srm-workspace'])assert(!firstRequests.some(url=>url.includes('/assets/'+module+'-')),module+' loaded before being opened');
   assert(!firstRequests.some(url=>/\/(ar-order-pi-data|service-data|ie-quotes|unified-communication-data)(?:$|\?)/.test(url)),'Unopened pages must not issue list requests');
   assert(!firstRequests.includes('/api/workspace/project-finance-data'),'Project list must not read hidden finance data');
  }

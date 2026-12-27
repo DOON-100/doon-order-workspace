@@ -6,11 +6,11 @@
 
 ## 范围与组织方式
 
-共 654 个去重接口，其中工作区 624 个、基础接口 30 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
+共 677 个去重接口，其中工作区 647 个、基础接口 30 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
 
 - 分组帮助 Agent 找到业务能力，不是角色或授权列表。账号能否操作，由原中台逐请求、逐记录、逐字段校验。
 - 同一 Agent 可以使用多个分组；进入某组、创建 Agent 或勾选工具都不增加权限。
-- 按业务对象生成具体动作工具，共用执行层；不会将 624 个接口全部作为独立工具一次塞给模型。
+- 按业务对象生成具体动作工具，共用执行层；不会将 647 个接口全部作为独立工具一次塞给模型。
 - 通用流程按 14 种 type 固定各自字段与规则。模型不能任意切换 type、直接更新状态绕过专用动作。
 - 账号、密码、会话、服务身份和调度属于系统管理清点范围，其中应用内/后台专用入口不能作为普通模型工具。
 - 管理组只是目录归属：human-admin-flow 不表示所有动作都必须是 admin，仍采用原角色/负责人规则。
@@ -20,7 +20,7 @@
 | --- | ---: | --- |
 | [业务部](#sales) | 166 | 询价与需求评估 |
 | [客服与单证](#service) | 151 | 客诉与复盘 |
-| [工程部](#engineering) | 129 | 样品与签样、工程变更 |
+| [工程部](#engineering) | 152 | 样品与签样、工程变更 |
 | [PMC 计划](#planning) | 92 | 配套齐料 |
 | [采购](#purchasing) | 72 | 使用已有专用业务动作 |
 | [半成品外发](#semifinished-outsourcing) | 62 | 包装核对 |
@@ -159,25 +159,35 @@
 | 图号更正 | 由关联视图/专用入口读取，未另造查询 | `drawing-correction` | [drawing-correction-api.ts](../../lib/drawing-correction-api.ts) |
 | 本人授权通知与签收 | `framework-notices` | `framework-notice-receive` | [handoff-framework-api.ts](../../lib/handoff-framework-api.ts) |
 | 业务交接与单据 | `handoff-business-data`、`handoff-business-file`、`handoff-business-history`、`handoff-business-print`、`handoff-business-review-data` | `handoff-business-attachment`、`handoff-business-confirm`、`handoff-business-generate`、`handoff-business-return`、`handoff-business-save`、`handoff-business-submit` | [handoff-business-api.ts](../../lib/handoff-business-api.ts) |
+| IE 通用用料表 | `ie-desk-catalog` | `ie-desk-catalog` | [ie-desk-catalog-api.ts](../../lib/ie-desk-catalog-api.ts) |
+| IE 报价工作台文件 | `ie-desk-files` | `ie-desk-files` | [ie-desk-files-api.ts](../../lib/ie-desk-files-api.ts) |
+| IE 报价审批与输出核对 | `ie-desk-flow` | `ie-desk-flow`、`ie-desk-output` | [ie-desk-flow-api.ts](../../lib/ie-desk-flow-api.ts) |
+| IE 报价资料管理与交接 | `ie-desk-package` | `ie-desk-manage` | [ie-desk-management-api.ts](../../lib/ie-desk-management-api.ts) |
 | IE 材料名称库 | `ie-material-names` | `ie-material-names-import` | [ie-material-names-api.ts](../../lib/ie-material-names-api.ts) |
+| IE 工序设置 | `ie-process-settings` | `ie-process-settings-save` | [ie-source-process-api.ts](../../lib/ie-source-process-api.ts) |
+| IE 生产 BOM | `ie-production-bom` | `ie-production-bom-save` | [route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
 | IE 报价与核价规则 | `ie-quote`、`ie-quote-library`、`ie-quote-policy`、`ie-quote-sources`、`ie-quotes` | `ie-quote-catalog-save`、`ie-quote-offline-confirm`、`ie-quote-policy`、`ie-quote-preview`、`ie-quote-price-import`、`ie-quote-price-lookup`、`ie-quote-process-preset-save`、`ie-quote-review`、`ie-quote-revise`、`ie-quote-save`、`ie-quote-source-import`、`ie-quote-source-preview`、`ie-quote-source-save`、`ie-quote-submit`、`ie-quote-tooling-register` | [ie-quote-api.ts](../../lib/ie-quote-api.ts)、[route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
 | IE 报价附件 | `ie-quote-attachment` | `ie-quote-attachment-bind`、`ie-quote-attachment-remove`、`ie-quote-attachment-upload` | [ie-quote-attachment-api.ts](../../lib/ie-quote-attachment-api.ts) |
 | IE 供应商价格导入 | `ie-quote-catalog-import`、`ie-quote-catalog-source` | `ie-quote-catalog-import-commit`、`ie-quote-catalog-import-preview` | [ie-price-import-api.ts](../../lib/ie-price-import-api.ts) |
 | IE 报价工作簿 | `ie-quote-draft-export`、`ie-quote-export`、`ie-quote-template-file`、`ie-quote-template-status` | `ie-quote-template-register` | [ie-quote-workbook-api.ts](../../lib/ie-quote-workbook-api.ts) |
 | IE 报价交接 | `ie-quote-handoff`、`ie-quote-handoffs` | `ie-quote-handoff`、`ie-quote-handoff-accept` | [ie-quote-handoff-api.ts](../../lib/ie-quote-handoff-api.ts) |
 | IE 报价通知 | `ie-quote-notification-history`、`ie-quote-notification-preview` | `ie-quote-notification-push` | [ie-quote-notification-api.ts](../../lib/ie-quote-notification-api.ts) |
+| SRM 询价草稿与收件 | `ie-srm-data` | `ie-srm-draft` | [srm-api.ts](../../lib/srm-api.ts) |
+| SRM 对外资料与询价发布 | `ie-srm-file` | `ie-srm-publish`、`ie-srm-upload` | [srm-api.ts](../../lib/srm-api.ts) |
+| IE 供应商目录 | `ie-supplier-directory` | 此对象未登记 POST 动作 | [ie-supplier-directory.ts](../../lib/ie-supplier-directory.ts) |
 | IE 供应商依据 | `ie-supplier-evidence`、`ie-supplier-evidence-list` | `ie-supplier-evidence-upload` | [ie-supplier-evidence.ts](../../lib/ie-supplier-evidence.ts) |
 | 流程变更人工预览、确认与执行回读 | `process-change`、`process-change-contract` | `process-change-cancel`、`process-change-confirm`、`process-change-preview` | [process-change-api.ts](../../lib/process-change-api.ts) |
 | 部门流程记录 | `process-data`、`process-history` | `process-save` | [process-workspace-api.ts](../../lib/process-workspace-api.ts) |
 | 项目跨部门协作 | `project-collaboration-data` | `project-collaboration-acknowledge`、`project-collaboration-cancel`、`project-collaboration-complete`、`project-collaboration-followup`、`project-collaboration-save` | [project-collaboration-api.ts](../../lib/project-collaboration-api.ts) |
 | 询报价需求 | `quote-request-data`、`quote-request-detail`、`quote-request-file` | `quote-request-remove-attachment`、`quote-request-save`、`quote-request-start`、`quote-request-submit`、`quote-request-upload` | [quote-request-api.ts](../../lib/quote-request-api.ts) |
 | 工程 SOP | `sop-data`、`sop-file`、`sop-history` | `sop-attachment`、`sop-cancel`、`sop-change`、`sop-confirm`、`sop-create`、`sop-mes-upload`、`sop-prepare`、`sop-target` | [engineering-sop-api.ts](../../lib/engineering-sop-api.ts) |
+| SRM 供应商报价 | `srm-data`、`srm-file` | `srm-save`、`srm-submit` | [srm-api.ts](../../lib/srm-api.ts) |
 
 本组接入边界：
 
-- 业务动作，按具体内容确认后执行：69 项。
-- 读取候选，待核验返回字段及副作用：52 项。
-- 应用内流程，不交模型凭据：8 项。
+- 业务动作，按具体内容确认后执行：74 项。
+- 读取候选，待核验返回字段及副作用：59 项。
+- 应用内流程，不交模型凭据：19 项。
 
 本组流程字段（以下仅列 details；公共字段见后文）：
 
@@ -583,7 +593,7 @@
 
 ## 当前交付与待实施项
 
-- 12 组与页面导航对应，654 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
+- 12 组与页面导航对应，677 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
 - 字段来源索引是文件级导航，不是已完成的每个动作输入/输出契约。JSON 的 contractStatus 明确为 source-located-not-adapted。
 - 下一步实施：从原 schema 提取动作精确入参和返回投影，建立公共执行层及变更确认入口，再逐组接入 Studio 并做权限/业务回归。
 - 原表导入预览、固定工具结果和报价模板导出可能落盘，不能仅用 GET/POST 或名称决定副作用。

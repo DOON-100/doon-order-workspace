@@ -36,7 +36,7 @@
 | planning | `pmc-handoff` | 有相关命令 | `sales orders`、`planning orders` | 按命令帮助核对 |
 | planning | `process-material-kit` | 有相关命令 | `warehouse records` | 按命令帮助核对 |
 | planning | `pmc` | 有相关命令 | `planning pmc`、`planning rounds` | 按命令帮助核对 |
-| planning | `finished-outsourcing` | 部分操作受限 | `operations finished` | 只验证员工侧；供应商本人动作留供应商门户，不代行 |
+| planning | `finished-outsourcing` | 部分操作受限 | `operations finished` | 仅限员工侧办理，不代供应商操作。外部人员只使用 SRM 报价功能 |
 | planning | `pmc-accessories` | 仅网页操作 | 无 | 配件订单跟进表尚未接入 CLI |
 | planning | `pmc-dashboard` | 页面展示，可查相关数据 | `planning pmc`、`planning orders` | 可查询已授权的 PMC 总表和订单，CLI 不提供看板写入或布局同步 |
 | planning | `dashboard` | 页面展示，可查相关数据 | `planning orders`、`system workspace` | 可查询原授权记录与固定报告；网页统计可视化不是独立CLI图表接口 |
@@ -88,6 +88,6 @@
 | management | `business-rules` | 部分操作受限 | `admin management` | 固定规则/政策；不开放任意规则脚本或模型执行 |
 | management | `imports` | 部分操作受限 | `system workspace`、`sales sources` | 普通/原版固定导入；初始历史迁入保留本机维护演练，不暴露任意数据路径 |
 | management | `settings` | 部分操作受限 | `admin management`、`management communications` | 固定元数据与配置；正式运行/调度/私有托管配置不开放 |
-| management | `members` | 部分操作受限 | `admin management` | 业务成员资料/名单/离岗按原角色；不创建或重置认证账号密码 |
+| management | `members` | 部分操作受限 | `admin management` | 内部管理员可为已绑定的供应商账号设置 `srmQuote`，省略时保留原授权。其他外部人员仅可进入 SRM 待授权页。CLI 不创建或重置认证账号密码 |
 | management | `maintenance` | 部分操作受限 | `doctor` | 仅健康/身份诊断；不运行部署、备份恢复、密钥或认证维护 |
 | management | `business-tools` | 部分操作受限 | `system workspace` | 固定工作簿、归属、费用任务与报告；无任意Shell/SQL/路径执行 |

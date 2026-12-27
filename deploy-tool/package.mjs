@@ -4,13 +4,13 @@ import {promisify} from 'node:util';
 export const modes = ['combined', 'frontend', 'backend'];
 export const serverFiles = new Set([
   'workspace-api.mjs', 'agent-schedules.mjs', 'runtime.mjs', 'ie-mail.mjs', 'auth.mjs', 'personnel.mjs',
-  'server.mjs', 'manage.mjs', 'supplier-gateway.mjs', 'employee-gateway.mjs', 'frontend-release.mjs','cli-audit.mjs',
+  'server.mjs', 'manage.mjs', 'employee-gateway.mjs', 'frontend-release.mjs','cli-audit.mjs',
   'supplier-catalog-worker.mjs', 'supplier-catalog-job.mjs', 'fixed-scheduler.mjs', 'fixed-schedule.mjs',
   'kingdee-pending-worker.mjs', 'kingdee-pending-job.mjs', 'mes-configuration.mjs', 'mes-dashboard-job.mjs', 'mes-config-check.mjs',
   'deepseek-config.mjs','integration-settings.mjs','integration-vault.mjs',
 ]);
 export const evidence = 'customer-price-build-evidence.json';
-export const clientFile = /^client\/(?:index\.html|frontend-build\.json|assets\/[a-zA-Z0-9_.-]+\.(?:js|css)|brand\/doon-eyewear-manufacturing\.jpg)$/;
+export const clientFile = /^client\/(?:index\.html|frontend-build\.json|assets\/[a-zA-Z0-9_.-]+\.(?:js|css|wasm)|brand\/doon-eyewear-manufacturing\.jpg)$/;
 
 export function archiveName({commit, mode = 'combined'}) {
   return `doon-native-${mode === 'combined' ? '' : mode + '-'}${commit}-linux-x64-node24.tar.gz`;

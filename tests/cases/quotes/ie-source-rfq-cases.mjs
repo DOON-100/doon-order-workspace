@@ -4,6 +4,8 @@ import {unzipSync,strFromU8} from 'fflate';
 import {build} from 'esbuild';
 import * as XLSX from 'xlsx';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
+import {testIeSrmComparison} from '../../helpers/ie-srm-comparison.mjs';
+import {testIeSrmStaff} from '../../helpers/ie-srm-staff.mjs';
 
 export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  const api='ie-quote-sources',save='ie-quote-source-save';
@@ -17,12 +19,14 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  const detail=api+'?id='+source.id;
  const {input,basisKey}=await ok(detail,undefined,engineer);
  const outfile='test-output/ie-source-rfq-test.mjs';
- await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';",resolveDir:process.cwd()},
+ await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';export * from './lib/ie-srm-comparison';",resolveDir:process.cwd()},
   outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
  const {readRfqWorkbook,rfqDownload,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
   normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom,
-  factoryRows,appliedRfqQuotes,deskLinePrice,materialPriceChoices}=await import('../../../'+outfile);
+  factoryRows,appliedRfqQuotes,deskLinePrice,materialPriceChoices,compareRfqReplies}=await import('../../../'+outfile);
  const date='2026-01-01';
+ testIeSrmComparison({compareRfqReplies,pass});
+ await testIeSrmStaff({source,input,basisKey,rfqMaterials,pass});
  const logo=await readFile('public/brand/doon-eyewear-manufacturing.jpg');
  const download=(names,selection=['m1'],excluded=[])=>rfqDownload(source,input,selection,date,excluded,names,logo);
  await assert.rejects(download([],['m2']),/单位/);

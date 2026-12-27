@@ -1,0 +1,105 @@
+.srm-quote-head, .srm-edit-tools, .srm-edit-info, .srm-sheet footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.srm-quote-head h1 {font-size: 16px; font-weight: 600}
+.srm-paper-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 22px;
+}
+.srm-paper-header .company-logo {width: 130px; max-width: 100%}
+.srm-paper-header div:nth-child(2) {text-align: center}
+.srm-paper-header h2 {font-size: 20px; font-weight: 650; letter-spacing: .14em}
+.srm-paper-header small {font-size: 10px; letter-spacing: .12em; color: var(--text-3)}
+.srm-paper-header > div:last-child {text-align: right; color: var(--text-2); font-size: 12px; line-height: 1.8}
+.srm-paper-header b {color: var(--text)}
+.srm-terms {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,.8fr) minmax(0,1fr);
+  border-block: 1px solid var(--border);
+  gap: 1px;
+  margin: 0;
+  background: var(--border);
+}
+.srm-terms div {padding: 13px 22px; background: var(--subtle)}
+.srm-terms dt {font-size: 11px; margin-bottom: 3px; color: var(--text-2)}
+.srm-terms dd {font-size: 13px; font-weight: 550; white-space: pre-wrap}
+.srm-description {white-space: pre-wrap; padding: 14px 22px; border-bottom: 1px solid var(--border)}
+.srm-files {border-bottom: 1px solid var(--border); padding: 14px 22px}
+.srm-files summary {cursor: pointer; font-weight: 600}
+.srm-files summary svg {display: inline; margin: 0 6px; color: var(--brand)}
+.srm-files > div {margin-top: 10px; display: flex; overflow: auto; padding: 3px; gap: 10px}
+.srm-files button {
+  display: grid;
+  grid-template-columns: 40px minmax(0,1fr);
+  width: min(250px, 90%);
+  flex: none;
+  gap: 10px;
+  text-align: left;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 10px;
+}
+.srm-files button:hover {border-color: var(--brand); background: var(--brand-50)}
+.srm-files button svg {background: var(--info-bg); color: var(--brand); border-radius: var(--r-sm); width: 40px; height: 44px; padding: 8px}
+.srm-files button small {display: block; margin-top: 4px; color: var(--text-2)}
+.srm-edit-info, .srm-edit-tools {padding: 10px 18px; margin: 0; justify-content: flex-start}
+.srm-edit-info {color: var(--brand-h); background: var(--brand-50)}
+.srm-edit-tools {gap: 8px}
+.srm-edit-tools span {font-size: 12px; color: var(--text-2)}
+.srm-sheet .srm-scroll {max-height: 72dvh; padding: 0 12px 8px}
+.srm-price-table {width: 100%; font-size: 12px; white-space: nowrap}
+.srm-price-table thead {position: sticky; top: 0; z-index: 4}
+.srm-price-table .srm-id {white-space: normal; display: block; max-width: 165px; overflow-wrap: anywhere; margin-block: 3px}
+.srm-price-table .srm-spec {min-width: 148px; max-width: 256px; white-space: pre-wrap; color: var(--text-2)}
+.srm-price-table small {display: block; font-size: 11px; white-space: normal}
+.srm-price-table input[type="checkbox"] {accent-color: var(--brand); width: 15px; height: 15px}
+.srm-sheet .srm-price-table thead tr th.srm-price-header {color: var(--brand-h); background-color: var(--brand-50)}
+.srm-sheet .srm-price-table tbody tr td.srm-price {padding: 5px; white-space: pre-wrap; min-width: 94px; max-width: 260px}
+.srm-price-table .srm-price input {
+  background: var(--surface);
+  border: 1px solid var(--brand-100);
+  min-width: 76px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  border-radius: var(--r-sm);
+  padding: 5px 8px;
+  height: 34px;
+}
+.srm-price-table .srm-price[data-field="note"] input {text-align: left; min-width: 140px}
+.srm-price-table .srm-price input:focus {border-color: var(--brand)}
+.srm-price-table .srm-price input[aria-invalid="true"] {border-color: var(--danger); background: var(--danger-bg)}
+.srm-sheet footer {margin: 0; padding: 12px 22px; font-size: 12px; color: var(--text-2); border-top: 1px solid var(--border)}
+.srm-sheet .srm-alert {margin: 10px 14px}
+.srm-confirm {max-height: 90dvh; overflow: auto; font-size: 13px}
+.srm-confirm .srm-scroll {max-height: 50dvh}
+.srm-confirm .srm-summary td {max-width: 210px; white-space: pre-wrap; overflow-wrap: anywhere}
+.srm-confirm .srm-summary td:last-child {min-width: 80px; text-align: left}
+.srm-print-only {display: none}
+@media (max-width: 700px){
+  .srm-paper-header {padding: 14px; gap: 8px; grid-template-columns: minmax(0,1fr) minmax(0,2fr)}
+  .srm-paper-header > div:last-child {grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px}
+  .srm-paper-header h2 {font-size: 17px}
+  .srm-terms {grid-template-columns: 1fr}
+  .srm-terms > div {padding: 10px 14px}
+  .srm-edit-info, .srm-edit-tools, .srm-files, .srm-description {padding: 10px 14px}
+}
+@media print {
+  .srm-rail, .srm-topbar, .srm-no-print {display: none}
+  .srm-main {margin: 0}
+  .srm-content {padding: 0}
+  .srm-sheet {overflow: visible; border: none; box-shadow: none}
+  .srm-terms .srm-print-only {display: block}
+  .srm-sheet table.srm-print-only {display: table}
+  .srm-sheet .srm-summary :is(th,td) {white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px; font-size: 10px}
+  .srm-sheet .srm-summary tr {break-inside: avoid}
+}

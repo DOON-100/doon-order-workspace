@@ -18,11 +18,13 @@ try{
  await page.goto(origin);
  await page.getByLabel('登录账号',{exact:true}).fill('admin');await page.getByLabel('登录密码',{exact:true}).fill(initial);await page.getByRole('button',{name:'登录',exact:true}).click();
  await page.getByLabel('当前密码',{exact:true}).fill(initial);await page.getByLabel('新密码',{exact:true}).fill('SYN-Personnel-Browser-2026!');await page.getByLabel('确认新密码',{exact:true}).fill('SYN-Personnel-Browser-2026!');await page.getByRole('button',{name:'保存密码并进入',exact:true}).click();
+ await page.locator('.account-trigger').click();
  await page.getByRole('button',{name:'退出登录',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
  await page.goto(origin+'/members');
- const table=page.locator('table').filter({has:page.getByRole('columnheader',{name:'密码状态',exact:true})});
+ const table=page.locator('table').filter({has:page.locator('th').filter({hasText:'密码状态'})});
  await table.waitFor({state:'visible'});
- assert.deepEqual(await table.getByRole('columnheader').allTextContents(),['账号','姓名','人员类型','密码状态','操作']);
+ assert.deepEqual(await table.locator('thead th').allInnerTexts().then(headers=>headers.map(h=>h.trim())),['账号','姓名','人员类型','密码状态','操作']);
  await page.getByLabel('新员工登录账号',{exact:true}).fill('syn_external');await page.getByLabel('新员工姓名',{exact:true}).fill('SYN外部协作者');
  await page.getByRole('combobox',{name:'新账号人员类型',exact:true}).click();await page.getByRole('option',{name:'外部人员',exact:true}).click();await page.getByLabel('员工初始密码',{exact:true}).fill('SYN-External-Browser-2026!');await page.getByRole('button',{name:'创建账号',exact:true}).click();
  const row=table.getByRole('row').filter({hasText:'syn_external'});await row.getByText('外部人员',{exact:true}).waitFor();

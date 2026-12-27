@@ -4,7 +4,7 @@ import {businessTeamFetch} from './business-team-client';
 
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {ArrowRight,ClipboardCheck,Plus,RefreshCw,Users} from 'lucide-react';
+import {ClipboardCheck,Plus,RefreshCw,Users} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
@@ -112,7 +112,7 @@ export function FinishedSupplierPanel({data,initialOrderId='',onDirtyChange}:Pro
  }
  return <section className="finished-supplier-panel space-y-5" aria-label="成品供应商协作">
   <style>{panelCss}</style>
-  <div className="fs-hero"><div><span className="section-kicker">成品外发 · 供应商协作</span><h2>成品外发供应商协作</h2><p>供应商报进度，公司逐批验收；正式入仓回写原总表。</p></div><div className="fs-row"><Button variant="outline" onClick={()=>void query.refetch()} disabled={busy}><RefreshCw size={16}/>刷新</Button><Button variant="outline" asChild><a href="/supplier-portal" target="_blank" rel="noopener noreferrer">手机填报入口<ArrowRight size={15}/></a></Button>{data.me.role==='admin'&&<Button variant="outline" asChild><a href="/members"><Users size={16}/>供应商账号</a></Button>}</div></div>
+  <div className="fs-hero"><div><span className="section-kicker">成品外发 · 供应商协作</span><h2>成品外发供应商协作</h2><p>核对已有外发记录和批次，正式入仓回写原总表。</p></div><div className="fs-row"><Button variant="outline" onClick={()=>void query.refetch()} disabled={busy}><RefreshCw size={16}/>刷新</Button>{data.me.role==='admin'&&<Button variant="outline" asChild><a href="/members"><Users size={16}/>供应商账号</a></Button>}</div></div>
   <div className="fs-tabs"><button type="button" className={view==='tasks'?'selected':''} onClick={()=>move('tasks')}>协作任务 · {tasks.length}</button>{manage&&<button type="button" className={view==='publish'?'selected':''} onClick={()=>move('publish')}>下发任务与核定基线</button>}<span>原PMC排期总表保留在下方</span></div>
   {message&&<p className="fs-success" role="status">{message}</p>}{error&&<p className="error" role="alert">{error}</p>}{pending&&<div className="fs-warning"><p>提交结果待确认。请重试同一提交编号，避免重新记一笔。</p><Button disabled={busy} onClick={()=>void submit(pending.action,pending.body)}>重试原提交</Button></div>}
   {query.isError&&<div className="fs-warning" role="alert">协作记录暂时无法刷新：{(query.error as Error).message}。当前内容可能不是最新，请恢复连接后再操作。</div>}

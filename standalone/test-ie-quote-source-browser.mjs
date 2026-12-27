@@ -99,7 +99,13 @@ async function seed(){
   const revisions=supplierOffers.map(item=>({
    id:item.id+'-revision-1',kind:'ie_quote_catalog_revision',catalogId:item.id,version:item.version,snapshot:structuredClone(item)
   }));
-  transaction(()=>saveRecords([account,policy,first,second,...additional,candidate,...supplierOffers,...revisions]));
+  const online=['合成在线报价厂','合成在线乙公司'].map((name,n)=>({
+   id:'syn-rfq-online-'+n,kind:'supplier',active:true,name,version:1
+  }));
+  transaction(()=>saveRecords([account,policy,first,second,...additional,candidate,...supplierOffers,...revisions,...online]));
+  for(const [n,supplier] of online.entries()){
+   await createAccount({username:'source_srm_'+n,name:'合成报价员'+n,role:'supplier',supplierId:supplier.id,password:firstPassword},null);
+  }
  }finally{db.close();}
 }
 function snapshot(){
@@ -1056,7 +1062,7 @@ async function checkDeskOperations(engineer){
    await page.getByRole('option',{name:model,exact:true}).click();
    await page.locator('.desk-product').waitFor();
    assert.equal(await page.locator('.desk-model').inputValue(),model);
-   await run({page,button,pass,capture});
+   await run({page,button,pass,capture,loginSupplier:n=>login(browser,'source_srm_'+n)});
   }catch(error){
    await capture(page,'desk-failure-'+index).catch(()=>{});
    throw error;

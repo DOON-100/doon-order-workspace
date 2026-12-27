@@ -12,7 +12,7 @@ await fs.mkdir(output,{recursive:true});
 const root=await fs.mkdtemp(path.join(output,'planning-control-deployment-test-'));
 const powershell=path.join(process.env.SystemRoot||'C:/Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
 const scriptName='部署生产计划增强.ps1';
-const files=['server.mjs','workspace-api.mjs','runtime.mjs','auth.mjs','personnel.mjs','manage.mjs','supplier-gateway.mjs','employee-gateway.mjs','client/index.html'];
+const files=['server.mjs','workspace-api.mjs','runtime.mjs','auth.mjs','personnel.mjs','manage.mjs','employee-gateway.mjs','client/index.html'];
 const scenarios=['success','served-page-failure','partial-copy-failure','frozen-data-change','stale-baseline','concurrent-release'];
 const checks=[];
 const put=async(name,data)=>{await fs.mkdir(path.dirname(name),{recursive:true});await fs.writeFile(name,data);};
@@ -77,7 +77,7 @@ try {
 
 for(const scenario of scenarios){
  const fixture=path.join(root,scenario);await fs.mkdir(fixture);
- for(const dir of ['app','lib','components','build','public','scripts','standalone','test-output','lan-data/files','lan-dist','test-output/planning-control-build'])await fs.mkdir(path.join(fixture,dir),{recursive:true});
+ for(const dir of ['app','lib','components','build','public','scripts','standalone','cli/src','test-output','lan-data/files','lan-dist','test-output/planning-control-build'])await fs.mkdir(path.join(fixture,dir),{recursive:true});
  await put(path.join(fixture,'SYNTHETIC_ONLY'),'isolated synthetic test');
  for(const name of ['package.json','tsconfig.json','postcss.config.mjs'])await put(path.join(fixture,name),name.endsWith('.json')?'{}':'export default {};');
  for(const name of ['verify-planning-control-preservation.mjs','backup-planning-control-release.mjs','customer-price-build-evidence.mjs'])await fs.copyFile(path.join(project,'scripts',name),path.join(fixture,'scripts',name));

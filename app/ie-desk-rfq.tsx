@@ -1,12 +1,12 @@
 'use client';
 import {deskNumber} from '@/lib/ie-desk-format';
 
-import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {BookOpen,Download,FolderOpen,Pencil,Settings} from 'lucide-react';
+import {lazy,Suspense,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {BookOpen,Download,FolderOpen,Inbox,Pencil,Send,Settings} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {ieCostSum} from '@/lib/ie-quote-calculation';
 import {
- applyRfqSheet,rfqComparison,rfqLineAmount,rfqMaterials,rfqSelection,rfqVendorKey,rfqVendorLabel,
+ applyRfqSheet,rfqLineAmount,rfqMaterials,rfqSelection,rfqVendorKey,rfqVendorLabel,
  type RfqSheet
 } from '@/lib/ie-source-rfq';
 import {readRfqWorkbook,rfqDownload,rfqFileLimit} from '@/lib/ie-source-rfq-workbook';
@@ -18,10 +18,13 @@ import {formatIeAmount} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory,type SupplierChoice} from './ie-desk-rfq-suppliers';
 import {RfqDownload} from './ie-desk-rfq-download';
+import {IeSrmReplies,useSrmReplies} from './ie-srm-replies';
+import {compareRfqReplies,type RfqComparisonView} from '@/lib/ie-srm-comparison';
 import './styles/ie-desk-rfq.css';
 
+const IeSrmDialog=lazy(()=>import('./ie-srm-dialog'));
 type Props=DeskEditorProps&{selected:string[];children?:ReactNode;openLists:()=>void};
-type Comparison=ReturnType<typeof rfqComparison>;
+type Comparison=RfqComparisonView['rows'];
 type Popup={draft:RfqDraft}|{names:string[];pick:(name:string)=>void}|{error:string}|{remove:RfqSheet}|{suppliers:true}|{download:true;vendor?:string};
 const count=(sheet:RfqSheet)=>sheet.items.filter(row=>row.price!==null).length;
 const taxes=(sheet:RfqSheet)=>[...new Set(sheet.items.filter(row=>row.price!==null).map(row=>taxLabel(row.tax)))].join(' / ');
@@ -32,7 +35,7 @@ function Replies({sheets,open,remove,download,disabled}:{
 }){
  const model=useSortedExcelColumnFilters(sheets,row=>[row.vendorCode,row.vendor,row.filename||'手工录入',row.date,count(row),taxes(row),null]);
  const {visible,pager}=useSourcePage(model);
- if(!sheets.length)return <div className="desk-rfq-empty">尚未收到回价。供应商可在询价单中直接填写单价和模具费。</div>;
+ if(!sheets.length)return <div className="desk-rfq-empty">暂无线下回价。可上传回价表或手工录入。</div>;
  return <>
   <div className="ieq-source-scroll">
    <ExcelTable filterModel={model} aria-label="供应商回价">
@@ -55,7 +58,8 @@ function Replies({sheets,open,remove,download,disabled}:{
  </>;
 }
 
-function Matrix({rows,sheets}:{rows:Comparison;sheets:RfqSheet[]}){
+function Matrix({view,open,disabled}:{view:RfqComparisonView;open:(receiptNo:string)=>void;disabled:boolean}){
+ const {rows,sheets,receipts,online}=view;
  const model=useSortedExcelColumnFilters(rows,({row,quotes,best,low,gap})=>[
   [row.name,row.code,row.spec].join(' '),row.unit,...sheets.map(s=>quotes.find(q=>q.sheet===s)?.net??null),
   best?.net??null,low?.net??null,gap
@@ -69,17 +73,20 @@ function Matrix({rows,sheets}:{rows:Comparison;sheets:RfqSheet[]}){
    <ExcelTable filterModel={model} aria-label="供应商横向比价">
     <thead><tr>
      <th>配件 / 编码</th><th>单位</th>
-     {sheets.map(sheet=><th key={rfqVendorKey(sheet)}>{rfqVendorLabel(sheet)}</th>)}
-     <th>报价取高 · 未税</th><th>采购推荐 · 未税</th><th>价差 / 副</th>
+     {sheets.map((sheet,index)=><th key={index}>{rfqVendorLabel(sheet)}{online.has(sheet)&&' · SRM'}</th>)}
+     <th>{online.size?'最高价 · 未税':'报价取高 · 未税'}</th><th>{online.size?'最低价 · 未税':'采购推荐 · 未税'}</th><th>价差 / 副</th>
     </tr></thead>
     <tbody>{visible.map(({row,quotes,best,low,gap})=><tr key={row.id}>
      <td>{row.name}<small>{[row.code,row.spec].filter(Boolean).join(' · ')}</small></td>
      <td>{row.unit}</td>
-     {sheets.map(s=>{
+     {sheets.map((s,index)=>{
       const quote=quotes.find(v=>v.sheet===s);
-      return <td key={rfqVendorKey(s)} className={quote&&quote===best?'desk-rfq-high':''}>
-       {quote&&<><b>{deskNumber(quote.net,4)}</b>
-        <small>{taxLabel(quote.item.tax)} {deskNumber(quote.item.price,4)}
+      const receipt=quote&&receipts.get(quote.item);
+      return <td key={index} className={quote&&quote===best?'desk-rfq-high':''}>
+       {quote&&<>{receipt?<button type="button" className="link small" disabled={disabled}
+         title={'查看 SRM 回执 '+receipt.receiptNo} onClick={()=>open(receipt.receiptNo)}>
+         {deskNumber(quote.net,4)}</button>:<b>{deskNumber(quote.net,4)}</b>}
+        <small>{receipt?'SRM · ':online.has(s)?'线下 · ':''}{taxLabel(quote.item.tax)} {deskNumber(quote.item.price,4)}
          {quote.item.tool!==null?' · 模 '+deskNumber(quote.item.tool):''}</small></>}
       </td>;
      })}
@@ -92,36 +99,59 @@ function Matrix({rows,sheets}:{rows:Comparison;sheets:RfqSheet[]}){
  </>;
 }
 
-function matrixValues({detail:{source},input}:Props,rows:Comparison){
- const sheets=input.rfq?.sheets??[];
+function matrixValues({detail:{source}}:Props,{sheets,rows,online,receipts}:RfqComparisonView){
  const headers=['客户编码','款号','色号','物料编码','物料名称','规格','单位','用量 / 副',
-  ...sheets.flatMap(s=>['原价','税别','未税价','模具费'].map(label=>rfqVendorLabel(s)+' '+label)),
-  '报价供应商','最高未税价','报价模具费','建议采购供应商','最低未税价','采购模具费','最高与最低差额 / 副'];
+  ...sheets.flatMap(s=>['原价','税别','未税价','模具费',...(online.has(s)?['SRM 回执']:[])].map(label=>rfqVendorLabel(s)+' '+label)),
+  online.size?'最高价供应商':'报价供应商','最高未税价',online.size?'最高价模具费':'报价模具费',
+  online.size?'最低价供应商':'建议采购供应商','最低未税价',online.size?'最低价模具费':'采购模具费','最高与最低差额 / 副'];
  const choice=(quote:Comparison[number]['best'])=>quote?[rfqVendorLabel(quote.sheet),quote.net,quote.item.tool]:['','',''];
  return [headers,...rows.map(({row,quotes,best,low,gap})=>[
   source.customerCode,source.model,source.color,row.code,row.name,row.spec,row.unit,row.usage,
   ...sheets.flatMap(sheet=>{
    const quote=quotes.find(q=>q.sheet===sheet);
-   return quote?[quote.item.price,taxLabel(quote.item.tax),quote.net,quote.item.tool]:['','','',''];
+   const values=quote?[quote.item.price,taxLabel(quote.item.tax),quote.net,quote.item.tool]:['','','',''];
+   if(online.has(sheet))values.push(quote?receipts.get(quote.item)?.receiptNo??'线下':'');
+   return values;
   }),...choice(best),...choice(low),gap
  ])];
 }
 
 export default function DeskRfq(props:Props){
+ return <DeskRfqView key={props.detail.source.id+':'+getBusinessTeamScope()} {...props}/>;
+}
+
+function DeskRfqView(props:Props){
  const {detail:{source},input,saving,setAuxDirty,openCatalog,selected,saveRfq}=props;
  const materials=useMemo(()=>rfqMaterials(source,input,props.detail.inquiryExcluded),[source,input,props.detail.inquiryExcluded]);
  const sheets=useMemo(()=>input.rfq?.sheets??[],[input.rfq]);
- const matrix=useMemo(()=>rfqComparison(materials,sheets,input.rfq?.netPrecision===10),[materials,sheets,input.rfq?.netPrecision]);
- const priced=matrix.filter(r=>r.best);
+ const [srm,setSrm]=useState<{mode:'publish'|'inbox';receiptNo?:string}>();
+ const sync=useSrmReplies(source.id,!!srm);
+ const publications=sync.data?.publications;
+ const matrix=useMemo(()=>compareRfqReplies(materials,sheets,publications??[],source.version,input.rfq?.netPrecision===10),
+  [materials,sheets,publications,source.version,input.rfq?.netPrecision]);
+ const priced=matrix.rows.filter(r=>r.best);
  const subtotal=priced.length&&priced.every(({row})=>row.usage!=null&&row.usage>0)?
   ieCostSum(priced.map(({row,best})=>rfqLineAmount(best!.net,row.usage!))):null;
  const [popup,setPopup]=useState<Popup>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+
  const fileInput=useRef<HTMLInputElement>(null),trigger=useRef<HTMLElement|null>(null),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
  const disabled=busy||saving;
  const directory=useSupplierDirectory();
  const vendors=useMemo(()=>supplierChoices(props.catalog,sheets,directory.value??undefined),[props.catalog,sheets,directory.value]);
  const downloading=useRef(false);
+ function openSrm(mode:'publish'|'inbox',receiptNo?:string){
+  if(props.auxDirty||props.editing||(mode==='publish'&&(props.dirty||props.detail.needsReview||!props.detail.basisKey))){
+   setNotice('请先确认当前编辑并保存本款核价，再打开 SRM。');return;
+  }
+  trigger.current=document.activeElement as HTMLElement|null;
+  setNotice('');setSrm({mode,receiptNo});
+ }
+ function closeSrm(message=''){
+  setSrm(undefined);setNotice(message);setAuxDirty(false);sync.refresh();
+  const original=trigger.current;trigger.current=null;
+  requestAnimationFrame(()=>{if(original?.isConnected)original.focus();});
+ }
  function pop(next:Popup){
   if(!popup&&!trigger.current)trigger.current=document.activeElement as HTMLElement|null;
   setNotice('');setPopup(next);setAuxDirty('draft' in next||'names' in next);
@@ -224,11 +254,14 @@ export default function DeskRfq(props:Props){
   <section className="card sp stack">
    <div className="wrap">
     <div><small className="green">{source.customerCode}　/　{source.model} · {source.color}</small><h2>按款询价</h2>
-     <p className="muted">仅询外购配件。板料由 IE 单独核算，客供、委外、自制及半成品不参与比价。</p></div>
+     <p className="muted">仅询外购配件。板料由 IE 单独核算，客供、委外、自制及半成品不参与比价。</p>
+     <p className="hint">在线询价可发布给已开通报价的企业。线下询价可从中台选供应商，或下载通用表自行填写供应商名称。</p></div>
     <div className="btnrow">
      <button type="button" onClick={()=>pop({suppliers:true})}><BookOpen size={16}/>供应商清单</button>
      <button type="button" disabled={disabled} onClick={props.openLists}><Settings size={16}/>IE 清单管理</button>
      <button type="button" onClick={openCatalog}>配件报价库</button>
+     <button type="button" disabled={disabled} className="primary" onClick={()=>openSrm('publish')}><Send size={16}/>发布到 SRM</button>
+     <button type="button" disabled={disabled} className="soft" onClick={()=>openSrm('inbox')}><Inbox size={16}/>SRM 收件</button>
      <button type="button" disabled={disabled} onClick={()=>prepareDownload()}><Download size={16}/>下载询价单</button>
      <button type="button" disabled={disabled} className="primary" onClick={upload}><FolderOpen size={16}/>上传供应商回价</button>
      <input hidden type="file" ref={fileInput} accept=".xlsx,.csv,.tsv" aria-label="供应商回价文件"
@@ -237,16 +270,19 @@ export default function DeskRfq(props:Props){
    </div>
    <div className="desk-stats">
     <div><small>询价配件</small><strong>{selected.length} 项</strong></div>
-    <div><small>已回价供应商</small><strong>{sheets.length} 家</strong></div>
+     <div><small>比价供应商</small><strong>{matrix.sheets.length} 家</strong></div>
     <div><small>已取得单价</small><strong>{priced.length} / {materials.length} 项</strong></div>
-    <div><small>回价取高小计 / 副</small><strong>{subtotal===null?'—':'¥ '+formatIeAmount(subtotal,2)}</strong></div>
+    <div><small>最高价合计 / 副</small><strong>{subtotal===null?'—':'¥ '+formatIeAmount(subtotal,2)}</strong></div>
    </div>
    {(busy||notice)&&<div className="desk-note" role="status">{busy?'正在处理…':notice}</div>}
   </section>
+  {srm&&<Suspense fallback={<p role="status">正在打开 SRM…</p>}>
+   <IeSrmDialog key={source.id+':'+getBusinessTeamScope()} {...srm} editor={props} materials={materials} selected={selected} close={closeSrm}/>
+  </Suspense>}
   {props.children}
   <section className="card desk-rfq">
    <div className="sp wrap">
-    <div className="row tight"><h2>供应商回价</h2><span className="tag">{sheets.length} 家</span></div>
+    <div className="row tight"><h2>供应商回价</h2><span className="tag">{matrix.sheets.length} 家参与比价</span></div>
     <div className="btnrow">
      {(['A','B'] as const).map(side=>input.bom?.rows.some(r=>(side==='A'?r.bidA:r.bidB)!=null)&&
       <button key={side} type="button" className="small" disabled={disabled} onClick={()=>legacy(side)}>
@@ -256,16 +292,23 @@ export default function DeskRfq(props:Props){
      <button type="button" disabled={disabled} className="small soft" onClick={upload}><FolderOpen size={15}/>上传回价表</button>
     </div>
    </div>
-   <div className="desk-tip">一个供应商一张表。含税单价 ÷ 1.13，未税价直接比较。模具费跟随所选供应商，按原金额单列。</div>
+   <IeSrmReplies sync={sync} disabled={disabled}
+    open={number=>openSrm('inbox',number)}/>
+   <div className="desk-tip">线下回价每家一张表。含税单价 ÷ 1.13，未税价直接比较。模具费跟随所选供应商，按原金额单列。</div>
    <Replies sheets={sheets} open={manual} disabled={disabled} remove={sheet=>pop({remove:sheet})}
     download={sheet=>void run(()=>downloadBusinessTeamFile('/api/workspace/ie-quote-sources?'+new URLSearchParams({id:source.id,reply:sheet.sha256}),sheet.filename))}/>
   </section>
   <section className="card desk-rfq">
    <div className="sp wrap"><h2>供应商横向比价</h2>
-    <button type="button" className="small" disabled={disabled||!materials.length} onClick={exportMatrix}><Download size={15}/>导出比价表</button>
+    <button type="button" className="small" disabled={disabled||!materials.length||!sync.data} onClick={exportMatrix}><Download size={15}/>导出比价表</button>
    </div>
-   <p className="desk-tip">按同一配件的未税单价比较。最高价用于工厂报价，最低价用于采购建议。模具费跟随各自供应商。</p>
-   <Matrix rows={matrix} sheets={sheets}/>
+   <p className="desk-tip">{matrix.online.size?
+    '按未税单价比较。每家每项取最近一轮已提交的报价，点击 SRM 单价可查回执。比价不改核价。':
+    '按同一配件的未税单价比较。最高价用于工厂报价，最低价用于采购建议。模具费跟随各自供应商。'}</p>
+   {matrix.skipped>0&&<p className="desk-note warning">有 {matrix.skipped} 条历史回价与当前 BOM 版本、物料或单位不匹配，未计入比价。可在 SRM 收件中查看原单。</p>}
+   {sync.error&&<p role="alert" className="desk-note warning">SRM 回价读取失败，当前仅显示线下价格。请重新读取后导出。</p>}
+   <Matrix key={JSON.stringify(matrix.sheets.map(rfqVendorKey))} view={matrix} disabled={disabled}
+    open={number=>openSrm('inbox',number)}/>
   </section>
   <Dialog open={!!popup} onOpenChange={open=>{if(!open&&!disabled)close();}}>
    <DialogContent className={'ie-desk desk-dialog desk-rfq desk-page'+(popup&&('draft' in popup||'suppliers' in popup)?' desk-rfq-wide':'')}

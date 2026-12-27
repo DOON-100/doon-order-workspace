@@ -25,7 +25,7 @@ db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.eq
 server=await start({DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'1',DOON_KINGDEE_SUPPLIER_SYNC_START_TIME:futureStart});await new Promise(resolve=>setTimeout(resolve,1500));await stop(server);
 db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare('SELECT count(*) AS n FROM kingdee_supplier_catalog_schedule_status').get().n,0);db.close();
 server=await start({DOON_REVIEW_MODE:'1',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'1'});await expectOutput(server,'当前入口未启动金蝶供应商定时同步');await stop(server);
-server=await start({DOON_SERVER_MODE:'supplier',DOON_SUPPLIER_PUBLIC_ORIGIN:'https://example.test',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'1'},{Host:'example.test','X-Forwarded-Proto':'https'});await expectOutput(server,'当前入口未启动金蝶供应商定时同步');await stop(server);
+await assert.rejects(start({DOON_SERVER_MODE:'supplier',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'1'}),/供应商独立入口已下线/);
 server=await start({DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'1',DOON_KINGDEE_SUPPLIER_SCHEDULE_MODE:'interval',DOON_KINGDEE_SUPPLIER_SCHEDULE_INTERVAL_SECONDS:'invalid'});await expectOutput(server,'金蝶供应商定时同步未启动');await stop(server);
 db=new DatabaseSync(path.join(dir,'workspace.sqlite'),{readOnly:true});assert.equal(db.prepare('SELECT count(*) AS n FROM kingdee_supplier_catalog_schedule_status').get().n,0);assert.equal(db.prepare("SELECT count(*) AS n FROM records WHERE kind='kingdee_supplier_catalog'").get().n,0);db.close();
 console.log('PASS supplier scheduled task: default off, no startup run before scheduled time, review/supplier/invalid configuration safe');

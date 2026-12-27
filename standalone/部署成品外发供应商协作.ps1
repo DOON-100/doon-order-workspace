@@ -113,10 +113,10 @@ function Assert-CopiedArtifacts {
 }
 
 if (-not (Normalize-LocalPath $stage).StartsWith((Normalize-LocalPath $testRoot) + '\') -or -not (Normalize-LocalPath $acceptancePath).StartsWith((Normalize-LocalPath $testRoot) + '\') -or (Normalize-LocalPath $live) -ne (Normalize-LocalPath (Join-Path $projectRoot 'lan-dist'))) { throw 'Build and acceptance paths must be inside project test-output; live must be project lan-dist.' }
-foreach ($filename in @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','supplier-gateway.mjs','client\index.html','customer-price-build-evidence.json')) {
+foreach ($filename in @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','client\index.html','customer-price-build-evidence.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path $stage $filename) -PathType Leaf)) { throw "Missing accepted build artifact: $filename" }
 }
-$allowedBuildEntries = @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','supplier-gateway.mjs','client','customer-price-build-evidence.json')
+$allowedBuildEntries = @('workspace-api.mjs','runtime.mjs','auth.mjs','server.mjs','manage.mjs','client','customer-price-build-evidence.json')
 foreach ($entry in (Get-ChildItem -LiteralPath $stage -Force)) { if ($entry.Name -notin $allowedBuildEntries) { throw "Unexpected file in code-only build: $($entry.Name)" } }
 foreach ($directory in @($stage,$live)) { if ((Get-Item -LiteralPath $directory -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Build directories must not be links or junctions.' } }
 $verifyBridge = Join-Path $testRoot ('finished-supplier-verify-' + [Guid]::NewGuid().ToString('N') + '.mjs')
@@ -161,7 +161,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Code-only replacement changed records, account metadata or attachments.' }
     Start-OwnedService
     $null = Wait-Healthy
-    $pages = foreach ($route in @('finished-outsourcing','supplier-portal')) {
+    $pages = foreach ($route in @('finished-outsourcing','srm')) {
         $page = Invoke-WebRequest -UseBasicParsing -Uri ('http://127.0.0.1:8787/' + $route) -TimeoutSec 10
         if ([int]$page.StatusCode -ne 200) { throw "Deployed page is unavailable: $route" }
         [pscustomobject]@{route=$route;status=[int]$page.StatusCode}

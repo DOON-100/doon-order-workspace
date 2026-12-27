@@ -127,8 +127,7 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
   });
   if(handlers.length===1)return handlers[0];
  }
- function add(value,node,kind){
-  const handler=guardedHandler(node);
+ function add(value,node,kind,handler=guardedHandler(node),registration){
   for(const action of [value].flat()){
    if(typeof action!=='string'||!/^[a-z][a-z0-9-]*$/.test(action)){unresolved.push({file:file.relative,line:line(node),expression:node.getText().slice(0,180)});continue;}
    const id=method+' '+action,row=endpoints.get(id)||{method,action,path:'/api/workspace/'+action,evidence:[]};
@@ -136,9 +135,30 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
    if(!row.evidence.some(p=>p.file===proof.file&&p.line===proof.line&&p.kind===kind))row.evidence.push(proof);
    if(handler&&!row.evidence.some(p=>p.file===handler.file.relative&&p.handler===handler.name)){
     const target=handler.file.relative;
-    row.evidence.push({file:target,line:line(handler.fn),handler:handler.name,kind:'guarded-handler',chain:[...nextChain,target+'#'+handler.name]});
+    if(registration)row.evidence.push(registration);
+    row.evidence.push({file:target,line:line(handler.fn),handler:handler.name,kind:registration?'map-handler':'guarded-handler',chain:[...(registration?.chain||nextChain),target+'#'+handler.name]});
    }
    endpoints.set(id,row);
+  }
+ }
+ // 引用已导入的动作表时，保留分发、静态注册和实际处理器三处证据。
+ function scanMap(node,identifier,pre){
+  const origin=file.imports.get(identifier.text);
+  if(!origin)return;
+  const table=load(origin.file),init=unwrap(table.variables.get(origin.name));
+  if(!init||!ts.isNewExpression(init)||init.expression.getText()!=='Map')return;
+  const entries=unwrap(init.arguments?.[0]);
+  if(!entries||!ts.isArrayLiteralExpression(entries))throw new Error('Expected static action Map: '+origin.file+'#'+origin.name);
+  const keys=new Set();
+  for(const pair of entries.elements){
+   const [key,fn]=ts.isArrayLiteralExpression(pair)?pair.elements:[];
+   const action=evaluate(key,table),handler=fn&&ts.isIdentifier(fn)&&resolveFunction(table,fn.text);
+   if(typeof action!=='string'||!handler||keys.has(action)){
+    unresolved.push({file:origin.file,line:line(pair),expression:pair.getText().slice(0,180)});
+    continue;
+   }
+   keys.add(action);
+   add(pre+action,node,'map-get',handler,{file:origin.file,line:line(pair),handler:origin.name,kind:'map-entry',chain:[...nextChain,origin.file+'#'+origin.name]});
   }
  }
  walk(fn.body,node=>{
@@ -161,6 +181,10 @@ function scan(file,name,method,param='action',prefix='',chain=[]){
   }
   if(ts.isCallExpression(node)){
    const callee=node.expression;
+   if(ts.isPropertyAccessExpression(callee)&&callee.name.text==='get'&&ts.isIdentifier(callee.expression)&&node.arguments.length===1){
+    const pre=alias(node.arguments[0]);
+    if(pre!==undefined)scanMap(node,callee.expression,pre);
+   }
    if(callee.getText()==='Object.prototype.hasOwnProperty.call'){
     const pre=alias(node.arguments[1]),object=evaluate(node.arguments[0],file,locals);
     if(pre!==undefined&&object)add(Object.keys(object).map(key=>pre+key),node,'schema-keys');
@@ -308,6 +332,13 @@ const modules=[
  ['收款台账','lib/receipt-ledger.ts','canReadReceiptLedger、登记维护与确认权限'],
  ['供应商档案导入','lib/supplier-import-api.ts','有效供应商管理角色、全部业务范围与导入来源校验'],
  ['工作台任务与责任分配','lib/workspace-tools-api.ts','内部身份、订单可见性、可跟进字段与指派权限'],
+ ['IE 工序设置','lib/ie-source-process-api.ts','报价来源、编辑权限、签审身份与版本'],
+ ['IE 供应商目录','lib/ie-supplier-directory.ts','核价填报权限、业务组范围和供应商管理字段权限'],
+ ['IE 报价资料管理与交接','lib/ie-desk-management-api.ts','报价范围、来源版本、管理权限与交接包复核'],
+ ['IE 报价工作台文件','lib/ie-desk-files-api.ts','来源款色、附件归属、版本及原件完整性'],
+ ['IE 报价审批与输出核对','lib/ie-desk-flow-api.ts','来源范围、审批身份、状态和报价版本'],
+ ['IE 通用用料表','lib/ie-desk-catalog-api.ts','报价访问范围，管理员维护及版本校验'],
+ ['SRM 询价与报价','lib/srm-api.ts','内部核价来源和工作组范围，外部报价授权、企业邀请、附件与提交版本分别校验'],
 ];
 const moduleByFile=new Map(modules.map(([label,file,permission])=>[file,{label,permission}]));
 function actionIndex(row){

@@ -23,7 +23,178 @@ function readInquiry(bytes,vendor,logo){
  return {book,sheet,origin:{r:header+1,c:price},normalized:rows.map(row=>row.map(value=>value===vendor?'':value))};
 }
 
-export async function checkDeskRfq({page,button,pass,capture}){
+async function checkOnline({page,button,pass,capture,loginSupplier,download}){
+ const origin=new URL(page.url()).origin;
+ const url=origin+'/api/workspace/';
+ const source=async()=>await (await page.request.get(url+'ie-quote-sources?id=synthetic-extra-8')).json();
+ const before=await source();
+ const dialog=page.getByRole('dialog');
+ const quotes=[
+  {name:'合成在线报价厂',price:12.345678,net:10.9253787611,tool:0},
+  {name:'合成在线乙公司',price:6.78,net:6,tool:130}
+ ];
+ const matrix=page.getByRole('table',{name:'供应商横向比价',exact:true});
+ const exportRows=async()=>{
+  const book=XLSX.read(await download(button(page,'导出比价表'),'.xlsx'),{type:'buffer'});
+  return XLSX.utils.sheet_to_json(book.Sheets['配件横向比价'],{header:1,defval:''});
+ };
+ const field=label=>dialog.getByLabel(label,{exact:true});
+ await button(page,'发布到 SRM').click();
+ await field('询价标题').fill('合成发布询价');
+ await field('报价截止时间').fill('2099-01-01T12:00');
+ await field('运费承担').fill('供方');
+ await field('交期起算点').fill('订单确认日');
+ await button(dialog,'保存询价草稿').click();
+ await dialog.getByText(/已保存为草稿/).waitFor();
+ await page.keyboard.press('Escape');
+ await dialog.waitFor({state:'hidden'});
+ await button(page,'发布到 SRM').click();
+ await dialog.getByText(/已载入本款/).waitFor();
+ assert.equal(await field('询价标题').inputValue(),'合成发布询价');
+ await button(dialog,'分配给企业').click();
+ for(const {name} of quotes){
+  await dialog.getByRole('checkbox',{name,exact:true}).check();
+  const company=dialog.locator('.ie-srm-company').filter({hasText:name});
+  await button(company,'全选物料').click();
+ }
+ await button(dialog,'预览分发内容').click();
+ const publish=button(dialog,'确认发布给 2 家企业');
+ for(const {name} of quotes){
+  assert.ok(await publish.isDisabled());
+  await dialog.getByRole('checkbox',{name:new RegExp('已核对 '+name)}).check();
+ }
+ await publish.click();
+ await dialog.waitFor({state:'hidden'});
+ const progress=n=>page.getByText('SRM 已收 '+n+' / 2 份',{exact:true}).waitFor({timeout:35000});
+ await progress(0);
+ async function submitOnline(supplier,n){
+  const {name,price,tool}=quotes[n];
+  const {invitations,company}=await (await supplier.request.get(url+'srm-data')).json();
+  assert.equal(company,name);
+  assert.equal(invitations.length,1);
+  assert.equal(invitations[0].items.length,1);
+  assert.equal(invitations[0].items[0].name,'合成材料甲');
+  const work=await supplier.newPage();
+  const blocked=[];
+  work.on('request',req=>{
+   const path=new URL(req.url()).pathname;
+   if(path.startsWith('/api/workspace/')&&!path.startsWith('/api/workspace/srm-'))blocked.push(path);
+  });
+  await work.goto(origin+'/personal-tasks');
+  const click=label=>work.getByRole('button',{name:label,exact:true}).first().click();
+  await work.getByRole('button',{name:'开始报价',exact:true}).first().waitFor();
+  assert.deepEqual(await work.locator('.srm-pipeline button span').allTextContents(),['未完成','已完成']);
+  assert.doesNotMatch(await work.locator('.srm-shell').innerText(),/采购|中标|采纳/);
+  await click('开始报价');
+  assert.equal(new URL(work.url()).pathname,'/srm');
+  for(const row of invitations[0].items){
+   for(const [label,value] of [['单价 (元)',String(price)],['模具费 (元)',String(tool)],['起订量','110'],['交期 (天)','5'],['备注','合成报价条件']]){
+    await work.getByLabel('第 '+row.lineNo+' 行 '+label,{exact:true}).fill(value);
+   }
+  }
+  await click('保存草稿');
+  await work.getByText(/草稿已保存，仅本企业可见/).first().waitFor();
+  const waiting=await (await page.request.get(url+'ie-srm-data?sourceId=synthetic-extra-8')).json();
+  const own=waiting.publications[0].invitations.find(inv=>inv.company===name);
+  assert.equal(own.prices.length,0);
+  assert.equal(own.receipt,null);
+  await page.bringToFront();
+  await button(page,'SRM 收件').click();
+  await dialog.getByRole('table',{name:'SRM 询价进度',exact:true}).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await progress(n);
+  assert.ok(!(await matrix.innerText()).includes(name),'未提交的企业不可进入横向比价');
+  const [headers]=await exportRows();
+  assert.ok(!headers.some(label=>label.includes(name)),'草稿不可产生导出比价列');
+  await work.bringToFront();
+  await work.reload();
+  await click('继续填写');
+  await work.getByText('未完成',{exact:true}).first().waitFor();
+  assert.equal(await work.locator('.srm-quote-head .srm-tag').innerText(),'未完成');
+  const response=work.waitForResponse(r=>r.url()===url+'srm-submit'&&r.request().method()==='POST');
+  await click('正式提交');
+  await click('确认提交');
+  const result=await response;
+  assert.equal(result.status(),200);
+  const {receipt}=await result.json();
+  await work.getByText(receipt.receiptNo,{exact:true}).first().waitFor();
+  assert.match(await work.locator('.srm-quote-head').innerText(),/已完成/);
+  assert.doesNotMatch(await work.locator('.srm-shell').innerText(),/采购|中标|采纳|待确认/);
+  assert.deepEqual(blocked,[]);
+  await work.close();
+  return receipt.receiptNo;
+ }
+ for(const [n,quote] of quotes.entries()){
+  const supplier=await loginSupplier(n);
+  try{quote.receiptNo=await submitOnline(supplier,n);}
+  finally{await supplier.close();}
+  await page.bringToFront();
+  await progress(n+1);
+  const table=page.getByRole('table',{name:'SRM 正式报价',exact:true});
+  assert.ok((await table.innerText()).includes(String(quote.price)));
+  const receiptButton=button(table,quote.receiptNo).first();
+  assert.ok(await receiptButton.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&
+   el.getBoundingClientRect().right<=el.closest('td').getBoundingClientRect().right+1),'回执编号不可覆盖相邻供应商名称');
+  await receiptButton.click();
+  await dialog.getByText(new RegExp('合成报价员'+n)).waitFor();
+  assert.equal(await button(dialog,'确认回填 IE 材料').count(),0);
+  if(n===1)await capture(page,'desk-srm-receipt');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await progress(n+1);
+ }
+ const columns=await matrix.locator('thead th').allTextContents();
+ const line=matrix.locator('tbody tr').filter({hasText:'合成材料甲'});
+ const cells=line.locator('td');
+ const vendorCell=name=>{
+  const index=columns.findIndex(label=>label.includes(name));
+  assert.ok(index>=0,'原比价表应保留 '+name+' 的列');
+  return cells.nth(index);
+ };
+ assert.match(await vendorCell('合成配件乙厂').innerText(),/8\.0000/);
+ for(const quote of quotes){
+  const cell=vendorCell(quote.name);
+  assert.ok((await cell.innerText()).includes(quote.net.toFixed(4)));
+  assert.match(await cell.innerText(),/SRM/);
+ }
+ const [high,low,gap]=(await cells.allInnerTexts()).slice(-3);
+ assert.ok(high.includes(quotes[0].name)&&high.includes('10.9254'));
+ assert.ok(low.includes(quotes[1].name)&&low.includes('6.0000'));
+ assert.equal(gap.trim(),'4.93');
+ assert.doesNotMatch(await matrix.innerText(),/采购推荐/);
+ await matrix.scrollIntoViewIfNeeded();
+ await capture(page,'desk-srm-matrix');
+ const [labels,...rows]=await exportRows();
+ const row=rows.find(values=>values[labels.indexOf('物料名称')]==='合成材料甲');
+ assert.ok(row,'比价导出缺少本次询价配件');
+ const amount=label=>row[labels.indexOf(label)];
+ for(const {name,price,net,tool,receiptNo} of quotes){
+  const read=key=>row[labels.findIndex(label=>label.includes(name)&&label.endsWith(' '+key))];
+  assert.equal(read('原价'),price);
+  assert.equal(read('税别'),'含税 13%');
+  assert.ok(Math.abs(read('未税价')-net)<1e-9);
+  assert.equal(read('模具费'),tool);
+  assert.equal(read('SRM 回执'),receiptNo);
+ }
+ assert.ok(amount('最高价供应商').includes(quotes[0].name));
+ assert.ok(amount('最低价供应商').includes(quotes[1].name));
+ assert.ok(Math.abs(amount('最高未税价')-quotes[0].net)<1e-9);
+ assert.equal(amount('最低未税价'),6);
+ assert.equal(amount('最高价模具费'),0);
+ assert.equal(amount('最低价模具费'),130);
+ assert.equal(amount('最高与最低差额 / 副'),4.93);
+ await vendorCell(quotes[1].name).getByRole('button').first().click();
+ await dialog.getByText(/合成报价员1/).waitFor();
+ await page.keyboard.press('Escape');
+ await dialog.waitFor({state:'hidden'});
+ const after=await source();
+ assert.equal(after.draft.version,before.draft.version);
+ assert.deepEqual(after.input,before.input,'正式报价仅用于收件和比价，不能自动修改核价或采购 BOM');
+ pass('按款询价逐家发布，草稿不参与比价，两家正式报价自动收件、横向比价并导出，核价与采购 BOM 保持不变');
+}
+
+export async function checkDeskRfq({page,button,pass,capture,loginSupplier}){
  const table=name=>page.getByRole('table',{name,exact:true});
  const dialog=page.getByRole('dialog');
  await page.getByLabel('自动保存',{exact:true}).uncheck();
@@ -70,7 +241,9 @@ export async function checkDeskRfq({page,button,pass,capture}){
  assert.ok(await vendorBox(nameB).isChecked());
  await button(dialog,'取消').click();
  await button(page,'下载询价单').click();
- await button(dialog,'下载通用询价单').waitFor();
+ const blankInquiry=XLSX.read(await download(button(dialog,'下载通用询价单'),'.xlsx'),{type:'buffer'});
+ assert.equal(blankInquiry.Sheets['配件询价单'].B4?.v??'','','通用表应支持自行填写供应商名称');
+ await button(page,'下载询价单').click();
  await prefill.fill('配件 甲厂');
  await vendorBox(nameA).waitFor();
  assert.equal(await vendorBox(nameA).count(),1);
@@ -190,6 +363,7 @@ export async function checkDeskRfq({page,button,pass,capture}){
  assert.equal(await table('供应商回价').getByText('synthetic-rfq.xlsx',{exact:true}).count(),0);
  assert.equal((await (await page.request.get(targetUrl)).json()).draft.version,1,'未选联动时不应修改同款其他配色');
  pass('按款询价选择与模板下载、错误纠正、文件预览、显式勾选同款配色、手工回价、按最高未税价回填、原件下载及移除回显');
+ await checkOnline({page,button,pass,capture,loginSupplier,download});
  const nav=page.locator('.desk-nav');
  await button(nav,'报价台账').click();
  await table('报价台账').waitFor();

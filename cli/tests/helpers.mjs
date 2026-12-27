@@ -39,7 +39,7 @@ export function withFixtureDatabase(file, work) {
 
 export async function stageNativeRuntime(target, builtRuntime) {
   const source = builtRuntime ?? path.join(root, 'standalone');
-  const modules = ['runtime', 'ie-mail', 'auth', 'personnel', 'server', 'cli-audit', 'supplier-gateway',
+  const modules = ['runtime', 'ie-mail', 'auth', 'personnel', 'server', 'cli-audit',
     'employee-gateway', 'agent-schedules', 'supplier-catalog-job', 'fixed-scheduler', 'fixed-schedule',
     'kingdee-pending-job', 'integration-settings', 'integration-vault', 'mes-dashboard-job', 'deepseek-config'];
   await fs.mkdir(path.join(target, 'client'), {recursive: true});

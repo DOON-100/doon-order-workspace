@@ -19,6 +19,7 @@ import {drawingCorrectionPost} from '@/lib/drawing-correction-api';
 import {drawingTodos,engineeringDrawingGet,engineeringDrawingPost} from '@/lib/engineering-drawing-api';
 import {engineeringSopGet,engineeringSopPost} from '@/lib/engineering-sop-api';
 import {finishedSupplierGet,finishedSupplierPost,assertLegacyFinishedMutation} from '@/lib/finished-supplier-api';
+import {srmGet,srmPost,srmReads,srmWrites,srmKinds} from '@/lib/srm-api';
 import {active,warehouse,balance,currentStage,matchesOrderSearch,normalizeOwnerLabel,ownerLabel} from '@/lib/ledger';
 import {departmentColumns} from '@/lib/departments';
 import {operationGet,operationPost} from '@/lib/operations';
@@ -199,9 +200,9 @@ async function workspaceDataAudits(s:State,m:Member,orderIds:Set<string>,orderId
  return result;
 }
 
-async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:State,m:Member)=>Promise<Response>){
+async function readAtWorkspaceRevision(readState:()=>Promise<State>,read:(s:State,m:Member)=>Promise<Response>,scope:'internal'|'external'='internal'){
  for(let attempt=0;attempt<3;attempt++){
-  const s=indexReadState(await readState()),m=await actor(s),response=await read(s,m);
+  const s=indexReadState(await readState()),m=await actor(s,scope),response=await read(s,m);
   if(!response.ok)return response;
   const end=await database().prepare("SELECT revision FROM workspace_revision WHERE id='main'").first<{revision:number}>();
   if(end?.revision===s.revision){
@@ -253,6 +254,7 @@ async function orderHistory(req:Request,s:State,m:Member,id:string){
 
 function visibleWorkspaceAudit(s:State,m:Member,record:Entity,orderIds:Set<string>){
  const target=recordById(s,record.targetId),parts=[target,record.before,record.after].filter(Boolean);
+ if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('srm_')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('business_followup')))return false;
  if(parts.some(v=>typeof v.kind==='string'&&(v.kind.startsWith('process_record')||v.kind.startsWith('quote_request'))))return false;
  if(parts.some(v=>typeof v.kind==='string'&&v.kind.startsWith('fixed_tool_')))return false;
@@ -311,7 +313,6 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
  const metal=await metalOutsourcingGet(action,req,s,m);if(metal)return metal;
  const businessFollowup=await businessFollowupGet(action,req,s,m);if(businessFollowup)return businessFollowup;
  const supplier=await finishedSupplierGet(action,req,s,m);if(supplier)return supplier;
- if(m.role==='supplier')throw new AppError('供应商只能访问获分配的成品外发任务。',403);
  const scope=action==='data'?url.searchParams.get('scope'):null;
  if(scope==='navigation'||scope==='imports'||scope==='customer-directory')return json({
   ...workspaceContext(s,m,scope!=='customer-directory'),...(scope==='imports'?workspaceImports(s,m):{imports:[],ledgerImports:[]}),
@@ -364,6 +365,11 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 }catch(e){return failure(e);}}
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
+ if(srmReads.has(action)){
+  const scope=action.startsWith('srm-')?'external':'internal';
+  return await readAtWorkspaceRevision(()=>snapshot(srmKinds(scope,deskDirectoryReadKinds(req))),
+   (s,m)=>srmGet(action,req,s,m),scope);
+ }
  if(action==='read-version')return json(await readVersion());
  if(salesEntryReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(salesEntryKinds(action)),(s,m)=>salesEntryGet(action,req,s,m,ctx.revalidateSession));
  if(arHistoryMaintenanceReads.has(action))return await readAtWorkspaceRevision(()=>snapshot(arHistoryMaintenanceKinds),(s,m)=>arHistoryMaintenanceGet(action,req,s,m));
@@ -458,6 +464,11 @@ async function workspaceRead(req:Request,ctx:Context,action:string,s:State,m:Mem
 }
 export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
+ if(srmWrites.has(action)){
+  const scope=action.startsWith('srm-')?'external':'internal';
+  const s=indexReadState(await snapshot(srmKinds(scope,deskDirectoryReadKinds(req))));
+  return await srmPost(action,req,s,await actor(s,scope));
+ }
  const deskWrite=deskWrites.get(action);
  if(deskWrite){
   const s=await snapshot(deskKinds(action,deskDirectoryReadKinds(req),true));
@@ -552,7 +563,6 @@ export async function POST(req:Request,ctx:Context){try{
  const arMaster=await arMasterLedgerPost(action,req,s,m);if(arMaster)return arMaster;
  const paymentTerms=await paymentTermsPost(action,req,s,m);if(paymentTerms)return paymentTerms;
  const supplier=await finishedSupplierPost(action,req,s,m);if(supplier)return supplier;
- if(m.role==='supplier')throw new AppError('供应商只能提交自己的成品外发进度。',403);
  const kingdeeSync=await kingdeeSyncPost(action,req,s,m);if(kingdeeSync)return kingdeeSync;
  const pendingPurchase=await kingdeePendingPost(action,req,s,m);if(pendingPurchase)return pendingPurchase;
  const proofInbox=await proofInboxPost(action,req,s,m);if(proofInbox)return proofInbox;
@@ -610,7 +620,7 @@ export async function POST(req:Request,ctx:Context){try{
   const input=z.object({id:z.string(),done:z.boolean()}).parse(body),item=s.records.find(r=>r.id===input.id&&r.kind==='comment');if(!item)throw new AppError('跟进事项不存在。');const o=line(s,m,item.lineId);if(!allowedFields(m,o).length&&!departmentColumns(m,o).length)throw new AppError('没有跟进权限。',403);const next={...item,done:input.done,completedBy:m.name,completedAt:now()};await commit(s.revision,[next,audit(m,next,item,'更新待办状态')]);return json({ok:true});
  }
  if(action==='member'){
-  requireAdmin(m);const input=z.object({id:z.string().optional(),name:z.string().trim().min(1).max(100),email:z.string().email(),role:z.enum(roles),personnelType:z.enum(['internal','external']).optional(),supplierId:z.string().optional(),orderScope:z.enum(['all','assigned']).optional(),customers:z.array(z.string().trim().min(1).max(100)).max(1000),departments:z.array(z.enum(['pmc','titanium','outsourcing','plating','semifinished','plastic','finished','engineering','engineering_review'])).default([]),active:z.boolean()}).parse(body);
+  requireAdmin(m);const input=z.object({id:z.string().optional(),name:z.string().trim().min(1).max(100),email:z.string().email(),role:z.enum(roles),personnelType:z.enum(['internal','external']).optional(),supplierId:z.string().optional(),srmQuote:z.boolean().optional(),orderScope:z.enum(['all','assigned']).optional(),customers:z.array(z.string().trim().min(1).max(100)).max(1000),departments:z.array(z.enum(['pmc','titanium','outsourcing','plating','semifinished','plastic','finished','engineering','engineering_review'])).default([]),active:z.boolean()}).parse(body);
   const existing=input.id?s.records.find(r=>r.id===input.id&&r.kind==='member'):undefined;if(input.id&&!existing)throw new AppError('成员不存在。');
   if(existing?.active&&!input.active)await assertFrameworkMemberDisableAllowed(s,existing as Member);
   if((existing?.role==='supplier')!==(input.role==='supplier')&&existing)throw new AppError('供应商账号与员工账号不能互换角色，请分别建立账号。',403);
@@ -622,7 +632,7 @@ export async function POST(req:Request,ctx:Context){try{
    if(input.supplierId!==existing.supplierId)throw new AppError('供应商账号不能更换所属供应商，请创建新账号。',403);
    if(input.active&&!all(s,'supplier').some(v=>v.id===input.supplierId&&v.active!==false))throw new AppError('所属供应商不存在或已停用。');
    input.orderScope='assigned';input.customers=[];input.departments=[];
-  }else if(input.supplierId)throw new AppError('员工账号不能绑定供应商。');
+  }else if(input.supplierId||input.srmQuote!==undefined)throw new AppError('仅供应商账号可绑定企业或设置报价权限。');
   if(existing?.owner&&(!input.active||input.role!=='admin'||email(input.email)!==existing.email))throw new AppError('初始管理员的角色、邮箱和启用状态不可在此更改。');
   if(existing&&email(input.email)!==existing.email)throw new AppError('已建立成员不能更换邮箱，请新增成员。');
   if(all(s,'member').some(u=>u.email===email(input.email)&&u.id!==existing?.id))throw new AppError('此邮箱已存在。');

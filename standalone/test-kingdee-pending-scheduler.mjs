@@ -47,7 +47,6 @@ for(const [extra,headers] of [
  [{}],
  [{DOON_KINGDEE_PENDING_SYNC_ENABLED:'0'}],
  [{...enabled,DOON_REVIEW_MODE:'1'}],
- [{...enabled,DOON_SERVER_MODE:'supplier',DOON_SUPPLIER_PUBLIC_ORIGIN:'https://example.test'},{Host:'example.test','X-Forwarded-Proto':'https'}]
 ]){
  const server=await start(extra,headers);
  try{
@@ -55,6 +54,8 @@ for(const [extra,headers] of [
  }finally{await stop(server);}
  checkSchedules(false);
 }
+await assert.rejects(start({...enabled,DOON_SERVER_MODE:'supplier'}),/供应商独立入口已下线/);
+checkSchedules(false);
 async function startEnabled(){
  const server=await start(enabled);
  try{await new Promise(resolve=>setTimeout(resolve,1500));}finally{await stop(server);}

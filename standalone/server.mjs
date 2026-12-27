@@ -14,20 +14,19 @@ import {promisify} from 'node:util';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import {createHash,randomUUID} from 'node:crypto';
-import {supplierGatewayConfig,supplierEndpoint} from './supplier-gateway.mjs';
 import {employeeGatewayConfig,employeeEndpoint} from './employee-gateway.mjs';
 import {scheduleBridgeConfig,createScheduleBridge} from './agent-schedules.mjs';
 
 const root=path.join(path.dirname(fileURLToPath(import.meta.url)),'client');
 const compress=promisify(gzip);
 const reviewMode=process.env.DOON_REVIEW_MODE==='1';
-const supplierOnly=process.env.DOON_SERVER_MODE==='supplier',gateway=supplierOnly?supplierGatewayConfig():null;
+if(process.env.DOON_SERVER_MODE==='supplier')throw Error('供应商独立入口已下线，请使用统一中台登录。');
 const employeeGateway=employeeGatewayConfig();
-const port=gateway?.port||employeeGateway?.port||Number(process.env.DOON_PORT||8787),host=gateway?.host||employeeGateway?.host||process.env.DOON_HOST||'0.0.0.0';
+const port=employeeGateway?.port||Number(process.env.DOON_PORT||8787),host=employeeGateway?.host||process.env.DOON_HOST||'0.0.0.0';
 const reviewMessage='验收副本只读，不与正式系统同步；此操作不会保存。';
 let reviewAsOf=null;
 if(reviewMode){
- if(supplierOnly||!['127.0.0.1','::1','localhost'].includes(host)||!Number.isInteger(port)||port<1||port>65535||port===8787)throw new Error('只读验收模式必须使用本机回环地址和非 8787 的独立端口。');
+ if(!['127.0.0.1','::1','localhost'].includes(host)||!Number.isInteger(port)||port<1||port>65535||port===8787)throw new Error('只读验收模式必须使用本机回环地址和非 8787 的独立端口。');
  if(!process.env.DOON_DATA_DIR)throw new Error('只读验收模式需要显式指定已存在的独立数据副本。');
  if(process.env.DOON_REVIEW_AS_OF){const parsed=new Date(process.env.DOON_REVIEW_AS_OF);if(Number.isNaN(parsed.getTime()))throw new Error('验收副本截至时间无效。');reviewAsOf=parsed.toISOString();}
  let snapshot;
@@ -50,13 +49,13 @@ if(reviewMode){
  }
  runtime.env.BUCKET.put=async()=>{throw Object.assign(new Error(reviewMessage),{status:403});};
 }
-const {session,flushSessionActivity,publicSession,login,logout,changePassword,createAccount,resetPassword,revokeInactiveSessions,supplierSessionName,authHistory,cliSessionOptions,cliSessionPolicy}=await import('./auth.mjs');
+const {session,flushSessionActivity,publicSession,login,logout,changePassword,createAccount,resetPassword,revokeInactiveSessions,authHistory,cliSessionOptions,cliSessionPolicy}=await import('./auth.mjs');
 const api=await import('./workspace-api.mjs');
-const cliLog=reviewMode||supplierOnly?null:createCliAudit(db,api.cliRegistry);
-const integrations=createIntegrationSettings({dataDir,db,env:runtime.env,api,port,restricted:supplierOnly||reviewMode});
+const cliLog=reviewMode?null:createCliAudit(db,api.cliRegistry);
+const integrations=createIntegrationSettings({dataDir,db,env:runtime.env,api,port,restricted:reviewMode});
 let activeWrites=0;
 const scheduleConfig=await scheduleBridgeConfig();
-if(scheduleConfig&&(supplierOnly||reviewMode))throw Error('此入口不允许启用后台只读调度');
+if(scheduleConfig&&reviewMode)throw Error('此入口不允许启用后台只读调度');
 const scheduleBridge=scheduleConfig?createScheduleBridge({db,config:scheduleConfig,currentForOwner:async ownerId=>{
  const member=db.prepare("SELECT data FROM records WHERE kind='member' ORDER BY rowid").all().map(row=>JSON.parse(row.data)).find(r=>r.kind==='member'&&r.userId===ownerId),account=member&&db.prepare('SELECT id,username,must_change FROM local_accounts WHERE member_id=?').get(member.id);
  return member&&account?{member,account,identity:{userId:member.userId,email:member.email,displayName:member.name,fullName:member.name}}:null;
@@ -66,10 +65,10 @@ const scheduleBridge=scheduleConfig?createScheduleBridge({db,config:scheduleConf
  if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('当前业务视图不可用。'),{status:response.status===403?403:503});return response.json();
 }}):null;
 
-const localTLS=!supplierOnly&&!!(process.env.DOON_TLS_CERT&&process.env.DOON_TLS_KEY),secure=supplierOnly||!!employeeGateway||localTLS,protocol=localTLS?'https':'http';
-const authOptions={recordHistory:!reviewMode,...(supplierOnly?{cookieName:supplierSessionName,supplierOnly:true}:reviewMode?{cookieName:'doon_review_session'}:employeeGateway?{cookieName:'doon_employee_session',employeeOnly:true}:{})};
-const supplierAuth=new Set(['session','login','logout','password']);
-const supplierActions=new Set(['data','file','accept','progress','promise','exception','shipment','rework-confirm','attachment'].map(a=>'finished-supplier-'+a));
+const localTLS=!!(process.env.DOON_TLS_CERT&&process.env.DOON_TLS_KEY),secure=!!employeeGateway||localTLS,protocol=localTLS?'https':'http';
+const authOptions={recordHistory:!reviewMode,...(reviewMode?{cookieName:'doon_review_session'}:employeeGateway?{cookieName:'doon_employee_session'}:{})};
+const externalRoutes=new Set(['/api/auth/session','/api/auth/login','/api/auth/logout','/api/auth/password',
+ '/api/workspace/srm-data','/api/workspace/srm-file','/api/workspace/srm-save','/api/workspace/srm-submit']);
 const addresses=Object.values(os.networkInterfaces()).flat().filter(a=>a?.family==='IPv4'&&!a.internal&&/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)).map(a=>a.address);
 const hosts=new Set((reviewMode?['localhost','127.0.0.1','[::1]']:['localhost','127.0.0.1',os.hostname().toLowerCase(),...addresses]).map(h=>h+':'+port));
 const security={'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"};
@@ -99,8 +98,7 @@ async function handle(req,res){
  try{
   let immutableAsset='';
   let endpoint;
-  if(supplierOnly)endpoint=supplierEndpoint(gateway,req.socket.remoteAddress,req.headers);
-  else if(employeeGateway)endpoint=employeeEndpoint(employeeGateway,req.socket.remoteAddress,req.headers);
+  if(employeeGateway)endpoint=employeeEndpoint(employeeGateway,req.socket.remoteAddress,req.headers);
   else{const ip=(req.socket.remoteAddress||'').replace(/^::ffff:/,'');if(reviewMode&&ip!=='::1'&&!/^127\./.test(ip))fail('验收副本仅允许本机访问。',403);if(!localIP(ip))fail('此站点仅供公司内网访问。',403);const hostHeader=String(req.headers.host||'').toLowerCase();if(!hosts.has(hostHeader))fail('访问地址未获授权，请使用主机显示的内网地址。',403);endpoint={origin:protocol+'://'+hostHeader,ip:req.socket.remoteAddress};}
   const url=new URL(req.url,endpoint.origin);if(url.origin!==endpoint.origin)fail('访问地址未获授权。',403);if(!['GET','POST','HEAD'].includes(req.method))fail('不支持的请求方法。',405);
   if(url.pathname.startsWith('/api/')||url.pathname==='/health')auditPath=url.pathname;
@@ -108,11 +106,6 @@ async function handle(req,res){
   const workspaceWrite=req.method==='POST'&&!['/api/workspace/customer-directory-page','/api/workspace/ie-quote-preview','/api/workspace/ie-quote-source-preview','/api/workspace/ie-quote-price-lookup'].includes(url.pathname);
   if(reviewMode&&workspaceWrite&&!['/api/auth/login','/api/auth/logout','/api/workspace/enroll'].includes(url.pathname))fail(reviewMessage,403);
   if(reviewMode&&url.pathname.startsWith('/api/auth/')&&!['/api/auth/session','/api/auth/login','/api/auth/logout','/api/auth/maintenance','/api/auth/accounts','/api/auth/history'].includes(url.pathname))fail(reviewMessage,403);
-  if(supplierOnly){
-   const authAction=url.pathname.startsWith('/api/auth/')?url.pathname.slice('/api/auth/'.length):null,workspaceAction=url.pathname.startsWith('/api/workspace/')?url.pathname.slice('/api/workspace/'.length):null;
-   const allowed=authAction!==null?supplierAuth.has(authAction):workspaceAction!==null?supplierActions.has(workspaceAction):['/','/login','/supplier-portal','/index.html','/health','/api/review-mode'].includes(url.pathname)||/^\/(assets|brand)\//.test(url.pathname);
-   if(!allowed)fail('供应商入口不提供此功能。',403);
-  }
    const largeArchiveUpload=req.method==='POST'&&url.pathname==='/api/workspace/customer-price-archive-file-upload';
    const projectUpload=req.method==='POST'&&url.pathname==='/api/workspace/customer-project-attachment';
    const followupImport=req.method==='POST'&&url.pathname==='/api/workspace/customer-project-followup-import';
@@ -120,7 +113,7 @@ async function handle(req,res){
    const businessFollowupUpload=req.method==='POST'&&url.pathname==='/api/workspace/business-followup-save';
    const invoiceUpload=req.method==='POST'&&['/api/workspace/ar-invoice-import','/api/workspace/ar-invoice-proof','/api/workspace/collection-import','/api/workspace/collection-invoice','/api/workspace/collection-intercompany'].includes(url.pathname);
    const arHistoryUpload=req.method==='POST'&&url.pathname==='/api/workspace/ar-history-maintenance-upload';
-   const ieUpload=req.method==='POST'&&['/api/workspace/ie-quote-attachment-upload','/api/workspace/ie-quote-template-register','/api/workspace/ie-quote-catalog-import-preview','/api/workspace/ie-supplier-evidence-upload','/api/workspace/quote-request-upload'].includes(url.pathname);
+   const ieUpload=req.method==='POST'&&['/api/workspace/ie-srm-upload','/api/workspace/ie-quote-attachment-upload','/api/workspace/ie-quote-template-register','/api/workspace/ie-quote-catalog-import-preview','/api/workspace/ie-supplier-evidence-upload','/api/workspace/quote-request-upload'].includes(url.pathname);
    const salesPageUpdate=req.method==='POST'&&url.pathname==='/api/workspace/sales-entry-page-state';
    const salesApproval=salesPageUpdate||req.method==='POST'&&(
     ['/api/workspace/sales-entry-approve','/api/workspace/sales-entry-draft-save'].includes(url.pathname)||
@@ -131,13 +124,14 @@ async function handle(req,res){
   let response;
   const apiRequest=url.pathname.startsWith('/api/')&&url.pathname!=='/api/review-mode';
   const current=apiRequest?session(request,authOptions):null;
+  const external=current&&personnelTypeOf(current.member)==='external';
+  if(external&&!externalRoutes.has(url.pathname))fail('外部人员仅可使用 SRM。',403);
   if(auditPath)trace=cliLog?.begin(req,res,auditPath,current,started);
-  if(supplierOnly&&['GET','HEAD'].includes(req.method)&&['/','/login','/index.html'].includes(url.pathname))response=new Response(null,{status:302,headers:{Location:'/supplier-portal'}});
-  else if(url.pathname==='/health')response=reply({ok:true,apiVersion:frontend?.API_VERSION,service:reviewMode?'度昂订单协作中台·只读验收副本':supplierOnly?'度昂供应商协作门户':'度昂订单协作中台·内网版'});
+  if(url.pathname==='/health')response=reply({ok:true,apiVersion:frontend?.API_VERSION,service:reviewMode?'度昂订单协作中台·只读验收副本':'度昂订单协作中台·内网版'});
   else if(url.pathname==='/api/review-mode'&&req.method==='GET')response=reply({readOnly:reviewMode,asOf:reviewMode?reviewAsOf:null,...(process.env.DOON_SYNTHETIC_ONLY==='1'?{syntheticOnly:true}:{})});
   else if(url.pathname.startsWith('/api/')){
    if(url.pathname.startsWith('/api/cli-update/')){
-    if(supplierOnly||reviewMode)fail('当前入口不提供CLI更新。',403);
+    if(reviewMode)fail('当前入口不提供CLI更新。',403);
     if(!current)fail('请先登录。',401);if(current.account.must_change)fail('请先修改初始密码。',403);
     throttle('cli-update:'+current.digest,30);
     const action=url.pathname.slice('/api/cli-update/'.length);
@@ -161,8 +155,7 @@ async function handle(req,res){
     const action=url.pathname.slice('/api/auth/'.length);
     const sessionRead=action==='session'&&req.method==='GET'&&current;
     throttle(sessionRead?'session:'+current.digest:endpoint.ip,sessionRead?600:60);
-    if(current?.member.role==='supplier'&&!supplierAuth.has(action))fail('供应商账号不提供此功能。',403);
-    if(action==='session'&&req.method==='GET')response=reply({user:publicSession(current),cliSessionSupported:!supplierOnly&&!reviewMode});
+    if(action==='session'&&req.method==='GET')response=reply({user:publicSession(current),cliSessionSupported:!external&&!reviewMode});
     else if(action==='login'&&req.method==='POST'){const result=await login(await authInput(),endpoint.ip,secure,{...authOptions,onAuthenticated});response=reply({user:result.user},200,{'Set-Cookie':result.cookie});}
     else if(action==='cli-login'&&req.method==='POST'){const result=await login(await authInput(),endpoint.ip,secure,{...cliSessionOptions(authOptions),onAuthenticated});response=reply({user:result.user,sessionPolicy:cliSessionPolicy},200,{'Set-Cookie':result.cookie});}
     else if(action==='logout'&&req.method==='POST')response=reply({ok:true},200,{'Set-Cookie':logout(current,secure,{...authOptions,ip:endpoint.ip})});
@@ -200,7 +193,6 @@ async function handle(req,res){
    }else if(url.pathname.startsWith('/api/workspace/')){
     if(!current)fail('请先登录。',401);if(current.account.must_change)fail('请先修改初始密码。',403);
     const action=url.pathname.slice('/api/workspace/'.length);if(!/^[a-z-]+$/.test(action))fail('接口不存在。',404);
-    if(current.member.role==='supplier'&&!supplierActions.has(action))fail('供应商账号无权访问内部工作台。',403);
     if(salesPageUpdate&&current.sessionCookieName===cliSessionOptions(authOptions).cookieName)fail('只有网页会话可同步开单页面状态。',403);
     if(action==='member'&&req.method==='POST'){if(current.member.role!=='admin')fail('需要管理员权限。',403);const b=await request.clone().json();if(!b.id)fail('请通过“创建员工账号”新增成员。');}
     if(reviewMode&&workspaceWrite){
@@ -210,7 +202,7 @@ async function handle(req,res){
      if(workspaceWrite)activeWrites++;
      const revalidateSession=()=>{
       const fresh=session(request,authOptions);
-      return !!fresh&&fresh.digest===current.digest&&fresh.member.id===current.member.id&&!fresh.account.must_change;
+      return !!fresh&&fresh.digest===current.digest&&fresh.member.id===current.member.id&&!fresh.account.must_change&&personnelTypeOf(fresh.member)===personnelTypeOf(current.member);
      };
      try{response=await context.run(current,()=>api[req.method==='POST'?'POST':'GET'](request,{params:Promise.resolve({action}),revalidateSession}));}
      finally{if(workspaceWrite)activeWrites--;}
@@ -221,12 +213,18 @@ async function handle(req,res){
    let relative=decodeURIComponent(url.pathname).replace(/^\//,'');
    if(!relative||!path.extname(relative))relative='index.html';
    const target=path.resolve(root,relative);if(!target.startsWith(root+path.sep)||relative.split(/[\\/]/).some(p=>p.startsWith('.')))fail('文件不存在。',404);
-   const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.woff2':'font/woff2'}[path.extname(target)];if(!mime)fail('文件不存在。',404);
-   const versioned=/^assets\/[\w-][\w.-]*-[\w-]{8,}\.(?:js|css)$/.test(relative);
+   const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.wasm':'application/wasm','.woff2':'font/woff2'}[path.extname(target)];if(!mime)fail('文件不存在。',404);
+   const versioned=/^assets\/[\w-][\w.-]*-[\w-]{8,}\.(?:js|css|wasm)$/.test(relative);
    const brandImage=relative.startsWith('brand/')&&['.svg','.png','.jpg','.jpeg'].includes(path.extname(target));
    try{
     const file=resolveFrontend?await resolveFrontend(relative):{target,version:'bundled'};
     const headers={'Content-Type':mime};
+    if(/^assets\/srm-cad-worker-[\w-]{8,}\.js$/.test(relative)){
+     // Only OCCT's isolated worker needs runtime-generated Embind wrappers. It receives
+     // both binaries by transfer, cannot fetch anything and never runs in the page.
+     headers['Content-Security-Policy']="default-src 'none'; script-src 'unsafe-eval'; connect-src 'none'";
+
+    }
     if(versioned){immutableAsset=file.target;headers['Cache-Control']='public, max-age=31536000, immutable';}
     else if(brandImage)headers['Cache-Control']='private, max-age=3600';
     if(frontend&&relative==='index.html'){
@@ -285,10 +283,10 @@ const server=localTLS?https.createServer({cert:await fs.readFile(process.env.DOO
 server.requestTimeout=30000;server.headersTimeout=15000;server.maxHeadersCount=60;
 server.on('error',e=>{console.error(e.code==='EADDRINUSE'?'网站已在运行，或端口被占用。':e.message);process.exitCode=1;});
 server.listen(port,host,async()=>{
- const status={pid:process.pid,port,startedAt:new Date().toISOString(),localUrl:`${protocol}://${host==='::1'?'[::1]':'127.0.0.1'}:${port}`,...(reviewMode?{mode:'review',readOnly:true,asOf:reviewAsOf}:supplierOnly?{mode:'supplier',publicOrigin:gateway.origin}:employeeGateway?{mode:'employee',publicOrigin:employeeGateway.origin}:{lanUrls:addresses.map(a=>`${protocol}://${a}:${port}`)})};
- await fs.writeFile(path.join(dataDir,reviewMode?'review-server-status.json':supplierOnly?'supplier-server-status.json':'server-status.json'),JSON.stringify(status,null,2));console.log(JSON.stringify(status));
+ const status={pid:process.pid,port,startedAt:new Date().toISOString(),localUrl:`${protocol}://${host==='::1'?'[::1]':'127.0.0.1'}:${port}`,...(reviewMode?{mode:'review',readOnly:true,asOf:reviewAsOf}:employeeGateway?{mode:'employee',publicOrigin:employeeGateway.origin}:{lanUrls:addresses.map(a=>`${protocol}://${a}:${port}`)})};
+ await fs.writeFile(path.join(dataDir,reviewMode?'review-server-status.json':'server-status.json'),JSON.stringify(status,null,2));console.log(JSON.stringify(status));
  integrations.start();
- if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1')makeBackup().catch(e=>console.error('启动备份失败',e.message));
+ if(!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1')makeBackup().catch(e=>console.error('启动备份失败',e.message));
 });
-if(!supplierOnly&&!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1'){const timer=setInterval(()=>makeBackup().catch(e=>console.error('自动备份失败',e.message)),24*3600000);timer.unref();}
+if(!reviewMode&&process.env.DOON_NO_AUTO_BACKUP!=='1'){const timer=setInterval(()=>makeBackup().catch(e=>console.error('自动备份失败',e.message)),24*3600000);timer.unref();}
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{integrations.stop();server.close(()=>{flushSessionActivity();db.close();process.exit(0);});});

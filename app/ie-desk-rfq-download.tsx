@@ -36,7 +36,7 @@ export function RfqDownload({model,count,initial,options,directory,disabled,busy
  }
  return <>
   <DialogTitle>下载配件询价单</DialogTitle>
-  <DialogDescription>{model} · {count} 项配件。勾选供应商后自动填入名称，每家一份 Excel。多选时打包下载，留空可下载通用询价单。</DialogDescription>
+  <DialogDescription>{model} · {count} 项配件。可从中台供应商清单选择，按企业预填名称并下载 Excel。也可直接下载通用询价单，在表头自行填写供应商名称。无需 SRM 账号。</DialogDescription>
   <Input type="search" autoFocus aria-label="搜索供应商名称" placeholder="搜索供应商名称，可用空格分隔关键词"
    value={query} onChange={event=>setQuery(event.target.value)} disabled={disabled}/>
   {error?<div className="desk-note warning wrap" role="alert">{error}

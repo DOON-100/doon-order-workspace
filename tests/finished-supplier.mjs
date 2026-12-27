@@ -1,6 +1,50 @@
 import assert from 'node:assert/strict';
 
-export async function testFinishedSupplier({ok,call,admin,pass,rawInsert,rawRecords}){
+// Keep exercising the historical ledger rules below the HTTP layer. The external
+// routes are retired, so each former supplier call must also fail at the real API.
+async function historicalSupplierDomain(){
+ const {build}=await import('esbuild');
+ await build({
+  stdin:{contents:`
+   import {finishedSupplierGet,finishedSupplierPost} from './lib/finished-supplier-api';
+   import {snapshot,failure} from './lib/store';
+   export async function replay(req,userId){
+    try{
+     const s=await snapshot(),member=s.records.find(r=>r.kind==='member'&&r.userId===userId);
+     const action=new URL(req.url).pathname.split('/').at(-1);
+     return await (req.method==='GET'?finishedSupplierGet:finishedSupplierPost)(action,req,s,member);
+    }catch(error){return failure(error);}
+   }
+  `,resolveDir:process.cwd()},
+  outfile:'test-output/finished-history-domain.mjs',bundle:true,platform:'node',format:'esm',packages:'external',
+  alias:{'@':process.cwd()},plugins:[{name:'historical-ledger-test',setup(b){
+   b.onResolve({filter:/^cloudflare:workers$/},()=>({path:'env',namespace:'test'}));
+   b.onResolve({filter:/chatgpt-auth$/},()=>({path:'auth',namespace:'test'}));
+   b.onLoad({filter:/.*/,namespace:'test'},({path})=>({contents:path==='env'?
+    'export const env=globalThis.__finishedTestEnv??globalThis.__testEnv':
+    'export const getChatGPTUser=()=>null'}));
+  }}]
+ });
+ return (await import('../test-output/finished-history-domain.mjs')).replay;
+}
+
+export async function testFinishedSupplier({call:route,admin,pass,rawInsert,rawRecords}){
+ const replay=await historicalSupplierDomain();
+ async function call(action,body,user=admin){
+  const response=await route(action,body,user);
+  if(!action.startsWith('finished-supplier-')||
+     !rawRecords().some(row=>row.kind==='member'&&row.userId===user.userId&&row.role==='supplier'))return response;
+  assert.equal(response.status,403,'旧外发接口必须拒绝外部账号 '+action);
+  const req=new Request('https://orders.test/api/workspace/'+action,{
+   method:body===undefined?'GET':'POST',body:body instanceof FormData?body:JSON.stringify(body)
+  });
+  return replay(req,user.userId);
+ }
+ async function ok(...args){
+  const response=await call(...args),value=await response.json();
+  assert.equal(response.status,200,JSON.stringify(value));
+  return value;
+ }
  const businessDate=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Shanghai'}),future=new Date(Date.parse(businessDate+'T00:00:00Z')+7*86400000).toISOString().slice(0,10);
  const a={userId:'finished_supplier_auth_a',username:'finished-a',email:'finished-a@test.invalid',displayName:'合成供应商 A'},b={userId:'finished_supplier_auth_b',username:'finished-b',email:'finished-b@test.invalid',displayName:'合成供应商 B'},worker={userId:'finished_worker_auth',username:'finished-worker',email:'finished-worker@test.invalid',displayName:'合成成品文员'},finance={userId:'finished_finance_auth',username:'finished-finance',email:'finished-finance@test.invalid',displayName:'合成财务'};
  const masterA={id:'finished_test_supplier_a',kind:'supplier',name:'金博（仅合成测试）',active:true,contact:'SUPPLIER-CONTACT-PRIVATE',phone:'SYNTHETIC-PRIVATE',version:1},masterB={id:'finished_test_supplier_b',kind:'supplier',name:'另一厂（仅合成测试）',active:true,version:1};rawInsert(masterA);rawInsert(masterB);

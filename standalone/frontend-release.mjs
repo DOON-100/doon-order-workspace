@@ -4,14 +4,14 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 
-export const API_VERSION = 5;
+export const API_VERSION = 6;
 const here = fileURLToPath(import.meta.url);
 const runtime = path.dirname(here);
 const bundled = path.join(runtime, 'client');
 const clientManifest = 'frontend-build.json';
 const releaseManifest = 'frontend-release.json';
 const validVersion = value => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
-const asset = /^assets\/[\w-][\w.-]*-[\w-]{8,}\.(?:js|css)$/;
+const asset = /^assets\/[\w-][\w.-]*-[\w-]{8,}\.(?:js|css|wasm)$/;
 const brand = /^brand\/[\w-]+\.(?:svg|png|jpg|jpeg)$/;
 const artifact = name => name === 'index.html' || asset.test(name) || brand.test(name);
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');

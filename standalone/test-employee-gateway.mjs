@@ -31,7 +31,14 @@ try{
  assert.equal((await request('/health',undefined,{'x-forwarded-proto':'http'})).status,403);
  assert.equal((await request('/api/workspace/data')).status,401);
  assert.equal((await request('/api/auth/login',{username:'admin',password:'Synthetic-Employee-2026!'},{Origin:'https://attacker.test'})).status,403);
- assert.equal((await request('/api/auth/login',{username:'supplier',password:'Synthetic-Supplier-2026!'})).status,401);
+ const supplier=await request('/api/auth/login',{username:'supplier',password:'Synthetic-Supplier-2026!'});
+ assert.equal(supplier.status,200);
+ const supplierToken=supplier.headers['set-cookie'][0].split(';')[0];
+ assert.equal(JSON.parse(supplier.body).user.personnelType,'external');
+ assert.equal(JSON.parse((await request('/api/auth/session',undefined,{Cookie:supplierToken})).body).cliSessionSupported,false);
+ for(const path of ['workspace/data','workspace/finished-supplier-data','auth/accounts','auth/history','cli-update/latest','agent-schedules/data']){
+  assert.equal((await request('/api/'+path,undefined,{Cookie:supplierToken})).status,403);
+ }
  assert.equal(JSON.parse((await request('/api/auth/session')).body).cliSessionSupported,true);
  assert.equal((await request('/api/auth/cli-login',{username:'admin',password:'Synthetic-Employee-2026!'},{Origin:'https://attacker.test'})).status,403);
  assert.equal((await request('/api/auth/cli-login',{username:'supplier',password:'Synthetic-Supplier-2026!'})).status,401);
@@ -71,5 +78,5 @@ try{
  for(let i=0;i<61;i++)await request('/api/auth/session',undefined,{'x-forwarded-for':'198.51.100.20'});
  assert.equal((await request('/api/auth/session',undefined,{'x-forwarded-for':'198.51.100.20'})).status,429);
  assert.equal((await request('/api/auth/session',undefined,{'x-forwarded-for':'198.51.100.21'})).status,200);
- console.log('PASS secure employee login, supplier exclusion, CSRF, cookie namespace, client throttling and synthetic mode');
+ console.log('PASS secure employee login, SRM isolation, CSRF, cookie namespace, client throttling and synthetic mode');
 }finally{child.kill('SIGTERM');await exited;}

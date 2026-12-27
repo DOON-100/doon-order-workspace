@@ -6,11 +6,10 @@ import {personnelTypeOf,personnelTypes} from './personnel.mjs';
 const scrypt=promisify(scryptCallback);
 const hashToken=token=>createHash('sha256').update(token).digest('hex');
 export const sessionName='doon_session';
-export const supplierSessionName='doon_supplier_session';
 export const cliSessionPolicy=Object.freeze({kind:'cli',maxAgeSeconds:90*24*3600,idleTimeoutSeconds:null});
 export function cliSessionOptions(options={}){
  const name=cookieName(options);
- if(options.supplierOnly||![sessionName,'doon_employee_session'].includes(name))fail('当前入口不提供 CLI 登录。',403);
+ if(![sessionName,'doon_employee_session'].includes(name))fail('当前入口不提供 CLI 登录。',403);
  return {...options,cookieName:name===sessionName?'doon_cli_session':'doon_employee_cli_session',employeeOnly:true};
 }
 function isCliSession(options){return ['doon_cli_session','doon_employee_cli_session'].includes(cookieName(options));}
@@ -51,7 +50,7 @@ export function flushSessionActivity(){
 export function session(request,options={}){
  const cookies=(request.headers.get('cookie')||'').split(';').map(x=>x.trim());
  let name=cookieName(options),match=cookies.find(x=>x.startsWith(name+'='));
- if(!match&&!options.supplierOnly&&[sessionName,'doon_employee_session'].includes(name)){
+ if(!match&&[sessionName,'doon_employee_session'].includes(name)){
   const cliOptions=cliSessionOptions(options),cliMatch=cookies.find(x=>x.startsWith(cliOptions.cookieName+'='));
   if(cliMatch){options=cliOptions;name=options.cookieName;match=cliMatch;}
  }
@@ -60,7 +59,7 @@ export function session(request,options={}){
  if(row.expires_at<=now||!isCliSession(options)&&row.last_seen<now-2*3600000){db.prepare('DELETE FROM local_sessions WHERE token_hash=?').run(digest);return null;}
  const account=db.prepare('SELECT * FROM local_accounts WHERE id=?').get(row.account_id),member=memberFor(account);
  if(!member?.active||!activeSupplier(member)){db.prepare('DELETE FROM local_sessions WHERE account_id=?').run(row.account_id);return null;}
- if(options.supplierOnly&&member.role!=='supplier'||options.employeeOnly&&member.role==='supplier')return null;
+ if(options.employeeOnly&&personnelTypeOf(member)!=='internal')return null;
  if(now-row.last_seen>=3600000)db.prepare(activityUpdate).run(now,digest);
  else{
   sessionActivity.set(digest,now);
@@ -75,7 +74,7 @@ function issue(account,secure,options={}){const token=randomBytes(32).toString('
 function recordAuthEvent(username,account,member,event,ip,options={},reason=''){
  if(options.recordHistory===false)return;
  const authenticated=event!=='login_failure',address=String(ip||'').replace(/^::ffff:/,'');
- const source=isCliSession(options)?cookieName(options)==='doon_employee_cli_session'?'CLI 员工 HTTPS 入口':'CLI 内网入口':options.supplierOnly?'供应商入口':options.employeeOnly?'员工 HTTPS 入口':'内网入口';
+ const source=isCliSession(options)?cookieName(options)==='doon_employee_cli_session'?'CLI 员工 HTTPS 入口':'CLI 内网入口':cookieName(options)==='doon_employee_session'?(member&&personnelTypeOf(member)==='external'?'SRM 统一登录':'员工 HTTPS 入口'):'内网入口';
  saveRecords([{id:'auth_event_'+randomUUID(),kind:'auth_event',event,action:{login_success:'登录成功',login_failure:'登录失败',logout:'退出登录'}[event],username:/^[a-z][a-z0-9._-]{2,31}$/.test(username)?username:'',accountId:account?.id||'',targetId:member?.id||'',actorId:authenticated?member?.id||'':'',actor:authenticated?member?.name||'':'未认证访问者',ip:isIP(address)?address:'',source,reason,createdAt:new Date().toISOString()}]);
 }
 export function authHistory(query){
@@ -93,7 +92,7 @@ export async function login(body,ip,secure,options={}){const username=String(bod
  const dummy='scrypt-v1$00000000000000000000000000000000$'+'0'.repeat(128);
  const valid=await verify(password,account?.password_hash||dummy);
  const current=db.prepare('SELECT * FROM local_accounts WHERE username=?').get(username),currentMember=memberFor(current);
- if(!valid||!current||current.password_hash!==account?.password_hash||!currentMember?.active||!activeSupplier(currentMember)||(options.supplierOnly&&currentMember.role!=='supplier')||(options.employeeOnly&&currentMember.role==='supplier')){transaction(()=>{for(const k of [key,globalKey])db.prepare('INSERT INTO login_attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET failures=failures+1').run(k,now+15*60000);recordAuthEvent(username,current,currentMember,'login_failure',ip,options,'invalid_credentials');});fail('账号或密码不正确，或账号已停用。',401);}
+ if(!valid||!current||current.password_hash!==account?.password_hash||!currentMember?.active||!activeSupplier(currentMember)||(options.employeeOnly&&personnelTypeOf(currentMember)!=='internal')){transaction(()=>{for(const k of [key,globalKey])db.prepare('INSERT INTO login_attempts VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET failures=failures+1').run(k,now+15*60000);recordAuthEvent(username,current,currentMember,'login_failure',ip,options,'invalid_credentials');});fail('账号或密码不正确，或账号已停用。',401);}
  let signedCookie;transaction(()=>{db.prepare('DELETE FROM login_attempts WHERE key=?').run(key);signedCookie=issue(current,secure,options);recordAuthEvent(username,current,currentMember,'login_success',ip,options);});options.onAuthenticated?.({account:current,member:currentMember});return {cookie:signedCookie,user:publicSession({account:current,member:currentMember})};
 }
 export function logout(s,secure,options={}){options={...options,...(s?.sessionCookieName?{cookieName:s.sessionCookieName}:{})};if(s)transaction(()=>{db.prepare('DELETE FROM local_sessions WHERE token_hash=?').run(s.digest);recordAuthEvent(s.account.username,s.account,s.member,'logout',options.ip,options);});return cookie('',secure,true,options);}
@@ -109,7 +108,10 @@ export async function createAccount(input,actor,{owner=false,existingMember}={})
  const orderScope=role==='supplier'?'assigned':input.orderScope??(['clerk','sales'].includes(role)?'all':'assigned');if(!['all','assigned'].includes(orderScope))fail('查看范围无效。');
  const hash=await passwordHash(input.password),id='local_'+randomUUID(),at=new Date().toISOString();let member=existingMember?{...existingMember,userId:id}:{id:'member_'+randomUUID(),kind:'member',userId:id,email:username+'@doon.local',name,role,orderScope,customers,departments:depts,active:true,owner,createdAt:at};
  member={...member,personnelType};
- if(role==='supplier')member={...member,supplierId,orderScope:'assigned',customers:[],departments:[]};
+ if(role==='supplier'){
+  if(input.srmQuote!==undefined&&typeof input.srmQuote!=='boolean')fail('报价授权无效。');
+  member={...member,supplierId,orderScope:'assigned',customers:[],departments:[],...(existingMember||input.srmQuote===undefined?{}:{srmQuote:input.srmQuote})};
+ }
  transaction(()=>{if(role==='supplier'&&!activeSupplier(member))fail('供应商状态已变化，请重新选择。',409);if(db.prepare('SELECT id FROM local_accounts WHERE username=?').get(username))fail('该登录账号已存在。',409);db.prepare('INSERT INTO local_accounts VALUES(?,?,?,?,1,?)').run(id,username,member.id,hash,at);saveRecords([member,auditLocal(actor||member,role==='supplier'?'创建供应商账号':'创建内网账号',member.id)]);});return {username,memberId:member.id};
 }
 export async function resetPassword(s,input){const account=db.prepare('SELECT * FROM local_accounts WHERE id=?').get(input.id);if(!account)fail('账号不存在。',404);if(account.id===s.account.id)fail('请通过“修改密码”修改本人密码。');const member=memberFor(account);if(member?.owner)fail('初始管理员密码只能由本人修改或在主机上恢复。',403);

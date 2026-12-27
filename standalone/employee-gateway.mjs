@@ -1,5 +1,5 @@
 import {isIP} from 'node:net';
-import {loopbackIP} from './supplier-gateway.mjs';
+function loopbackIP(value){const ip=String(value||'').replace(/^::ffff:/,'');return ip==='::1'||/^127\.\d+\.\d+\.\d+$/.test(ip);}
 
 function fail(message,status=403){throw Object.assign(new Error(message),{status});}
 export function employeeGatewayConfig(env=process.env){

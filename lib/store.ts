@@ -1,7 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {getChatGPTUser} from '@/app/chatgpt-auth';
 import type {Entity,State,Member} from './domain';
-import {newId,now,email,all} from './domain';
+import {newId,now,email,all,personnelTypeOf} from './domain';
 import {markRevisionRollback} from './workspace-object-publication';
 export class AppError extends Error{constructor(message:string,public status=400){super(message);}}
 export function database(){if(!env.DB)throw new AppError('共享数据库暂不可用，请稍后重试。',503);return env.DB;}
@@ -81,19 +81,24 @@ export async function commit(revision:number,records:Entity[]){
   cache={revision:revision+1,records:freezeEntities([...byId.values()])};
  }
 }
-export async function actor(s:State):Promise<Member>{
+// All normal workspace reads, writes and their rechecks are internal. Only SRM opts into the external scope.
+export async function actor(s:State,scope:'internal'|'external'='internal'):Promise<Member>{
  const user=await getChatGPTUser();if(!user)throw new AppError('请先登录工作空间。',401);
  const member=all(s,'member').find(m=>m.userId===user.userId) as Member|undefined;
- if(member){if(!member.active)throw new AppError('账号已停用，请联系管理员。',403);return member;}
+ if(member){
+  if(!member.active)throw new AppError('账号已停用，请联系管理员。',403);
+  if(personnelTypeOf(member)!==scope)throw new AppError('当前人员类型无权访问此工作台。',403);
+  return member;
+ }
  throw new AppError('尚未加入工作空间，请由管理员添加成员。',403);
 }
 export async function enroll(s:State){
  const user=await getChatGPTUser();if(!user)throw new AppError('请先登录。',401);
  const members=all(s,'member') as Member[];
  const existing=members.find(m=>m.userId===user.userId);
- if(existing?.role==='supplier')throw new AppError('供应商请使用专用填报工作台。',403);
+ if(existing&&personnelTypeOf(existing)!=='internal')throw new AppError('外部人员请使用 SRM 工作台。',403);
  if(existing)return;
- const invited=members.find(m=>m.email===email(user.email)&&!m.userId&&m.active&&m.role!=='supplier');
+ const invited=members.find(m=>m.email===email(user.email)&&!m.userId&&m.active&&personnelTypeOf(m)==='internal');
  if(members.length&&!invited)throw new AppError('你的账号尚未获授权，请联系工作空间管理员。',403);
  const username='username' in user&&typeof user.username==='string'?user.username:'';
  const m:Member=invited?{...invited,userId:user.userId,username}:{id:newId('member'),kind:'member',email:email(user.email),username,name:user.displayName,role:'admin',customers:[],active:true,owner:true,userId:user.userId,createdAt:now()};

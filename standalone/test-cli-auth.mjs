@@ -10,7 +10,7 @@ for(const name of Object.keys(process.env))if(/^DOON_/i.test(name))delete proces
 Object.assign(process.env,{DOON_DATA_DIR:data,DOON_NO_AUTO_BACKUP:'1',DOON_SYNTHETIC_ONLY:'1',DOON_KINGDEE_READONLY_ENABLED:'0',DOON_KINGDEE_SUPPLIER_SYNC_ENABLED:'0'});
 const {db,saveRecords,env}=await import('./runtime.mjs');
 const {createAccount,login,session,logout,changePassword,cliSessionOptions,cliSessionPolicy,revokeInactiveSessions,flushSessionActivity}=await import('./auth.mjs');
-const password='Synthetic-Cli-Auth-2026!',local={},employee={cookieName:'doon_employee_session',employeeOnly:true},supplier={cookieName:'doon_supplier_session',supplierOnly:true},review={cookieName:'doon_review_session',recordHistory:false};
+const password='Synthetic-Cli-Auth-2026!',local={},employee={cookieName:'doon_employee_session',employeeOnly:true},supplier={cookieName:'doon_supplier_session'},review={cookieName:'doon_review_session',recordHistory:false};
 const request=cookie=>new Request('http://synthetic.test/api/auth/session',{headers:{cookie:cookie.split(';')[0]}});
 const signed=async(options=local,user='employee')=>login({username:user,password},'127.0.0.1',options===employee||options.cookieName==='doon_employee_cli_session',options);
 const nativeNow=Date.now;let clock=nativeNow();Date.now=()=>clock;

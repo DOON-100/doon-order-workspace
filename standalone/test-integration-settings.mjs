@@ -449,10 +449,12 @@ try{
  await start({DOON_REVIEW_MODE:'1'});
  await request(endpoint,undefined,'',403);
  await stop();
- const headers={Host:'synthetic.test','X-Forwarded-Proto':'https'};
- await start({DOON_SERVER_MODE:'supplier',DOON_SUPPLIER_PUBLIC_ORIGIN:'https://synthetic.test'},headers);
- assert.equal(await httpStatus(endpoint,headers),403);
- await stop();
+ child=spawn(process.execPath,[path.join(dist,'server.mjs')],{env:{...env,DOON_SERVER_MODE:'supplier'},stdio:'pipe',windowsHide:true});
+ done=once(child,'close');
+ let rejected='';
+ child.stderr.on('data',chunk=>rejected+=chunk);
+ assert.notEqual((await done)[0],0);assert.match(rejected,/供应商独立入口已下线/);
+ child=undefined;
  pass('Review and supplier entry points reject integration settings');
 
  const file=path.join(root,'integration-settings.enc');

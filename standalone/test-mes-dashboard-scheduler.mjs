@@ -217,10 +217,11 @@ for(const mode of ['disabled','missing-keys','review','supplier','ready']){
  const env={...safeEnv,DOON_DATA_DIR:dataDir,DOON_NO_AUTO_BACKUP:'1',DOON_HOST:'127.0.0.1',DOON_PORT:String(port),DOON_MES_SYNC_ENABLED:mode==='disabled'?'0':'1',DOON_MES_SYNC_INTERVAL_SECONDS:'60',DOON_MES_HISTORY_START:'2099-01-01',DOON_MES_PROCEDURE_HISTORY_START:'2099-01-01',DOON_MES_RECENT_RECHECK_DAYS:'1',DOON_MES_READONLY_ENABLED:'1',DOON_MES_BASE_URL:'https://mes.scheduler.test/lightmesapi',DOON_MES_ACCESS_KEY_ID:'synthetic-id',DOON_MES_ACCESS_KEY_SECRET:mode==='missing-keys'?'':'synthetic-secret',DOON_MES_WORKORDER_STATUSES:'[3]'};
  const init=spawnSync(process.execPath,[path.join(dist,'manage.mjs'),'init'],{env,stdio:'pipe',windowsHide:true});assert.equal(init.status,0);
  if(mode==='review')env.DOON_REVIEW_MODE='1';
- if(mode==='supplier'){env.DOON_SERVER_MODE='supplier';env.DOON_SUPPLIER_PUBLIC_ORIGIN='https://synthetic.test';}
- const headers=mode==='supplier'?{Host:'synthetic.test','X-Forwarded-Proto':'https'}:{};
+ if(mode==='supplier')env.DOON_SERVER_MODE='supplier';
+ const headers={};
  const child=spawn(process.execPath,[path.join(dist,'server.mjs')],{env,stdio:'pipe',windowsHide:true});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);const done=new Promise(resolve=>child.once('exit',resolve));
  try{
+  if(mode==='supplier'){assert.notEqual(await done,0);assert.match(logs,/供应商独立入口已下线/);continue;}
   let ready=false;for(let i=0;i<100;i++){if(child.exitCode!==null)throw Error('Synthetic mode startup failed');try{const status=await new Promise((resolve,reject)=>http.get({hostname:'127.0.0.1',port,path:'/health',headers},res=>{res.resume();resolve(res.statusCode);}).on('error',reject));if(status===200){ready=true;break;}}catch{}await new Promise(resolve=>setTimeout(resolve,50));}assert(ready);
   const check=new DatabaseSync(path.join(dataDir,'workspace.sqlite'),{readOnly:true});
   try{assert.equal(check.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name='mes_dashboard_lease'").get().n,mode==='ready'?1:0);assert.equal(check.prepare("SELECT count(*) AS n FROM records WHERE kind LIKE 'mes_dashboard_%'").get().n,0);}finally{check.close();}

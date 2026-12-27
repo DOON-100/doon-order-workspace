@@ -187,7 +187,7 @@ try {
     $release = Get-Content -LiteralPath $stageManifest -Raw -Encoding UTF8 | ConvertFrom-Json
     $stageManifestHash = (Get-FileHash -LiteralPath $stageManifest -Algorithm SHA256).Hash.ToLowerInvariant()
     foreach ($required in @('client/index.html','workspace-api.mjs','server.mjs','runtime.mjs','auth.mjs','manage.mjs')) { if (-not $release.artifactHashes.PSObject.Properties[$required]) { throw 'A required release artifact is missing.' } }
-    foreach ($entry in $release.artifactHashes.PSObject.Properties) { if ($entry.Name -notmatch '^(client/|(?:workspace-api|server|runtime|auth|manage|supplier-gateway|employee-gateway)\.mjs$)') { throw 'Unexpected release artifact; data files cannot be deployed.' } }
+    foreach ($entry in $release.artifactHashes.PSObject.Properties) { if ($entry.Name -notmatch '^(client/|(?:workspace-api|server|runtime|auth|personnel|manage|employee-gateway)\.mjs$)') { throw 'Unexpected release artifact; data files cannot be deployed.' } }
     foreach ($entry in $baselineInventory.PSObject.Properties) { if (-not $release.artifactHashes.PSObject.Properties[$entry.Name] -and -not (Test-LegacyAsset $entry.Name)) { throw 'Release would leave an obsolete non-asset file. Prepare an explicit reviewed migration.' } }
     Assert-Ownership
     Assert-Health
