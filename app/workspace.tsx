@@ -64,6 +64,7 @@ const AcetateMaterialsPanel=lazy(()=>import('./acetate-materials-panel').then(mo
 const FactoryOrderPanel=lazy(()=>import('./factory-order-panel').then(module=>({default:module.FactoryOrderPanel})));
 const KingdeeSalesPanel=lazy(()=>import('./kingdee-sales-panel').then(module=>({default:module.KingdeeSalesPanel})));
 const CustomerQuotePanel=lazy(()=>import('./customer-quote-panel').then(module=>({default:module.CustomerQuotePanel})));
+const CustomerSrmHistoryPanel=lazy(()=>import('./customer-srm-history-panel'));
 const IeQuoteTasksPanel=lazy(()=>import('./quote-tasks-panel').then(module=>({default:module.IeQuoteTasksPanel})));
 import {lossBalance,type LossRecord} from '@/lib/losses';
 const DetailPanel=lazy(()=>import('./detail-panel').then(module=>({default:module.DetailPanel})));
@@ -343,7 +344,15 @@ function Surface({start:entry,identity,signInUrl,initialView='workbench',account
   <IeQuoteTasksPanel data={data} onNavigate={setView}/>
   <QuoteRequestTasksPanel data={data} onNavigate={setView}/>
  </Suspense>}
- {view==='customer-quotes'&&<CustomerQuotePanel data={data} onDirtyChange={setPmcDirty} initialContext={navigationContext}/>}
+ {view==='customer-quotes'&&(navigationContext.customerId||navigationContext.recordId||navigationContext.tab==='documents'||navigationContext.tab==='ie-source'?
+  <>
+   <div className="row-actions mb-3 no-print">
+    <Button variant="outline" size="sm" onClick={()=>setView('customer-quotes')}>供应商报价历史</Button>
+   </div>
+   <CustomerQuotePanel data={data} onDirtyChange={personalDirtyChanged} initialContext={navigationContext}/>
+  </>:
+  <CustomerSrmHistoryPanel key={JSON.stringify([data.me.id,teamId,data.revision])} team={teamId}
+   openDocuments={()=>setView('customer-quotes',{tab:'documents'})}/>)}
  {view==='sales-order-entry'&&(data.canUseSalesEntry?<SalesOrderEntryPanel key={data.me.id+':'+data.me.role} refreshId={query.dataUpdatedAt} userId={data.me.id} userName={data.me.name} onDirtyChange={personalDirtyChanged}/>:<AccessNotice me={data.me} title="暂无销售开单权限" detail="请核对当前账号所属的业务组与客户授权。"/>)}
  {view==='customer-price-archive'&&<CustomerPriceArchivePanel data={data} onDirtyChange={setPmcDirty}/>}
  {view==='personal-tasks'&&<PersonalTasksPanel data={data} start={start} onNavigate={openTask} initialContext={navigationContext} onDirtyChange={personalDirtyChanged}/>}

@@ -1,12 +1,13 @@
 import {IE_QUOTE_STATUS_LABELS} from '../app/ie-quote-confirmation';
 import {businessTeamHeader,filterBusinessTeamRows,requireBusinessTeamScope} from './business-team-scope';
 import {canReadCustomerQuoteHistory} from './customer-quote-access';
-import {all,indexReadState,type Entity,type Member,type State} from './domain';
+import {all,indexReadState,type Member,type State} from './domain';
 import {canFillIeQuote,canReadIeQuote,canUseIeQuotes} from './ie-quote-access';
 import {ieAdjustmentTargets,ieCostRoundCents,ieCostSum} from './ie-quote-calculation';
 import type {IeQuoteLibraryDetail,IeQuoteLibraryRow} from './ie-quote-library';
-import type {IeQuoteSource,IeSourceInput,IeSourceTrial} from './ie-quote-source';
+import type {IeQuoteSource} from './ie-quote-source';
 import {readableSource,visibleCustomers} from './ie-quote-source-api';
+import {sourceHistory,validQuoteVersion,type SourceRevision} from './ie-quote-source-history';
 import {appliedRfqQuotes,rfqVendorLabel} from './ie-source-rfq';
 import {deskLinePrice,deskSource} from './ie-desk-materials';
 import {platingSimulation,resolvedRates,sopPlate} from './ie-plating-plan';
@@ -21,16 +22,11 @@ export function ieQuoteLibraryKinds(req:Request,directory:readonly string[]){
  return [...new Set([...directory,'customer_quote_access','ie_quote','ie_quote_revision','ie_quote_source','ie_quote_source_draft','ie_quote_source_revision','ie_plate_review'])];
 }
 type Target=Pick<IeQuoteLibraryRow,'kind'|'id'|'version'|'lineId'>;
-type SourceRevision=Entity&{
- draftId:string;version:number;formula:string;source:IeQuoteSource;input:IeSourceInput;trial:IeSourceTrial;
- updatedAt:string;updatedBy:string;
-};
 type LineCost=IeQuoteCosts['lines'][number];
 type Details=Omit<IeQuoteLibraryDetail,'row'>;
 type Append=(row:IeQuoteLibraryRow,detail:()=>Details)=>void;
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
 const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
-const validVersion=(v:number)=>Number.isSafeInteger(v)&&v>0;
 const fields=(facts:[string,unknown][])=>facts.map(([label,v])=>({label,value:typeof v==='string'?v:num(v)}));
 
 function selection(req:Request):Target|null{
@@ -40,7 +36,7 @@ function selection(req:Request):Target|null{
  const version=Number(raw);
  if([...params.keys()].some(k=>!['kind','id','version','lineId'].includes(k)||params.getAll(k).length!==1)||
     (kind!=='source'&&kind!=='draft'&&kind!=='engineering')||!id||id.length>120||
-    !validVersion(version)||String(version)!==raw||lineId.length>120||(kind==='engineering')!==!!lineId)
+    !validQuoteVersion(version)||String(version)!==raw||lineId.length>120||(kind==='engineering')!==!!lineId)
   throw new AppError('请指定报价类型、单据、版本和对应款色行。');
  return {kind,id,version,lineId};
 }
@@ -175,22 +171,10 @@ async function sourceRows(req:Request,s:State,m:Member,target:Target|null,append
   if(!target||target.kind==='source')append(sourceRecord(source),()=>sourceDetail(source));
  }
  if(target?.kind==='source')return;
- const drafts=new Map(all(s,'ie_quote_source_draft').map(draft=>[draft.id,draft]));
  const plates=new Map((all(s,'ie_plate_review') as PlateFile[]).map(row=>[row.sourceDigest,row]));
- for(const saved of all(s,'ie_quote_source_revision') as SourceRevision[]){
-  if(target&&(target.id!==saved.draftId||target.version!==saved.version))continue;
-  const draft=drafts.get(saved.draftId);
-  if(!draft||!validVersion(saved.version)||!validVersion(draft.version)||saved.version>draft.version||
-     saved.version===draft.version&&draft.revisionId!==saved.id||!saved.trial||!saved.input)continue;
-  // 旧来源仍可查询，但当前来源、草稿索引和当时的快照必须关联同一客户。
-  const live=current.get(draft.sourceId),snapshot=saved.source;
-  if(!live||snapshot?.customerAccountId!==live.customerAccountId||draft.customerAccountId!==live.customerAccountId||
-     snapshot.id!==live.id||snapshot.version!==draft.sourceVersion||snapshot.version>live.version||
-     saved.input.id!==snapshot.id||saved.input.version!==snapshot.version)continue;
-  const source=readableSource(snapshot,customers,true);
-  if(!source)continue;
+ for(const {draft,saved,source,live} of sourceHistory(s,customers,current,target)){
   const plate=plates.get(draft.sourceDigest);
-  const signatures=plate&&draft.version===saved.version&&live.version===snapshot.version&&draft.snapshotHash?
+  const signatures=plate&&draft.version===saved.version&&live.version===source.version&&draft.snapshotHash?
    await plateSignatures(s,live,draft.sourceDigest,{snapshotHash:draft.snapshotHash},plate):undefined;
   append(sourceRecord(source,saved,signatures),()=>sourceDetail(source,saved));
  }
@@ -246,14 +230,14 @@ function engineeringRows(s:State,m:Member,teamId:string,target:Target|null,appen
   }
  }
  for(const quote of filterBusinessTeamRows(s,all(s,'ie_quote') as IeQuote[],teamId)){
-  if(target&&quote.id!==target.id||!validVersion(quote.version)||!canReadIeQuote(s,m,quote))continue;
+  if(target&&quote.id!==target.id||!validQuoteVersion(quote.version)||!canReadIeQuote(s,m,quote))continue;
   current.set(quote.id,quote);
   add(quote);
  }
  // 当前单与修订快照会同时落库。同版本只展示当前单，旧版本不补算缺失金额。
  for(const revision of all(s,'ie_quote_revision') as IeQuoteRevision[]){
   const live=current.get(revision.quoteId),quote=revision.snapshot;
-  if(!live||!validVersion(revision.version)||revision.version>=live.version||quote?.id!==live.id||
+  if(!live||!validQuoteVersion(revision.version)||revision.version>=live.version||quote?.id!==live.id||
      quote.version!==revision.version||quote.customerAccountId!==live.customerAccountId||
      !canReadIeQuote(s,m,quote)||!filterBusinessTeamRows(s,[quote],teamId).length)continue;
   add(quote);

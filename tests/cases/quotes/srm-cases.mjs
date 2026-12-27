@@ -12,9 +12,9 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  source.materials[1]={...source.materials[1],unit:'个',unitStatus:'confirmed',candidateUnit:'',alternateUnit:''};
  rawInsert(account);
  rawInsert(source);
- function member(suffix,role='supplier',supplierId='srm-co-'+suffix){
+ function member(suffix,role='supplier',supplierId='srm-co-'+suffix,personnelType='external'){
   const row={id:'srm-member-'+suffix,userId:'srm-user-'+suffix,email:suffix+'@test.invalid',kind:'member',name:'合成账号'+suffix,
-   role,personnelType:'external',supplierId,active:true,orderScope:'assigned',customers:[],departments:[]};
+   role,personnelType,supplierId,active:true,orderScope:'assigned',customers:[],departments:[]};
   rawInsert(row);
   return row;
  }
@@ -24,8 +24,9 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
   const result=await call(action,body,user);
   assert.equal(result.status,status,action+' '+await result.text());
  };
+ const history='customer-srm-history';
  for(const user of [a,visitor]){
-  for(const action of ['read-version','data?scope=navigation','ie-quote-sources','ie-srm-data?sourceId='+source.id,
+  for(const action of [history,'read-version','data?scope=navigation','ie-quote-sources','ie-srm-data?sourceId='+source.id,
    'backup','finished-supplier-data','mes-dashboard-data','ar-order-pi-data','admin-management-data?type=member']){
    await deny(action,undefined,user);
   }
@@ -109,6 +110,9 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  assert(!JSON.stringify(internal).includes('测试草稿保密'));
  assert.deepEqual(internal.notifications,[]);
  assert.deepEqual(internal.publications[0].invitations[0].prices,[]);
+ const pending=await ok(history);
+ assert(!pending.rows.some(row=>row.rfqNo===publication.rfqNo));
+ assert(!JSON.stringify(pending).includes('测试草稿保密'));
  const submit={...save,token:crypto.randomUUID(),quoteVersion:1,prices:save.prices.map(price=>({...price,leadDays:14,note:'正式报价'}))};
  rawUpdate({...a,srmQuote:false});
  assert.equal((await ok('srm-data',undefined,a)).canQuote,false);
@@ -136,4 +140,66 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  assert.equal((await invitation(b)).status,'expired');
  await deny('srm-save',{id:second.id,version:1,quoteVersion:0,prices:second.prices,token:crypto.randomUUID()},b,409);
  pass('报价草稿不对内公开，撤权和截止即时生效，提交只发一次通知，原款自动收到正式明细且不改工程成本');
+
+ const otherAccount={...account,id:'srm-other-account',customer:'另一合成客户',customerCode:'SYN-SRM-OTHER'};
+ const other=sourceFixture(otherAccount,{id:'srm-other-source',model:'SRM-OTHER',color:'C02'});
+ rawInsert(otherAccount);
+ rawInsert(other);
+ async function reply(target,staffDraftVersion){
+  const {basisKey}=await ok('ie-quote-sources?id='+target.id,undefined,engineer);
+  const round=await ok(publish,{...ask,sourceId:target.id,basisKey,staffDraftVersion,token:crypto.randomUUID(),
+   tax:0,items:[ask.items[0]],recipients:[{supplierId:a.supplierId,lines:[ask.recipients[0].lines[0]]}]},engineer);
+  const inv=(await ok('srm-data',undefined,a)).invitations.find(row=>row.rfqNo===round.rfqNo);
+  await ok('srm-submit',{...submit,id:inv.id,quoteVersion:0,token:crypto.randomUUID(),
+   prices:[{...submit.prices[0],id:inv.items[0].id,unitPrice:2}]},a);
+  return round;
+ }
+ const next=await reply(source,received.staffDraft.version),another=await reply(other,0);
+ const ours=rows=>rows.filter(row=>[publication.rfqNo,next.rfqNo,another.rfqNo].includes(row.rfqNo));
+ const rows=ours((await ok(history)).rows);
+ assert.equal(rows.length,4);
+ const initial=rows.filter(row=>row.receiptNo===sent.receipt.receiptNo);
+ assert.deepEqual(initial.map(row=>row.name).sort(),['公开m1','公开m2']);
+ for(const row of initial){
+  assert.equal(row.channel,'srm');
+  assert.equal(row.company,receivedA.company);
+  assert.equal(row.submittedAt,sent.receipt.submittedAt);
+  assert.deepEqual([row.customerCode,row.model,row.color,row.rfqNo],[account.customerCode,source.model,source.color,publication.rfqNo]);
+  assert.deepEqual([row.unitPrice,row.tax,row.netPrice,row.moldFee,row.moq,row.leadDays,row.note],
+   [1.123456,13,Number((1.123456/1.13).toFixed(10)),0,600,14,'正式报价']);
+ }
+ assert.equal(rows.find(row=>row.rfqNo===next.rfqNo).netPrice,2);
+ assert.equal(rows.find(row=>row.rfqNo===another.rfqNo).model,other.model);
+ for(const secret of [submit.token,file.id,'测试草稿保密','仅发起人可见的草稿'])assert(!JSON.stringify(rows).includes(secret));
+ pass('销售报价按款色和物料保留各轮正式回执，含税折算与零模具费准确，草稿、附件标识与请求令牌不外泄');
+
+ const seller=member('seller','sales','','internal'),service=member('service','clerk','','internal');
+ let access=members.find(row=>row.kind==='customer_quote_access');
+ if(!access){
+  access={id:'srm-history-access',kind:'customer_quote_access',memberIds:[],aliasesByMember:{}};
+  rawInsert(access);
+ }
+ const granted={...access,memberIds:[...access.memberIds,seller.id,service.id]};
+ rawUpdate({...account,quoteMemberIds:[seller.id,service.id],salesMemberIds:[seller.id],serviceMemberIds:[service.id]});
+ try{
+  rawUpdate(granted);
+  await deny(history,undefined,seller);
+  rawUpdate({...granted,internalMemberIds:[...(access.internalMemberIds||[]),seller.id,service.id]});
+  assert.deepEqual(ours((await ok(history,undefined,service)).rows),[]);
+  const mine=ours((await ok(history,undefined,seller)).rows);
+  assert.deepEqual(mine.map(row=>row.rfqNo).sort(),[publication.rfqNo,publication.rfqNo,next.rfqNo].sort());
+  const team='srm-history-team';
+  rawInsert({kind:'customer_project_team',id:team,name:'合成回价组',active:true,customerIds:[account.id]});
+  rawUpdate({...rawRecords().find(row=>row.id===next.id),teamId:team});
+  const scoped=id=>call(history,undefined,seller,'GET',{'X-Workspace-Team':id});
+  assert.equal((await scoped('srm-nonexistent-team')).status,403);
+  const response=await scoped(team);
+  assert.equal(response.status,200);
+  assert.deepEqual(ours((await response.json()).rows).map(row=>row.rfqNo),[next.rfqNo]);
+ }finally{
+  rawUpdate(access);
+  rawUpdate(account);
+ }
+ await deny(history,undefined,seller);
+ pass('供应商报价历史同时核对内部成本权、客户责任及发布工作组，客服与跨客户不可见，撤权立即生效');
 }

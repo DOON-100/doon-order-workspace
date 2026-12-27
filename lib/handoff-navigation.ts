@@ -83,7 +83,7 @@ export const departmentTabs:Record<string,{view:string;label:string;phase:string
  'production-shipments':[{view:'production-shipments',label:'生产出货单',phase:'生产完成 → 出库'}],
  'logistics-waybills':[{view:'logistics-waybills',label:'物流与出货',phase:'制单 → 交付'},{view:'shipment-followups',label:'发运与签收',phase:'物流跟进'}],
  'finance-documents':[{view:'ar-workspace',label:'应收账款',phase:'组别 → 回款 → 贡献'},{view:'finance-documents',label:'财务资料',phase:'凭证归档'},{view:'project-finance',label:'项目结算',phase:'应收 → 到账 → 核销'},{view:'service-receivables',label:'订单应收',phase:'到账与核销'},{view:'reports',label:'业务报表',phase:'汇总与核对'}],
- documents:[{view:'documents',label:'客户与内部单据',phase:'资料 → 草稿 → 核对'},{view:'customer-quotes',label:'销售报价',phase:'工程报价 → 销售核对'},{view:'customer-price-archive',label:'历史价格档案',phase:'报价依据'}],
+ documents:[{view:'documents',label:'客户与内部单据',phase:'资料 → 草稿 → 核对'},{view:'customer-quotes',label:'销售报价',phase:'供应商报价历史'},{view:'customer-price-archive',label:'历史价格档案',phase:'报价依据'}],
  settings:[{view:'settings',label:'系统设置',phase:'规则与配置'},{view:'members',label:'成员与权限',phase:'账号管理'},{view:'maintenance',label:'运行与备份',phase:'系统维护'}],
 };
 export function workspaceDepartment(view:string){return Object.entries(departmentTabs).find(([,tabs])=>tabs.some(tab=>tab.view===view))?.[0]||view;}

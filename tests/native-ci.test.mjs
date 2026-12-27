@@ -62,6 +62,7 @@ test('单一域、交叉依赖、两域并集与测试文件变动', () => {
   assert.deepEqual(selectTests(['app/ar-history-maintenance-panel.tsx']).modules,['receivables']);
   assert.deepEqual(selectTests(['app/engineering-drawing-panel.tsx']).modules,['engineering']);
   assert.deepEqual(selectTests(['app/quote-tasks-panel.tsx','app/quote-request-shared.tsx']).modules,['quotes']);
+  assert.deepEqual(selectTests(['lib/customer-srm-history-api.ts','lib/customer-rfq-history.ts','tests/cases/quotes/srm-cases.mjs','tests/customer-rfq-history.mjs']).modules,['quotes']);
   assert.deepEqual(selectTests(['docs/development/native-ci.md','docs/cli/cli-employee-guide.txt','docs/mes/mes-dashboard-metrics-spec.md']).modules,[]);
   assert.deepEqual(selectTests(['lib/sales-order-entry-api.ts','docs/api-inventory/workspace-endpoints.json','docs/api-inventory/department-tools.json']).modules,['sales']);
   assert.equal(selectTests(['docs/api-inventory/department-mapping.json']).scope,'full');

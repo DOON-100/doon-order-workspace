@@ -11,7 +11,7 @@ export const domainCases = {
     'ie-quote-source', 'ie-source-process', 'ie-source-rfq', 'ie-production-bom', 'ie-desk-management',
     'ie-quote-editor-access', 'ie-quote-calculation', 'ie-material-checklist', 'ie-quote-manual',
     'ie-quote-attachment-handoff', 'customer-quote-ie', 'ie-quote-workbook-api', 'ie-quote-change-log',
-    'ie-quote-grid', 'ie-material-names', 'ie-quote-notification',
+    'ie-quote-grid', 'ie-material-names', 'ie-quote-notification', 'srm',
   ],
 };
 

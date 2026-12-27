@@ -22,6 +22,10 @@ const known=(value:string)=>!!value&&!unknownValue.test(value);
 
 export function visibleCustomers(req:Request,s:State,m:Member){
  if(!canFillIeQuote(s,m))throw new AppError('当前账号无权核对报价来源。',403);
+ return sourceCustomerDirectory(req,s,m,account=>canReadIeQuote(s,m,{customerAccountId:account.id}),true);
+}
+
+export function sourceCustomerDirectory(req:Request,s:State,m:Member,allowed:(a:CustomerAccount)=>boolean,includeProspects:boolean){
  const teamId=requireBusinessTeamScope(req,s,m);
  const active=(all(s,'customer_account') as CustomerAccount[]).filter(row=>row.active===true&&key(row.customerCode));
  // 先核对整个有效主档里的代码唯一性，切换工作组不能使重码变成单一匹配。
@@ -33,11 +37,11 @@ export function visibleCustomers(req:Request,s:State,m:Member){
  const byCode=new Map<string,CustomerAccount>();
  for(const account of filterBusinessTeamRows(s,active,teamId)){
   if(!text(account.customer)||counts.get(key(account.customerCode))!==1)continue;
-  if(canReadIeQuote(s,m,{customerAccountId:account.id}))byCode.set(key(account.customerCode),account);
+  if(allowed(account))byCode.set(key(account.customerCode),account);
  }
  const byId=new Map<string,DeskCustomer>();
  for(const {id,customer,customerCode} of byCode.values())byId.set(id,{id,customer,customerCode});
- for(const [id,prospect] of visibleProspects(s,m,teamId))byId.set(id,prospect);
+ if(includeProspects)for(const [id,prospect] of visibleProspects(s,m,teamId))byId.set(id,prospect);
  return {byCode,byId,teamId,profiles:profilesOf(s)};
 }
 

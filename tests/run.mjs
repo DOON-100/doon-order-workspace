@@ -135,6 +135,7 @@ const {testIeToolingChargeSources}=await import('./ie-quote-cases.mjs');await te
 await import('./ie-supplier-lookup.mjs');
 const {testIeQuoteSources}=await import('./cases/quotes/ie-quote-source-cases.mjs');await testIeQuoteSources(ieHarness);
 const {testSrm}=await import('./cases/quotes/srm-cases.mjs');await testSrm(ieHarness);
+execFileSync(process.execPath,['tests/customer-rfq-history.mjs'],{stdio:'inherit',windowsHide:true});
 const {testIeSourceProcesses}=await import('./cases/quotes/ie-source-process-cases.mjs');await testIeSourceProcesses(ieHarness);
 const {testIeSourceRfq}=await import('./cases/quotes/ie-source-rfq-cases.mjs');await testIeSourceRfq(ieHarness);
 const {testIeProductionBom}=await import('./cases/quotes/ie-production-bom-cases.mjs');await testIeProductionBom(ieHarness);

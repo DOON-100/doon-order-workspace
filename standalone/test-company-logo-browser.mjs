@@ -42,13 +42,16 @@ async function checkLogo(page,container,label){
   assert(value.width<=240,`${label}: quotation logo must stay compact, not expand across the header.`);
   const layout=await page.locator(container).evaluate(header=>{
    const rect=node=>{const box=node.getBoundingClientRect();return{left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:box.width,height:box.height};};
-   return{header:rect(header),logo:rect(header.querySelector('img')),company:rect(header.querySelector('.cq-company')),stamp:rect(header.querySelector('.cq-draft-stamp'))};
+   const title=header.parentElement.querySelector('.cq-document-title');
+   return{header:rect(header),logo:rect(header.querySelector('img')),title:rect(title),heading:rect(title.querySelector('h3')),number:rect(title.querySelector('b'))};
   });
-  for(const key of ['company','stamp']){
-   const box=layout[key],tolerance=key==='stamp'?4:1;
+  assert.equal(await page.locator('.cq-company,.cq-draft-stamp').count(),0,'The quotation header contains only the company image.');
+  assert(layout.logo.bottom<=layout.header.bottom+1&&layout.logo.top>=layout.header.top-1);
+  for(const key of ['heading','number']){
+   const box=layout[key],tolerance=1;
    assert(box.width>0&&box.height>0,`${label}: ${key} must remain visible.`);
-   assert(box.left>=layout.header.left-tolerance&&box.right<=layout.header.right+tolerance,`${label}: ${key} must not be pushed outside the header.`);
-   assert(box.top>=layout.header.top-tolerance&&box.bottom<=layout.header.bottom+tolerance,`${label}: ${key} must fit within the header.`);
+   assert(box.left>=layout.title.left-tolerance&&box.right<=layout.title.right+tolerance,`${label}: ${key} must not be pushed outside the title.`);
+   assert(box.top>=layout.title.top-tolerance&&box.bottom<=layout.title.bottom+tolerance,`${label}: ${key} must fit within the title.`);
    const overlapX=Math.min(box.right,layout.logo.right)-Math.max(box.left,layout.logo.left),overlapY=Math.min(box.bottom,layout.logo.bottom)-Math.max(box.top,layout.logo.top);
    assert(overlapX<=1||overlapY<=1,`${label}: logo must not overlap ${key}.`);
   }
@@ -68,19 +71,25 @@ try{
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-proxy-server']});
  const context=await browser.newContext({viewport:{width:1510,height:1000}}),page=await context.newPage();
  page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.dismiss());
- await page.goto(origin+'/customer-quotes');await page.getByRole('heading',{name:'登录订单协作中台',exact:true}).waitFor();
- await checkLogo(page,'.lan-login-intro','desktop login');
- assert.doesNotMatch(await page.locator('.lan-login-intro').innerText(),/DOON\s*\/\s*度昂/);
+ await page.goto(origin+'/customer-quotes?tab=documents');await page.getByRole('heading',{name:'度昂业务中台',exact:true}).waitFor();
+ await checkLogo(page,'.lan-login-logo','desktop login');
+ assert.doesNotMatch(await page.locator('.lan-login-logo').innerText(),/DOON\s*\/\s*度昂/);
  const iconHref=await page.locator('link[rel="icon"]').getAttribute('href');
  if(iconHref===asset){assert.equal(iconHref,asset);}else{const icon=await fetch(new URL(iconHref,origin));assert(icon.ok);const body=await icon.text();assert(body.includes(asset)||body.includes(sourceBytes.toString('base64')),'Favicon must use the same uploaded mark, not the old D icon.');}
  await page.screenshot({path:path.join(root,'login-desktop.png'),fullPage:true});
- await page.setViewportSize({width:390,height:844});await checkLogo(page,'.lan-login-intro','mobile login');await noHorizontalOverflow(page,'mobile login');await page.screenshot({path:path.join(root,'login-mobile.png'),fullPage:true});
+ await page.setViewportSize({width:390,height:844});await checkLogo(page,'.lan-login-logo','mobile login');await noHorizontalOverflow(page,'mobile login');await page.screenshot({path:path.join(root,'login-mobile.png'),fullPage:true});
  pass('Desktop/mobile login and favicon use the uploaded company mark without distortion or horizontal overflow.');
  await page.setViewportSize({width:1510,height:1000});
  await page.getByLabel('登录账号',{exact:true}).fill('admin');await page.getByLabel('登录密码',{exact:true}).fill(initial);await page.getByRole('button',{name:'登录',exact:true}).click();
- await page.getByRole('heading',{name:'设置你的个人密码',exact:true}).waitFor();await checkLogo(page,'.lan-login-intro','first-login password change');
+ await page.getByRole('heading',{name:'设置个人密码',exact:true}).waitFor();await checkLogo(page,'.lan-login-logo','first-login password change');
  await page.getByLabel('当前密码',{exact:true}).fill(initial);await page.getByLabel('新密码',{exact:true}).fill(personalPassword);await page.getByLabel('确认新密码',{exact:true}).fill(personalPassword);await page.getByRole('button',{name:'保存密码并进入',exact:true}).click();
- await page.getByRole('heading',{name:'客户报价',exact:true}).waitFor();await checkLogo(page,'.rail .brand','desktop sidebar');
+ const sales=page.locator('[data-department-id="sales"]');
+ const toggle=sales.locator('.department-navigation-toggle');
+ if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+ await sales.locator('[data-nav-id="customer-quotes"]').click();
+ await page.getByRole('heading',{name:/供应商报价历史/}).waitFor();
+ await page.getByRole('button',{name:'对客报价单',exact:true}).click();
+ await page.getByRole('heading',{name:'客户报价 · 同一份数据，双语呈现',exact:true}).waitFor();await checkLogo(page,'.rail .brand','desktop sidebar');
  assert.equal(await page.locator('.brand-mark').count(),0,'Old glasses-symbol brand must be removed.');
  assert.doesNotMatch(await page.locator('.rail .brand').innerText(),/DOON/,'Old text-built wordmark must not remain.');
  await page.locator('.rail').screenshot({path:path.join(root,'sidebar-desktop.png')});
@@ -95,7 +104,15 @@ try{
   await page.emulateMedia({media:'print'});await checkLogo(page,'.cq-document-header',`${tab} print`);assert.equal(await page.locator('.rail').isVisible(),false);await page.locator('.cq-document-header').screenshot({path:path.join(root,file+'-print-header.png')});await page.emulateMedia({media:'screen'});
  }
  pass('Chinese, English and bilingual quotation previews and print headers all use the identical image instead of a text logo.');
- await page.getByRole('tab',{name:'English',exact:true}).click();await page.setViewportSize({width:390,height:844});await checkLogo(page,'.rail .brand','mobile sidebar');await checkLogo(page,'.cq-document-header','mobile English quotation');await noHorizontalOverflow(page,'mobile quotation');await page.screenshot({path:path.join(root,'quote-mobile.png'),fullPage:true});
+ await page.getByRole('tab',{name:'English',exact:true}).click();
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('button',{name:'展开导航栏',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[data-navigation-drawer=true] .rail')?.getBoundingClientRect().left>=-1);
+ await checkLogo(page,'.rail .brand','mobile sidebar');
+ await page.getByRole('button',{name:'关闭导航遮罩',exact:true}).click({position:{x:365,y:80}});
+ await checkLogo(page,'.cq-document-header','mobile English quotation');
+ await noHorizontalOverflow(page,'mobile quotation');
+ await page.screenshot({path:path.join(root,'quote-mobile.png'),fullPage:true});
  pass('Mobile sidebar and quotation retain the original logo ratio without clipping or page overflow.');
  assert.deepEqual(errors,[]);assert.equal((await api(context,'workspace/customer-quote-completed')).rows.length,0);const after=(await api(context,'workspace/customer-quotes')).quotes;assert.equal(after.length,1);assert.equal(after[0].version,1);assert.equal(after[0].status,'draft');
  pass('Logo navigation and print checks produce no browser errors and never confirm or mutate the synthetic quotation.');

@@ -65,6 +65,7 @@ const trialInput=z.object({
  discountPercent:z.number().min(0).max(100).nullable().default(0),toolingCny:fee.optional(),
  processes:ieSourceProcessesSchema.optional(),rfq:ieSourceRfqSchema.optional()
 }).strict();
+export const savedRfqInput=trialInput.pick({bom:true,units:true,materialEdits:true,rfq:true}).strip();
 
 // 只复用同一来源版本的数值运算。每次请求仍先重读授权与来源，不缓存档案或确认信息。
 const materialResults=new Map<string,{basis:string;result:ReturnType<typeof ieSourceMaterialBreakdown>;expires:number}>();

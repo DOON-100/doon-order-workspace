@@ -54,9 +54,10 @@ try{
  const context=await browser.newContext({viewport:{width:1510,height:1050},acceptDownloads:true});
  await context.addInitScript(()=>Object.defineProperty(Crypto.prototype,'randomUUID',{value:undefined,configurable:true}));
  const page=await context.newPage();page.on('pageerror',error=>pageErrors.push(error.message));page.on('dialog',dialog=>dialog.accept());
+ const waitForNotice=pattern=>page.getByText(pattern).filter({visible:true}).first().waitFor();
  page.on('response',response=>{if(response.url().startsWith(origin+'/api/workspace/')&&response.status()>=400)httpErrors.push({url:new URL(response.url()).pathname,status:response.status()});});
- await page.goto(origin);await page.getByLabel('登录账号',{exact:true}).fill('admin');await page.getByLabel('登录密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('heading',{name:'动态订单总表',exact:true}).waitFor();
- await page.goto(origin+'/customer-quotes');await page.getByRole('heading',{name:'客户报价',exact:true}).waitFor();await page.getByLabel('报价列表').getByRole('button').filter({hasText:base.quoteNo}).click();
+ await page.goto(origin);await page.getByLabel('登录账号',{exact:true}).fill('admin');await page.getByLabel('登录密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.getByRole('navigation',{name:'部门与工序导航',exact:true}).waitFor();
+ await page.goto(origin+'/customer-quotes?tab=documents');await page.getByRole('heading',{name:'客户报价 · 同一份数据，双语呈现',exact:true}).waitFor();await page.getByLabel('报价列表').getByRole('button').filter({hasText:base.quoteNo}).click();
  assert.match(await page.locator('.cq-template-binding').innerText(),/Synthetic browser template[\s\S]*3 行/);
  await page.getByRole('tab',{name:'English',exact:true}).click();
  assert.match(await page.locator('.cq-document').innerText(),/Currency pending review:[\s\S]*EUR/);assert.match(await page.locator('.cq-document').innerText(),/unit pending/);assert.match(await page.locator('.cq-document').innerText(),/Supply scope pending review/);
@@ -79,18 +80,18 @@ try{
  }
  for(const checkbox of await page.getByLabel('该条款仍需确认',{exact:true}).all())await checkbox.uncheck();
  await page.getByLabel('内部待确认事项（每行一项，不打印）',{exact:true}).fill('');
- const saved=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-save')&&response.request().method()==='POST');await page.getByRole('button',{name:'确认保存全部修改',exact:true}).click();assert.equal((await saved).status(),200);await page.getByText(/已保存到协作中台 · 第/).waitFor();
+ const saved=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-save')&&response.request().method()==='POST');await page.getByRole('button',{name:'确认保存全部修改',exact:true}).click();assert.equal((await saved).status(),200);await waitForNotice(/已保存到协作中台 · 第/);
  await page.getByRole('tab',{name:'English',exact:true}).click();const english=await page.locator('.cq-document').innerText();for(const scope of scopes)assert(english.includes(scope));assert.match(english,/GBP \/ piece/);assert.doesNotMatch(await page.locator('.customer-quote-panel').innerText(),/INTERNAL-SECRET/);
  assert.equal(await page.getByRole('button',{name:'确认英文报价',exact:true}).isEnabled(),true);
  await page.screenshot({path:path.join(root,'02-english-reviewed.png'),fullPage:true});
- const confirmation=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-confirm'));await page.getByRole('button',{name:'确认英文报价',exact:true}).click();assert.equal((await confirmation).status(),200);await page.getByText(/英文报价已确认并锁定，已完成清单已生成/).waitFor();
+ const confirmation=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-confirm'));await page.getByRole('button',{name:'确认英文报价',exact:true}).click();assert.equal((await confirmation).status(),200);await waitForNotice(/英文报价已确认并锁定，已完成清单已生成/);
  quote=(await api('workspace/customer-quotes')).quotes.find(item=>item.id===quote.id);assert.equal(quote.status,'confirmed');assert.equal(quote.currency,'GBP');assert(quote.lines.every(line=>line.quantity===null&&line.scopeReviewed&&line.unit==='piece'&&line.toolingFee===0));
  let rows=await completed(quote.id);assert.equal(rows.length,2);assert(rows.every(row=>row.currency==='GBP'&&row.unit==='piece'&&row.quotedCustomer===''));
  pass('UI edits explicitly establish units, supply scope, basis, zero tooling and GBP; English confirmation creates unsent completed rows.');
  const output=await download(page,page.getByRole('link',{name:'下载客户格式 Excel',exact:true}),'synthetic-customer-output.xlsx');
  const outputBook=XLSX.read(output.bytes),customerSheet=outputBook.Sheets['Synthetic parts'];assert.equal(customerSheet.D4.v,5.5);assert.equal(customerSheet.D5.v,1.25);assert.equal(customerSheet.D6.v,1.25);assert(outputBook.Sheets.Terms);
  const publicXml=Object.values(unzipSync(output.bytes)).map(bytes=>strFromU8(bytes)).join('\n');assert.doesNotMatch(publicXml,/INTERNAL-SECRET/);for(const scope of scopes)assert(publicXml.includes(scope));
- const total=await download(page,page.locator('a[href^="/api/workspace/customer-quote-completed-export"]').first(),'synthetic-completed-table.xlsx');
+ const total=await download(page,page.getByRole('button',{name:'导出当前组已完成报价总表',exact:true}),'synthetic-completed-table.xlsx');
  const totalBook=XLSX.read(total.bytes),totalRows=XLSX.utils.sheet_to_json(totalBook.Sheets[totalBook.SheetNames[0]]).filter(row=>row['报价单号']===base.quoteNo);assert.equal(totalRows.length,2);assert(totalRows.every(row=>row['币种']==='GBP'&&row['单位']==='piece'));assert.doesNotMatch(JSON.stringify(totalRows),/INTERNAL-SECRET/);
  assert.doesNotMatch(await page.locator('.cq-completed').innerText(),/单价（美元\/副）/);await page.screenshot({path:path.join(root,'03-confirmed-downloads.png'),fullPage:true});
  pass('Customer-format download repeats the shared item price correctly, and completed-table download preserves GBP/piece without internal costs.');
@@ -104,7 +105,7 @@ try{
  await archive.getByRole('button',{name:'登记已发送',exact:true}).click();await archive.getByLabel('收件人／邮箱',{exact:true}).fill('synthetic-recipient@test.invalid');await archive.getByLabel('发送渠道',{exact:false}).selectOption('email');
  await archive.locator('.cq-evidence-options').first().getByLabel('synthetic-customer-output.xlsx',{exact:false}).check();
  await archive.locator('.cq-evidence-options.cq-archive-warning input[type="checkbox"]').check();
- const sent=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-record-sent'));await archive.getByRole('button',{name:'确认登记已发送',exact:true}).click();assert.equal((await sent).status(),200);await page.getByText(/已登记实际发送，总表“已报价客户”已标记为 Y/).waitFor();
+ const sent=page.waitForResponse(response=>response.url().endsWith('/api/workspace/customer-quote-record-sent'));await archive.getByRole('button',{name:'确认登记已发送',exact:true}).click();assert.equal((await sent).status(),200);await waitForNotice(/已登记实际发送，总表“已报价客户”已标记为 Y/);
  rows=await completed(quote.id);assert(rows.every(row=>row.quotedCustomer==='Y'&&row.sentHistory.length===1&&row.sentHistory[0].mediaIds.includes(media.id)));assert.equal(await page.locator('.cq-sent-label').count(),2);await page.screenshot({path:path.join(root,'05-sending-recorded.png'),fullPage:true});
  pass('Only explicit actual-send registration marks both canonical completed rows Y and links the verified sent Excel.');
  assert.deepEqual(pageErrors,[]);assert.deepEqual(httpErrors,[]);pass('Template editing, confirmation, downloads and archive actions run without page errors or unexpected failing HTTP responses.');
