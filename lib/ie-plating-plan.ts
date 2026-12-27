@@ -39,6 +39,18 @@ export function withPlateDefaults(p:IeSourcePlating,defaults:PlateDefaults,first
  return {...p,mode,reworkFollowsFirst:rates.electro==='same',rework:sumRework(rates,first),
   extra:p.extra??0,scrap:p.scrap??0,plan:{...p.plan,rates,margin,model:mode,verified:false}};
 }
+// 仅切入明细计价时补首次测算参数。后续主动清空的合格率、费用仍需据实填写。
+export function detailPlating(p:IeSourcePlating,first:number|null,defaults:PlateDefaults=sopPlate):
+ IeSourcePlating&{mode:PlateDefaults['method']}{
+ const mode=p.mode==='once'||p.mode==='repeat'?p.mode:defaults.method;
+ const initial=p.mode==='pending'||p.mode==='net';
+ const base=initial&&p.rework===null&&!p.plan?.rates&&!p.reworkFollowsFirst?
+  withPlateDefaults(p,defaults,first):p;
+ return {...base,mode,yieldPercent:initial?p.yieldPercent??85:p.yieldPercent,
+  extra:initial?p.extra??0:p.extra,scrap:initial?p.scrap??0:p.scrap,
+  plan:{...base.plan,margin:p.plan?.margin??base.plan?.margin??defaults.margin,
+   source:p.plan?.source??'按电镀部位和供应商未税价汇总',model:mode}};
+}
 export function platingSimulation(p:IeSourcePlating,first:number|null,quantity:number|null,mode:PlateDefaults['method']){
  const {extra,scrap,yieldPercent}=p;
  const rates=p.plan?.rates??(p.reworkFollowsFirst?sopPlate.rates:undefined);

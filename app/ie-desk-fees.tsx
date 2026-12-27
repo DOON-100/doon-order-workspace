@@ -7,7 +7,7 @@ import {ieProcessTotal,linkedPlating} from '@/lib/ie-source-process';
 import type {DeskEditorProps,DeskTab} from './ie-desk-types';
 import {DeskProcessGrid} from './ie-desk-process-grid';
 import {useProcessSettings} from './ie-desk-process-settings';
-import {sopPlate,withPlateDefaults,type PlateDefaults} from '@/lib/ie-plating-plan';
+import {detailPlating,sopPlate,withPlateDefaults,type PlateDefaults} from '@/lib/ie-plating-plan';
 import {PlateParameters,PlateRun,PlateApproval} from './ie-desk-plating';
 import {SourceNumber,show} from './ie-quote-source-shared';
 import {formatIeAmount} from './ie-manual-cost-cell';
@@ -20,8 +20,11 @@ export function fixedWithRack({fees,includeRack}:IeSourceInput){
 }
 
 // V21 首次快算采用反复返电。返电同首镀，打磨 5、滚桶 3；已经核定的参数保留原值。
-export function quickPlating({plating,fees}:IeSourceInput,yieldPercent:number|null,defaults?:PlateDefaults):Partial<IeSourceInput>{
+export function quickPlating({plating,fees,processes}:IeSourceInput,yieldPercent:number|null,defaults?:PlateDefaults):Partial<IeSourceInput>{
  if(plating.mode==='net')return {};
+ const group=processes?.plating;
+ if(group?.rows.length&&!group.manual&&!group.excluded)
+  return {plating:{...detailPlating(plating,fees.plating,defaults),yieldPercent}};
  if(yieldPercent===null||plating.mode!=='pending')return {plating:{...plating,yieldPercent}};
  if(defaults&&plating.rework===null&&!plating.plan?.rates)
   return {plating:withPlateDefaults({...plating,yieldPercent},{...defaults,margin:plating.plan?.margin??defaults.margin},fees.plating)};
@@ -56,13 +59,21 @@ export function DeskPlating(props:DeskEditorProps){
  const excluded=!!group?.excluded;
  const manual=saved?!!saved.manual:!group||!!group.manual||fees.plating!==initial.input.fees.plating||
   ieProcessTotal('plating',group.rows)!==fees.plating;
+ const defaults=settings.value?.defaults;
+ function patchDetails(fields:Partial<IeSourceInput>){
+  const next=fields.processes?.plating;
+  if(!next||next.manual||next.excluded||net||next.rows.some(row=>!row.unit?.trim()))return patch(fields);
+  if(p.mode!=='pending'&&p.plan?.model===p.mode)return patch(fields);
+  const first=ieProcessTotal('plating',next.rows);
+  // 一次编辑同时交给原试算和自动保存。首镀由明细汇总，返工只在试算时分摊。
+  patch(first===null?fields:{...fields,plating:detailPlating(p,first,defaults)});
+ }
  function setBasis(value:string){
   const override=manual?fees.plating:group?.override;
   const plating={rows:group?.rows??[],manual:value==='none'?manual:value==='manual',excluded:value==='none',override};
-  patch({processes:{...input.processes,plating},fees:{...fees,plating:value==='manual'&&override!==undefined?override:fees.plating}});
+  patchDetails({processes:{...input.processes,plating},fees:{...fees,plating:value==='manual'&&override!==undefined?override:fees.plating}});
  }
  const margin=p.plan?.margin??sopPlate.margin;
- const defaults=settings.value?.defaults;
  const amount=trial?.amounts.plating,price=ieSourceTargetCny(amount??null,margin);
  const setPlate=(value:Partial<IeSourcePlating>)=>patch({plating:{...p,...value}});
  const field=(k:PlateValue)=><SourceNumber key={k} showLabel label={plateText[k]} value={p[k]} original={initial.input.plating[k]}
@@ -109,6 +120,10 @@ export function DeskPlating(props:DeskEditorProps){
        const mode=event.target.value as IeSourcePlating['mode'];
        if(net&&mode!=='net'&&!window.confirm('当前核定金额已含返工。请改用首镀原价并核实费用，避免重复计价。'))return;
        if(mode==='net'||mode==='pending')return setPlate({mode,plan:{...p.plan,model:mode==='net'?mode:undefined}});
+       if(!manual&&group?.rows.length){
+        const next=detailPlating(p,fees.plating,defaults);
+        return setPlate({...next,mode,plan:{...next.plan,model:mode}});
+       }
        const preset=defaults??sopPlate;
        const next=(net||p.mode==='pending')&&p.rework===null&&!p.plan?.rates?withPlateDefaults(p,{...preset,margin:p.plan?.margin??preset.margin},fees.plating):p;
        setPlate({...next,mode,plan:{...next.plan,model:mode}});
@@ -133,8 +148,11 @@ export function DeskPlating(props:DeskEditorProps){
    </div>
   </details>
   {settings.status}
-  {!excluded&&<DeskProcessGrid key={source.id} editor={props} kind="plating" settings={settings}/>}
-  {!excluded&&!!group?.rows.length&&<PlateRun editor={props} settings={settings} rows={group.rows}/>}
+  {!excluded&&<DeskProcessGrid key={source.id} editor={{...props,patch:patchDetails}} kind="plating" settings={settings}/>}
+  {!excluded&&!!group?.rows.length&&(manual||net?
+   <p className="desk-note">{manual?'当前保留手填金额。切回「按部位明细合计」后跟随明细。':''}
+    {net?'核定净额已含返工。如需按首镀价测算，请在电镀设置中更改返电模型。':''}</p>:
+   <PlateRun editor={props} settings={settings} rows={group.rows}/>)}
   {!excluded&&<details className="card desk-fold">
    <summary><Check size={18}/><b>复核与单独报价</b><span className="hint">核价依据及建议单价</span></summary>
    <div className="sp stack"><h2>核价依据</h2>

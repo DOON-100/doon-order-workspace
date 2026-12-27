@@ -7,7 +7,7 @@ import {hasIeCostPrecision} from '@/lib/ie-quote-calculation';
 import {ieSourceTargetCny} from '@/lib/ie-quote-source-costs';
 import {ieProcessAmount,ieProcessTotal,platingApprovalIssues,type IeProcessRow} from '@/lib/ie-source-process';
 import {actualPlatingSchema,type ActualPlating} from '@/lib/ie-process-settings';
-import {platingSimulation,rateKeys,rateLabels,sopPlate,withPlateDefaults,
+import {detailPlating,platingSimulation,rateKeys,rateLabels,sopPlate,withPlateDefaults,
  type IePlatingPlan,type PlatingRates,type PlateDefaults} from '@/lib/ie-plating-plan';
 import type {IeSourcePlating} from '@/lib/ie-quote-source';
 import type {DeskEditorProps} from './ie-desk-types';
@@ -78,10 +78,6 @@ export function PlateParameters({editor:{input,patch},settings}:Props){
 
 export function PlateRun({editor:{input,patch,trial},settings,rows}:Props&{rows:IeProcessRow[]}){
  const p=input.plating;
- const defaults=settings.value?.defaults??sopPlate;
- const [test,setTest]=useState<{method:PlateDefaults['method'];yieldPercent:number|null}>();
- const method=test?.method??(p.mode==='once'||p.mode==='repeat'?p.mode:defaults.method);
- const rate=test?test.yieldPercent:p.yieldPercent??85;
  const issues:string[]=[],filled:IeProcessRow[]=[];
  let unconfirmed=0;
  rows.forEach((row,index)=>{
@@ -100,36 +96,32 @@ export function PlateRun({editor:{input,patch,trial},settings,rows}:Props&{rows:
   }
  });
  const first=ieProcessTotal('plating',filled),missing=issues.length;
- const preview=p.rework===null&&!p.plan?.rates?withPlateDefaults(p,defaults,first):p;
- const next:IeSourcePlating={...preview,mode:method,yieldPercent:rate,extra:p.extra??0,scrap:p.scrap??0,
-  plan:{...preview.plan,margin:p.plan?.margin??preview.plan?.margin,source:p.plan?.source||'按电镀部位和供应商未税价汇总',model:method,verified:false}};
+ const next=detailPlating(p,first,settings.value?.defaults);
+ const {mode:method,yieldPercent:rate}=next;
+ function edit(mode:PlateDefaults['method'],yieldPercent:number|null){
+  const plating={...next,mode,yieldPercent,plan:{...next.plan,model:mode}};
+  if(input.processes?.plating)return patch({plating});
+  patch({plating,processes:{...input.processes,plating:{rows,manual:false}}});
+ }
  const result=platingSimulation(next,first,input.quantity,method);
  const current=trial?.amounts.plating;
- const pending=method!==p.mode||rate!==p.yieldPercent||current!==result.cost||input.processes?.plating?.manual;
  const guidance=rate==null?'请填写电镀一次合格率。':
   !Number.isFinite(rate)||rate<0||rate>100?'一次合格率应在 0% 至 100% 之间。':
   method==='repeat'&&rate===0?'多次循环返电的合格率须大于 0%。':
   !input.quantity||input.quantity<0||!Number.isSafeInteger(input.quantity)?'请填写正整数的订单数量。':
   missing?'':result.cost===null?'请核对电镀明细合计和返工费用。':
-  pending?'按 '+rate+'% 合格率预览，点击「采用测算成本」后计入本色报价。':'';
- const apply=()=>{
-  if(missing||result.cost===null)return;
-  const previous=input.processes?.plating;
-  patch({plating:next,processes:{...input.processes,plating:{rows,manual:false,excluded:false,
-   override:previous?.manual?input.fees.plating:previous?.override}}});
-  setTest(undefined);
- };
+  p.mode==='pending'?'原报价待核定。修改明细、合格率或返电方式后自动计入。':'';
  return <section className="card sp stack">
-  <div className="wrap"><h2>电镀返电测算</h2><span className="hint">按部位未税价、条件加价率和用量计算。点击采用后才调整本色计价依据。</span></div>
+  <div className="wrap"><h2>电镀返电测算</h2><span className="hint">明细和参数填齐后，电镀成本自动计入本色报价。</span></div>
   <div className="desk-cols two">
-   <Field label="电镀一次合格率 %"><IeCellNumber label="电镀一次合格率" value={rate} onChange={v=>setTest({method,yieldPercent:v===''?null:Number(v)})}/></Field>
-   <Field label="返电方式"><select aria-label="返电方式" value={method} onChange={e=>setTest({method:e.target.value as PlateDefaults['method'],yieldPercent:rate})}>
+   <Field label="电镀一次合格率 %"><IeCellNumber label="电镀一次合格率" value={rate} onChange={v=>edit(method,v===''?null:Number(v))}/></Field>
+   <Field label="返电方式"><select aria-label="返电方式" value={method} onChange={e=>edit(e.target.value as PlateDefaults['method'],rate)}>
     <option value="repeat">多次循环返电，每次合格率相同</option><option value="once">返电一次后 100% 合格</option>
    </select></Field>
   </div>
   {!!missing&&<div className="desk-note warning" role="status">
    <p>还需核对 {missing} 行。{filled.length?'下方仅预估 '+filled.length+' 行。':'补齐明细后自动测算。'}
-    {!!unconfirmed&&<>其中 {unconfirmed} 行未含加价，请填加价率或选择「不加价（0%）」后再采用。</>}</p>
+    {!!unconfirmed&&<>其中 {unconfirmed} 行未含加价，请填加价率或选择「不加价（0%）」。</>}</p>
    <ul className="max-h-36 overflow-auto">{issues.map(issue=><li key={issue}>{issue}</li>)}</ul>
   </div>}
   <div className="desk-stats">
@@ -140,8 +132,7 @@ export function PlateRun({editor:{input,patch,trial},settings,rows}:Props&{rows:
   </div>
   {guidance&&<p className="hint" role="status">{guidance}</p>}
   <div className="wrap"><span className="hint">预计返电 {amount(result.count)} 副次 · 整单 {yuan(result.total)}</span>
-   <span>当前计入　{current==null?'待核定':yuan(current)+' / 副'}</span>
-   <button type="button" className="primary" disabled={!!missing||result.cost===null} onClick={apply}>采用测算成本</button></div>
+   <span aria-live="polite">当前计入　{current==null?'待核定':yuan(current)+' / 副'}</span></div>
  </section>;
 }
 

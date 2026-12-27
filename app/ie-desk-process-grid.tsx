@@ -133,11 +133,13 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   change({rows:[...rows,...items.map(item=>newRow(kind,item))]});
  }
  function choose(items:ProcessOption[]){
+  const history=picker?.mode==='history';
+  const selected=(item:ProcessOption)=>plate&&history&&!item.values.unit?.trim()?
+   {...item.values,unit:defaultPlatingUnit}:item.values;
   if(picker?.row){
    const old=rows.find(r=>r.id===picker.row);
-   const values=items[0].values;
+   const values=selected(items[0]);
    if(!old)return;
-   const history=picker.mode==='history';
    if(plate&&(history||picker.mode==='vendor')&&(old.price!=null||old.vendor||old.finish||old.condition||
     old.name&&(history||values.name&&values.name!==old.name))&&
     !window.confirm('切换至「'+(values.vendor||'未指定供应商')+'」的电镀报价？请重新核对单位和用量。'))return;
@@ -147,7 +149,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     change({rows:rows.map(row=>row.id===old.id?replacement:row)});
    }else update(picker.row,plate&&picker.mode==='vendor'?pickedRate(items[0],old):values);
   }
-  else append(items.map(item=>plate&&picker?.mode==='vendor'?pickedRate(item):item.values));
+  else append(items.map(item=>plate&&picker?.mode==='vendor'?pickedRate(item):selected(item)));
   setPicker(null);
  }
  function reviewRates(){
@@ -194,6 +196,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
     const value=v===''?null:Number(v);
     if(plate&&key==='gross')edit({gross:value,tax:value===null?0:13,price:platingNet(value,13)});
     else if(plate&&key==='price')edit({price:value,tax:0,gross:null});
+    else if(plate&&key==='quantity'&&value!==null&&!row.unit?.trim())edit({quantity:value,unit:defaultPlatingUnit});
     else edit({[key]:value});
    }}/>;
    if(plate&&key==='gross')return <>{numeric}<small>含税 13% 自动折算</small></>;
