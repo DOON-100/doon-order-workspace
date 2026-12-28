@@ -1,6 +1,6 @@
 'use client';
 import {deskNumber} from '@/lib/ie-desk-format';
-import {useCallback,useState} from 'react';
+import {useState} from 'react';
 import {Button} from '@/components/ui/button';
 import {Dialog,DialogContent,DialogTitle,DialogHeader,DialogDescription} from '@/components/ui/dialog';
 import {stages,actions,type FlowAction,type FlowView} from '@/lib/ie-desk-flow';
@@ -12,31 +12,46 @@ import {formatIeAmount} from './ie-manual-cost-cell';
 
 export const flowPath=(id:string)=>'ie-desk-flow?id='+encodeURIComponent(id);
 function reference({id,draftVersion,version,basisKey}:FlowView){return {id,draftVersion,version,basisKey};}
-export function DeskHandoff(props:DeskEditorProps){
- const {detail,tab,go,dirty,saving,currency,refreshSource}=props;
- const [show,setShow]=useState(false),[confirm,setConfirm]=useState<FlowAction|null>(null),[note,setNote]=useState('');
- const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const fail=useCallback((message:string)=>setError(message),[]);
+function useDeskFlow({detail,dirty,auxDirty,editing}:DeskEditorProps){
+ const [denied,setDenied]=useState('');
  const team=getBusinessTeamScope(),id=detail.source.id;
- const {value:v,error:readError,retry}=useSourceRead<FlowView>(flowPath(id)+'&draft='+String(detail.draft?.version??0),team,fail);
- const stale=dirty||props.auxDirty||!!props.editing||!v||v.basisKey!==detail.basisKey||v.draftVersion!==(detail.draft?.version??0);
+ const version=detail.draft?.version??0;
+ const {value,error,retry}=useSourceRead<FlowView>(flowPath(id)+'&draft='+version,team,setDenied);
+ const mismatch=value&&value.id!==id;
+ const v=mismatch?null:value;
+ const stale=dirty||auxDirty||!!editing||!v||v.basisKey!==detail.basisKey||v.draftVersion!==version;
+ return {v,stale,team,id,readError:mismatch?'读取到的报价与当前款色不一致，请重新读取。':denied||error,
+  retry:()=>{setDenied('');retry();}};
+}
+
+export function DeskHandoff(props:DeskEditorProps){
+ const {tab,go,openReview}=props;
+ const {v,stale}=useDeskFlow(props);
+ const status=v&&!stale?stages[v.stage]:'待核价';
+ return <>
+  <div className="between"><small>报价进度</small><b>{status}</b></div>
+  <Button type="button" className="full primary top" onClick={openReview}>
+   {status==='待核价'||status==='已退回'?'核价并转业务评估':'查看交接与审批'}</Button>
+  <button type="button" className="link small" onClick={()=>go(tab==='sales'?'home':'sales')}>{tab==='sales'?'查看核价总览':'查看业务定价'}</button>
+ </>;
+}
+
+export function DeskHandoffDialog({editor,close}:{editor:DeskEditorProps;close:()=>void}){
+ const {detail,saving,currency,refreshSource}=editor;
+ const {v,stale,team,id,readError,retry}=useDeskFlow(editor);
+ const [confirm,setConfirm]=useState<FlowAction|null>(null),[note,setNote]=useState('');
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  async function apply(action:FlowAction){
   if(!v||busy||saving||stale)return;
   setError('');setBusy(true);
   try{
    await request('ie-desk-flow',{action,note,currency:action==='approve'?v.currency:currency,targets:[reference(v)]});
    if(team!==getBusinessTeamScope())return;
-   setConfirm(null);setShow(false);setNote('');refreshSource(id);
+   close();refreshSource(id);
   }catch(e){setError((e as Error).message);}
   finally{setBusy(false);}
  }
- const status=v&&!stale?stages[v.stage]:'待核价';
- return <>
-  <div className="between"><small>报价进度</small><b>{status}</b></div>
-  <Button type="button" className="full primary top" onClick={()=>{setShow(true);setConfirm(null);setError('');retry();}}>
-   {status==='待核价'||status==='已退回'?'核价并转业务评估':'查看交接与审批'}</Button>
-  <button type="button" className="link small" onClick={()=>go(tab==='sales'?'home':'sales')}>{tab==='sales'?'查看核价总览':'查看业务定价'}</button>
-  <Dialog open={show} onOpenChange={open=>{if(!busy)setShow(open);}}>
+ return <Dialog open onOpenChange={open=>{if(!open&&!busy)close();}}>
    <DialogContent className="ie-desk desk-dialog">
     <DialogHeader><DialogTitle>交接与审批 · {detail.source.model} / {detail.source.color}</DialogTitle>
      <DialogDescription>工程核价 → 生产复核 → 业务定价 → 总经理批准。修改报价后须重新核对。</DialogDescription></DialogHeader>
@@ -57,10 +72,10 @@ export function DeskHandoff(props:DeskEditorProps){
      </>}
      {v.history.slice().reverse().map((event,i)=><div key={i}><b>{stages[event.stage]}</b>　{event.author}　{event.time}<div>{event.note}</div></div>)}
     </div>:!readError&&!error&&<p>正在复核报价版本…</p>}
-    {(readError||error)&&<p role="alert">{error||readError}</p>}
+    {readError&&<div role="alert">{readError} <Button type="button" onClick={retry}>重新读取</Button></div>}
+    {error&&<p role="alert">{error}</p>}
    </DialogContent>
-  </Dialog>
- </>;
+  </Dialog>;
 }
 
 export function DeskSalesBatch(props:DeskEditorProps){

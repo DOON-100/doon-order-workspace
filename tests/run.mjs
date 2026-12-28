@@ -258,6 +258,7 @@ execFileSync(process.execPath,['tests/outsourcing-workbook-cases.mjs'],{stdio:'i
 execFileSync(process.execPath,['tests/metal-outsourcing-cases.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/pdf-original-preview.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-source-formula.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/ie-legacy-workbook.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-source-formula-ui.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-offline-confirmation-ui.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-offline-confirmation-imports.mjs'],{stdio:'inherit',windowsHide:true});

@@ -2,6 +2,7 @@ import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
+import {testLegacyImport} from '../../helpers/ie-legacy-import.mjs';
 
 export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawUpdate,files}){
  const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
@@ -704,4 +705,5 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
   assert.deepEqual(rawRecords(),snapshot);
   pass('来源彩图按授权客户、工作组、原件摘要、工作表与版本隔离，清单不泄露存储键，拦截缺图与损坏原件');
  }
+ await testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert,rawUpdate,files,engineer,other,customer:a});
 }

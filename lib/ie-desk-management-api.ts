@@ -85,9 +85,10 @@ function session(req:Request,s:State,m:Member){
   // 此处只接受服务端校验过的版本或其同款副本。回价和取价引用沿用对应版本的凭据。
   await stageDraft(s,m,source,ctx,review,review,signature,undefined,batch);
  }
- return {s,m,batch,customers,current,context,read,reserve,profile,write};
+ return {s,m,batch,customers,current,colors,context,read,reserve,profile,write};
 }
 type Session=ReturnType<typeof session>;
+export {session as ieDeskSession,colorKey as deskColorKey};
 type Checked=Awaited<ReturnType<Session['read']>>;
 async function reviewed({source,ctx}:Checked){
  return ctx.current?(await readSourceDraft(ctx.current)).input:initialSourceReview(source).input;
@@ -135,6 +136,13 @@ function copyExtras(c:Session,from:IeQuoteSource,to:IeQuoteSource,keepArt:boolea
   ...art,id:'ie_art_'+to.id,...binding,originalSourceId:art.originalSourceId??from.id
  });
 }
+// 手工新建和旧表导入都从可编辑的第一版资料和核价草稿开始。
+export async function stageNewQuote(c:Session,source:IeQuoteSource,fields:DeskFields,signature:string,legacy=false){
+ c.batch.records.push(source,audit(c.m,source,null,legacy?'导入旧表报价':'新建报价','报价工作台',
+  legacy?{version:1,sheetIndex:source.sheetIndex}:{version:1}));
+ c.profile(source,fields);
+ await c.write(source,initialSourceReview(source).input,signature);
+}
 async function create(c:Session,op:Extract<Operation,{action:'create'}>,signature:string){
  if(!!op.customerAccountId===!!op.prospectName||op.prospectName&&op.from)
   throw new AppError('请选择一位客户或填写新的临时客户，复制配色时须使用原客户。');
@@ -160,16 +168,16 @@ async function create(c:Session,op:Extract<Operation,{action:'create'}>,signatur
   const fields:DeskFields={model:op.model,color,drawingNo:source.drawingNo,drawingVersion:source.drawingVersion,
    rfq:op.rfq,title:same&&prior?prior.title:'',maker:same&&prior?prior.maker:'',design:same&&prior?prior.design:'',
    description:same&&prior?prior.description:''};
-  c.batch.records.push(source,audit(c.m,source,null,from?'复制报价配色':'新建报价','报价工作台',
-   {version:1,sourceId:from?.id,draftVersion:base?.ctx.current?.version}));
-  c.profile(source,fields);
   if(from&&template){
+   c.batch.records.push(source,audit(c.m,source,null,'复制报价配色','报价工作台',
+    {version:1,sourceId:from.id,draftVersion:base?.ctx.current?.version}));
+   c.profile(source,fields);
    copyExtras(c,from,source,same);
    const input={...template,id:source.id,version:source.version,quantity:source.quantity,priceOverride:null};
    if(!same){delete input.rfq;delete input.business;}
    else if(input.business)input.business={...input.business,customerModel:'',reference:''};
    await c.write(source,input,signature,from);
-  }else await c.write(source,initialSourceReview(source).input,signature);
+  }else await stageNewQuote(c,source,fields,signature);
   ids.push(source.id);
  }
  return {ids};

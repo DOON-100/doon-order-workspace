@@ -6,6 +6,7 @@ import {readableSource,visibleCustomers} from './ie-quote-source-api';
 import {ieSourceSchema} from './ie-quote-source-trial';
 import {sha256Json} from './sha256';
 import {AppError,audit,commit,database,json} from './store';
+import {importLegacyWorkbook} from './ie-legacy-import-api';
 
 const rule='ie-quote-source-import-v1';
 const bodySchema=z.object({
@@ -33,6 +34,7 @@ function normalize(raw:unknown):IeQuoteSource{
 
 export async function importIeQuoteSources(req:Request,s:State,m:Member){
  if(!canConfigureIeQuotes(m)||!canFillIeQuote(s,m))throw new AppError('仅有工程报价配置及填报权限的管理员可接收历史报价。',403);
+ if(/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get('content-type')??''))return importLegacyWorkbook(req,s,m);
  const customers=visibleCustomers(req,s,m);
  const body=bodySchema.safeParse(await req.json().catch(()=>null));
  if(!body.success)throw new AppError('请提供 1 至 100 条规范化报价来源，写入前请先预检。');

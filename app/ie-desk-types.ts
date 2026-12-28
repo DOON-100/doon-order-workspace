@@ -16,6 +16,6 @@ export type DeskEditorProps={
  siblings:IeSourceSummary[];select:(id:string)=>void;library:IeQuoteLibraryRow[];
  newColor:()=>void;copyModel:()=>void;artwork?:string;artworkBox?:number[];description?:string;
  editing:IeSourceInput['units'][number]|null;edit:(value:IeSourceInput['units'][number]|null)=>void;
- preview:()=>void;factory:()=>void;openCatalog:()=>void;
+ preview:()=>void;factory:()=>void;openReview:()=>void;openCatalog:()=>void;
  currency:'CNY'|'USD';setCurrency:(currency:'CNY'|'USD')=>void;
 };

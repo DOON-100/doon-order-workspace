@@ -14,6 +14,7 @@ import type {DeskCustomer,DeskList,DeskSourceDetail} from './ie-desk-management'
 import {visibleProspects} from './ie-desk-customers';
 import {deskSource} from './ie-desk-materials';
 import {ieCostSum} from './ie-quote-calculation';
+import {legacyWorkbookFor,legacyWorkbookResponse} from './ie-legacy-files';
 
 const text=(value:unknown)=>typeof value==='string'?clean(value):'';
 const key=(value:unknown)=>text(value).toUpperCase();
@@ -139,6 +140,7 @@ async function sourceDetail(s:State,m:Member,customers:ReturnType<typeof visible
    materialTotal:material===null||loss===null?null:ieCostSum([material,loss])};
  }
  return response({source,candidates,initial,...review,derived,processes:extras.processes,processCatalog:extras.processCatalog,
+  ...(legacyWorkbookFor(s,source)?{legacyWorkbook:{canDownload:canConfigureIeQuotes(m)}}:{}),
   profile:profileInfo(s,source,artworkFor(s,source)),bomRouting:extras.bom,...(needsReview?{needsReview}:{}),
   inquiryExcluded:excluded,updatedTargets:saved?.updatedTargets.length?saved.updatedTargets:undefined,
   draft:draftInfo(draft),basisKey:context.basisKey} satisfies DeskSourceDetail);
@@ -164,9 +166,11 @@ export function artworkFor(s:State,source:IeQuoteSource){
   if(!linked||linked.customerAccountId!==source.customerAccountId||linked.sourceId!==origin||
      linked.sha256!==row.sha256||linked.fileKey!==row.fileKey)return;
  }
- const artworkBox=Array.isArray(box)&&box.length===6&&box.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=20000)&&
+ const segment=row.importId===undefined?'':typeof row.importId==='string'&&
+  /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(row.importId)?row.importId+'/':null;
+ const artworkBox=segment!==null&&Array.isArray(box)&&box.length===6&&box.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=20000)&&
   box[2]>0&&box[3]>0&&box[4]>0&&box[5]>0&&/^[a-f0-9]{64}$/.test(row.sha256)&&
-  row.fileKey==='ie-quote-artwork/'+origin+'/'+row.sha256+'.png'?box as number[]:undefined;
+  row.fileKey==='ie-quote-artwork/'+origin+'/'+segment+row.sha256+'.png'?box as number[]:undefined;
  return {description:text(row.description),rfq:text(row.rfq),artworkBox,fileKey:row.fileKey,sha256:row.sha256};
 }
 
@@ -185,6 +189,12 @@ async function sourceArtwork(s:State,source:IeQuoteSource){
 export async function ieQuoteSources(req:Request,s:State,m:Member){
  const customers=visibleCustomers(req,s,m),params=new URL(req.url).searchParams;
  if(params.getAll('id').length>1)throw new AppError('每次只能查看一条来源。');
+ if(params.has('legacy')){
+  if(!canConfigureIeQuotes(m))throw new AppError('仅报价配置管理员可下载整本报价原件。',403);
+  if(!params.get('id')||params.getAll('legacy').length!==1||params.get('legacy')!=='1'||params.has('reply')||params.has('artwork'))
+   throw new AppError('请指定一份报价来源下载旧表原件。');
+  return legacyWorkbookResponse(s,await requireSource(customers,params.get('id')));
+ }
  if(params.has('reply')&&(!params.has('id')||params.has('artwork')||params.getAll('reply').length!==1))
   throw new AppError('请指定一份来源的回价原件。');
  if(params.has('id')){

@@ -37,6 +37,7 @@ export type IeSourceSummary = Pick<IeQuoteSource,'id'|'version'|'customerAccount
 };
 export type IeRfqTarget={id:string;version:number;draftVersion:number;basisKey:string};
 export type IeSourceDetail = {
+ legacyWorkbook?:{canDownload:boolean};
  needsReview?:boolean;
  bomRouting?:BomRouting[];
  updatedTargets?:{id:string;draftVersion:number;pendingUnits:number}[];

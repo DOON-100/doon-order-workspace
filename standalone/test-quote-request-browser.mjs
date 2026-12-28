@@ -67,7 +67,10 @@ async function checkWorkbenchEntry(launcher){
  await page.getByRole('alert').filter({hasText:'合成报价读取失败'}).waitFor();
  assert.equal(await page.getByRole('button',{name:'新建工程报价'}).count(),0);
  await page.getByRole('button',{name:'重新核对权限'}).click();
- await page.locator('.ie-desk').getByRole('button',{name:'工程复核',exact:true}).click();
+ const desk=page.locator('.ie-desk');
+ await desk.getByText('当前工作组暂无报价来源',{exact:true}).waitFor();
+ assert(await desk.getByRole('button',{name:'工程复核',exact:true}).isDisabled());
+ await desk.getByRole('button',{name:'查看工程报价',exact:true}).click();
  const tabs=workbench.getByRole('tablist',{name:'报价工作台',exact:true});
  assert.equal(await tabs.getByRole('tab').first().innerText(),'工程复核');
  await workbench.getByText('暂无符合条件的报价',{exact:true}).waitFor();

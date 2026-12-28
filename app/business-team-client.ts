@@ -35,13 +35,16 @@ export function businessTeamFetch(input:RequestInfo|URL,init?:RequestInit,option
  return workspaceFetch(input,{...init,headers},options);
 }
 
-export async function downloadBusinessTeamFile(url:string,fallbackName:string){
- const response=await businessTeamFetch(url,{cache:'no-store'});
+export async function downloadBusinessTeamFile(url:string,fallbackName:string,signal?:AbortSignal){
+ const team=getBusinessTeamScope();
+ const response=await businessTeamFetch(url,{cache:'no-store',signal});
  if(!response.ok){
   const result=await response.json().catch(()=>null) as {error?:string}|null;
   throw Object.assign(new Error(result?.error||'导出失败，请刷新当前范围后重试。'),{status:response.status});
  }
- const objectUrl=URL.createObjectURL(await response.blob()),anchor=document.createElement('a');
+ const blob=await response.blob();
+ if(signal?.aborted||team!==getBusinessTeamScope())return;
+ const objectUrl=URL.createObjectURL(blob),anchor=document.createElement('a');
  let filename=fallbackName;
  const encoded=response.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
  const plain=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/i)?.[1];

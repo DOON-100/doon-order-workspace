@@ -22,7 +22,7 @@ try{
  await post('auth/login',{username:'admin',password:initial});await post('auth/password',{currentPassword:initial,password:'Synthetic-Only-Browser-2026!'});
  await page.goto(origin+'/ie-quotes');
  await page.waitForURL(origin+'/ie-quotes?tab=desk');
- await page.locator('.ie-desk').getByRole('button',{name:'工程复核',exact:true}).click();
+ await page.locator('.ie-desk').getByRole('button',{name:'查看工程报价',exact:true}).click();
  await page.getByRole('tab',{name:'板材整副BOM',exact:true}).click();await page.getByLabel('BOM客户').selectOption('synthetic-customer');await page.getByLabel('BOM款号').fill('SYN-AC-01');await page.getByLabel('BOM图纸版本').fill('A');
  const common=async()=>{for(const [label,value] of [['厚度 mm','4'],['供应商','Synthetic supplier'],['色号','TEST-01'],['ERP物料编码（可待补）','TEST-AC'],['采购板长 mm','1000'],['采购板宽 mm','200'],['总扣长 mm','0'],['总扣宽 mm','0'],['毛坯独立切缝 mm','0'],['原板重量 kg/条','1'],['价格 元/kg','10']])await page.getByLabel(label,{exact:true}).fill(value);};
  await common();await page.getByLabel('零件长 mm',{exact:true}).fill('90');await page.getByLabel('最高 / 最宽 mm',{exact:true}).fill('34');

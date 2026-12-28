@@ -150,7 +150,46 @@ async function exercise(browser){
  await review.locator('.ieq-quote-item[aria-current=true]').filter({hasText:'SYN-REVIEW-2'}).waitFor();
  assert.equal(await review.locator('.ieq-product-tabs button[aria-pressed]').count(),12);
  assert.equal(await review.getByText('导入报价草稿',{exact:true}).count(),0);
+ review.on('pageerror',error=>errors.push(error.message));
+ review.on('request',request=>{
+  const {pathname}=new URL(request.url());
+  if(request.method()!=='GET'&&pathname==='/api/workspace/ie-desk-flow')writes.push(pathname);
+ });
  await button(review,'返回报价工作台').click();
+ const desk=review.locator('.ie-desk');
+ await desk.locator('.desk-product').waitFor();
+ const detailTabs=desk.getByRole('navigation',{name:'报价明细'});
+ const model=desk.locator('.desk-model');
+ const activeModel=await model.inputValue();
+ const active=sources.find(source=>source.model===activeModel);
+ const other=sources.find(source=>source!==active);
+ assert(active&&other);
+ for(const source of [active,other]){
+  if(source===other){
+   await model.fill(source.model);
+   await review.getByRole('option',{name:source.model,exact:true}).click();
+   await button(detailTabs,'按款询价').click();
+  }
+  const currentColor=desk.locator('.desk-colors button[aria-pressed=true]');
+  assert.equal(await currentColor.innerText(),source.color);
+  const [response]=await Promise.all([
+   review.waitForResponse(res=>{
+    const url=new URL(res.url());
+    return res.request().method()==='GET'&&url.pathname==='/api/workspace/ie-desk-flow'&&url.searchParams.get('id')===source.id;
+   }),
+   button(desk,'工程复核').click()
+  ]);
+  assert.equal(response.status(),200);
+  const approval=review.getByRole('dialog',{name:'交接与审批 · '+source.model+' / '+source.color,exact:true});
+  await approval.getByText('请先保存核价草稿。',{exact:true}).waitFor();
+  assert.equal(await review.locator('.ieq-workspace').count(),0);
+  await review.keyboard.press('Escape');
+  await approval.waitFor({state:'hidden'});
+  assert.equal(await model.inputValue(),source.model);
+  assert.equal(await button(detailTabs,source===active?'核价总览':'按款询价').getAttribute('aria-current'),'page');
+ }
+ assert.deepEqual(writes,[]);
+ console.log('PASS 打开历史工程单后返回报价台，右上角工程复核随当前款色读取交接与审批，关闭保留原页签且不提交');
  await button(review,'报价台账').click();
  const ledger=review.getByRole('table',{name:'工程报价原单',exact:true});
  await ledger.waitFor();

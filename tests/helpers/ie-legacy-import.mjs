@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import {legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
+
+export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert,rawUpdate,files,engineer,other,customer}){
+ const action='ie-quote-source-import',list='ie-quote-sources';
+ const pages=[{name:'col.15-07'},{name:'col.18-95'}],bytes=withLegacyPicture(legacyWorkbook({pages}));
+ function upload(data=bytes,previewKey,selected,filename='synthetic.xlsx'){
+  const form=new FormData();
+  form.set('file',new File([data],filename));
+  if(previewKey!==undefined)form.set('previewKey',previewKey);
+  if(selected!==undefined)form.set('sheetIndexes',JSON.stringify(selected));
+  return form;
+ }
+ async function read(action,body){
+  const response=await scoped(action,body);
+  const value=await response.json();
+  assert.equal(response.status,200,JSON.stringify(value));
+  return value;
+ }
+ const before=rawRecords(),fileCount=files.size;
+ for(const actor of [other,engineer])assert.equal((await call(action,upload(),actor)).status,403);
+ const preview=await read(action,upload()),{previewKey,rows}=preview;
+ assert.equal(preview.preview,true);
+ assert.deepEqual(preview.insertedIds,[]);
+ assert.equal(preview.sheetCount,3);
+ assert.deepEqual(rows.map(({sheetIndex,status,model,color,materials,cost,cny,usd})=>
+  [sheetIndex,status,model,color,materials,cost,cny,usd]),[
+  [2,'ready','SYN-OLD','15-07',1,12,15.6,2.4],[3,'ready','SYN-OLD','18-95',1,12,15.6,2.4]
+ ]);
+ assert.equal(rows[0].customerName,customer.customer);
+ assert.deepEqual(rows.map(row=>row.artwork),[true,false]);
+ assert.equal(JSON.stringify(preview).includes('sourceFileKey'),false);
+ const duplicate=upload();
+ duplicate.append('file',new File([bytes],'duplicate.xlsx'));
+ const extra=upload(bytes,previewKey,[2]),duplicateKey=upload(bytes,previewKey,[2]);
+ extra.append('customerAccountId','someone-else');
+ duplicateKey.append('previewKey',previewKey);
+ const mixed=legacyWorkbook({pages:[pages[0],{...pages[1],customerCode:'SYN-SRC-B'}]});
+ for(const form of [duplicate,extra,duplicateKey,upload(new Uint8Array([1,2])),upload(mixed),upload(bytes,previewKey),
+  upload(bytes,undefined,[2]),upload(bytes,previewKey,[]),upload(bytes,previewKey,[2,2]),upload(bytes,previewKey,[2,4]),
+  upload(bytes,previewKey,['2']),upload(bytes,undefined,undefined,'synthetic.xlsm')])
+  assert.equal((await scoped(action,form)).status,400);
+ for(const customerCode of ['NOT-FOUND','SYN-SRC-B','SYN-SRC-C','SYN-SRC-D']){
+  const file=legacyWorkbook({customerCode}),result=await read(action,upload(file));
+  assert.equal(result.rows[0].status,'unmatched');
+  assert.equal(result.rows[0].customerName,'');
+  assert.equal((await scoped(action,upload(file,result.previewKey,[2]))).status,409);
+ }
+ const repeated=legacyWorkbook({pages:[pages[0],{name:'15-07'}]});
+ assert.deepEqual((await read(action,upload(repeated))).rows.map(row=>row.status),['conflict','conflict']);
+ const altered=legacyWorkbook({pages:[pages[0],{...pages[1],cells:{G7:9}}]});
+ assert.equal((await scoped(action,upload(altered,previewKey,[2]))).status,409);
+ assert.equal((await scoped(action,upload(bytes,previewKey,[2],'renamed.xlsx'))).status,409);
+ assert.equal((await scoped(action,upload(bytes,previewKey,[2]),'__ungrouped')).status,409);
+ assert.equal((await call(action,upload(bytes,previewKey,[2]))).status,409);
+ rawUpdate({...customer,version:customer.version+1});
+ assert.equal((await scoped(action,upload(bytes,previewKey,[2]))).status,409);
+ rawUpdate(customer);
+ assert.deepEqual(rawRecords(),before);
+ assert.equal(files.size,fileCount);
+ pass('旧表预览无写入，拒绝无权、跨客户、重码、重复款色、无效选页、换组、客户版本变化及换表确认');
+
+ const first=rows[0].id,second=rows[1].id;
+ const saved=await read(action,upload(bytes,previewKey,[2]));
+ assert.deepEqual(saved.insertedIds,[first]);
+ const snapshot=rawRecords();
+ assert.deepEqual((await read(action,upload(bytes,previewKey,[2]))).insertedIds,[]);
+ assert.deepEqual(rawRecords(),snapshot);
+ assert.equal(files.size,fileCount+2);
+ const additions=snapshot.slice(before.length);
+ assert.deepEqual(additions.map(row=>row.kind).sort(),['ie_quote_source','ie_quote_source_profile',
+  'ie_quote_source_profile_revision','ie_quote_source_draft','ie_quote_source_revision','ie_legacy_workbook',
+  'ie_quote_source_artwork','audit','audit','audit'].sort());
+ const listed=(await read(list)).items;
+ assert.equal(listed.find(row=>row.id===first).draftVersion,1);
+ assert.deepEqual(listed.find(row=>row.id===first).artworkBox,[0,0,1,1,1,1]);
+ assert(!listed.some(row=>row.id===second));
+ const detail=list+'?id='+first,download=detail+'&legacy=1';
+ const picture=await scoped(detail+'&artwork=1');
+ assert.equal(picture.status,200);
+ assert.equal(picture.headers.get('Content-Type'),'image/png');
+ assert.equal((await scoped(detail+'&artwork=1',undefined,'__ungrouped')).status,403);
+ const record=await read(detail);
+ assert.equal(record.draft.version,1);
+ assert.equal(record.profile.version,1);
+ assert.equal(record.source.original.cny,15.6);
+ assert.equal(record.source.materials[0].basePrice,3.5);
+ assert.deepEqual(record.legacyWorkbook,{canDownload:true});
+ assert.deepEqual((await ok(detail,undefined,engineer)).legacyWorkbook,{canDownload:false});
+ const original=await scoped(download);
+ assert.equal(original.status,200);
+ assert.match(original.headers.get('Content-Disposition'),/^attachment/);
+ assert.match(original.headers.get('Cache-Control'),/no-store/);
+ assert.deepEqual(new Uint8Array(await original.arrayBuffer()),bytes);
+ for(const actor of [other,engineer])assert.equal((await call(download,undefined,actor)).status,403);
+ assert.equal((await scoped(download,undefined,'__ungrouped')).status,403);
+ const updated=await read('ie-quote-source-save',{draftVersion:1,basisKey:record.basisKey,
+  input:{...record.input,quantity:725,materialEdits:[{id:record.source.materials[0].id,basePrice:4.2}]}});
+ assert.equal(updated.draft.version,2);
+ const reopened=await read(detail);
+ assert.equal(reopened.input.quantity,725);
+ assert.equal(reopened.input.materialEdits[0].basePrice,4.2);
+ assert.equal(reopened.source.materials[0].basePrice,3.5);
+ assert.deepEqual(reopened.source.original,record.source.original);
+ pass('勾选单页生成工作台资料和核价草稿 V1，编辑保存 V2 可回读，原价及原件不变，整本下载按管理员和工作组授权');
+
+ assert.equal((await scoped(action,upload(bytes,previewKey,[3]))).status,409);
+ const again=await read(action,upload(bytes));
+ assert.deepEqual(again.rows.map(row=>row.status),['existing','ready']);
+ assert.equal(again.rows[0].id,first);
+ assert.equal((await scoped(action,upload(bytes,again.previewKey,[2,3]))).status,409);
+ const key=additions.find(row=>row.kind==='ie_legacy_workbook').sourceFileKey;
+ const stored=files.get(key),corrupt=bytes.slice();
+ corrupt[0]^=1;
+ const prior=rawRecords();
+ files.set(key,corrupt);
+ assert.equal((await scoped(download)).status,409);
+ assert.equal((await scoped(action,upload(bytes,again.previewKey,[3]))).status,409);
+ assert.deepEqual(rawRecords(),prior);
+ files.set(key,stored);
+ const complete=await read(action,upload(bytes,again.previewKey,[3]));
+ assert.deepEqual(complete.insertedIds,[second]);
+ assert.equal(files.size,fileCount+2);
+ assert.equal((await scoped(list+'?id='+second+'&artwork=1')).status,404);
+ assert.deepEqual(new Uint8Array(await (await scoped(list+'?id='+second+'&legacy=1')).arrayBuffer()),bytes);
+ assert.deepEqual((await read(action,upload(bytes,undefined,undefined,'renamed.xlsx'))).rows.map(row=>row.status),
+  ['existing','existing']);
+ const conflict=await read(action,upload(altered));
+ assert.deepEqual(conflict.rows.map(row=>row.status),['conflict','conflict']);
+ assert.equal((await scoped(action,upload(altered,conflict.previewKey,[2]))).status,409);
+ assert.deepEqual(await read(detail),reopened);
+ const partlyExisting=legacyWorkbook({pages:[pages[0],{name:'col.NEW'}]});
+ const partial=await read(action,upload(partlyExisting));
+ assert.deepEqual(partial.rows.map(row=>row.status),['conflict','ready']);
+ const unchanged=rawRecords();
+ assert.equal((await scoped(action,upload(partlyExisting,partial.previewKey,[2,3]))).status,409);
+ assert.deepEqual(rawRecords(),unchanged);
+ for(const prefix of ['','ie_art_','ie_profile_']){
+  const data=legacyWorkbook({model:'SYN-COLLISION-'+prefix});
+  const start=await read(action,upload(data));
+  rawInsert({id:prefix+start.rows[0].id,kind:'synthetic_collision'});
+  assert.equal((await read(action,upload(data))).rows[0].status,'conflict');
+  assert.equal((await scoped(action,upload(data,start.previewKey,[2]))).status,409);
+ }
+ assert.equal(files.size,fileCount+2);
+ pass('同一原件按页带图、补导其他配色和安全重试，拒绝损坏原件、同款色及被其他记录占用的编号');
+}

@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
-import {BookOpen,Calculator,Clock3,Database,FileText,FolderOpen,Infinity as Loops,Layers,Plus,Save} from 'lucide-react';
+import {BookOpen,Calculator,Clock3,Database,FileText,FileUp,FolderOpen,Infinity as Loops,Layers,Plus,Save} from 'lucide-react';
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
@@ -17,6 +17,8 @@ import DeskOverview from './ie-desk-overview';
 import DeskPages from './ie-desk-pages';
 import DeskRegisters from './ie-desk-registers';
 import {DeskDialog,type DeskModal} from './ie-desk-dialog';
+import {DeskHandoffDialog} from './ie-desk-handoff';
+import {LegacyImportDialog,LegacyOriginal} from './ie-legacy-import-dialog';
 import './styles/ie-desk.css';
 
 const nav=[
@@ -124,7 +126,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const history=useSourceRead<{items:IeQuoteLibraryRow[]}>('ie-quote-library',team,reject);
  const [view,setView]=useState<View>('work');
  const [tab,setTab]=useState<DeskTab>('home');
- const [modal,setModal]=useState<DeskModal>();
+ const [modal,setModal]=useState<DeskModal|'review'|'legacy'>();
+ const [imported,setImported]=useState<{id:string;count:number}>();
  const [customer,setCustomer]=useState('');
  const [auto,setAuto]=useState(true);
  const [composing,setComposing]=useState(false);
@@ -147,7 +150,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const change=(next:View,id?:string,nextTab:DeskTab='home')=>{
   if(view===next&&(!id||id===active?.id)){if(id)go(nextTab);return;}
   if(!mayLeave())return;
-  setDirty(false);setAuxDirty(false);setView(next);setTab(nextTab);setModal(undefined);setCurrency(undefined);
+  setDirty(false);setAuxDirty(false);setView(next);setTab(nextTab);setModal(undefined);setCurrency(undefined);setImported(undefined);
   if(id)onSelect(id);
   window.scrollTo(0,0);
  };
@@ -189,7 +192,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
       <button type="button" onClick={reload} disabled={saving} title="重新读取共享数据">{status}</button></div>
      <div className="row tight">
       <button type="button" onClick={()=>tools('library')}>报价库</button>
-      <button type="button" onClick={()=>tools('engineering')}>工程复核</button>
+      <button type="button" disabled={!context||saving} onClick={context?.openReview}
+       title={context?'复核当前报价 · '+context.detail.source.model+' / '+context.detail.source.color:'请先打开一份报价'}>工程复核</button>
       {editor&&<button type="button" disabled={saving||auxDirty||!editor.canSave} onClick={()=>void editor.save()}>保存核价草稿</button>}
       {editor&&<><label className="row"><input type="checkbox" checked={auto} disabled={saving} onChange={e=>setAuto(e.target.checked)}/>自动保存</label>
        <AutoSave editor={editor} enabled={auto&&!saving&&!auxDirty&&!composing&&!modal&&!context?.detail.needsReview&&view==='work'}/></>}
@@ -204,6 +208,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
      </nav>
      <div className="row tight desk-aux">
       <button className="flat" aria-label="数据管理" onClick={()=>setModal('data')}><Database size={17}/><span>数据管理</span></button>
+      {list.value?.canManage&&<button className="flat" aria-label="导入旧报价" title="导入旧报价" disabled={saving}
+       onClick={()=>setModal('legacy')}><FileUp size={17}/><span>导入旧报价</span></button>}
       <button className="primary" onClick={()=>create()} disabled={saving}><Plus size={17}/>新建报价</button>
      </div>
     </div>
@@ -237,6 +243,13 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
        aria-current={tab===k?'page':undefined} onClick={()=>go(k)}>{deskTabs[k]}</button>)}
      </nav>
     </>}
+    {imported&&imported.id===context?.detail.source.id&&<div className="wrap desk-feedback desk-imported" role="status">
+     <span>已导入 {imported.count} 份报价，可继续编辑。</span>
+     <div className="btnrow">
+      <button className="small" onClick={()=>change('list')}>查看报价台账</button>
+      <button className="small flat" onClick={()=>setImported(undefined)}>知道了</button>
+     </div>
+    </div>}
     {editor&&context?.detail.needsReview&&
      <div className="wrap desk-feedback" role="status">当前按更新后的回价与模具规则试算，确认并保存后才会生成新版本。旧版金额可在报价库查看。</div>}
     {editor&&(editor.failure||editor.trialError||!editor.trial||dirty)&&<div className="wrap desk-feedback">
@@ -252,7 +265,12 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
     {history.error&&<ReadFailure message={history.error} retry={history.retry}/>}
     {body}
    </main>
-    {modal&&<DeskDialog modal={modal} close={()=>setModal(undefined)} customers={customers} customer={customer}
+    {modal==='review'&&context&&<DeskHandoffDialog key={context.detail.source.id} editor={context} close={()=>setModal(undefined)}/>}
+    {modal==='legacy'&&list.value?.canManage&&<LegacyImportDialog close={()=>setModal(undefined)} setSaving={setSaving}
+     changed={(editor?.dirty??dirty)||auxDirty||!!editor?.editing} open={(id,count)=>{
+      setImported(count?{id,count}:undefined);refreshSource(id);
+     }}/>}
+    {modal&&modal!=='review'&&modal!=='legacy'&&<DeskDialog modal={modal} close={()=>setModal(undefined)} customers={customers} customer={customer}
      active={view==='work'?active:undefined} editor={editor} context={context} library={library} openTools={tools}
      list={list.value??{items:[]}} refreshSource={refreshSource} saving={saving} setSaving={setSaving}
      changed={(editor?.dirty??dirty)||auxDirty||!!editor?.editing}/>}
@@ -288,11 +306,11 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
     tab,go,siblings,select,library,newColor:()=>setModal('color'),copyModel:()=>setModal('copy'),artwork,artworkBox:active.artworkBox,
     dirty:editor.dirty,saving,auxDirty,setAuxDirty,setBomSaving:setSaving,catalog,saveRfq:editor.saveRfq,openProcessCatalog:()=>tools('catalog'),
     description:active.description,editing:editor.editing,edit:editor.edit,preview:()=>setModal('preview'),
-    factory:()=>setModal('factory'),openCatalog:()=>change('vendor'),
+    factory:()=>setModal('factory'),openReview:()=>setModal('review'),openCatalog:()=>change('vendor'),
     currency:curr??editor.input.business?.currency??editor.input.priceOverride?.currency??s.historyPrice?.currency??'USD',setCurrency};
    return display(<fieldset disabled={saving} aria-busy={saving} className="desk-edit"
     onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} onBlur={()=>setComposing(false)}>
-    {s.basisOnly&&<section className="card sp desk-basis">
+    {detail.legacyWorkbook?tab==='home'&&<LegacyOriginal detail={detail}/>:s.basisOnly&&<section className="card sp desk-basis">
      <div className="wrap">
       <div><small>{s.customerCode}　/　{active.rfq||s.model}</small><h2>{s.model}　{s.color}　{active.description}</h2></div>
       <button className="small" onClick={()=>go('inquiry')}><FolderOpen size={16}/>后补供应商回价</button>

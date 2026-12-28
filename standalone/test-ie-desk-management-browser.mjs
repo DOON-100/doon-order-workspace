@@ -9,6 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {sourceFixture} from '../tests/helpers/ie-quote-source-fixture.mjs';
 import {checkDeskLedgerArchive} from '../tests/helpers/ie-desk-ledger-browser.mjs';
+import {checkLegacyImport} from '../tests/helpers/ie-legacy-import-browser.mjs';
 
 const output=await fs.realpath('test-output');
 const dist=await fs.realpath(process.env.DOON_BUILD_DIR||'test-output/ie-source-build');
@@ -305,6 +306,7 @@ async function exercise(context){
  assert.equal(following.input.plating.rework,22);
  assert.equal(following.trial.amounts.plating,14);
  console.log('PASS 新报价电镀明细按 85% 重复返电自动计入，清空合格率待核定，手填金额保留，切回明细后跟随单价并保存');
+ await checkLegacyImport({page,desk,dialog,button,field,result,active,customer});
  assert.deepEqual(errors,[]);
 }
 let server,browser;

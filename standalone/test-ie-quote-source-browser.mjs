@@ -128,6 +128,11 @@ const field=(scope,name)=>scope.getByLabel(name,{exact:true});
 const table=(scope,name)=>scope.getByRole('table',{name,exact:true});
 const detailDialog=page=>page.getByRole('dialog',{name:'来源核对详情',exact:true});
 const sourceTable=page=>table(page,'报价来源清单');
+async function openEngineeringTools(page){
+ await page.locator('.desk-product').waitFor();
+ await button(page.locator('.ie-desk'),'数据管理').click();
+ await button(page.getByRole('dialog',{name:'数据管理',exact:true}),'工程复核与资料').click();
+}
 const capture=async(page,view)=>{
  await page.evaluate(()=>document.fonts.ready.then(()=>true));
  await page.screenshot({path:path.join(views,view+'.png'),animations:'disabled'});
@@ -702,7 +707,7 @@ async function checkSavedDraft(page,outsider,before,writes){
  pass('缺少客户 ID 时唯一匹配授权主档，明确采用历史人工价后保存，原件和正式报价不变，重复请求幂等。');
 
  await page.reload();
- await button(page.locator('.ie-desk'),'工程复核').click();
+ await openEngineeringTools(page);
  await tab(page,'来源核对').click();
  const row=sourceTable(page).locator('tbody tr').filter({hasText:draftSource.model});
  await row.getByText('草稿 v1',{exact:true}).waitFor();
@@ -1101,7 +1106,7 @@ try{
  await checkDeskTab(page,engineer);
  await page.goto(origin+'/ie-quotes');
  await page.waitForURL(origin+'/ie-quotes?tab=desk');
- await button(page.locator('.ie-desk'),'工程复核').click();
+ await openEngineeringTools(page);
  await tab(page,'来源核对').waitFor();
  assert.equal(await page.getByText('导入报价草稿',{exact:true}).count(),0);
  assert.equal(await page.getByText('新建工程报价',{exact:true}).count(),0);
