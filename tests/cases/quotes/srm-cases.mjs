@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
 
-export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
+export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate,files}){
  const members=rawRecords(),policy=members.find(row=>row.kind==='ie_quote_policy');
  const engineer=members.find(row=>row.id===policy.engineerMemberId);
  const account={
@@ -173,6 +173,8 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  for(const secret of [submit.token,file.id,'测试草稿保密','仅发起人可见的草稿'])assert(!JSON.stringify(rows).includes(secret));
  pass('销售报价按款色和物料保留各轮正式回执，含税折算与零模具费准确，草稿、附件标识与请求令牌不外泄');
 
+ await testDeskFiles({ok,call,pass,rawRecords,rawInsert,files,deny,source,account,engineer,a,b,ask,inbox,bytes});
+
  const seller=member('seller','sales','','internal'),service=member('service','clerk','','internal');
  let access=members.find(row=>row.kind==='customer_quote_access');
  if(!access){
@@ -202,4 +204,77 @@ export async function testSrm({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
  }
  await deny(history,undefined,seller);
  pass('供应商报价历史同时核对内部成本权、客户责任及发布工作组，客服与跨客户不可见，撤权立即生效');
+}
+
+async function testDeskFiles({ok,call,pass,rawRecords,rawInsert,files,deny,source,account,engineer,a,b,ask,inbox,bytes}){
+ const other=sourceFixture(account,{id:'srm-file-other-color',model:source.model,color:'C09'});
+ rawInsert(other);
+ const note='仅限内部查看的附件备注',api='ie-desk-files',publish='ie-srm-publish';
+ async function edit(target,area,uploads=[],remove){
+  const body=new FormData();
+  const {basisKey}=await ok('ie-quote-sources?id='+target.id,undefined,engineer);
+  for(const [key,value] of Object.entries({id:target.id,area,basisKey,note}))body.set(key,value);
+  for(const file of uploads)body.append('file',file);
+  if(remove){body.set('remove',remove.id);body.set('version',String(remove.version));}
+  return (await ok(api,body,engineer)).items;
+ }
+ const png=new File([bytes],'共用图.png',{type:'image/png'});
+ const [foreign]=await edit(other,'art',[png]);
+ const [shared,removed]=await edit(source,'art',[png,new File([bytes],'移除图.png',{type:'image/png'})]);
+ const dwg=new File(['AC1027\0synthetic'],'甲厂专用.dwg');
+ const drawing=(await edit(source,'cad',[dwg])).find(row=>row.filename===dwg.name);
+ await edit(source,removed.area,[],removed);
+ await deny(api+'?id='+source.id+'&file='+drawing.id,undefined,a);
+ const original=rawRecords().find(row=>row.id===drawing.id);
+ const ref=({id,version,digest})=>({id,version,digest});
+ const {staffDraft}=await inbox(),token=crypto.randomUUID();
+ const request=(mine,theirs=[ref(shared)])=>({...ask,token,staffDraftVersion:staffDraft.version,
+  recipients:[{...ask.recipients[0],deskFiles:mine},{...ask.recipients[1],deskFiles:theirs}]});
+ const body=request([ref(shared),ref(drawing)]);
+ const previews=()=>rawRecords().filter(r=>r.kind==='srm_preview').length;
+ const before=previews(),objects=files.size;
+ await deny(publish,body,a);
+ await deny(publish,request([ref(shared),ref(shared)]),engineer,400);
+ for(const invalid of [ref(foreign),ref(removed),{...ref(shared),version:shared.version+1},{...ref(shared),digest:'0'.repeat(64)}]){
+  await deny(publish,request([ref(shared)],[invalid]),engineer,409);
+ }
+ const stored=files.get(original.fileKey);
+ files.set(original.fileKey,new Uint8Array(stored.byteLength));
+ try{await deny(publish,body,engineer,409);}
+ finally{files.set(original.fileKey,stored);}
+ assert.equal(previews(),before);
+ assert.deepEqual((await inbox()).staffDraft,staffDraft);
+ pass('SRM 本单附件拒绝越权、跨配色、重复、已移除及版本或摘要异常的文件，失败不留预览记录或改写草稿');
+
+ const sent=await ok(publish,body,engineer);
+ assert.equal(files.size,objects);
+ assert.equal(previews(),before+2);
+ const received=async user=>(await ok('srm-data',undefined,user)).invitations.find(inv=>inv.rfqNo===sent.rfqNo);
+ const first=await received(a),second=await received(b);
+ assert.deepEqual(first.files.map(f=>f.name),[png.name,dwg.name]);
+ assert.deepEqual(second.files,[first.files[0]]);
+ assert.deepEqual(sent.invitations.map(inv=>inv.files),[first.files,second.files]);
+ assert.equal(first.items[1].files[0].id,ask.recipients[0].lines[1].fileIds[0]);
+ for(const mark of [shared.id,drawing.id,drawing.digest,original.fileKey,note,removed.filename,'deskFiles']){
+  assert(!JSON.stringify([first,second]).includes(mark),mark);
+ }
+ const alias=first.files[1].id;
+ assert(!JSON.stringify(second).includes(alias));
+ const read=(inv,id)=>'srm-file?id='+inv.id+'&fileId='+id;
+ await deny(read(first,drawing.id),undefined,a);
+ await deny(read(first,alias),undefined,b);
+ await deny(read(second,alias),undefined,b);
+ assert.deepEqual(Buffer.from(await (await call(read(second,second.files[0].id),undefined,b)).arrayBuffer()),bytes);
+ await edit(source,drawing.area,[],drawing);
+ assert.deepEqual(await ok(publish,body,engineer),sent);
+ assert.equal(previews(),before+2);
+ const external=await call(read(first,alias),undefined,a);
+ assert.match(external.headers.get('Content-Disposition'),/^attachment/);
+ assert.deepEqual(await external.arrayBuffer(),await dwg.arrayBuffer());
+ const internal=await call('ie-srm-file?sourceId='+source.id+'&fileId='+alias,undefined,engineer);
+ assert.deepEqual(await internal.arrayBuffer(),await dwg.arrayBuffer());
+ const reused={...ask,token:crypto.randomUUID(),staffDraftVersion:(await inbox()).staffDraft.version,
+  recipients:[ask.recipients[0],{...ask.recipients[1],lines:[{materialId:'m1',fileIds:[alias]}]}]};
+ await deny(publish,reused,engineer,403);
+ pass('SRM 同一原件按企业授权且兼容旧行附件，外部隐藏内部标识和备注，移除关联后仍可读取已发快照，禁止跨企业复用');
 }

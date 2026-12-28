@@ -18,6 +18,8 @@ import {formatIeAmount} from './ie-manual-cost-cell';
 import {pageSize,useSourcePage} from './ie-quote-source-shared';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory,type SupplierChoice} from './ie-desk-rfq-suppliers';
 import {RfqDownload} from './ie-desk-rfq-download';
+import {loadRfqPackages,type RfqFileSelection} from './ie-rfq-package';
+import {rfqPackageDownload} from '@/lib/ie-source-rfq-export';
 import {IeSrmReplies,useSrmReplies} from './ie-srm-replies';
 import {compareRfqReplies,type RfqComparisonView} from '@/lib/ie-srm-comparison';
 import './styles/ie-desk-rfq.css';
@@ -139,7 +141,6 @@ function DeskRfqView(props:Props){
  const disabled=busy||saving;
  const directory=useSupplierDirectory();
  const vendors=useMemo(()=>supplierChoices(props.catalog,sheets,directory.value??undefined),[props.catalog,sheets,directory.value]);
- const downloading=useRef(false);
  function openSrm(mode:'publish'|'inbox',receiptNo?:string){
   if(props.auxDirty||props.editing||(mode==='publish'&&(props.dirty||props.detail.needsReview||!props.detail.basisKey))){
    setNotice('请先确认当前编辑并保存本款核价，再打开 SRM。');return;
@@ -219,20 +220,28 @@ function DeskRfqView(props:Props){
   catch(error){pop({error:message(error)});return;}
   pop({download:true,vendor:vendor?.vendor});
  }
- function download(names:string[]){
-  if(disabled||downloading.current)return;
-  downloading.current=true;
-  void run(async active=>{
-   const {bytes,filename}=await rfqDownload(source,input,selected,rfqDate(),props.detail.inquiryExcluded,names);
+ function saveDownload({bytes,filename}:{bytes:Uint8Array;filename:string},notice:string){
+  const type=filename.endsWith('.zip')?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const blob=new Blob([new Uint8Array(bytes)],{type});
+  const url=URL.createObjectURL(blob),anchor=document.createElement('a');
+  anchor.href=url;anchor.download=filename;anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+  close();setNotice(notice);
+ }
+ async function download(names:string[],attachments:RfqFileSelection[],signal:AbortSignal){
+  if(disabled)return;
+  const team=getBusinessTeamScope();
+  const active=()=>mounted.current&&team===getBusinessTeamScope()&&!signal.aborted;
+  setBusy(true);setNotice('');
+  try{
+   const packs=attachments.length?await loadRfqPackages(source.id,attachments,signal):null;
    if(!active())return;
-   const type=names.length>1?'application/zip':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-   const blob=new Blob([new Uint8Array(bytes)],{type});
-   const url=URL.createObjectURL(blob),anchor=document.createElement('a');
-   anchor.href=url;anchor.download=filename;anchor.click();
-   setTimeout(()=>URL.revokeObjectURL(url),30000);
-   close();
-   setNotice((names.length?'已生成 '+names.length+' 家供应商的询价单':'已生成通用询价单')+'，每份含 '+selected.length+' 项配件。');
-  }).finally(()=>{downloading.current=false;});
+   const args=[source,input,selected,rfqDate(),props.detail.inquiryExcluded] as const;
+   const file=packs?await rfqPackageDownload(...args,packs):await rfqDownload(...args,names);
+   if(!active())return;
+   saveDownload(file,packs?(packs.length>1?'已生成 '+packs.length+' 份资料包。请解压总包，只发送各家对应的 ZIP。':'已生成询价单和附件 ZIP，尚未发送。'):
+    (names.length?'已生成 '+names.length+' 家供应商的询价单':'已生成通用询价单')+'，每份含 '+selected.length+' 项配件。');
+  }finally{if(mounted.current)setBusy(false);}
  }
  function exportMatrix(){
   void run(async active=>{
@@ -255,7 +264,7 @@ function DeskRfqView(props:Props){
    <div className="wrap">
     <div><small className="green">{source.customerCode}　/　{source.model} · {source.color}</small><h2>按款询价</h2>
      <p className="muted">仅询外购配件。板料由 IE 单独核算，客供、委外、自制及半成品不参与比价。</p>
-     <p className="hint">在线询价可发布给已开通报价的企业。线下询价可从中台选供应商，或下载通用表自行填写供应商名称。</p></div>
+     <p className="hint">在线询价可发布给已开通报价的企业。线下可下载通用询价单，或勾选本单附件，按供应商打包下载。</p></div>
     <div className="btnrow">
      <button type="button" onClick={()=>pop({suppliers:true})}><BookOpen size={16}/>供应商清单</button>
      <button type="button" disabled={disabled} onClick={props.openLists}><Settings size={16}/>IE 清单管理</button>
@@ -335,7 +344,8 @@ function DeskRfqView(props:Props){
      </div>
     </>}
     {popup&&'suppliers' in popup&&<DeskSupplierDirectory directory={directory} options={vendors} pick={prepareDownload} label="预填询价单"/>}
-    {popup&&'download' in popup&&<RfqDownload model={source.model} count={selected.length} directory={directory} options={vendors}
+    {popup&&'download' in popup&&<RfqDownload key={props.detail.basisKey+':'+source.version} detail={props.detail}
+     count={selected.length} directory={directory} options={vendors}
      initial={popup.vendor} disabled={disabled} busy={busy} download={download} close={()=>close()}/>}
    </DialogContent>
   </Dialog>

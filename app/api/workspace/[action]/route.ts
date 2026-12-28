@@ -480,7 +480,7 @@ export async function POST(req:Request,ctx:Context){try{
  sameOrigin(req);const {action}=await ctx.params;
  if(srmWrites.has(action)){
   const scope=action.startsWith('srm-')?'external':'internal';
-  const s=indexReadState(await snapshot(srmKinds(scope,deskDirectoryReadKinds(req))));
+  const s=indexReadState(await snapshot(srmKinds(scope,deskDirectoryReadKinds(req),action)));
   const m=await actor(s,scope);
   return await srmPost(action,req,s,scope==='internal'?requireIeDesk(s,m):m);
  }

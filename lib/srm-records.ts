@@ -64,7 +64,7 @@ export function externalInvitation(p:PublicationRecord,invitation:InvitationSnap
  return {
   ...publicTerms(p),rfqNo:p.rfqNo,version:p.version,publishedAt:p.publishedAt,id:invitation.id,
   status:quote?.receipt?'submitted':Date.now()>=Date.parse(p.deadline)?'expired':quote?'draft':'pending',
-  items,prices,quoteVersion:quote?.version??0,savedAt:quote?.savedAt??null,receipt:quote?.receipt??null
+  items,files:invitation.files,prices,quoteVersion:quote?.version??0,savedAt:quote?.savedAt??null,receipt:quote?.receipt??null
  };
 }
 
@@ -73,9 +73,9 @@ export function staffPublication(s:State,p:PublicationRecord):SrmPublication{
   ...publicTerms(p),id:p.id,rfqNo:p.rfqNo,version:p.version,publishedAt:p.publishedAt,
   sourceVersion:p.sourceVersion,draftVersion:p.draftVersion,
   invitations:p.invitations.map(entry=>{
-   const {supplierId,supplierCode,company,items}=entry;
+   const {supplierId,supplierCode,company,items,files}=entry;
    const quote=quoteFor(s,entry);
-   return {supplierId,supplierCode,company,items,receipt:quote?.receipt??null,prices:quote?.receipt?quote.prices:[]};
+   return {supplierId,supplierCode,company,items,files,receipt:quote?.receipt??null,prices:quote?.receipt?quote.prices:[]};
   })
  };
 }

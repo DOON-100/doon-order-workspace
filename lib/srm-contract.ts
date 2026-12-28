@@ -11,7 +11,7 @@ export type SrmTerms={
 };
 export type SrmReceipt={receiptNo:string;submittedAt:string;submittedBy:string};
 export type SrmInvitation=SrmTerms&{
- id:string;rfqNo:string;version:number;publishedAt:string;items:SrmLine[];
+ id:string;rfqNo:string;version:number;publishedAt:string;items:SrmLine[];files?:SrmFile[];
  status:'pending'|'draft'|'submitted'|'expired';quoteVersion:number;prices:SrmPrice[];
  savedAt:string|null;receipt:SrmReceipt|null;
 };
@@ -22,14 +22,15 @@ export type SrmQuoteInput={id:string;version:number;quoteVersion:number;prices:S
 export type SrmPublishLine={
  materialId:string;name:string;spec:string;unit:string;qty:number;requirement:string;
 };
-export type SrmRecipient={supplierId:string;lines:{materialId:string;fileIds:string[]}[]};
+export type SrmDeskFileRef={id:string;version:number;digest:string};
+export type SrmRecipient={supplierId:string;lines:{materialId:string;fileIds:string[]}[];deskFiles?:SrmDeskFileRef[]};
 export type SrmPublishInput=SrmTerms&{
  sourceId:string;sourceVersion:number;draftVersion:number;basisKey:string;token:string;
  items:SrmPublishLine[];recipients:SrmRecipient[];staffDraftVersion:number;
 };
 export type SrmStaffDraftInput={sourceId:string;version:number;draft:unknown|null};
 export type SrmStaffInvitation={
- supplierId:string;supplierCode:string;company:string;items:(SrmLine&{materialId:string})[];
+ supplierId:string;supplierCode:string;company:string;items:(SrmLine&{materialId:string})[];files?:SrmFile[];
  receipt:SrmReceipt|null;prices:SrmPrice[];
 };
 export type SrmPublication=SrmTerms&{

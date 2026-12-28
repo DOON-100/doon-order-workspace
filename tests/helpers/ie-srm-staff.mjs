@@ -52,6 +52,15 @@ export async function testIeSrmStaff({source,input,basisKey,rfqMaterials,pass}){
  pass('SRM 草稿空名称和无效数量定位到具体行，删除空白行后回载和发布均只保留其余物料及原有授权');
 
  const complete={...loaded,items:[loaded.items[0],{...named,qty:'25'}]};
+ const common={id:'desk-common',version:2,digest:'a'.repeat(64)};
+ const selectedFiles=[[common,{id:'desk-part',version:1,digest:'b'.repeat(64)}],[common]];
+ const withFiles=reopen({...complete,recipients:complete.recipients.map((r,i)=>({...r,deskFiles:selectedFiles[i]}))});
+ const revised=removeSrmItem(withFiles,'m1');
+ assert.deepEqual(revised.recipients.map(r=>r.deskFiles),selectedFiles);
+ const send=publishPayload(reopen(revised),suppliers,source.id,1,'token');
+ assert.deepEqual(send.recipients.map(r=>r.deskFiles),selectedFiles);
+ assert.deepEqual(send.recipients.map(r=>r.lines[0].fileIds),[['extra-file'],['extra-file']]);
+ pass('SRM 本单附件随企业保存和回载，删除物料只撤销该行旧附件，发布时保留共用和单独勾选的文件');
  const original=structuredClone(complete);
  const split={...complete,recipients:distribute(first,complete.recipients,'sup-2',false)};
  const unassigned=removeSrmItem(split,'extra');
@@ -70,6 +79,35 @@ export async function testIeSrmStaff({source,input,basisKey,rfqMaterials,pass}){
  assert.deepEqual(complete,original);
  assert.deepEqual({source,input,materials,loaded,saved},before);
  pass('SRM 删除有效行时同步撤销各企业对应图纸授权，保留勾选企业，空单不能分发，不改原草稿和 BOM');
+
+ const part={...complete.items[1],name:'合成配件'};
+ const standard={...named,materialId:'standard',qty:'100',files:[{...first.files[0],id:'standard-file',name:'合成标准件.pdf'}]};
+ const selective={...split,items:[first,standard,part],recipients:distribute(part,split.recipients,'sup-1',false)};
+ const expected=[draft.recipients[0],{supplierId:'sup-2',lines:[{materialId:'extra',fileIds:['extra-file']}]}];
+ assert.deepEqual(selective.recipients,expected);
+ const reselected=distribute(part,selective.recipients,'sup-1',true);
+ assert.deepEqual(reselected[0].lines,[...expected[0].lines,{materialId:'extra',fileIds:[]}]);
+ assert.deepEqual(reselected[1],expected[1]);
+ const restored=reopen(selective);
+ assert.deepEqual(restored,selective);
+ const publish=sheet=>publishPayload(sheet,suppliers,source.id,1,'token');
+ const single=publish({...restored,recipients:[restored.recipients[0]]});
+ assert.deepEqual(single.items,requested.items);
+ assert.deepEqual(single.recipients,[expected[0]]);
+ const result=publish(restored);
+ assert.deepEqual(result.items,checkedItems({...complete,items:[first,part]}).items);
+ assert.deepEqual(result.recipients,expected);
+ assert.deepEqual(restored,selective);
+ assert.deepEqual(complete,original);
+ assert.deepEqual({source,input,materials,loaded,saved},before);
+ pass('SRM 同款按企业分别发出指定配件，未分配的标准件和图纸只留在草稿，重新勾选不恢复附件授权');
+
+ assert.throws(()=>publish({...selective,recipients:[]}),/选择.*企业/);
+ for(const line of [{materialId:'missing',fileIds:[]},{materialId:'m1',fileIds:['standard-file']}]){
+  const invalid={...selective,recipients:[{supplierId:'sup-1',lines:[line]},expected[1]]};
+  assert.throws(()=>publish(invalid),/物料或图纸已变化/);
+ }
+ pass('SRM 部分外发仍须选择企业，拒绝不存在的物料及跨行图纸授权');
 
  const blank={materialId:'blank',unit:'粒',name:'',spec:'',qty:'',requirement:'',files:[]};
  const spaces={...blank,materialId:'spaces',name:'　',spec:' ',qty:'  ',requirement:'\t'};

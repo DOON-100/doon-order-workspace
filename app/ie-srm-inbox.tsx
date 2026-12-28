@@ -16,6 +16,7 @@ function status(p:SrmPublication,inv:SrmStaffInvitation){
 function Receipt({view,p,inv}:{view:ReceiptView;p:SrmPublication;inv:SrmStaffInvitation}){
  const prices=new Map(inv.prices.map(row=>[row.id,row]));
  const {receipt}=inv;
+ const rowFiles=inv.items.some(item=>item.files.length>0);
  return <section className="ie-srm-company">
   <div className="wrap">
    <h3>{inv.company}　<span className="tag">{status(p,inv)}</span></h3>
@@ -23,15 +24,20 @@ function Receipt({view,p,inv}:{view:ReceiptView;p:SrmPublication;inv:SrmStaffInv
   <p>{p.rfqNo} · {p.title} · V{p.version}　来源 BOM {p.sourceVersion} · 核价 {p.draftVersion}</p>
   <p className="hint">人民币 · {p.tax===13?'含税 13%':'未税'}　运费承担 {p.freight}　交期起算点 {p.leadStart}　{dateTime(p.deadline)} 截止</p>
   {p.note&&<p>{p.note}</p>}
+  {!!inv.files?.length&&<div className="btnrow" role="group" aria-label={inv.company+' 本次询价附件'}>
+   <strong>本次询价附件 · {inv.files.length} 份</strong>
+   {inv.files.map(file=><Button type="button" key={file.id} className="small link max-w-full whitespace-normal wrap-anywhere"
+    onClick={()=>view.preview(file)}>{srmFileLabel(file.name)}</Button>)}
+  </div>}
   {receipt?<p className="desk-note">{receipt.receiptNo}　{receipt.submittedBy}　{dateTime(receipt.submittedAt)} 正式提交</p>:
    <p className="hint">尚未收到正式回执，仅列出已发布内容。</p>}
-  <IeSrmTable label="受邀物料与正式回价" records={inv.items}
-   headings={['物料','规格','需求量','单位','加工要求','图纸','单价','模具费','起订量','交期（天）','报价备注']}
+  <IeSrmTable key={p.id+':'+inv.supplierId} label="受邀物料与正式回价" records={inv.items}
+   headings={['物料','规格','需求量','单位','加工要求',...(rowFiles?['图纸']:[]),'单价','模具费','起订量','交期（天）','报价备注']}
    row={item=>{
     const price=prices.get(item.id),values=[item.name,item.spec,item.qty,item.unit,item.requirement];
     const quoted=[price?.unitPrice,price?.moldFee,price?.moq,price?.leadDays,price?.note];
-    return {key:item.id,values:[...values,item.files.map(f=>f.name).join(' '),...quoted],
-     cells:[...values,item.files.map(file=><Button type="button" key={file.id} className="small link" onClick={()=>view.preview(file)}>{srmFileLabel(file.name)}</Button>),
+    return {key:item.id,values:[...values,...(rowFiles?[item.files.map(f=>f.name).join(' ')]:[]),...quoted],
+     cells:[...values,...(rowFiles?[item.files.map(file=><Button type="button" key={file.id} className="small link" onClick={()=>view.preview(file)}>{srmFileLabel(file.name)}</Button>)]:[]),
       ...quoted.map(value=>value??'—')]};
    }}/>
  </section>;

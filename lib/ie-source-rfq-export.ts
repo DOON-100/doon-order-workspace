@@ -167,12 +167,20 @@ async function brandLogo(){
 
 // 给日期、重名序号和后缀留出空间，解压到限制 255 字节的文件系统时仍可用。
 function fileLabel(value:string,limit:number){
- const label=Array.from(value.replace(/[\\/:*?"<>|\u0000-\u001f\u007f]/g,'_')).slice(0,limit).join('').trim().replace(/^[. ]+|[. ]+$/g,'');
+ const label=Array.from(value.normalize('NFKC').replace(/[\\/:*?"<>|\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,'_'))
+  .slice(0,limit).join('').trim().replace(/^[. ]+|[. ]+$/g,'');
  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(label)?'_'+label:label;
 }
 
-export async function rfqDownload(source:IeQuoteSource,input:IeSourceInput,selected:readonly string[],date:string,
- excluded:readonly string[]|undefined,vendors:readonly string[],logo?:Uint8Array){
+function uniqueName(used:Set<string>,stem:string,ext:string){
+ let name=stem+ext,n=1;
+ while(used.has(rfqKey(name)))name=stem+'_'+(++n)+ext;
+ used.add(rfqKey(name));
+ return name;
+}
+
+function exportScope(source:IeQuoteSource,input:IeSourceInput,selected:readonly string[],date:string,
+ excluded:readonly string[]|undefined,vendors:readonly string[]){
  const all=rfqMaterials(source,input,excluded),materials=rfqSelection(all,selected);
  const match=rfqMatcher(all);
  const ambiguous=materials.find(m=>match(m).length!==1);
@@ -184,9 +192,15 @@ export async function rfqDownload(source:IeQuoteSource,input:IeSourceInput,selec
   if(!key||raw.trim().length>240)throw Error('请核对所选供应商名称。');
   if(!names.has(key))names.set(key,raw.trim());
  }
- const make=template(source,input,materials,date,logo??await brandLogo());
  const base=(fileLabel(source.model,22)||'款号')+'_配件询价单';
  const filename=(vendor:string)=>[base,fileLabel(vendor,30),date].filter(Boolean).join('_');
+ return {materials,names,base,filename};
+}
+
+export async function rfqDownload(source:IeQuoteSource,input:IeSourceInput,selected:readonly string[],date:string,
+ excluded:readonly string[]|undefined,vendors:readonly string[],logo?:Uint8Array){
+ const {materials,names,base,filename}=exportScope(source,input,selected,date,excluded,vendors);
+ const make=template(source,input,materials,date,logo??await brandLogo());
  if(names.size<=1){
   const vendor=names.values().next().value??'';
   return {bytes:make(vendor),filename:filename(vendor)+'.xlsx'};
@@ -194,15 +208,55 @@ export async function rfqDownload(source:IeQuoteSource,input:IeSourceInput,selec
  const files:Zippable={},used=new Set<string>();
  let lastYield=Date.now();
  for(const name of names.values()){
-  const stem=filename(name);
-  let label=stem,n=1;
-  while(used.has(rfqKey(label)))label=stem+'_'+(++n);
-  used.add(rfqKey(label));
-  files[label+'.xlsx']=make(name);
+  files[uniqueName(used,filename(name),'.xlsx')]=make(name);
   if(Date.now()-lastYield>40){
    await new Promise(resolve=>setTimeout(resolve,0));
    lastYield=Date.now();
   }
  }
  return {bytes:zipSync(files,{level:0}),filename:base+'_'+names.size+'家_'+date+'.zip'};
+}
+
+export type RfqPack={vendor:string;files:{name:string;bytes:Uint8Array}[]};
+
+function checkPackageSize(bytes:number){
+ if(bytes>128*1024*1024)throw Error('询价资料包总计超过 128 MB，请减少附件或分批下载。');
+}
+
+export async function rfqPackageDownload(source:IeQuoteSource,input:IeSourceInput,selected:readonly string[],date:string,
+ excluded:readonly string[]|undefined,packs:readonly RfqPack[],logo?:Uint8Array){
+ if(!packs.length||packs.length>64)throw Error('每次可打包 1 至 64 份询价资料。');
+ const generic=packs.length===1&&!packs[0].vendor.trim();
+ const {materials,names,base,filename}=exportScope(source,input,selected,date,excluded,generic?[]:packs.map(p=>p.vendor));
+ if(!generic&&names.size!==packs.length)throw Error('同一供应商不能重复打包。');
+ let total=0;
+ const plans=packs.map(({vendor,files})=>{
+  if(files.length>=65535)throw Error('单个 ZIP 附件数量过多，请分批下载。');
+  const entries:Zippable={},used=new Set<string>();
+  for(const file of files){
+   const ext=file.name.match(/\.(?:pdf|jpe?g|png|webp|dxf|dwg)$/i)?.[0];
+   if(!ext||!file.bytes.length)throw Error('附件为空或格式不支持，请重新核对。');
+   total+=file.bytes.length;
+   checkPackageSize(total);
+   const stem=fileLabel(file.name.slice(0,-ext.length),48)||'附件';
+   entries['附件/'+uniqueName(used,stem,ext)]=file.bytes;
+  }
+  return {vendor:vendor.trim(),entries};
+ });
+ const make=template(source,input,materials,date,logo??await brandLogo());
+ const bundles:Zippable={},used=new Set<string>();
+ let size=0;
+ for(const {vendor,entries} of plans){
+  const stem=filename(vendor);
+  entries[stem+'.xlsx']=make(vendor);
+  const bytes=zipSync(entries,{level:0});
+  size+=bytes.length;
+  checkPackageSize(size);
+  if(packs.length===1)return {bytes,filename:stem+'.zip'};
+  bundles[uniqueName(used,stem,'.zip')]=bytes;
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ const bytes=zipSync(bundles,{level:0});
+ checkPackageSize(bytes.length);
+ return {bytes,filename:base+'及附件_'+packs.length+'家_'+date+'.zip'};
 }

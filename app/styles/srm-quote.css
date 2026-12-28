@@ -49,6 +49,7 @@
   padding: 10px;
 }
 .srm-files button:hover {border-color: var(--brand); background: var(--brand-50)}
+.srm-files button span {white-space: normal; overflow-wrap: anywhere}
 .srm-files button svg {background: var(--info-bg); color: var(--brand); border-radius: var(--r-sm); width: 40px; height: 44px; padding: 8px}
 .srm-files button small {display: block; margin-top: 4px; color: var(--text-2)}
 .srm-edit-info, .srm-edit-tools {padding: 10px 18px; margin: 0; justify-content: flex-start}

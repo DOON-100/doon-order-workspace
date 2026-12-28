@@ -4,19 +4,22 @@ import {sourceDraftContext,readSourceDraft,sourceFormula} from './ie-quote-sourc
 import {initialSourceReview} from './ie-quote-source-trial';
 import {inquiryExcluded,readSourceExtras} from './ie-quote-source-extras';
 import type {IeQuoteSource} from './ie-quote-source';
+import {filesFor} from './ie-desk-files-api';
 import {rfqMaterials} from './ie-source-rfq';
 import {sha256Json} from './sha256';
 import {AppError,audit,commit,json} from './store';
-import {validatePreview} from './srm-file-api';
+import {deskPreview,publicFile,validatePreview,type FileRecord} from './srm-file-api';
 import type {SrmFile,SrmPublishInput,SrmStaffData,SrmStaffDraftInput} from './srm-contract';
 import {publications,publicTerms,quoteSuppliers,sameScope,staffPublication,type PublicationRecord,type SourceScope} from './srm-records';
 
 const id=z.string().min(1).max(160);
 const version=z.number().int().nonnegative().safe();
+const digest=z.string().regex(/^[a-f0-9]{64}$/);
+const fileLimit=100;
 const required=(limit:number)=>z.string().trim().min(1).max(limit);
 const publishInput=z.object({
  sourceId:id,sourceVersion:version,draftVersion:version,staffDraftVersion:version,
- basisKey:z.string().regex(/^[a-f0-9]{64}$/),token:z.string().uuid(),
+ basisKey:digest,token:z.string().uuid(),
  title:required(120),deadline:z.string().datetime({offset:true}),tax:z.union([z.literal(0),z.literal(13)]),
  freight:required(150),leadStart:required(150),note:z.string().trim().max(1000),
  items:z.array(z.object({
@@ -27,7 +30,8 @@ const publishInput=z.object({
  recipients:z.array(z.object({
   supplierId:id,lines:z.array(z.object({
    materialId:id,fileIds:z.array(id).max(20)
-  }).strict()).min(1).max(1000)
+  }).strict()).min(1).max(1000),
+  deskFiles:z.array(z.object({id,version,digest}).strict()).max(fileLimit).optional()
  }).strict()).min(1).max(64)
 }).strict();
 
@@ -89,6 +93,11 @@ async function freezeInvitations(s:State,m:Member,scope:SourceScope,source:IeQuo
  const {selected,revisionId}=await verifyMaterials(s,m,source,scope,input);
  const suppliers=quoteSuppliers(s);
  const assigned=new Set<string>(),seen=new Set<string>(),previews=new Map<string,SrmFile>();
+ const originals=new Map(filesFor(s,source).map(item=>[item.id,item]));
+ const links=new Map<string,FileRecord>();
+ function checkLimit(){
+  if(previews.size+links.size>=fileLimit)throw new AppError('单次询价最多支持 100 份附件。');
+ }
  const invitations:PublicationRecord['invitations']=[];
  for(const recipient of input.recipients){
   const supplier=suppliers.get(recipient.supplierId);
@@ -106,7 +115,7 @@ async function freezeInvitations(s:State,m:Member,scope:SourceScope,source:IeQuo
    for(const fileId of row.fileIds){
     let file=previews.get(fileId);
     if(!file){
-     if(previews.size>=100)throw new AppError('单次询价最多支持 100 个预览件。');
+     checkLimit();
      file=await validatePreview(s,m,scope,source.version,fileId);
      previews.set(fileId,file);
     }
@@ -114,13 +123,28 @@ async function freezeInvitations(s:State,m:Member,scope:SourceScope,source:IeQuo
    }
    items.push({...item,id:newId('srm_line'),lineNo:items.length+1,files});
   }
+  const files:SrmFile[]=[],references=new Set<string>();
+  for(const ref of recipient.deskFiles??[]){
+   if(references.has(ref.id))throw new AppError('同一企业不能重复分发本单附件。');
+   references.add(ref.id);
+   const item=originals.get(ref.id);
+   if(!item||item.version!==ref.version||item.digest!==ref.digest)
+    throw new AppError('本单附件已变更、移除或不属于当前报价单，请重新核对。',409);
+   let link=links.get(item.id);
+   if(!link){
+    checkLimit();
+    link=await deskPreview(scope,m,item);
+    links.set(item.id,link);
+   }
+   files.push(publicFile(link));
+  }
   invitations.push({
    id:newId('srm_invitation'),supplierId:supplier.id,company:clean(supplier.name),
-   supplierCode:clean(supplier.kingdeeImportCode)||clean(supplier.quoteCode),items
+   supplierCode:clean(supplier.kingdeeImportCode)||clean(supplier.quoteCode),items,files
   });
  }
  if(assigned.size!==selected.size)throw new AppError('每行所选物料都必须分配给至少一家企业。');
- return {revisionId,invitations};
+ return {revisionId,invitations,links:[...links.values()]};
 }
 
 export async function publish(s:State,m:Member,scope:SourceScope,source:IeQuoteSource,body:unknown){
@@ -135,7 +159,7 @@ export async function publish(s:State,m:Member,scope:SourceScope,source:IeQuoteS
   return json(staffPublication(s,prior));
  }
  const cleared=nextDraft(s,m,scope,input.staffDraftVersion,null);
- const frozen=await freezeInvitations(s,m,scope,source,input);
+ const {links,...frozen}=await freezeInvitations(s,m,scope,source,input);
  const publishedAt=now();
  if(Date.parse(input.deadline)<=Date.parse(publishedAt))throw new AppError('报价截止时间必须晚于发布时间。');
  const rfqNo='RFQ-'+publishedAt.slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().slice(0,8).toUpperCase();
@@ -143,7 +167,7 @@ export async function publish(s:State,m:Member,scope:SourceScope,source:IeQuoteS
   ...scope,...publicTerms(input),...frozen,id:publicationId,kind:'srm_publication',publishedBy:m.id,
   sourceVersion:source.version,draftVersion:input.draftVersion,rfqNo,version:1,publishedAt,fingerprint
  };
- await commit(s.revision,[row,cleared,audit(m,row,null,'发布 SRM 询价','SRM',{
+ await commit(s.revision,[row,cleared,...links,audit(m,row,null,'发布 SRM 询价','SRM',{
   id:row.id,kind:row.kind,sourceId:row.sourceId,version:row.version,suppliers:row.invitations.length
  })]);
  return json(staffPublication(s,row));

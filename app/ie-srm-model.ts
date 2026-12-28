@@ -16,7 +16,8 @@ const template=z.object({
   materialId:id,name:text,spec:text,qty:text,unit:id,requirement:text,files:z.array(file)
  })).min(1),
  recipients:z.array(z.object({
-  supplierId:id,lines:z.array(z.object({materialId:id,fileIds:z.array(id)}))
+  supplierId:id,lines:z.array(z.object({materialId:id,fileIds:z.array(id)})),
+  deskFiles:z.array(z.object({id,version:z.number().int().positive(),digest:text.regex(/^[a-f0-9]{64}$/)})).optional()
  }))
 });
 
@@ -110,21 +111,20 @@ export function publishPayload(input:SrmSheet,suppliers:SrmStaffData['suppliers'
  for(const {supplierId,lines} of recipients){
   const supplier=suppliers.find(row=>row.id===supplierId);
   if(!supplier)throw Error('有企业已不可用，请移除后重新核对。');
-  if(!lines.length)throw Error('请为'+supplier.name+'分配物料。');
+  if(!lines.length)throw Error('请为'+supplier.name+'分配物料，或移除这家企业。');
   for(const line of lines){
    const row=rows.get(line.materialId);
    if(!row||line.fileIds.some(id=>!row.files.some(f=>f.id===id)))throw Error('物料或图纸已变化，请重新核对分发范围。');
    assigned.add(line.materialId);
   }
  }
- const missing=items.find(row=>!assigned.has(row.materialId));
- if(missing)throw Error(missing.name+'尚未分配给任何企业。');
+ const outgoing=items.filter(row=>assigned.has(row.materialId));
  // 勾选顺序可能受筛选影响。每家收到的行序与最终预览保持一致。
- const recipientsInOrder=recipients.map(({supplierId,lines})=>{
+ const recipientsInOrder=recipients.map(({lines,...recipient})=>{
   const byId=new Map(lines.map(line=>[line.materialId,line]));
-  return {supplierId,lines:items.flatMap(item=>byId.get(item.materialId)??[])};
+  return {...recipient,lines:outgoing.flatMap(item=>byId.get(item.materialId)??[])};
  });
- return {...sheet,sourceId,token,staffDraftVersion,items,deadline,recipients:recipientsInOrder};
+ return {...sheet,sourceId,token,staffDraftVersion,items:outgoing,deadline,recipients:recipientsInOrder};
 }
 
 export function distribute(row:SrmRow,targets:SrmRecipient[],supplierId:string,checked:boolean,fileId?:string){

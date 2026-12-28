@@ -3,11 +3,12 @@ import {srmFileLabel} from '@/lib/srm-contract';
 import {clientId} from '@/lib/client-id';
 
 import {useCallback,useEffect,useId,useRef,useState} from 'react';
-import {ArrowLeft,ArrowRight,FilePlus2,Save,Send,Trash2,Undo2,X} from 'lucide-react';
+import {ArrowLeft,ArrowRight,Save,Send,Trash2,Undo2,X} from 'lucide-react';
 import {Button} from '@/components/ui/button';
 import type {SrmFile,SrmPublication,SrmPublishInput,SrmStaffDraftInput} from '@/lib/srm-contract';
 import {Field,Input,request} from './ui';
 import {checkedItems,loadSheet,omitBlankSrmItems,publishPayload,removeSrmItem,SrmInputError,type SrmRow,type SrmSheet,type SrmStaffView} from './ie-srm-model';
+import {useDeskFiles} from './ie-desk-files';
 import {IeSrmTable} from './ie-srm-table';
 import {Distribution,PublicationPreview} from './ie-srm-distribution';
 
@@ -16,7 +17,8 @@ type BasicsProps={
  remove:(item:SrmRow)=>void;issue?:SrmInputError;errorId:string;
 };
 function Basics({sheet,change,view,remove,issue,errorId}:BasicsProps){
- const {editor:{detail:{source}},preview,run}=view;
+ const {preview}=view;
+ const legacy=sheet.items.some(item=>item.files.length);
  const focusIssue=useCallback((input:HTMLInputElement|null)=>{
   if(!input||!issue)return;
   input.focus({preventScroll:true});
@@ -28,21 +30,6 @@ function Basics({sheet,change,view,remove,issue,errorId}:BasicsProps){
  const update=(item:SrmRow,fields:Partial<SrmRow>)=>{
   change({items:sheet.items.map(row=>row===item?{...item,...fields}:row)});
  };
- function attach(row:SrmRow,file:File){
-  run(async active=>{
-   const {prepareSrmFile}=await import('./srm-cad-prepare');
-   const result=await prepareSrmFile(file);
-   if(!active())return;
-   if(result.size>10*1024*1024)throw Error('对外预览件不能超过 10 MB。');
-   const form=new FormData();
-   form.set('sourceId',source.id);form.set('file',result);
-   const saved:SrmFile=await request('ie-srm-upload',form);
-   if(!active())return;
-   if(!saved.id||!saved.name)throw Error('上传结果不完整，请重新核对。');
-   if(!row.files.some(f=>f.id===saved.id))update(row,{files:[...row.files,saved]});
-   preview(saved);
-  });
- }
  function removeFile(row:SrmRow,file:SrmFile){
   change({
    items:sheet.items.map(item=>item===row?{...item,files:item.files.filter(f=>f.id!==file.id)}:item),
@@ -66,29 +53,24 @@ function Basics({sheet,change,view,remove,issue,errorId}:BasicsProps){
    <Field label="对外说明" wrapLabel><Input aria-label="对外说明" placeholder="选填" value={sheet.note} maxLength={1000}
     onChange={event=>change({note:event.target.value})}/></Field>
   </div>
-  <p className="hint">保存和分配时自动跳过全空行。不询价的物料可直接删除，不影响原 BOM。仅上传可外发的图纸或图片，核对文件名与图框后逐家授权。</p>
+  <p className="hint">全空行会自动跳过。不询价的物料可删除或在下一步不勾选，原报价表不变。下一步可按供应商勾选本单已上传的附件。</p>
   {!sheet.items.length?<p className="desk-note warning" role="alert">本次询价至少保留一项物料，请撤销删除或返回配件列表重新勾选。</p>:
-  <IeSrmTable label="对外询价物料" records={sheet.items} reveal={issue} actions={[6]}
-   headings={['对外名称','规格与材质','需求量','单位','加工要求','对外预览件','操作']}
+  <IeSrmTable label="对外询价物料" records={sheet.items} reveal={issue} actions={[legacy?6:5]}
+   headings={['对外名称','规格与材质','需求量','单位','加工要求',...(legacy?['原有附件']:[]),'操作']}
    row={(item,index)=>({
-    key:item.materialId,values:[item.name,item.spec,item.qty===''?null:Number(item.qty),item.unit,item.requirement,item.files.map(f=>f.name).join(' ')],
+    key:item.materialId,values:[item.name,item.spec,item.qty===''?null:Number(item.qty),item.unit,item.requirement,...(legacy?[item.files.map(f=>f.name).join(' ')]:[])],
     cells:[
      <Input {...validation('name',item)} aria-label={'对外名称 '+item.name} maxLength={240} value={item.name} onChange={e=>update(item,{name:e.target.value})}/>,
      <Input aria-label={'规格 '+item.name} maxLength={1000} value={item.spec} onChange={e=>update(item,{spec:e.target.value})}/>,
      <Input {...validation('qty',item)} aria-label={'需求量 '+item.name} inputMode="decimal" value={item.qty} onChange={e=>update(item,{qty:e.target.value})}/>,
      item.unit,
      <Input aria-label={'加工要求 '+item.name} maxLength={1000} value={item.requirement} onChange={e=>update(item,{requirement:e.target.value})}/>,
-     <div className="ie-srm-files">
+     ...(legacy?[<div className="ie-srm-files">
       {item.files.map(f=><div key={f.id} className="btnrow">
        <Button type="button" className="small link" onClick={()=>preview(f)}>{srmFileLabel(f.name)}</Button>
        <Button type="button" className="small flat" aria-label={'移除 '+f.name} onClick={()=>removeFile(item,f)}><X size={14}/></Button>
       </div>)}
-      <label className="ie-srm-attach">
-       <FilePlus2 size={15}/>添加附件
-       <input type="file" aria-label={'添加附件 '+item.name} accept=".pdf,.jpg,.jpeg,.png,.webp,.dxf,.step,.stp"
-        onChange={event=>{const file=event.target.files?.[0];event.target.value='';if(file)attach(item,file);}}/>
-      </label>
-     </div>,
+     </div>]:[]),
      <Button type="button" className="small flat ie-srm-delete" aria-label={'删除第 '+(index+1)+' 行 '+(item.name.trim()||'空白物料')}
       title="仅从本次询价删除" onClick={()=>remove(item)}><Trash2 size={14}/>删除</Button>
     ]
@@ -103,6 +85,7 @@ function start(view:SrmStaffView,reset:boolean){
 
 export function IeSrmCompose(view:SrmStaffView&{error:string}){
  const {data:{suppliers,staffDraft},editor:{detail:{source},setAuxDirty,auxDirty},busy,close,fail,run}=view;
+ const files=useDeskFiles(view.editor.detail);
  const [model,setModel]=useState(()=>start(view,false));
  const [step,setStep]=useState<0|1|2>(0),[version,setVersion]=useState(staffDraft.version);
  const [confirmed,setConfirmed]=useState<string[]>([]),[payload,setPayload]=useState<SrmPublishInput>();
@@ -117,6 +100,14 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
   activeStep.current?.scrollIntoView({block:'nearest'});
  },[step]);
  const sheet=model.sheet;
+ const attachments=sheet?.recipients.flatMap(r=>r.deskFiles??[])??[];
+ const invalid=attachments.filter(ref=>!files.items?.some(item=>
+  item.id===ref.id&&item.digest===ref.digest&&item.version===ref.version));
+ useEffect(()=>{
+  if(step!==2||!invalid.length)return;
+  setStep(1);setConfirmed([]);setPayload(undefined);
+  fail('本单附件不可用，请重新读取并核对分发范围。');
+ },[step,invalid.length,fail]);
  function change(patch:Partial<SrmSheet>){
   if(!sheet)return;
   setBeforeRemoval(undefined);setIssue(undefined);
@@ -157,6 +148,7 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
     setStep(1);
     return;
    }
+   if(invalid.length)throw Error(files.items?'已选附件已移除或变更，请移除失效选择后重新核对。':'请等本单附件读取完成后再核对。');
    setPayload(publishPayload(sheet,suppliers,source.id,version,clientId()));
    setStep(2);
   }catch(cause){
@@ -181,6 +173,8 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
    <Button type="button" onClick={()=>close()}>返回核对配件</Button>
   </div>
  </>;
+ const outgoingCount=step===1?new Set(sheet.recipients.flatMap(r=>r.lines.map(line=>line.materialId))).size:payload?.items.length;
+ const itemSummary=(step===0?'':'本次外发 '+outgoingCount+' / ')+sheet.items.length+' 项物料';
  return <fieldset className="desk-edit stack" disabled={busy} aria-busy={busy}>
   <div className="wrap">
    <div className="btnrow" aria-label="发布步骤">
@@ -192,17 +186,24 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
   </div>
   {step===0&&notice&&!view.error&&<p role="status" className="desk-note">{notice}</p>}
   {step===0&&<Basics sheet={sheet} change={change} view={view} remove={remove} issue={issue} errorId={errorId}/>}
-  {step===1&&<Distribution sheet={sheet} change={change} view={view}/>}
-  {step===2&&payload&&<PublicationPreview sheet={sheet} view={view} confirmed={confirmed} setConfirmed={setConfirmed}/>}
+  {step===1&&files.items&&!!invalid.length&&<div role="alert" className="desk-note warning wrap">
+   已选附件已移除或变更，请重新核对。
+   <Button type="button" className="small" onClick={()=>change({recipients:sheet.recipients.map(r=>({
+    ...r,deskFiles:r.deskFiles?.filter(f=>!invalid.includes(f))
+   }))})}>移除失效选择</Button>
+  </div>}
+  {step===1&&<Distribution files={files} sheet={sheet} change={change} view={view}/>}
+  {step===2&&payload&&<PublicationPreview files={files} sheet={sheet} view={view} confirmed={confirmed} setConfirmed={setConfirmed}/>}
+  {files.dialog}
   <div className="wrap ie-srm-footer">
    {view.error?<p className="ie-srm-error" role="alert" id={errorId}>{view.error}</p>:
-    <small role="status">{busy?'正在处理，请稍候…':sheet.items.length+' 项物料 · 已选 '+sheet.recipients.length+' 家企业'}</small>}
+    <small role="status">{busy?'正在处理，请稍候…':itemSummary+' · 已选 '+sheet.recipients.length+' 家企业'}</small>}
    <div className="btnrow">
     {step===0&&beforeRemoval&&<Button type="button" className="small flat" onClick={()=>change(beforeRemoval)}><Undo2 size={14}/>撤销删除</Button>}
     {step>0&&<Button type="button" onClick={()=>{setStep(step===2?1:0);setConfirmed([]);fail('');}}><ArrowLeft size={15}/>上一步</Button>}
     {step<2?<><Button type="button" disabled={!sheet.items.length||(!auxDirty&&staffDraft.draft!==null)} onClick={save}><Save size={15}/>保存询价草稿</Button>
      <Button type="button" className="primary" disabled={!sheet.items.length} onClick={advance}>{step===0?'分配给企业':'预览分发内容'}<ArrowRight size={15}/></Button></>:
-     <Button type="button" className="primary" disabled={!payload||confirmed.length!==sheet.recipients.length} onClick={publish}>
+     <Button type="button" className="primary" disabled={!payload||!!invalid.length||confirmed.length!==sheet.recipients.length} onClick={publish}>
       <Send size={15}/>确认发布给 {sheet.recipients.length} 家企业
      </Button>}
    </div>

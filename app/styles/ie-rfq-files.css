@@ -1,0 +1,11 @@
+.ie-desk .desk-rfq-files {display:grid;gap:8px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ie-desk.desk-rfq .desk-rfq-files .ieq-source-scroll {max-height:25dvh}
+.ie-desk .desk-rfq-files td .link {white-space:normal;overflow-wrap:anywhere}
+.ie-desk .desk-rfq-files td .link svg {display:inline-block;margin-inline-start:6px;vertical-align:middle}
+.ie-desk .desk-rfq-files :is(th,td):nth-child(n+3) {white-space:normal;overflow-wrap:anywhere;min-width:86px;max-width:180px;text-align:center}
+.ie-desk .desk-rfq-files strong {display:flex;align-items:center;gap:6px}
+.ie-desk .desk-rfq-files small {color:var(--text-2)}
+.ie-desk .desk-rfq-files td input[type=checkbox] {width:16px;height:16px;min-width:0;accent-color:var(--brand);cursor:pointer;vertical-align:middle}
+.ie-desk .desk-rfq-files td:has(input:checked) {background:color-mix(in srgb,var(--brand) 6%,var(--surface))}
+.ie-desk .desk-rfq-files td:first-child {min-width:180px}
+.ie-desk .desk-rfq-files .ieq-source-scroll {max-height:28dvh}

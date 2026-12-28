@@ -19,9 +19,9 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  const detail=api+'?id='+source.id;
  const {input,basisKey}=await ok(detail,undefined,engineer);
  const outfile='test-output/ie-source-rfq-test.mjs';
- await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';export * from './lib/ie-srm-comparison';",resolveDir:process.cwd()},
+ await build({stdin:{contents:"export * from './lib/ie-source-rfq';export * from './lib/ie-source-rfq-workbook';export {rfqPackageDownload} from './lib/ie-source-rfq-export';export * from './lib/ie-desk-materials';export * from './lib/ie-desk-quote-output';export * from './lib/ie-srm-comparison';",resolveDir:process.cwd()},
   outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
- const {readRfqWorkbook,rfqDownload,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
+ const {readRfqWorkbook,rfqDownload,rfqPackageDownload,verifyRfqUpload,applyRfqSheet,rfqVendorByMaterial,rfqComparison,rfqMaterials,
   normalizeRfq,mapRfqSibling,rfqToolByMaterial,rfqCatalogTools,rfqPurchase,verifyRfqChange,routeFor,editableBom,
   factoryRows,appliedRfqQuotes,deskLinePrice,materialPriceChoices,compareRfqReplies}=await import('../../../'+outfile);
  const date='2026-01-01';
@@ -66,6 +66,7 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
   assert.equal(XLSX.read(data,{type:'array'}).Sheets['配件询价单'].B4.v,longNames[index]);
  }
  pass('询价单内嵌中台标志，无内部询价行号和供应商编号，批量文件仅名称不同，特殊字符安全、重名文件不覆盖');
+ await testRfqPackages({source,input,rfqPackageDownload,readRfqWorkbook,date,logo,pass});
  XLSX.utils.sheet_add_aoa(sheet,[[11.3,'是',0,'回价备注']],{origin:'I7'});
  const bytes=new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'}));
  const filename='reply.xlsx',file=await readRfqWorkbook(bytes,filename);
@@ -506,4 +507,58 @@ export async function testIeSourceRfq({ok,call,pass,rawRecords,rawInsert}){
  assert.equal((await call(otherUrl+'&reply='+reply.sha256,undefined,engineer)).status,200);
  assert.equal((await call(api+'?id='+wrong.id+'&reply='+reply.sha256,undefined,engineer)).status,404);
  pass('同款回价只更新明确勾选的匹配配色，错单、已定价、重复和过期目标整批不写，重试不增版且原件按来源隔离');
+}
+
+async function testRfqPackages({source,input,rfqPackageDownload,readRfqWorkbook,date,logo,pass}){
+ const ready={...input,units:[...input.units,{id:'m2',unit:'个'}]};
+ const pack=(packs,selected=['m1'],excluded=[])=>rfqPackageDownload(source,ready,selected,date,excluded,packs,logo);
+ const file=(name,n)=>({name,bytes:Uint8Array.of(n,0,255,128,10)});
+ const uploads=[file('../图纸:甲.PDF',1),file('..\\图纸/甲.pdf',2),file('CON.png',3),file('未选资料.jpg',4)];
+ const a={vendor:'合成/一',files:uploads.slice(0,2)},b={vendor:'合成:一',files:[uploads[2]]};
+ const read=bytes=>{
+  const zip=unzipSync(bytes),names=Object.keys(zip);
+  const books=names.filter(name=>name.endsWith('.xlsx'));
+  assert.equal(books.length,1);
+  const book=XLSX.read(zip[books[0]],{type:'array'});
+  const files=names.filter(name=>name!==books[0]);
+  for(const path of files){
+   assert.match(path,/^附件\/[^/]+$/);
+   assert.doesNotMatch(path,/\\|:|(?:^|\/)\.\.|\/CON\.|未选资料/i);
+  }
+  return {book,sheet:book.Sheets['配件询价单'],files,contents:files.map(name=>zip[name])};
+ };
+ const batch=unzipSync((await pack([a,b])).bytes);
+ assert.equal(Object.keys(batch).length,2);
+ for(const [i,[name,data]] of Object.entries(batch).entries()){
+  assert.match(name,/^[^/:\\]+\.zip$/);
+  const {sheet,files,contents}=read(data);
+  assert.equal(sheet.B4.v,[a,b][i].vendor);
+  assert.equal(sheet.C7.v,source.materials[0].name);
+  assert.equal(sheet.A8,undefined);
+  assert.deepEqual(contents,[a,b][i].files.map(f=>f.bytes));
+  assert.ok(files.every(path=>path.toLowerCase().endsWith(i?'.png':'.pdf')));
+ }
+ const originals=['DXF','dwg','jpg','jpeg','webp'].map((ext,i)=>file('文件.'+ext,i));
+ const single=await pack([{...a,files:originals}],['m2','m1']);
+ assert.match(single.filename,/\.zip$/);
+ const {book,sheet,contents}=read(single.bytes);
+ assert.deepEqual(contents,originals.map(f=>f.bytes));
+ XLSX.utils.sheet_add_aoa(sheet,[[2,'否'],[3,'否']],{origin:'I7'});
+ const reply=await readRfqWorkbook(new Uint8Array(XLSX.write(book,{type:'array',bookType:'xlsx'})),'reply.xlsx');
+ assert.deepEqual(reply.preview(reply.names[0],source,ready,['m1','m2']).sheet.items.map(row=>[row.id,row.price]),[['m1',2],['m2',3]]);
+ assert.equal(read((await pack([{...a,vendor:''}])).bytes).sheet.B4?.v??'','');
+ assert.deepEqual(read((await pack([{...a,files:[]}])).bytes).files,[]);
+ pass('按企业独立打包已选配件询价单与已选附件，重名不覆盖，原件字节不改，Excel 可原流程回价');
+ await assert.rejects(pack([]),/份询价资料/);
+ await assert.rejects(pack(Array(65).fill(a)),/64 份/);
+ await assert.rejects(pack([a,{...a,vendor:' 合成／一 '}]),/重复打包/);
+ await assert.rejects(pack([a],[]),/选择/);
+ await assert.rejects(pack([a],['m1','missing']),/配件已变化/);
+ await assert.rejects(pack([a],['m1','m2'],['m2']),/配件已变化/);
+ for(const name of ['图纸.pdf.exe','图纸.svg','图纸.stl'])
+  await assert.rejects(pack([{...a,files:[file(name,1)]}]),/格式不支持/);
+ const chunk=new Uint8Array(1024*1024);
+ const drawings=Array.from({length:129},(_,i)=>({name:i+'.pdf',bytes:chunk}));
+ await assert.rejects(pack([{...a,files:drawings}]),/128 MB/);
+ pass('拒绝空包、重复供应商、超出本款可询价范围的配件、异常附件后缀及超限打包');
 }

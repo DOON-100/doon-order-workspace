@@ -7,16 +7,18 @@ import {businessTeamFetch,getBusinessTeamScope} from './business-team-client';
 import {request} from './ui';
 import {useSourceRead} from './ie-quote-source-shared';
 
-const areas={art:'客户设计图',cad:'度昂 CAD',color:'客户彩图',plate:'电镀报价凭证',labor:'工序凭证',out:'外发报价凭证',mat:'材料报价凭证',inquiry:'供应商询价凭证'};
-type FileEntry={id:string;filename:string;contentType:string;note:string;author:string;size:number;area:string;version:number};
-type Files={items:FileEntry[]};
-export function DeskFiles({detail,area,extract}:{detail:IeSourceDetail;area:keyof typeof areas;extract?:(files:File[])=>void}){
- const team=getBusinessTeamScope(),title=areas[area];
- const endpoint='ie-desk-files?id='+encodeURIComponent(detail.source.id);
+export const deskFileAreas={art:'客户设计图',cad:'度昂 CAD',color:'客户彩图',plate:'电镀报价凭证',labor:'工序凭证',out:'外发报价凭证',mat:'材料报价凭证',inquiry:'供应商询价凭证'};
+export type DeskFileEntry={
+ id:string;filename:string;contentType:string;note:string;author:string;size:number;
+ area:keyof typeof deskFileAreas;version:number;digest:string;createdAt:string;
+};
+type Files={items:DeskFileEntry[]};
+export const deskFilesAction=(sourceId:string)=>'ie-desk-files?id='+encodeURIComponent(sourceId);
+
+export function useDeskFiles(detail:IeSourceDetail,extract?:(files:File[])=>void){
+ const team=getBusinessTeamScope(),endpoint=deskFilesAction(detail.source.id);
  const [issue,setIssue]=useState(''),[busy,setBusy]=useState(false);
- const [hint,setHint]=useState('');
- const [files,setFiles]=useState<File[]>([]),[note,setNote]=useState('');
- const [preview,setPreview]=useState<(OriginalFilePreview&{item:FileEntry})|null>(null);
+ const [preview,setPreview]=useState<(OriginalFilePreview&{item:DeskFileEntry})|null>(null);
  const current=useRef<AbortController|null>(null),back=useRef<HTMLElement|null>(null);
  const url=useRef('');
  const close=useCallback(()=>{
@@ -24,11 +26,52 @@ export function DeskFiles({detail,area,extract}:{detail:IeSourceDetail;area:keyo
   if(url.current)URL.revokeObjectURL(url.current);
   url.current='';setPreview(null);
  },[]);
- const denied=useCallback((message:string)=>{close();setIssue(message);},[close]);
+ const denied=useCallback((message:string)=>{close();setIssue(message);},[close,detail.basisKey]);
  const {value,error,setValue,retry}=useSourceRead<Files>(endpoint,team,denied);
- useEffect(()=>()=>close(),[close,detail.basisKey,team]);
- const entries=value?.items.filter(r=>r.area===area)??[];
- async function mutate(remove?:FileEntry){
+ useEffect(()=>()=>{close();setValue(null);setIssue('');},[close,endpoint,detail.basisKey,team,setValue]);
+ const download=(item:DeskFileEntry)=>{
+  if(!url.current)return;
+  const a=document.createElement('a');a.href=url.current;a.download=item.filename;a.click();
+ };
+ async function open(item:DeskFileEntry,button?:HTMLElement,readDrawing=false){
+  close();if(button)back.current=button;
+  const controller=new AbortController();current.current=controller;
+  const active=()=>!controller.signal.aborted&&getBusinessTeamScope()===team;
+  if(readDrawing){setBusy(true);setIssue('');}
+  else setPreview({item,contentType:item.contentType,filename:item.filename,loading:true,mediaLoading:false,error:'',url:''});
+  try{
+   const response=await businessTeamFetch('/api/workspace/'+endpoint+'&file='+encodeURIComponent(item.id),{signal:controller.signal,cache:'no-store'});
+   if(!active())return;
+   if([401,403,404,409].includes(response.status)){
+    setValue(null);denied('原件不可用或权限已变更，请重新读取。');return;
+   }
+   if(!response.ok)throw Error('原件不可用或权限已变更。');
+   const blob=await response.blob();if(!active())return;
+   if(readDrawing){extract?.([new File([blob],item.filename)]);return;}
+   url.current=URL.createObjectURL(blob);
+   if(item.contentType==='application/octet-stream'){download(item);setPreview(null);return;}
+   setPreview(p=>p&&{...p,url:url.current,blob,loading:false,mediaLoading:true});
+  }catch(e){
+   if(readDrawing&&active())setIssue(e instanceof Error?e.message:'图纸读取失败');
+   else if(active())setPreview(p=>p&&{...p,error:e instanceof Error?e.message:'读取失败',loading:false});}
+  finally{if(readDrawing)setBusy(false);}
+ }
+ const dialog=preview&&<OriginalFilePreviewDialog title={deskFileAreas[preview.item.area]} preview={preview} onClose={close}
+  details={[{label:'备注',value:preview.item.note},{label:'上传人',value:preview.item.author}]}
+  returnFocus={()=>back.current?.focus()} onDownload={()=>download(preview.item)} onRetry={()=>open(preview.item)}
+  onMediaLoaded={()=>setPreview(p=>p?.mediaLoading?{...p,mediaLoading:false}:p)}
+  onMediaError={()=>setPreview(p=>p&&{...p,mediaLoading:false,error:'预览失败，请下载原件。'})}/>;
+ return {items:value?.items??null,error:issue||error,retry:()=>{close();setIssue('');retry();},open,dialog,
+  busy,setBusy,setIssue,setValue};
+}
+
+export function DeskFiles({detail,area,extract}:{detail:IeSourceDetail;area:keyof typeof deskFileAreas;extract?:(files:File[])=>void}){
+ const team=getBusinessTeamScope(),title=deskFileAreas[area];
+ const {items,error,retry,open,dialog,busy,setBusy,setIssue,setValue}=useDeskFiles(detail,extract);
+ const [hint,setHint]=useState('');
+ const [files,setFiles]=useState<File[]>([]),[note,setNote]=useState('');
+ const entries=items?.filter(r=>r.area===area)??[];
+ async function mutate(remove?:DeskFileEntry){
   if(busy||remove&&!window.confirm('移除当前款色的附件关联？历史记录仍保留。'))return;
   const body=new FormData();
   body.set('area',area);body.set('id',detail.source.id);body.set('basisKey',detail.basisKey);
@@ -49,29 +92,6 @@ export function DeskFiles({detail,area,extract}:{detail:IeSourceDetail;area:keyo
    }
   }catch(e){setIssue(e instanceof Error?e.message:'保存失败');}
   finally{setBusy(false);}
- }
- const download=(item:FileEntry)=>{
-  if(!url.current)return;
-  const a=document.createElement('a');a.href=url.current;a.download=item.filename;a.click();
- };
- async function open(item:FileEntry,button?:HTMLElement,readDrawing=false){
-  close();if(button)back.current=button;
-  const controller=new AbortController();current.current=controller;
-  const active=()=>!controller.signal.aborted&&getBusinessTeamScope()===team;
-  if(readDrawing){setBusy(true);setIssue('');}
-  else setPreview({item,contentType:item.contentType,filename:item.filename,loading:true,mediaLoading:false,error:'',url:''});
-  try{
-   const response=await businessTeamFetch('/api/workspace/'+endpoint+'&file='+encodeURIComponent(item.id),{signal:controller.signal});
-   if(!response.ok)throw Error('原件不可用或权限已变更。');
-   const blob=await response.blob();if(!active())return;
-   if(readDrawing){extract?.([new File([blob],item.filename)]);return;}
-   url.current=URL.createObjectURL(blob);
-   if(item.contentType==='application/octet-stream'){download(item);setPreview(null);return;}
-   setPreview(p=>p&&{...p,url:url.current,blob,loading:false,mediaLoading:true});
-  }catch(e){
-   if(readDrawing&&active())setIssue(e instanceof Error?e.message:'图纸读取失败');
-   else if(active())setPreview(p=>p&&{...p,error:e instanceof Error?e.message:'读取失败',loading:false});}
-  finally{if(readDrawing)setBusy(false);}
  }
  const add=(items:File[])=>{if(items.length)setFiles(list=>[...list,...items]);};
  return <div className="stack desk-files">
@@ -94,11 +114,7 @@ export function DeskFiles({detail,area,extract}:{detail:IeSourceDetail;area:keyo
    </div>
   </details>
   {hint&&<small role="status">{hint}</small>}
-  {(error||issue)&&<span role="alert">{issue||error}<button type="button" onClick={()=>{setIssue('');retry();}}>重新读取</button></span>}
-  {preview&&<OriginalFilePreviewDialog title={title} preview={preview} onClose={close}
-    details={[{label:'备注',value:preview.item.note},{label:'上传人',value:preview.item.author}]}
-    returnFocus={()=>back.current?.focus()} onDownload={()=>download(preview.item)} onRetry={()=>open(preview.item)}
-    onMediaLoaded={()=>setPreview(p=>p?.mediaLoading?{...p,mediaLoading:false}:p)}
-    onMediaError={()=>setPreview(p=>p&&{...p,mediaLoading:false,error:'预览失败，请下载原件。'})}/>}
+  {error&&<span role="alert">{error}<button type="button" onClick={retry}>重新读取</button></span>}
+  {dialog}
  </div>;
 }

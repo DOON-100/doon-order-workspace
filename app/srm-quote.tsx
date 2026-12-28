@@ -37,7 +37,7 @@ export default function SrmQuote({invitation,company,userId,onDirty,onBack,onSav
   useEffect(()=>{
     setFile(null);
     setConfirm(null);
-  },[blocked,invitation.version,invitation.quoteVersion]);
+  },[blocked,invitation.id,invitation.version,invitation.quoteVersion]);
   if(blocked)return null;
   const conflict=!!edit&&!sameVersion(edit.base,invitation);
   const item=edit?.base??invitation;
@@ -48,7 +48,10 @@ export default function SrmQuote({invitation,company,userId,onDirty,onBack,onSav
   const readonly=invitation.status==='expired'||!!invitation.receipt;
   const locked=readonly||busy||!!pending||conflict;
   const receipt=invitation.receipt;
-  const files=item.items.flatMap(row=>row.files.map(f=>({file:f,row})));
+  const files=[
+    ...(item.files??[]).map(file=>({file,row:null})),
+    ...item.items.flatMap(row=>row.files.map(file=>({file,row})))
+  ];
 
   function update(next:SheetPrices,batch=false){
     if(locked)return;
@@ -163,9 +166,9 @@ export default function SrmQuote({invitation,company,userId,onDirty,onBack,onSav
       {item.note&&<p className="srm-description">{item.note}</p>}
       {files.length>0&&<details className="srm-files srm-no-print" open>
         <summary><Paperclip size={15}/>图纸与附件 · {files.length} 份</summary>
-        <div>{files.map(({row,file:f})=><button key={row.id+':'+f.id} onClick={()=>setFile(f)} type="button">
-          {f.name.toLowerCase().endsWith('.srmcad')?<Box/>:<FileImage/>}
-          <span>{srmFileLabel(f.name)}<small>第 {row.lineNo} 行 · {row.name}</small></span>
+        <div>{files.map(({row,file:f})=><button key={(row?.id??'invitation')+':'+f.id} onClick={()=>setFile(f)} type="button">
+          {/\.(srmcad|dxf|dwg)$/i.test(f.name)?<Box/>:<FileImage/>}
+          <span>{srmFileLabel(f.name)}<small>{row?'第 '+row.lineNo+' 行 · '+row.name:'本次询价附件'}</small></span>
         </button>)}</div>
       </details>}
       {!readonly&&<div className="srm-edit-info srm-no-print">

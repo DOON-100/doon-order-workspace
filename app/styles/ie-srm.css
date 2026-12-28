@@ -20,16 +20,11 @@
 }
 .ie-srm .ie-srm-options label:has(input:checked){background:var(--aqua);color:var(--accent)}
 .ie-srm input[type="checkbox"] {accent-color:var(--accent);vertical-align:middle}
-.ie-srm .ie-srm-attach {
- position:relative;display:inline-flex;gap:6px;align-items:center;cursor:pointer;
- color:var(--accent);padding:5px;font-size:13px;
-}
-.ie-srm .ie-srm-attach input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
-.ie-srm .ie-srm-attach:focus-within{outline:2px solid var(--brand)}
 .ie-srm .ie-srm-files {min-width:112px}
 .ie-srm .ie-srm-files button.link {white-space:normal;overflow-wrap:anywhere}
 .ie-srm .ie-srm-footer {
  position:sticky;bottom:0;z-index:5;background:var(--surface);
+ box-shadow:0 24px var(--surface);
  border-top:1px solid var(--border);padding-block:12px 4px;
 }
 .ie-srm .ie-srm-footer .btnrow {margin-left:auto}
@@ -42,7 +37,7 @@
 .ie-desk .ie-srm-table .ieq-source-scroll {max-height:37dvh;overflow:auto}
 .ie-desk .ie-srm-table td {white-space:normal;overflow-wrap:anywhere;max-width:245px;min-width:78px}
 .ie-desk .ie-srm-table td input:not([type="file"],[type="checkbox"]) {width:100%;min-width:126px}
-.ie-desk .ie-srm-table td:nth-child(3) input {min-width:78px}
+.ie-desk .ie-srm-table td:nth-child(3) input:not([type="checkbox"]) {min-width:78px}
 .ie-desk .ie-srm-table .ieq-source-scroll td button.link {
  display:block;max-width:100%;min-width:0;height:auto;white-space:normal;
  overflow-wrap:anywhere;text-align:left;line-height:1.45;

@@ -8,10 +8,11 @@ import {saveQuote,supplierData} from './srm-quote-api';
 export const srmReads=new Set(['srm-data','srm-file','ie-srm-data','ie-srm-file']);
 export const srmWrites=new Set(['srm-save','srm-submit','ie-srm-upload','ie-srm-publish','ie-srm-draft']);
 
-export function srmKinds(scope:'internal'|'external',directory:readonly string[]){
+export function srmKinds(scope:'internal'|'external',directory:readonly string[],action?:string){
  const shared=['supplier','srm_publication','srm_quote','srm_preview'];
  return scope==='external'?['member',...shared]:[
-  ...directory,...shared,'srm_staff_draft','srm_notice','ie_quote_source_profile','ie_quote_source_draft'
+  ...directory,...shared,'srm_staff_draft','srm_notice','ie_quote_source_profile','ie_quote_source_draft',
+  ...(action==='ie-srm-publish'?['ie_desk_file']:[])
  ];
 }
 
