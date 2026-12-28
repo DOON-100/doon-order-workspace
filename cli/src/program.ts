@@ -107,7 +107,10 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
   function registerQuoteWrites(group:Command,kind:'ie'|'customer',prefix:string){
     group.command('schema').description('查询报价表单与业务动作字段').action(()=>result(prefix+' schema',foundation().quoteWrite().schema(kind)));
     group.command('form <id>').description('读取授权报价字段或指定历史版本').option('--version <number>','指定历史版本').action(async(id,options)=>result(prefix+' form',await foundation().quoteWrite().form(kind,id,options.version)));
-    group.command('save').description('新增报价或更新指定字段').requiredOption('--input <file>','JSON输入文件').option('--version <number>','修改的当前版本，新增0','0').action(async options=>result(prefix+' save',await foundation().quoteWrite().save(kind,options.input,options.version)));
+    const save=group.command('save').requiredOption('--input <file>','JSON输入文件');
+    if(kind==='ie')save.description('仅更新已有工程报价，新建请到 /ie-quotes?tab=desk').requiredOption('--version <number>','已有工程报价的当前版本');
+    else save.description('新增报价或更新指定字段').option('--version <number>','修改的当前版本，新增0','0');
+    save.action(async options=>result(prefix+' save',await foundation().quoteWrite().save(kind,options.input,options.version)));
     group.command('action').description('执行既有报价业务动作').requiredOption('--type <type>',kind==='ie'?'submit|review|revise':'confirm|revise|adopt-ie').requiredOption('--input <file>','JSON输入文件').requiredOption('--version <number>','报价当前版本').action(async options=>result(prefix+' action',await foundation().quoteWrite().action(kind,options.type,options.input,options.version)));
   }
   const prices=sales.command('prices').description('客户历史价格档案与发票价格规则');

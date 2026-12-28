@@ -6,18 +6,18 @@ import {unzipSync,zipSync,strFromU8,strToU8} from 'fflate';
 import {syntheticIeTemplate} from '../../../tests/ie-quote-workbook-cases.mjs';
 import {syntheticCustomerQuoteTemplate} from '../../../tests/customer-quote-template-cases.mjs';
 
-export async function verifyQuoteFiles({services,dir,customerFields,ieFields}){
+export async function verifyQuoteFiles({services,dir,customerFields,ieId}){
  const a=services.sales_a.foundation,admin=services.admin_test.foundation,b=services.sales_b.foundation;
  const files=a.quoteFiles(),adminFiles=admin.quoteFiles(),writer=a.quoteWrite();
  const inputFile=path.join(dir,'quote-file-input.json'),input=async value=>{await fs.writeFile(inputFile,JSON.stringify(value));return inputFile;};
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=','base64'),pngFile=path.join(dir,'synthetic-drawing.png'),pdfFile=path.join(dir,'synthetic-source.pdf');await fs.writeFile(pngFile,png);await fs.writeFile(pdfFile,'%PDF-1.4\nSYNTHETIC SOURCE ONLY\n%%EOF\n');
- const ie=await writer.save('ie',await input({...ieFields,quoteNo:'SYNTHETIC-FILE-IE'}),'0'),ieId=ie.record.id,lineId=ie.record.lines[0].id;
+ const ie=await writer.form('ie',ieId),lineId=ie.record.lines[0].id;
  await assert.rejects(services.unassigned.foundation.quoteFiles().upload('ie','drawing',await input({quoteId:ieId,lineId}),pngFile,'1'),{code:'FORBIDDEN'});
  const drawing=await files.upload('ie','drawing',inputFile,pngFile,'1');assert.equal(drawing.version,2);assert.equal(drawing.record.size,png.length);
  const ieDownload=path.join(dir,'ie-original.png');await files.download('ie','drawing',ieId,'2',drawing.record.id,ieDownload);assert.deepEqual(await fs.readFile(ieDownload),png);await assert.rejects(files.download('ie','drawing',ieId,'2',drawing.record.id,ieDownload),{code:'OUTPUT_EXISTS'});
  const removed=await files.action('ie','remove',await input({id:ieId,lineId,attachmentId:drawing.record.id}),'2');assert.equal(removed.record.version,3);assert.equal(removed.files.length,0);
  const rebound=await files.action('ie','bind',await input({id:ieId,lineId,attachmentId:drawing.record.id,acknowledgeDrawingRevision:true}),'3');assert.equal(rebound.record.version,4);assert.equal(rebound.files[0].sha256,drawing.record.sha256);
- const originalTemplate=unzipSync(syntheticIeTemplate({count:1,history:true}));for(const key of Object.keys(originalTemplate))if(key.endsWith('.xml'))originalTemplate[key]=strToU8(strFromU8(originalTemplate[key]).replaceAll('SYNTHETIC-CUSTOMER','C1').replaceAll('SYNTHETIC-MODEL-1',ieFields.lines[0].model));
+ const originalTemplate=unzipSync(syntheticIeTemplate({count:1,history:true}));for(const key of Object.keys(originalTemplate))if(key.endsWith('.xml'))originalTemplate[key]=strToU8(strFromU8(originalTemplate[key]).replaceAll('SYNTHETIC-CUSTOMER','C1').replaceAll('SYNTHETIC-MODEL-1',ie.record.lines[0].model));
  const ieTemplateFile=path.join(dir,'synthetic-ie-template.xlsx');await fs.writeFile(ieTemplateFile,zipSync(originalTemplate,{level:6}));const ieTemplateInput=await input({quoteId:ieId,acknowledgeRemoveUnmapped:true,sheetBindings:[{sheetName:'STYLE1',lineId}]});
  await assert.rejects(files.upload('ie','template',ieTemplateInput,ieTemplateFile,'4'),{code:'FORBIDDEN'});const ieTemplate=await adminFiles.upload('ie','template',ieTemplateInput,ieTemplateFile,'4');assert(ieTemplate.templateStatus.verified);
  await files.export('ie','draft',ieId,'4',path.join(dir,'ie-draft.xlsx'));await writer.action('ie','submit',await input({id:ieId}),'4');await b.quoteWrite().action('ie','review',await input({id:ieId,decision:'approve',reason:'Synthetic file approval'}),'5');await files.export('ie','released',ieId,'6',path.join(dir,'ie-released.xlsx'));

@@ -1,13 +1,15 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 import {unzipSync,strFromU8} from 'fflate';
 import {syntheticIeTemplate} from '../../ie-quote-workbook-cases.mjs';
 
 export async function testIeQuoteWorkbookApi({ok,call,pass,rawRecords,rawInsert,files}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const m=rawRecords().find(r=>r.id==='ie_test_synthetic-engineer'),engineer={userId:m.userId,email:m.email,displayName:m.name,fullName:m.name};
  const source=rawRecords().find(r=>r.kind==='ie_quote'&&r.quoteNo==='IE-SYNTHETIC-01'),account={...rawRecords().find(r=>r.id===source.customerAccountId),id:'ie_test_template_account',customer:'打印模板合成客户',customerCode:'SYNTHETIC-CUSTOMER'};rawInsert(account);
  const keys=['customerAccountId','quoteNo','quoteDate','validUntil','batchId','exchangeRateCnyPerUsd','exchangeRateDate','exchangeRateSource','notes','lines','tooling'],fields=q=>Object.fromEntries([...keys,'id','version'].filter(k=>q[k]!==undefined).map(k=>[k,structuredClone(q[k])]));
  const draft=fields(source);delete draft.id;delete draft.version;draft.customerAccountId=account.id;draft.quoteNo='IE-TPL-1';draft.batchId='IE-TPL-1';draft.lines[0].model='SYNTHETIC-MODEL-1';
- let q=(await ok('ie-quote-save',draft,engineer)).quote;assert.equal(q.canExportWorkbook,false);assert.equal((await call(`ie-quote-export?id=${q.id}&version=${q.version}`,undefined,engineer)).status,409);
+ let q=await seedQuote(draft,engineer);assert.equal(q.canExportWorkbook,false);assert.equal((await call(`ie-quote-export?id=${q.id}&version=${q.version}`,undefined,engineer)).status,409);
  const beforeDownload=rawRecords().map(r=>JSON.stringify(r));
  let fillCopy=await call(`ie-quote-draft-export?id=${q.id}&version=${q.version}`,undefined,engineer);assert.equal(fillCopy.status,200,await fillCopy.clone().text());assert.equal(fillCopy.headers.get('X-IE-Workbook-Mode'),'generic');assert(decodeURIComponent(fillCopy.headers.get('content-disposition')).includes('未审填报草稿'));assert(!Object.keys(unzipSync(new Uint8Array(await fillCopy.arrayBuffer()))).some(n=>n.includes('/media/')));assert.deepEqual(rawRecords().map(r=>JSON.stringify(r)),beforeDownload);
  assert.equal((await call(`ie-quote-draft-export?id=${q.id}`,undefined,engineer)).status,400);

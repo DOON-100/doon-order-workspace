@@ -104,7 +104,7 @@ function App({initial}:{initial:Startup}){
       setEditing(false);await refresh();
      }else{
       const signed=(await auth('login',{username,password})).user;
-      if(signed.personnelType==='internal'&&location.pathname!=='/personal-tasks')history.replaceState({},'','/personal-tasks');
+      if(signed.personnelType==='internal'&&!['/personal-tasks','/ie-quotes'].includes(location.pathname))history.replaceState({},'','/personal-tasks');
       enter(signed);
      }
      setPassword('');setNextPassword('');setConfirm('');setShowPassword(false);

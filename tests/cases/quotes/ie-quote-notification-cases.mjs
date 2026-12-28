@@ -19,7 +19,8 @@ export async function testIeQuoteNotifications({ok,call,pass,rawRecords}){
   for(const m of [engineer,reviewer,manager])await ok('ie-quote-notification-mailbox',{memberId:m.id,email:m.id+'@synthetic.example.com',expectedVersion:0,confirmed:true});
   assert.equal(rawRecords().find(r=>r.id===engineer.id).email,engineer.email);
   const payloads=[],transport={configured:true,from:engineer.id+'@synthetic.example.com',workspaceBaseUrl:'https://synthetic-workspace.example.com',send:async payload=>{payloads.push(payload);return {status:'sent',providerMessageId:'synthetic-message-1'};}};env.IE_MAIL=transport;
-  let preview=(await ok(query(),undefined,user(engineer))).preview;assert.equal(preview.ready,true,preview.blockers.join(';'));assert(preview.body.includes('?recordId='));
+  let preview=(await ok(query(),undefined,user(engineer))).preview;assert.equal(preview.ready,true,preview.blockers.join(';'));
+  assert(preview.body.includes(transport.workspaceBaseUrl+'/ie-quotes?'+new URLSearchParams({tab:'desk',recordId:q.id,customerId:q.customerAccountId})));
   const stale=push(preview);await ok('member-notification-mailbox',{memberId:reviewer.id,email:'reviewer-updated@synthetic.example.com',expectedVersion:1,confirmed:true});
   assert.equal((await call('ie-quote-notification-push',stale,user(engineer))).status,409);assert.equal(payloads.length,0);
   preview=(await ok(query(),undefined,user(engineer))).preview;const same=(await ok(query(),undefined,user(reviewer))).preview;assert.equal(preview.fingerprint,same.fingerprint);

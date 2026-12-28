@@ -59,7 +59,8 @@ const owner=member('admin',{owner:true}),ownerLeaves=leaves(nav.departmentWorksp
 assert.equal(ownerLeaves.filter(item=>item.view==='business-tools').length,1);
 const administrator=member('admin',{owner:false});
 const adminGroups=nav.departmentWorkspaceNavigation(nav.memberWorkspaceNavigation(administrator),administrator);
-assert.deepEqual(nav.resolveWorkspaceRoute('ie-quotes'),{view:'ie-quotes',context:{}});
+assert.deepEqual(nav.resolveWorkspaceRoute('ie-quotes'),{view:'ie-quotes',context:{tab:'desk'}});
+assert.deepEqual(nav.departmentNavigationContext({sourceId:'s',recordId:'q',customerId:'c',tab:'desk'}),{customerId:'c'});
 const quoteWorkbench=nav.departmentWorkspaceBreadcrumb(adminGroups,'ie-quotes');
 assert.equal(quoteWorkbench.departmentId,'engineering');
 assert.equal(quoteWorkbench.label,'报价工作台');

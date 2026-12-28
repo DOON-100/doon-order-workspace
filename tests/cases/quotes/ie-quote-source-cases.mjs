@@ -1,8 +1,10 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {sourceFixture} from '../../helpers/ie-quote-source-fixture.mjs';
 
 export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawUpdate,files}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const initial=rawRecords();
  const actor=id=>{
   const {userId,email,name}=initial.find(row=>row.kind==='member'&&row.id===id);
@@ -41,12 +43,12 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
  });
  const draft={customerAccountId:a.id,quoteNo:'IE-SRC-CURRENT',materialPricingMode:'checklist',manualAdjustments:[],
   exchangeRateCnyPerUsd:7,tooling:[],lines:[line('old','C01')]};
- const old=(await ok('ie-quote-save',draft,engineer)).quote;
+ const old=await seedQuote(draft,engineer);
  const quote=(await ok('ie-quote-save',{...draft,id:old.id,version:old.version,lines:[
   line('exact','C01'),line('range','C-01',{quantityMax:300}),line('short','01'),line('combined','C02/C01'),
   line('empty',''),line('other','C02'),line('unrelated','C01',{model:'OTHER-MODEL'})
  ]},engineer)).quote;
- await ok('ie-quote-save',{...draft,customerAccountId:b.id,quoteNo:'IE-SRC-OTHER',lines:[line('unknown','未知')]},engineer);
+ await seedQuote({...draft,customerAccountId:b.id,quoteNo:'IE-SRC-OTHER',lines:[line('unknown','未知')]},engineer);
  const before=rawRecords();
  const list='ie-quote-sources',preview='ie-quote-source-preview';
  const detail=id=>list+'?id='+encodeURIComponent(id);
@@ -586,7 +588,7 @@ export async function testIeQuoteSources({ok,call,pass,rawRecords,rawInsert,rawU
   assert.equal((await call(save,{...sourceSave,input:{...priced,quantity:99}},engineer)).status,400);
   assert.equal((await call(preview,{...priced,quantity:99},engineer)).status,400);
   assert.deepEqual(rawRecords(),beforeLookup);
-  const formal=(await ok(formalSave,engineeringInput(),engineer)).quote;
+  const formal=await seedQuote(engineeringInput(),engineer);
   assert.equal(formal.costs.lines[0].material,7);
   assert.equal(formal.lines[0].materials[0].catalogId,choice.id);
   const saved=await ok(save,sourceSave,engineer);

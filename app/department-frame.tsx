@@ -8,13 +8,21 @@ export function DepartmentFrame({view,context,data,onNavigate,children}:{view:st
  const group=workspaceDepartment(view),tabs=departmentTabs[group];
  if(view==='ar-workspace'||view==='engineering-drawings'||isProductionPlanningView(view)||!tabs||group==='settings')return <>{children}</>;
  const title=handoffNavigation.find(x=>x.id===group)?.label||'文本与单据处理';
+ const supplierReplies=view==='customer-quotes'&&context.tab==='suppliers';
  const visible=tabs.filter(t=>!['customer-quotes','customer-price-archive'].includes(t.view)||data.customerQuoteAccess===true);
  return <div className="department-workspace" data-department={group}>
   <header className="handoff-page-head"><div><h2>{title}</h2><p>{summaries[group]||'从资料准备、内容核对到版本留存。'}</p></div></header>
   {group!=='engineering-materials'&&visible.length>1&&<nav className="department-tabs" aria-label={title+'操作阶段'}>
-   {visible.map(t=><button key={t.view} aria-current={view===t.view?'page':undefined} onClick={()=>{
+   {visible.flatMap(t=>[
+     <button key={t.view} aria-current={view===t.view&&!supplierReplies?'page':undefined} onClick={()=>{
+    if(t.view==='customer-quotes'&&supplierReplies){onNavigate(t.view);return;}
     if(t.view!==view)onNavigate(t.view,departmentNavigationContext(context,t.view));
-   }}><span>{t.label}</span><small>{t.phase}</small></button>)}
+   }}><span>{t.label}</span><small>{t.phase}</small></button>,
+     t.view==='customer-quotes'&&<button key="supplier-replies" aria-current={supplierReplies?'page':undefined}
+      onClick={()=>{if(!supplierReplies)onNavigate('customer-quotes',{tab:'suppliers'});}}>
+      <span>供应商回价</span><small>在线回执与线下回价</small>
+     </button>
+   ])}
   </nav>}
   <div className="department-body">{children}</div>
  </div>;

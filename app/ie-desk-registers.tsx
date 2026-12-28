@@ -1,7 +1,7 @@
 'use client';
 import {deskNumber as fmt} from '@/lib/ie-desk-format';
 
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type Ref} from 'react';
 import {BookOpen,Download,FileText,FolderOpen,List,Plus} from 'lucide-react';
 import {Dialog,DialogContent} from '@/components/ui/dialog';
 import type {CustomerAccount} from '@/lib/domain';
@@ -20,7 +20,7 @@ import {ServiceSearchSelect} from './service-search-select';
 import {DeskSupplierDirectory,supplierChoices,useSupplierDirectory} from './ie-desk-rfq-suppliers';
 import {deskSource,excludedFor} from '@/lib/ie-desk-materials';
 import {useDeskChange} from './ie-desk-change';
-import {request} from './ui';
+import {dateTime,request} from './ui';
 import {adoptSourceOffers,SupplierPricePicker,type LookupSelection} from './ie-supplier-price-picker';
 import type {SupplierOfferChoice} from '@/lib/ie-supplier-price-api';
 import './styles/ie-desk-registers.css';
@@ -29,7 +29,7 @@ import './styles/ie-desk-rfq.css';
 type Customer=Pick<CustomerAccount,'id'|'customer'|'customerCode'>;
 type Props={
  view:'list'|'clients'|'vendor';sources:IeSourceSummary[];library:IeQuoteLibraryRow[];
- select:(id:string)=>void;openTools:(page:'library'|'catalog'|'engineering')=>void;revision:number;
+ select:(id:string)=>void;openTools:(page:'library'|'catalog'|'engineering',id?:string)=>void;revision:number;
  customers:Customer[];accounts?:CustomerAccount[];catalog:Catalog[];canEdit:boolean;
  currentId?:string;openBom?:()=>void;newQuote?:(customerAccountId?:string)=>void;openCustomers?:()=>void;
  archive?:{saving:boolean;setSaving:(saving:boolean)=>void;done:(sourceId:string)=>void};
@@ -107,10 +107,71 @@ function costValues({source:s,row,values,status}:Quote){
   b?.fixed,b?.toolingShareCny,row?.cost,b?.marginPercent,b?.targetCny,b?.currency,b?.fx,b?.targetPrice,b?.unitPrice,
   b?.grossMarginPercent,b?.tooling,b?.total,status,b?.issues,b?.sales,row?.number,row?.version];
 }
-const quoteLabels=['客户','询价单号','款号','配色','材料','电镀','人工','外发','固定','模具分摊','总成本','毛利率','出厂价 ¥','对客单价','状态'];
-function Ledger({quotes,select,openTools,currentId,archive,customerId,back}:Pick<Props,'select'|'openTools'|'currentId'|'archive'>&{
- quotes:Quote[];customerId?:string;back?:()=>void;
+const engineeringHeaders=['工程报价单号','日期','客户编码','客户名称','款号','配色','明细数','版本','状态','经办人'];
+function engineeringRegister(library:IeQuoteLibraryRow[]){
+ const current=new Map<string,IeQuoteLibraryRow[]>();
+ for(const row of library){
+  if(row.kind!=='engineering')continue;
+  const group=current.get(row.id);
+  if(!group||row.version>group[0].version)current.set(row.id,[row]);
+  else if(row.version===group[0].version)group.push(row);
+ }
+ return [...current.values()].map(lines=>{
+  const row=lines[0];
+  const date=row.date.includes('T')?dateTime(row.date).split(' ')[0]:row.date;
+  const models=distinct(lines.map(line=>line.model)).join('、');
+  const colors=distinct(lines.map(line=>line.color)).join('、');
+  const values=[row.number,date,row.customerCode,row.customerName,models,colors,lines.length,row.version,row.status,row.updatedBy];
+  return {id:row.id,values,search:norm([...values,...lines.map(line=>line.drawingNo)].join(' '))};
+ });
+}
+
+function EngineeringRegister({rows,openTools,searchRef}:Pick<Props,'openTools'>&{
+ rows:ReturnType<typeof engineeringRegister>;searchRef:Ref<HTMLInputElement>;
 }){
+ const [query,setQuery]=useState('');
+ const results=useMemo(()=>{
+  const terms=norm(query).split(/\s+/).filter(Boolean);
+  return rows.filter(row=>terms.every(term=>row.search.includes(term)));
+ },[query,rows]);
+ const model=useSortedExcelColumnFilters(results,valuesOf);
+ const {visible,pager}=useSourcePage(model,query);
+ return <section className="card">
+  <div className="wrap desk-reg-head">
+   <div className="row tools">
+    <h2>工程报价原单</h2>
+    <input ref={searchRef} type="search" aria-label="搜索工程报价原单" placeholder="单号、客户、款号、色号或图号"
+     value={query} onChange={e=>setQuery(e.target.value)}/>
+    <button type="button" className="flat small" onClick={()=>{setQuery('');model.clearFilters();}}>清空筛选</button>
+   </div>
+   <span className="muted" role="status">共 {model.rows.length} 份 · 每单显示最新版本</span>
+  </div>
+  <div className="desk-reg-scroll">
+   <ExcelTable aria-label="工程报价原单" filterModel={model}>
+    <thead><tr>{engineeringHeaders.map(label=><th key={label}>{label}</th>)}<th className="desk-quote-actions" data-excel-no-filter="">操作</th></tr></thead>
+    <tbody>{visible.map(row=><tr key={row.id}>
+     {row.values.map((value,i)=><td key={engineeringHeaders[i]} data-filter-value={value}
+      className={i===0||i>=3&&i<=5?'desk-reg-desc':i===6?'num':''}>
+      {i===0?<button type="button" className="link" onClick={()=>openTools('engineering',row.id)}>{value||'未编号'}</button>:
+       i===7?'V'+value:show(value)}
+     </td>)}
+     <td className="desk-quote-actions">
+      <button type="button" className="link small" onClick={()=>openTools('engineering',row.id)}>查看原单</button>
+     </td>
+    </tr>)}</tbody>
+   </ExcelTable>
+   {!visible.length&&<p className="desk-reg-empty">没有符合条件的工程报价原单</p>}
+  </div>
+  {pager}
+ </section>;
+}
+
+const quoteLabels=['客户','询价单号','款号','配色','材料','电镀','人工','外发','固定','模具分摊','总成本','毛利率','出厂价 ¥','对客单价','状态'];
+function Ledger({quotes,library,select,openTools,currentId,archive,customerId,back}:Pick<Props,'select'|'openTools'|'currentId'|'archive'>&{
+ quotes:Quote[];library?:IeQuoteLibraryRow[];customerId?:string;back?:()=>void;
+}){
+ const originals=useMemo(()=>library?engineeringRegister(library):[],[library]);
+ const searchRef=useRef<HTMLInputElement>(null);
  const [customer,setCustomer]=useState(customerId??''),[query,setQuery]=useState(''),[stage,setStage]=useState('');
  const {archiveColor,failure}=useDeskChange(archive?.setSaving??(()=>{}));
  const customers=useMemo(()=>new Map(quotes.map(({source:s})=>[s.customerAccountId,[s.customerCode,s.customerName].filter(Boolean).join(' · ')])),[quotes]);
@@ -124,6 +185,10 @@ function Ledger({quotes,select,openTools,currentId,archive,customerId,back}:Pick
    <h1>报价台账</h1>
    <div className="btnrow">
     {back&&<button onClick={back}>返回客户档案</button>}
+    {!!originals.length&&<button type="button" onClick={()=>{
+     searchRef.current?.focus({preventScroll:true});
+     searchRef.current?.scrollIntoView({block:'center'});
+    }}>工程报价原单（{originals.length}）</button>}
     <ExportSheet name="电镀核价表" headers={plateHeaders} rows={model.rows.map(plateValues)}/>
     <ExportSheet name="内部核价表" headers={costHeaders} rows={model.rows.map(costValues)}/>
     <button className="primary" onClick={()=>openTools('library')}><FileText size={17}/>报价库与历史版本</button>
@@ -166,6 +231,7 @@ function Ledger({quotes,select,openTools,currentId,archive,customerId,back}:Pick
    {pager}
    <div className="desk-reg-foot hint">成本及出厂价均为元 / 副。材料含损耗，对客单价沿用历史报价或核价草稿，不代表已批准。</div>
   </section>
+  {!!originals.length&&<EngineeringRegister rows={originals} openTools={openTools} searchRef={searchRef}/>}
  </div>;
 }
 
@@ -490,7 +556,7 @@ function Offers({actions,customers,canEdit,currentId,sources,openTools,openBom,r
 export default function IeDeskRegisters(props:Props){
  const {view,sources,library,select,openTools,customers,catalog,canEdit,onDirtyChange,onSaved,onError}=props;
  const quotes=useMemo(()=>registerQuotes(sources,library),[sources,library]);
- if(view==='list')return <Ledger quotes={quotes} select={select} openTools={openTools} currentId={props.currentId} archive={props.archive}/>;
+ if(view==='list')return <Ledger quotes={quotes} library={library} select={select} openTools={openTools} currentId={props.currentId} archive={props.archive}/>;
  if(view==='clients')return <Clients {...props} quotes={quotes}/>;
  return <IePriceLibraryPanel catalog={catalog} customers={customers} canEdit={canEdit} onDirtyChange={onDirtyChange}
   onSaved={onSaved} onError={onError} renderDesk={actions=><Offers {...props} actions={actions}/>}/>;

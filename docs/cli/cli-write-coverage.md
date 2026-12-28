@@ -27,7 +27,7 @@
 | service | `kingdee-sales` | 暂缓 | 无 | 12条金蝶命令保留但按用户指示暂缓，不纳入本期成品动作 |
 | service | `process-complaint` | 有相关命令 | `finance complaints` | 按命令帮助核对 |
 | service | `completed` | 有相关命令 | `planning orders`、`sales orders` | 按命令帮助核对 |
-| engineering | `ie-quotes` | 有相关命令 | `engineering ie-quotes` | 工作台读写、任务和草稿导出须通过[报价中台准入检查](../engineering/quotation.md)。业务交接收件及已授权原件另按客户、版本和收件范围校验。 |
+| engineering | `ie-quotes` | 有相关命令 | `engineering ie-quotes` | 仅维护已有工程报价，须提供 ID 和当前版本。新建请到独立工作台 `/ie-quotes?tab=desk`。工作台读写、任务和草稿导出须通过[报价中台准入检查](../engineering/quotation.md)。业务交接收件及已授权原件另按客户、版本和收件范围校验。 |
 | engineering | `engineering-materials` | 有相关命令 | `service documents`、`engineering drawings`、`engineering sops` | 按命令帮助核对 |
 | engineering | `engineering-drawings` | 有相关命令 | `engineering drawings`、`engineering sops` | 按命令帮助核对 |
 | engineering | `process-sample` | 有相关命令 | `engineering records` | 按命令帮助核对 |

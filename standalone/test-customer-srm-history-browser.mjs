@@ -6,6 +6,7 @@ import {createServer} from 'node:net';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
+import {historicalIeQuoteRecords} from '../tests/helpers/historical-ie-quote.mjs';
 import {sourceFixture} from '../tests/helpers/ie-quote-source-fixture.mjs';
 
 const output=await fs.realpath('test-output');
@@ -47,7 +48,16 @@ async function seed(){
   },null,{owner:role==='admin'})).memberId;
   const policy={kind:'ie_quote_policy',id:'history-policy',version:1,finalApproverMemberId:await member('history_admin','admin'),
    engineerMemberId:await member('history_ie'),reviewerMemberId:await member('history_review')};
-  transaction(()=>saveRecords([customer,policy,...sources,...suppliers]));
+  const originals=[];
+  for(const [i,count] of [5,8,12].entries()){
+   const fields={customerAccountId:customer.id,quoteNo:'SYN-REVIEW-'+i,materialPricingMode:'checklist',
+    exchangeRateCnyPerUsd:7,tooling:[],notes:'待复核备注-'+i,
+    lines:Array.from({length:count},(_,n)=>({id:'line-'+n,model:'SYN-FRAME-'+i,color:'C'+n,drawingNo:'SYN-D',
+     customerModel:'SYN-MODEL',quantityMin:100,quantityMax:null,structureNotes:'合成结构',scopeNotes:'合成复核范围-'+n,
+     materials:[],processes:[],outsourcing:[]}))};
+   originals.push(...await historicalIeQuoteRecords({account:customer,member:{id:policy.engineerMemberId,name:'合成工程'},fields}));
+  }
+  transaction(()=>saveRecords([customer,policy,...sources,...suppliers,...originals]));
   for(const [i,supplier] of suppliers.entries())await member('supplier_'+i,'supplier',{supplierId:supplier.id,srmQuote:true});
  }finally{db.close();}
 }
@@ -115,14 +125,56 @@ async function exercise(browser){
  const heading=page.getByRole('heading',{name:/供应商报价历史/});
  const search=page.getByLabel('搜索供应商报价',{exact:true});
  await page.goto(pageUrl);
+ const summary=page.getByRole('table',{name:'销售报价汇总',exact:true});
+ await summary.waitFor();
+ assert.equal(await heading.count(),0);
+ assert.equal(await summary.locator('tbody tr').count(),3);
+ await page.getByLabel('报价列表').getByRole('button').filter({hasText:quoteNo}).waitFor();
+ for(const [i,count] of [5,8,12].entries()){
+  const trigger=button(summary,'SYN-REVIEW-'+i);
+  await trigger.press('Enter');
+  const details=page.getByRole('dialog',{name:'销售报价明细'});
+  await details.waitFor();
+  assert.equal(await details.locator('tbody tr').count(),count);
+  assert((await details.innerText()).includes('待复核备注-'+i));
+  assert((await details.innerText()).includes('合成复核范围-'+(count-1)));
+  await page.keyboard.press('Escape');
+  await details.waitFor({state:'hidden'});
+  await page.locator('button:focus').filter({hasText:'SYN-REVIEW-'+i}).waitFor();
+ }
+ await page.getByLabel('搜索销售报价',{exact:true}).fill('SYN-FRAME-2');
+ assert.equal(await summary.locator('tbody tr').count(),1);
+ await button(summary,'SYN-REVIEW-2').click();
+ const [review]=await Promise.all([admin.waitForEvent('page'),button(page,'打开原单').click()]);
+ await review.waitForURL(url=>url.pathname==='/ie-quotes'&&url.searchParams.get('tab')==='desk'&&url.searchParams.has('recordId'));
+ await review.locator('.ieq-quote-item[aria-current=true]').filter({hasText:'SYN-REVIEW-2'}).waitFor();
+ assert.equal(await review.locator('.ieq-product-tabs button[aria-pressed]').count(),12);
+ assert.equal(await review.getByText('导入报价草稿',{exact:true}).count(),0);
+ await button(review,'返回报价工作台').click();
+ await button(review,'报价台账').click();
+ const ledger=review.getByRole('table',{name:'工程报价原单',exact:true});
+ await ledger.waitFor();
+ assert.equal(await ledger.locator('tbody tr').count(),3);
+ await button(ledger,'SYN-REVIEW-1').click();
+ await review.locator('.ieq-quote-item[aria-current=true]').filter({hasText:'SYN-REVIEW-1'}).waitFor();
+ await review.close();
+ await page.keyboard.press('Escape');
+ await page.reload();
+ await summary.waitFor();
+ assert.equal(await summary.locator('tbody tr').count(),3);
+ console.log('PASS 销售报价按原单显示三份二十五项，长备注与款色保留，原单定位、键盘关闭与重新进入均不重复写入');
+ const replies=page.getByRole('button',{name:/^供应商回价/});
+ await replies.click();
  await heading.waitFor();
+ assert.equal(await summary.count(),0);
+ assert.equal(new URL(page.url()).searchParams.get('tab'),'suppliers');
  await page.getByText('暂无供应商报价',{exact:true}).waitFor();
  assert.doesNotMatch(await page.locator('body').innerText(),/未交草稿不公开|SYNTHETIC-CUSTOMER-ONLY/);
  await button(page,'对客报价单').click();
  await page.getByRole('heading',{name:'客户报价 · 同一份数据，双语呈现',exact:true}).waitFor();
  await page.getByLabel('报价列表').getByRole('button').filter({hasText:quoteNo}).waitFor();
  assert.equal(new URL(page.url()).searchParams.get('tab'),'documents');
- console.log('PASS 默认历史表不包含旧对客报价和供应商草稿，对客单据可单独查阅');
+ console.log('PASS 单独的回价表不包含旧对客报价和供应商草稿，对客单据可单独查阅');
 
  const sentA=await answer(vendorA,first,true);
  const second=await publish(admin,sources[1],suppliers[1]);
@@ -137,7 +189,7 @@ async function exercise(browser){
   assert.equal(row.unitPrice,11.3);
   assert.equal(row.netPrice,10);
  }
- await button(page,'供应商报价历史').click();
+ await replies.click();
  await heading.waitFor();
  const receiptA=button(page,sentA.receipt.receiptNo),receiptB=button(page,sentB.receipt.receiptNo);
  await receiptA.waitFor();

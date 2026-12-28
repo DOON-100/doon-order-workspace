@@ -59,6 +59,13 @@ test('IE note-only edits keep material codes, supplier snapshots and legacy rows
     if (init.method === 'POST') quote = {...JSON.parse(init.body),version:3};
     return {ok:true,quote};
   });
+  assert.equal(service.schema('ie').updateOnly,true);
+  assert.equal(service.schema('ie').fields.id.required,true);
+  assert.equal(service.schema('ie').fields.version.min,1);
+  assert.match(service.schema('ie').semantics,/\/ie-quotes\?tab=desk/);
+  await assert.rejects(service.save('ie',await input({notes:'new'}),'0'),{code:'UNSUPPORTED_OPERATION',message:/\/ie-quotes\?tab=desk/});
+  await assert.rejects(service.save('ie',await input({notes:'missing id'}),'2'),{code:'INVALID_INPUT',message:/\/ie-quotes\?tab=desk/});
+  assert.deepEqual(calls,[]);
   assert.deepEqual((await service.form('ie','q')).record.lines,lines);
   const {record} = await service.save('ie',await input({id:'q',notes:'updated'}),'2');
   assert.deepEqual(calls.map(c=>c.init.method),['GET','GET','POST','GET']);

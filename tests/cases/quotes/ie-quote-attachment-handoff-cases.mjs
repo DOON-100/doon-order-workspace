@@ -1,6 +1,8 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 
 export async function testIeAttachmentsAndHandoff({ok,call,pass,rawRecords,rawInsert,rawUpdate,files}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const member=id=>rawRecords().find(r=>r.kind==='member'&&r.id==='ie_test_'+id),user=m=>({userId:m.userId,email:m.email,displayName:m.name,fullName:m.name});
  const engineer=user(member('synthetic-engineer')),reviewer=user(member('synthetic-reviewer')),manager=user(member('synthetic-manager')),intruder=user(member('synthetic-other'));
  const policy=rawRecords().find(r=>r.kind==='customer_quote_access'),salesMember=rawRecords().find(r=>r.kind==='member'&&r.active&&r.userId&&r.role!=='admin'&&policy.memberIds.includes(r.id));assert(salesMember);
@@ -11,7 +13,7 @@ export async function testIeAttachmentsAndHandoff({ok,call,pass,rawRecords,rawIn
  const fields=q=>Object.fromEntries([...keys,'id','version'].filter(k=>q[k]!==undefined).map(k=>[k,structuredClone(q[k])]));
  const seed=fields(rawRecords().find(r=>r.kind==='ie_quote'&&r.quoteNo==='IE-SYNTHETIC-01'));delete seed.id;delete seed.version;Object.assign(seed,{quoteNo:'IE-FILES-HANDOFF',customerAccountId:account.id,batchId:'FILES-HANDOFF'});
  seed.lines[0].materials[0].unit='';seed.lines[0].processes[0].standardSeconds=null;
- let q=(await ok('ie-quote-save',seed,engineer)).quote;assert.deepEqual(q.issues,[],'材料单位和自由工序秒工时非原Excel计价项，允许空');
+ let q=await seedQuote(seed,engineer);assert.deepEqual(q.issues,[],'材料单位和自由工序秒工时非原Excel计价项，允许空');
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=','base64');
  const pdf=Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\nstartxref\n9\n%%EOF\n');
  const webp=Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA','base64');
@@ -44,7 +46,7 @@ export async function testIeAttachmentsAndHandoff({ok,call,pass,rawRecords,rawIn
  assert.equal((await call('ie-quote-save',{...fields(q),attachmentRefs:[]},engineer)).status,400);
  for(const a of q.attachments){const payload={id:q.id,version:q.version,lineId:a.lineId,attachmentId:a.id};assert.equal((await call('ie-quote-attachment-bind',payload,engineer)).status,400);q=(await ok('ie-quote-attachment-bind',{...payload,acknowledgeDrawingRevision:true},engineer)).quote;}
  assert.deepEqual(q.issues,[]);const remove=q.attachments[0],beforeRemove=structuredClone(q);q=(await ok('ie-quote-attachment-remove',{id:q.id,version:q.version,lineId:remove.lineId,attachmentId:remove.id},engineer)).quote;assert(rawRecords().some(r=>r.id===remove.id));assert.equal((await getFile(beforeRemove,remove)).status,200);assert.equal((await getFile(q,remove)).status,403);
- let other=(await ok('ie-quote-save',{...seed,quoteNo:'IE-FILES-OTHER'},engineer)).quote;assert.equal((await call('ie-quote-attachment-bind',{id:other.id,version:other.version,lineId:other.lines[0].id,attachmentId:remove.id,acknowledgeDrawingRevision:true},engineer)).status,403);
+ let other=await seedQuote({...seed,quoteNo:'IE-FILES-OTHER'},engineer);assert.equal((await call('ie-quote-attachment-bind',{id:other.id,version:other.version,lineId:other.lines[0].id,attachmentId:remove.id,acknowledgeDrawingRevision:true},engineer)).status,403);
  const race=await Promise.all([call('ie-quote-attachment-upload',form(other,png,'race-a.png'),engineer),call('ie-quote-attachment-upload',form(other,png,'race-b.png'),engineer)]);assert.deepEqual(race.map(r=>r.status).sort(),[200,409]);other=(await ok('ie-quote?id='+other.id,undefined,engineer)).quote;assert.equal(other.attachments.length,1);
  const lostScope={...account,quoteMemberIds:[namedAdmin.id],salesMemberIds:[]};rawUpdate(lostScope);assert.equal((await getFile(historical,first,business)).status,403);rawUpdate(account);
  pass('图纸版次变化须逐附件明确重新绑定，客户端不能伪造引用；删除保留历史、跨报价绑定与并发旧版本被阻断，收权立即生效');
@@ -71,7 +73,7 @@ export async function testIeAttachmentsAndHandoff({ok,call,pass,rawRecords,rawIn
  const next=(await ok('ie-quote-handoff',{id:q.id,version:q.version,recipientMemberIds:[salesMember.id]},engineer)).handoff;assert.notEqual(next.id,handoff.id);
  assert.deepEqual(rawRecords().find(r=>r.id===handoff.id).sourceSnapshot,releaseStored);assert.equal((await ok('ie-quote?id='+released.id+'&version='+released.version,undefined,engineer)).quote.attachments.length,released.attachments.length);
  pass('业务接收按当前责任重验并留痕，重复接收幂等；新草稿不影响已发布依据，新发布使旧下推过期但原快照保留');
- const twoLines=structuredClone(seed);twoLines.quoteNo='IE-FILES-DELETED-LINE';twoLines.lines.push({...structuredClone(twoLines.lines[0]),id:'other-line',model:'OTHER-LINE'});let deleted=(await ok('ie-quote-save',twoLines,engineer)).quote;deleted=(await ok('ie-quote-attachment-upload',form(deleted),engineer)).quote;const beforeDelete=structuredClone(deleted),del=fields(deleted);del.lines.shift();del.tooling=[];deleted=(await ok('ie-quote-save',del,engineer)).quote;assert.deepEqual(deleted.attachments,[]);assert.equal((await getFile(beforeDelete,beforeDelete.attachments[0])).status,200);
+ const twoLines=structuredClone(seed);twoLines.quoteNo='IE-FILES-DELETED-LINE';twoLines.lines.push({...structuredClone(twoLines.lines[0]),id:'other-line',model:'OTHER-LINE'});let deleted=await seedQuote(twoLines,engineer);deleted=(await ok('ie-quote-attachment-upload',form(deleted),engineer)).quote;const beforeDelete=structuredClone(deleted),del=fields(deleted);del.lines.shift();del.tooling=[];deleted=(await ok('ie-quote-save',del,engineer)).quote;assert.deepEqual(deleted.attachments,[]);assert.equal((await getFile(beforeDelete,beforeDelete.attachments[0])).status,200);
  const substitute=(await ok('ie-quote-attachment-upload',form(other),reviewer)).quote;let pending=(await ok('ie-quote-submit',{id:substitute.id,version:substitute.version},engineer)).quote;assert.equal(pending.requiredReviewMemberId,member('synthetic-manager').id);assert.equal((await call('ie-quote-review',{id:pending.id,version:pending.version,decision:'approve',reason:''},reviewer)).status,403);await ok('ie-quote-review',{id:pending.id,version:pending.version,decision:'approve',reason:'替补附件参与须独立复核'},manager);
  const audit=(await ok('data',undefined,intruder)).audit||[];assert(!JSON.stringify(audit).includes('ie_quote_attachment_file'));assert(!audit.some(a=>a.targetId===handoff.id||a.targetId===first.id));
  pass('删除款式仅移除当前引用；替补上传附件计入实际填报参与人并转总经理复核，附件及下推审计不经普通总览泄漏');

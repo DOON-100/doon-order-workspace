@@ -25,35 +25,62 @@ async function request(route,body,session=sessions.admin){
 }
 async function api(route,body,session){const response=await request(route,body,session),result=await response.json();assert.equal(response.status,200,route+': '+JSON.stringify(result));return result;}
 async function postResponse(page,action,click){const pending=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/workspace/'+action&&response.request().method()==='POST');await click();const response=await pending,result=await response.json();assert.equal(response.status(),200,action+': '+JSON.stringify(result));return result;}
-async function loginPage(username){
+async function loginPage(username,path='/'){
  const context=await browser.newContext({viewport:{width:1510,height:1080},acceptDownloads:true}),page=await context.newPage();
  page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
- await page.goto(origin);await page.getByLabel('登录账号',{exact:true}).fill(username);await page.getByLabel('登录密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.waitForURL('**/personal-tasks');await page.locator('.workspace').waitFor();return page;
+ await page.goto(origin+path);await page.getByLabel('登录账号',{exact:true}).fill(username);await page.getByLabel('登录密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();
+ if(path==='/'){
+  await page.waitForURL('**/personal-tasks');
+  await page.locator('.workspace').waitFor();
+ }
+ return page;
 }
-async function checkWorkbenchEntry(page){
- const toggle=page.locator('[data-department-id="engineering"] .department-navigation-toggle');
+async function openDesk(launcher,click){
+ const initial=launcher.url();
+ const [page]=await Promise.all([launcher.context().waitForEvent('page',{timeout:15000}),click()]);
+ page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));page.on('dialog',dialog=>dialog.accept());
+ await page.waitForURL(url=>url.pathname==='/ie-quotes'&&url.searchParams.get('tab')==='desk');
+ assert.equal(launcher.url(),initial);
+ const fallback=launcher.getByRole('dialog',{name:'报价工作台'});
+ await fallback.waitFor();
+ assert.equal(new URL(await fallback.getByRole('link',{name:'打开报价工作台'}).getAttribute('href'),origin).href,page.url());
+ await launcher.keyboard.press('Escape');
+ await fallback.waitFor({state:'hidden'});
+ return page;
+}
+async function checkWorkbenchEntry(launcher){
+ const toggle=launcher.locator('[data-department-id="engineering"] .department-navigation-toggle');
  await toggle.waitFor();
  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
- const workbench=page.locator('.ieq-workspace'),release=Promise.withResolvers();
- await page.route(url=>url.pathname==='/api/workspace/ie-quotes'&&url.searchParams.get('includeInactive')==='if-authorized',async route=>{
+ const release=Promise.withResolvers();
+ await launcher.context().route(url=>url.pathname==='/api/workspace/ie-quotes'&&url.searchParams.get('includeInactive')==='if-authorized',async route=>{
   await release.promise;
   await route.fulfill({status:503,json:{error:'合成报价读取失败'}});
  },{times:1});
+ const page=await openDesk(launcher,()=>launcher.locator('#workspace-navigation a[data-nav-view="ie-quotes"]:visible').click());
+ const workbench=page.locator('.ieq-workspace');
  try{
-  await page.locator('#workspace-navigation').getByRole('button',{name:'报价工作台',exact:true}).click();
-  await page.waitForURL(url=>url.pathname==='/ie-quotes');
-  await page.getByRole('heading',{level:1,name:'报价工作台',exact:true}).waitFor();
-  assert.equal(await page.getByRole('heading',{level:1}).count(),1);
-  await workbench.getByText('正在核对报价权限…',{exact:true}).waitFor();
+  await page.getByText('正在核对报价权限…',{exact:true}).waitFor();
+  assert.equal(await page.locator('#workspace-navigation').count(),0);
+  assert.equal(page.url(),origin+'/ie-quotes?tab=desk');
  }finally{release.resolve();}
- await workbench.getByRole('alert').filter({hasText:'合成报价读取失败'}).waitFor();
- assert.equal(await workbench.getByRole('button',{name:'新建工程报价'}).count(),0);
- await workbench.getByRole('button',{name:'重新核对权限'}).click();
+ await page.getByRole('alert').filter({hasText:'合成报价读取失败'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'新建工程报价'}).count(),0);
+ await page.getByRole('button',{name:'重新核对权限'}).click();
+ await page.locator('.ie-desk').getByRole('button',{name:'工程复核',exact:true}).click();
  const tabs=workbench.getByRole('tablist',{name:'报价工作台',exact:true});
- assert.equal(await tabs.getByRole('tab').first().innerText(),'工程核价');
+ assert.equal(await tabs.getByRole('tab').first().innerText(),'工程复核');
  await workbench.getByText('暂无符合条件的报价',{exact:true}).waitFor();
- await workbench.locator('.ieq-header').getByRole('button',{name:'新建工程报价',exact:true}).waitFor();
- pass('从工程部点击报价工作台进入 /ie-quotes，核对加载、失败提示、重试、工程核价页签与空清单。');
+ assert.equal(await workbench.getByRole('button',{name:/新建工程报价|导入报价草稿/}).count(),0);
+ await page.close();
+ pass('工程部打开独立报价页，保留原窗口、重试链接、加载与失败重试，工程复核空清单无旧建单入口。');
+}
+async function checkDraft(page,record){
+ await page.locator('.ieq-product-tabs').getByRole('button').filter({hasText:'SYN-RFQ-FRAME'}).waitFor();
+ assert.equal(await page.locator('#workspace-navigation').count(),0);
+ const url=new URL(page.url());
+ assert.equal(url.pathname,'/ie-quotes');
+ assert.deepEqual(Object.fromEntries(url.searchParams),{tab:'desk',recordId:record.ieQuoteId,customerId:record.customerAccountId});
 }
 async function checkWorkbenchTheme(page){
  const workbench=page.locator('.ieq-workspace');
@@ -143,7 +170,7 @@ async function checkWorkbenchPricing(page,draft){
  await notes.fill(updatedNotes);
  const tabs=workbench.getByRole('tablist',{name:'报价工作台',exact:true});
  await tabs.getByRole('tab',{name:'流程与核价规则'}).click();
- await tabs.getByRole('tab',{name:'工程核价',exact:true}).click();
+ await tabs.getByRole('tab',{name:'工程复核',exact:true}).click();
  await price.waitFor();
  // 跨过两次输入防抖窗口，确认修改备注和切换页签均未触发新的试算。
  await assert.rejects(page.waitForRequest(isPreview,{timeout:650}),{name:'TimeoutError'});
@@ -296,20 +323,36 @@ try{
  await todo.getByRole('button',{name:'查看需求',exact:true}).click();
  await engineer.getByLabel('客户需求原文',{exact:true}).waitFor();assert.equal(await engineer.getByLabel('客户需求原文',{exact:true}).inputValue(),sourceText);
  const download=engineer.waitForEvent('download');await engineer.getByRole('link',{name:/synthetic-rfq-requirements\.txt/}).click();const downloaded=await download,filename=path.join(root,'downloaded-source.txt');await downloaded.saveAs(filename);assert.deepEqual(await fs.readFile(filename),sourceBytes);
- saved=await postResponse(engineer,'quote-request-start',()=>engineer.getByRole('button',{name:'开始报价',exact:true}).click());record=saved.request;assert(record.ieQuoteId);assert.equal(record.status,'quoting');
- await engineer.waitForURL('**/ie-quotes*');await engineer.locator('.ieq-product-tabs').getByRole('button').filter({hasText:'SYN-RFQ-FRAME'}).waitFor();
+ const started=await openDesk(engineer,async()=>{
+  saved=await postResponse(engineer,'quote-request-start',()=>engineer.getByRole('button',{name:'开始报价',exact:true}).click());
+ });
+ record=saved.request;assert(record.ieQuoteId);assert.equal(record.status,'quoting');
+ await checkDraft(started,record);
  const detail=(await api('workspace/ie-quote?id='+encodeURIComponent(record.ieQuoteId),undefined,sessions.engineer)).quote;assert.equal(detail.customerAccountId,account.id);assert.equal(detail.lines[0].model,'SYN-RFQ-FRAME');assert.equal(detail.lines[0].quantityMin,300);
- await engineer.screenshot({path:path.join(root,'03-engineering-quote.png'),fullPage:true});
+ await started.screenshot({path:path.join(root,'03-engineering-quote.png'),fullPage:true});
  pass('工程师从待办查看需求和附件原件，开始报价后进入带出客户、款号、数量的工程报价草稿。');
- await checkWorkbenchTheme(engineer);
+ await checkWorkbenchTheme(started);
+ await started.close();
+ const oldLink='/ie-quotes?'+new URLSearchParams({recordId:record.ieQuoteId,customerId:account.id});
+ const restored=await loginPage('rfq_engineer',oldLink);
+ await checkDraft(restored,record);
+ await restored.reload();
+ await checkDraft(restored,record);
+ await restored.context().close();
+ const deniedDesk=await loginPage('rfq_other',oldLink);
+ await deniedDesk.getByText('当前账号无权进入工程部报价工作台。',{exact:true}).waitFor();
+ assert.equal(await deniedDesk.locator('.ieq-workspace,.ie-desk').count(),0);
+ await deniedDesk.context().close();
+ pass('登录和刷新恢复旧工程单链接，未授权成员不能进入独立页。');
  await engineer.goto(origin+'/personal-tasks');
- await todo.getByRole('button',{name:'继续报价',exact:true}).waitFor();
+ const continued=await openDesk(engineer,()=>todo.getByRole('button',{name:'继续报价',exact:true}).click());
+ await checkDraft(continued,record);
+ await continued.close();
  const draftCard=engineer.getByRole('region',{name:'IE 工程报价待办'}).getByRole('button',{name:/SYN-RFQ-FRAME/});
- await draftCard.click();
- await engineer.waitForURL(url=>url.pathname==='/ie-quotes'&&url.searchParams.get('recordId')===record.ieQuoteId);
- await engineer.locator('.ieq-product-tabs').getByRole('button').filter({hasText:'SYN-RFQ-FRAME'}).waitFor();
+ const review=await openDesk(engineer,()=>draftCard.click());
+ await checkDraft(review,record);
  pass('报价需求待办显示行数和附件数，开始后可继续报价，IE 待办卡片定位到同一份草稿。');
- await checkWorkbenchPricing(engineer,detail);
+ await checkWorkbenchPricing(review,detail);
  const repeated=await api('workspace/quote-request-start',{id:record.id,version:record.version,token:crypto.randomUUID()},sessions.engineer);assert.equal(repeated.request.ieQuoteId,record.ieQuoteId);
  const quotes=(await api('workspace/ie-quotes',undefined,sessions.engineer)).quotes;assert.equal(quotes.length,1);
  const finalRecord=(await api('workspace/quote-request-detail?id='+encodeURIComponent(record.id),undefined,sessions.sales)).request;assert.equal(finalRecord.ieQuoteId,record.ieQuoteId);assert.equal(finalRecord.requirementText,sourceText);assert.equal(finalRecord.attachments.length,1);

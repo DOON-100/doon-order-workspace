@@ -8,7 +8,7 @@ import {Input} from '@/components/ui/input';
 import {Popover,PopoverContent,PopoverTrigger} from '@/components/ui/popover';
 import {SidebarMenu,SidebarMenuButton,SidebarMenuItem} from '@/components/ui/sidebar';
 import type {Member} from '@/lib/domain';
-import type {WorkspaceNavigate,WorkspaceNavigationContext} from '@/lib/handoff-navigation';
+import {ieDeskHref,type WorkspaceNavigate,type WorkspaceNavigationContext} from '@/lib/handoff-navigation';
 import type {PlanningNavigationItem} from '@/lib/production-planning';
 import {departmentWorkspaceNavigation,departmentWorkspaceNavigationContext,matchDepartmentWorkspaceNavigation} from '@/lib/department-workspace-navigation';
 import './styles/department-workspace-navigation.css';
@@ -16,10 +16,10 @@ import './styles/department-workspace-navigation.css';
 type Props={items:readonly PlanningNavigationItem[];member?:Member;ieDeskAccess?:boolean;view:string;activeView:string;icons:Record<string,LucideIcon>;onNavigate:WorkspaceNavigate;context?:WorkspaceNavigationContext;collapsed?:boolean;agentStudioUrl?:string};
 
 const HOVER_OPEN_DELAY=120,HOVER_CLOSE_DELAY=360;
-const quoteDeskLink={href:'/ie-quotes?tab=desk',target:'_blank',rel:'noopener noreferrer',title:'报价工作台（新标签页）'};
+const quoteDeskLink={href:ieDeskHref(),target:'_blank',rel:'noopener noreferrer',title:'报价工作台（新标签页）'};
 
-function QuoteDeskLinkDialog({close}:{close:()=>void}){
- const address=new URL(quoteDeskLink.href,window.location.origin).href;
+export function QuoteDeskLinkDialog({href=quoteDeskLink.href,close}:{href?:string;close:()=>void}){
+ const address=new URL(href,window.location.origin).href;
  const field=useRef<HTMLInputElement>(null);
  const [message,setMessage]=useState('');
  const copy=async()=>{
@@ -39,7 +39,7 @@ function QuoteDeskLinkDialog({close}:{close:()=>void}){
    </DialogHeader>
    <Input aria-label="报价工作台网址" ref={field} readOnly value={address} onFocus={e=>e.target.select()}/>
    <div className="flex flex-wrap items-center gap-2">
-    <Button asChild><a {...quoteDeskLink}><ExternalLink/>打开报价工作台</a></Button>
+    <Button asChild><a {...quoteDeskLink} href={href}><ExternalLink/>打开报价工作台</a></Button>
     <Button variant="outline" onClick={copy}><Copy/>复制网址</Button>
     <span className="muted" role="status">{message}</span>
    </div>

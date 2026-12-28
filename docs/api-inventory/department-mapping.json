@@ -101,6 +101,7 @@
     "lib/workspace-tools-api.ts": ["planning", "production", "service"]
   },
   "overrides": [
+    {"actions": ["customer-quote-engineering"], "groups": ["sales"], "object": "销售报价汇总", "note": "按客户责任、内部报价授权、工作组和复核状态引用工程原单与已保存核价。"},
     {"actions": ["customer-srm-history"], "groups": ["sales"], "object": "跨款供应商报价历史", "note": "内部成本权限、客户责任和工作组共同限制可读回价。"},
     {"actions": ["ie-production-bom", "ie-production-bom-save"], "groups": ["engineering"], "object": "IE 生产 BOM", "note": "按来源款色与工作组核对，保存和锁定前复验报价依据及生产版本。"},
     {"actions": ["ie-desk-package", "ie-desk-manage"], "groups": ["engineering"], "boundary": "application-only", "note": "资料交接与款色管理保留应用内授权和版本核对。"},

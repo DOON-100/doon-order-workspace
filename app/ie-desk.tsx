@@ -26,9 +26,9 @@ const nav=[
 type View=typeof nav[number][0];
 export type DeskProps={
  customers:DeskCustomer[];accounts?:CustomerAccount[];catalog:Catalog[];
- revision:number;selection:string;onSelect:(id:string)=>void;
+ revision:number;selection:string;requestedCustomer?:string;onSelect:(id:string)=>void;
  onDirtyChange:(dirty:boolean)=>void;onSaved:()=>Promise<void>;onError:(cause:unknown)=>void;
- openTools:(page:'engineering'|'library'|'catalog')=>void;openCustomers:()=>void;
+ openTools:(page:'engineering'|'library'|'catalog',id?:string)=>void;openCustomers:()=>void;
 };
 type WorkProps={selection:IeSourceSummary;team:string;reject:(msg:string)=>void;saving:boolean;
  setSaving:(value:boolean)=>void;onDirtyChange:DeskProps['onDirtyChange'];onSave:(d:IeSourceDetail)=>void;
@@ -133,7 +133,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const [epoch,setEpoch]=useState(0);
  const sources=list.value?.items??[],library=history.value?.items??[];
  const customers=list.value?.customers??props.customers;
- const active=sources.find(row=>row.id===selection)??sources.find(row=>row.artworkBox)??sources[0];
+ const active=selection?sources.find(row=>row.id===selection&&(!props.requestedCustomer||props.requestedCustomer===row.customerAccountId))
+  :sources.find(row=>row.artworkBox)??sources[0];
  const siblings=active?sources.filter(v=>v.model===active.model&&v.customerAccountId===active.customerAccountId):[];
  const customerOptions=new Map(sources.map(row=>[row.customerAccountId,[row.customerCode,row.customerName].filter(Boolean).join(' · ')]));
  const models=new Map(sources.filter(v=>v.customerAccountId===active?.customerAccountId).map(v=>[v.model,v.model]));
@@ -155,8 +156,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
   if(!mayLeave())return;
   setDirty(false);props.refresh();void props.onSaved();
  };
- const tools=(page:Parameters<DeskProps['openTools']>[0])=>{
-  if(mayLeave()){setDirty(false);openTools(page);}
+ const tools=(page:Parameters<DeskProps['openTools']>[0],id?:string)=>{
+  if(mayLeave()){setDirty(false);openTools(page,id);}
  };
  const create=(customerId?:string)=>{setCustomer(customerId??active?.customerAccountId??'');setModal('new');};
  const refreshSource=(id:string)=>{
@@ -188,7 +189,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
       <button type="button" onClick={reload} disabled={saving} title="重新读取共享数据">{status}</button></div>
      <div className="row tight">
       <button type="button" onClick={()=>tools('library')}>报价库</button>
-      <button type="button" onClick={()=>tools('engineering')}>工程核价</button>
+      <button type="button" onClick={()=>tools('engineering')}>工程复核</button>
       {editor&&<button type="button" disabled={saving||auxDirty||!editor.canSave} onClick={()=>void editor.save()}>保存核价草稿</button>}
       {editor&&<><label className="row"><input type="checkbox" checked={auto} disabled={saving} onChange={e=>setAuto(e.target.checked)}/>自动保存</label>
        <AutoSave editor={editor} enabled={auto&&!saving&&!auxDirty&&!composing&&!modal&&!context?.detail.needsReview&&view==='work'}/></>}
@@ -261,6 +262,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  if(!list.value)return display(<p role="status">正在读取报价资料…</p>);
  if(view!=='work')return display(<DeskRegisters view={view} sources={sources} library={library} select={select}
   archive={list.value.canManage?{saving,setSaving,done:id=>{
+   if(id===selection)onSelect('');
    list.setValue(prev=>prev&&({...prev,items:prev.items.filter(row=>row.id!==id)}));
    list.refresh();history.refresh();
   }}:undefined}
@@ -268,6 +270,10 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
   currentId={active?.id} openBom={active?()=>change('work',active.id,'mat'):undefined}
   onSaved={props.onSaved} onDirtyChange={setDirty} onError={props.onError}
   newQuote={create} openCustomers={()=>{if(mayLeave()){setDirty(false);props.openCustomers();}}}/>);
+ if(!active&&selection)return display(<section className="card sp stack">
+  <h2 role="alert">指定款色不存在或不在当前授权范围</h2>
+  <button type="button" onClick={()=>change('list')}>查看报价台账</button>
+ </section>);
  if(!active)return display(<section className="card sp stack">
   <h2>当前工作组暂无报价来源</h2>
   <div className="btnrow"><button className="primary" onClick={()=>create()}>新建报价</button>

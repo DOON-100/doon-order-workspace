@@ -702,6 +702,7 @@ async function checkSavedDraft(page,outsider,before,writes){
  pass('缺少客户 ID 时唯一匹配授权主档，明确采用历史人工价后保存，原件和正式报价不变，重复请求幂等。');
 
  await page.reload();
+ await button(page.locator('.ie-desk'),'工程复核').click();
  await tab(page,'来源核对').click();
  const row=sourceTable(page).locator('tbody tr').filter({hasText:draftSource.model});
  await row.getByText('草稿 v1',{exact:true}).waitFor();
@@ -1012,7 +1013,7 @@ async function checkEngineeringPrices(page){
   assert.equal(quote.lines[1].materials.length,0);
   return rows;
  };
- await tab(workbench,'工程核价').click();
+ await tab(workbench,'工程复核').click();
  await workbench.locator('.ieq-quote-item').filter({hasText:candidateNo}).click();
  await field(sheet,'材料1基价').waitFor();
  assert.deepEqual(await prices(),['','','8']);
@@ -1093,10 +1094,19 @@ try{
   if(pathname===previewPath)trials.push(request.postDataJSON());
   else if(pathname.startsWith('/api/workspace/ie-')&&pathname!==lookupPath)writes.push(pathname);
  });
- await page.goto(origin+'/ie-quotes');
- await tab(page,'来源核对').waitFor();
- assert.match(await page.evaluate(()=>navigator.userAgent),/Edg\//,'请使用 Microsoft Edge。');
+ await page.goto(origin+'/personal-tasks');
+ const toggle=page.locator('[data-department-id="engineering"] .department-navigation-toggle');
+ await toggle.waitFor();
+ if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
  await checkDeskTab(page,engineer);
+ await page.goto(origin+'/ie-quotes');
+ await page.waitForURL(origin+'/ie-quotes?tab=desk');
+ await button(page.locator('.ie-desk'),'工程复核').click();
+ await tab(page,'来源核对').waitFor();
+ assert.equal(await page.getByText('导入报价草稿',{exact:true}).count(),0);
+ assert.equal(await page.getByText('新建工程报价',{exact:true}).count(),0);
+ detailIds.length=0;
+ assert.match(await page.evaluate(()=>navigator.userAgent),/Edg\//,'请使用 Microsoft Edge。');
  const before=snapshot();
  await checkAccess(outsider);
  await checkList(page);

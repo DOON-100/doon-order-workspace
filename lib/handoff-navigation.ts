@@ -69,11 +69,22 @@ export function memberWorkspaceNavigation(member?:Member){
 export const handoffDocumentViews = ['order-confirmations','engineering-materials','production-orders','production-shipments','logistics-waybills','finance-documents'] as const;
 export type HandoffDocumentView = typeof handoffDocumentViews[number];
 export function isHandoffDocumentView(view:string):view is HandoffDocumentView{return (handoffDocumentViews as readonly string[]).includes(view);}
-export type WorkspaceNavigationContext={recordId?:string;customerId?:string;projectId?:string;orderId?:string;tab?:string};
+export type WorkspaceNavigationContext={recordId?:string;customerId?:string;sourceId?:string;projectId?:string;orderId?:string;tab?:string};
 export type WorkspaceNavigate=(view:string,context?:WorkspaceNavigationContext)=>void;
 export function departmentNavigationContext(context:WorkspaceNavigationContext,target?:string):WorkspaceNavigationContext{
- const {recordId:_recordId,tab:_tab,...scope}=context;
+ const {recordId:_recordId,sourceId:_sourceId,tab:_tab,...scope}=context;
  return target==='mes'?{...scope,tab:'reports'}:scope;
+}
+// 工程单和核价来源使用不同的主键。老链接里的工程单优先，不能按来源打开其他款色。
+function ieDeskContext({recordId,sourceId,customerId}:WorkspaceNavigationContext){
+ const context:WorkspaceNavigationContext={tab:'desk'};
+ if(recordId&&recordId.length<=160)context.recordId=recordId;
+ else if(sourceId&&sourceId.length<=160)context.sourceId=sourceId;
+ if(customerId&&customerId.length<=160)context.customerId=customerId;
+ return context;
+}
+export function ieDeskHref(context:WorkspaceNavigationContext={}){
+ return '/ie-quotes?'+new URLSearchParams(ieDeskContext(context));
 }
 export const departmentTabs:Record<string,{view:string;label:string;phase:string}[]>={
  service:[{view:'service',label:'客户订单',phase:'订单总览'},{view:'order-confirmations',label:'客户发票',phase:'英文 Invoice'},{view:'factory-orders',label:'生产订单',phase:'客服制单'},{view:'kingdee-sales',label:'金蝶销售订单',phase:'核对与上传'}],
@@ -83,7 +94,7 @@ export const departmentTabs:Record<string,{view:string;label:string;phase:string
  'production-shipments':[{view:'production-shipments',label:'生产出货单',phase:'生产完成 → 出库'}],
  'logistics-waybills':[{view:'logistics-waybills',label:'物流与出货',phase:'制单 → 交付'},{view:'shipment-followups',label:'发运与签收',phase:'物流跟进'}],
  'finance-documents':[{view:'ar-workspace',label:'应收账款',phase:'组别 → 回款 → 贡献'},{view:'finance-documents',label:'财务资料',phase:'凭证归档'},{view:'project-finance',label:'项目结算',phase:'应收 → 到账 → 核销'},{view:'service-receivables',label:'订单应收',phase:'到账与核销'},{view:'reports',label:'业务报表',phase:'汇总与核对'}],
- documents:[{view:'documents',label:'客户与内部单据',phase:'资料 → 草稿 → 核对'},{view:'customer-quotes',label:'销售报价',phase:'供应商报价历史'},{view:'customer-price-archive',label:'历史价格档案',phase:'报价依据'}],
+ documents:[{view:'documents',label:'客户与内部单据',phase:'资料 → 草稿 → 核对'},{view:'customer-quotes',label:'销售报价',phase:'工程核价与对客报价单'},{view:'customer-price-archive',label:'历史价格档案',phase:'报价依据'}],
  settings:[{view:'settings',label:'系统设置',phase:'规则与配置'},{view:'members',label:'成员与权限',phase:'账号管理'},{view:'maintenance',label:'运行与备份',phase:'系统维护'}],
 };
 export function workspaceDepartment(view:string){return Object.entries(departmentTabs).find(([,tabs])=>tabs.some(tab=>tab.view===view))?.[0]||view;}
@@ -91,6 +102,7 @@ export function workspacePrimaryView(view:string){const department=workspaceDepa
 export function resolveWorkspaceView(requested:string,context:WorkspaceNavigationContext={}){let view=({rules:'business-rules',knowledge:'business-rules',home:'workbench',inbox:'communications',mailbox:'mail',accounts:'customers',projects:'customer-projects','mes-lights':'mes-equipment'} as Record<string,string>)[requested]||requested;const department=workspaceDepartment(view);if(view===department&&context.tab&&departmentTabs[department]?.some(t=>t.view===context.tab))view=context.tab;return view;}
 export function resolveWorkspaceRoute(requested:string,context:WorkspaceNavigationContext={}){
  const view=resolveWorkspaceView(requested,context);
+ if(view==='ie-quotes')return {view,context:ieDeskContext(context)};
  if(view==='customers'){
   const reminder=context.tab==='workflow'&&context.customerId&&context.recordId===context.customerId;
   if(context.tab==='tasks'||reminder)return {view:'customer-followup-queue',context};
@@ -99,7 +111,7 @@ export function resolveWorkspaceRoute(requested:string,context:WorkspaceNavigati
  if(context.tab==='history'||(!context.tab&&context.orderId))return {view,context};
  return {view:'mes-dashboard',context:departmentNavigationContext(context,view)};
 }
-export function readWorkspaceContext(search:string):WorkspaceNavigationContext{const params=new URLSearchParams(search),result:WorkspaceNavigationContext={};for(const key of ['recordId','customerId','projectId','orderId','tab'] as const){const value=params.get(key);if(value&&value.length<=160)result[key]=value;}if(result.tab==='assign-task'){result.tab='directory';delete result.recordId;}return result;}
+export function readWorkspaceContext(search:string):WorkspaceNavigationContext{const params=new URLSearchParams(search),result:WorkspaceNavigationContext={};for(const key of ['recordId','customerId','sourceId','projectId','orderId','tab'] as const){const value=params.get(key);if(value&&value.length<=160)result[key]=value;}if(result.tab==='assign-task'){result.tab='directory';delete result.recordId;}return result;}
 
 export const existingBusinessTools = [
  {id:'sales',label:'业务工作台',group:'业务与客服',detail:'原业务交接、客户责任和订单协作'},

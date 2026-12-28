@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {all,newId,now,type Entity,type State,type Member} from './domain';
 import {iePolicyMember,canFinalApproveIeSales,ieQuotePolicy} from './ie-quote-access';
 import {visibleCustomers,requireSource} from './ie-quote-source-api';
+import type {IeQuoteSource} from './ie-quote-source';
 import {readSourceDraft,sourceDraftContext,sourceFormula,stageDraft} from './ie-quote-source-draft';
 import {readSourceExtras,inquiryExcluded} from './ie-quote-source-extras';
 import {profileFor} from './ie-desk-profile-record';
@@ -22,15 +23,20 @@ const schema=z.object({action:z.enum(['submit','review','price','approve','retur
  targets:z.array(target).min(1).max(50),note:z.string().trim().max(500).default(''),
  currency:z.enum(['CNY','USD']),unitPrice:z.number().positive().max(1e9).optional()}).strict();
 const transition:Record<FlowAction,FlowStage>={submit:'submitted',review:'reviewed',price:'priced',approve:'approved',return:'returned'};
+export async function deskFlowState(s:State,source:IeQuoteSource,sourceDigest:string,
+ draft?:{revisionId:string;snapshotHash:string}){
+ const profile=profileFor(s,source);
+ const basis=await sha256Json([source.id,sourceDigest,profile?.version??0,draft?.revisionId,draft?.snapshotHash,ieQuotePolicy(s)?.version]);
+ const prior=(all(s,'ie_desk_flow') as RecordIndex[]).find(r=>r.sourceId===source.id&&r.customerAccountId===source.customerAccountId);
+ const stage=prior?.basis===basis?prior.stage:'draft';
+ return {basis,prior,stage};
+}
 async function load(s:State,m:Member,customers:ReturnType<typeof visibleCustomers>,id:unknown){
  const source=await requireSource(customers,id);
  const ctx=await sourceDraftContext(s,m,customers.teamId,source);
  const draft=ctx.current;
  const saved=draft?await readSourceDraft(draft):undefined;
- const profile=profileFor(s,source);
- const basis=await sha256Json([source.id,ctx.sourceDigest,profile?.version??0,draft?.revisionId,draft?.snapshotHash,ieQuotePolicy(s)?.version]);
- const prior=(all(s,'ie_desk_flow') as RecordIndex[]).find(r=>r.sourceId===source.id&&r.customerAccountId===source.customerAccountId);
- const stage=prior?.basis===basis?prior.stage:'draft';
+ const {basis,prior,stage}=await deskFlowState(s,source,ctx.sourceDigest,draft);
  const issues:string[]=[];
  if(!saved||!draft)issues.push('请先保存核价草稿。');
  else{

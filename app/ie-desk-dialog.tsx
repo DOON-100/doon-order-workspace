@@ -254,7 +254,7 @@ function Management(props:ActionProps){
  }
  return <div className="stack">
   <div className="btnrow">
-   <button onClick={()=>openTools('engineering')}>工程核价与资料</button>
+   <button onClick={()=>openTools('engineering')}>工程复核与资料</button>
    <button onClick={()=>openTools('library')}>报价库</button>
    <button onClick={()=>openTools('catalog')}>价格速查与维护</button>
   </div>

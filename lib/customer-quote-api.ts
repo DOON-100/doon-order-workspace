@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {customerQuoteEngineering} from './customer-quote-engineering-api';
 import {adoptIeInput,adoptCustomerQuoteIe,assertCustomerQuoteIeApproval,latestReleasedIeQuotes} from './customer-quote-ie';
 import {canFinalApproveIeSales} from './ie-quote-access';
 import {recordOfKind,all,newId,now,strictDate,type Entity,type Member,type State} from './domain';
@@ -28,12 +29,13 @@ async function persist(s:State,m:Member,q:CustomerQuote,before:CustomerQuote|nul
 }
 
 export async function customerQuoteGet(action:string,req:Request,s:State,m:Member):Promise<Response|null>{
- if(!['customer-quote-ie-candidates','customer-quotes','customer-quote-file','customer-quote-access','customer-quote-completed','customer-quote-templates','customer-quote-template-export','customer-quote-template-output-file','customer-quote-completed-export','customer-quote-version','customer-quote-media-file'].includes(action))return null;
+ if(!['customer-quote-engineering','customer-quote-ie-candidates','customer-quotes','customer-quote-file','customer-quote-access','customer-quote-completed','customer-quote-templates','customer-quote-template-export','customer-quote-template-output-file','customer-quote-completed-export','customer-quote-version','customer-quote-media-file'].includes(action))return null;
  if(action==='customer-quote-access'){
   if(!isCustomerQuoteAdministrator(m,s))throw new AppError('仅管理员可查看客户报价授权配置。',403);
   return json({policy:customerQuoteAccessPolicy(s)});
  }
  if(!canReadCustomerQuoteHistory(s,m)&&!canFinalApproveIeSales(s,m))throw new AppError('没有客户对客报价历史查看权限。',403);
+ if(action==='customer-quote-engineering')return customerQuoteEngineering(req,s,m);
  if(action==='customer-quote-ie-candidates'){const q=quoteFor(s,new URL(req.url).searchParams.get('id')||'');if(!canReadCustomerQuote(s,m,q))throw new AppError('无权查看该客户工程依据。',403);return json({quotes:q.customerAccountId?latestReleasedIeQuotes(s,m,q.customerAccountId):[]});}
  const templateResponse=await customerQuoteTemplateGet(action,req,s,m);if(templateResponse)return templateResponse;
  if(action==='customer-quote-version'){

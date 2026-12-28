@@ -1,4 +1,5 @@
 import {sha256Json as digest} from './sha256';
+import {ieDeskHref} from './handoff-navigation';
 import {recordOfKind,all,type CustomerAccount,type Entity,type Member,type State} from './domain';
 import {canMaintainCustomerQuoteAccount,customerQuoteAccessPolicy} from './customer-quote-access';
 import {matchesCustomerResponsibility} from './customer-responsibility';
@@ -38,7 +39,14 @@ export async function buildIeNotificationPreview(s:State,m:Member,quoteId:string
  const to=recipientMemberIds.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]),cc=ccMemberIds.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]);
  const boundEmails=[...to,...cc].flatMap(v=>v.email?[v.email.toLowerCase()]:[]);
  if(new Set(boundEmails).size<boundEmails.length)blockers.push('所选人员的通知邮箱重复，请核对共享邮箱收件范围。');
- let link='中台共享访问地址待管理员配置';if(transport?.workspaceBaseUrl){try{const u=new URL(transport.workspaceBaseUrl);if(['localhost','127.0.0.1','::1','[::1]'].includes(u.hostname)||u.username||u.password||!['http:','https:'].includes(u.protocol))blockers.push('通知链接须为收件人可访问的共享中台地址，不能使用本机环回地址。');else link=new URL((sales?'/customer-quotes':'/ie-quotes')+'?recordId='+encodeURIComponent(sales?.id||q.id),u.origin).href;}catch{blockers.push('共享中台访问地址无效。');}}else blockers.push('尚未配置收件人可访问的共享中台地址。');
+ let link='中台共享访问地址待管理员配置';
+ if(transport?.workspaceBaseUrl){
+  try{
+   const u=new URL(transport.workspaceBaseUrl);
+   if(['localhost','127.0.0.1','::1','[::1]'].includes(u.hostname)||u.username||u.password||!['http:','https:'].includes(u.protocol))blockers.push('通知链接须为收件人可访问的共享中台地址，不能使用本机环回地址。');
+   else link=new URL(sales?'/customer-quotes?recordId='+encodeURIComponent(sales.id):ieDeskHref({recordId:q.id,customerId:q.customerAccountId}),u.origin).href;
+  }catch{blockers.push('共享中台访问地址无效。');}
+ }else blockers.push('尚未配置收件人可访问的共享中台地址。');
  if(!transport?.configured)blockers.push('尚未配置并验证真实邮件发送服务；不会记录为已发送。');
  else if(!validIeNotificationEmail(transport.from))blockers.push('发送服务的发件地址无效。');
  const engineerMailbox=ieNotificationMailbox(s,iePolicyMember(s,'engineer')?.id||'');

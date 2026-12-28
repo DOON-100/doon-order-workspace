@@ -36,6 +36,7 @@ import {verifyDeliveryWrites} from './delivery-writes.mjs';
 import {verifyLogisticsWrites} from './logistics-writes.mjs';
 import {stageNativeRuntime, temporary, root, testCodec} from '../helpers.mjs';
 import {verifyQuoteFiles} from './quote-files.mjs';
+import {historicalIeQuoteRecords} from '../../../tests/helpers/historical-ie-quote.mjs';
 import {verifyPriceArchive} from './price-archive.mjs';
 import {verifySalesEntry} from './sales-entry.mjs';
 import {salesEntryCommands} from '../../dist/sales-entry-catalog.js';
@@ -468,7 +469,20 @@ try{
     const confirmFile=await input({id:customerId,acknowledgeEnglish:true});await assert.rejects(quoteA.action('customer','confirm',confirmFile,'2'),{code:'FORBIDDEN'});const confirmed=await quoteAdmin.action('customer','confirm',confirmFile,'2');assert.equal(confirmed.record.status,'confirmed');await assert.rejects(quoteA.save('customer',await input({id:customerId,quoteNo:'Must not overwrite'}),'3'),{code:'CONFLICT'});
     const revised=await quoteA.action('customer','revise',await input({id:customerId}),'3');assert.equal(revised.record.status,'draft');assert.equal(revised.record.version,4);
     const ieFields={customerAccountId:'c1',quoteNo:'SYNTHETIC-CLI-IE',quoteDate:'2026-10-20',validUntil:'2026-12-31',batchId:'SYNTHETIC-BATCH',exchangeRateCnyPerUsd:7,exchangeRateDate:'2026-10-20',exchangeRateSource:'Synthetic fixed source',notes:'Synthetic only',lines:[{id:'syn-ie-line',model:'SYNTH-q1',customerModel:'',color:'Black',drawingNo:'SYNTH-DRAWING',drawingRevision:'V1',quantityMin:10,quantityMax:10,structureNotes:'Synthetic structure',scopeNotes:'Synthetic finished frames',materials:[{id:'syn-material',name:'Synthetic material',specification:'',unit:'pair',basePrice:1,usage:1,coefficient:1,notApplicable:false,priceSource:'Synthetic fixture',notes:''}],processes:[{id:'syn-process',name:'Synthetic process',parentId:'',sequence:0,standardSeconds:1,basePrice:1,difficulty:1,usage:1,notApplicable:false,priceSource:'Synthetic fixture',notes:''}],outsourcing:['plating','general'].map(category=>({id:'syn-'+category,category,name:'Synthetic '+category,part:'',unitPrice:null,usage:1,notApplicable:true,notes:'Synthetic not applicable'}))}],tooling:[{id:'syn-tool',name:'Synthetic no tooling',lineIds:['syn-ie-line'],amount:null,chargeMode:'not_applicable',notes:'Synthetic does not require tooling'}],manualAdjustments:[]};
-    const ie=await quoteA.save('ie',await input(ieFields),'0');assert.equal(ie.record.version,1);const ieId=ie.record.id;const ieChanged=await quoteA.save('ie',await input({id:ieId,notes:'Synthetic note updated'}),'1');assert.deepEqual(ieChanged.record.lines,ie.record.lines);assert.equal(ieChanged.record.version,2);
+    const baseline=snapshot();
+    await assert.rejects(quoteA.save('ie',await input(ieFields),'0'),{code:'UNSUPPORTED_OPERATION',message:/\/ie-quotes\?tab=desk/});
+    assert.deepEqual(snapshot(),baseline);
+    const rowById=id=>JSON.parse(baseline.records.find(r=>r.id===id).data);
+    const policy=rowById('ie-policy'),account=rowById(ieFields.customerAccountId),member=rowById(policy.engineerMemberId);
+    const seedQuote=fields=>historicalIeQuoteRecords({account,member,fields,policyVersion:policy.version});
+    const prior=await seedQuote(ieFields),priorFile=await seedQuote({...ieFields,quoteNo:'SYNTHETIC-FILE-IE'});
+    const seedScript=path.join(runtime,'w2-seed.mjs');
+    await fs.writeFile(seedScript,"import {saveRecords} from './runtime.mjs';import {readFileSync} from 'node:fs';saveRecords(JSON.parse(readFileSync(0,'utf8')));");
+    execFileSync(process.execPath,[seedScript],{env,windowsHide:true,input:JSON.stringify([...prior,...priorFile])});
+    const ieId=prior[0].id,ie=await quoteA.form('ie',ieId);
+    assert.equal(ie.record.version,1);
+    const ieChanged=await quoteA.save('ie',await input({id:ieId,notes:'Synthetic note updated'}),'1');
+    assert.deepEqual(ieChanged.record.lines,ie.record.lines);assert.equal(ieChanged.record.version,2);
     await assert.rejects(services.unassigned.foundation.quoteWrite().save('ie',await input({id:ieId,notes:'Denied unassigned edit'}),'2'),{code:'FORBIDDEN'});
     const submitted=await quoteA.action('ie','submit',await input({id:ieId}),'2');assert.equal(submitted.record.status,'submitted');await assert.rejects(quoteA.action('ie','review',await input({id:ieId,decision:'approve',reason:'Synthetic self review'}),'3'),{code:'FORBIDDEN'});
     const released=await quoteB.action('ie','review',await input({id:ieId,decision:'approve',reason:'Synthetic reviewer approval'}),'3');assert.equal(released.record.status,'released');assert.equal(released.record.version,4);
@@ -491,7 +505,7 @@ try{
     const namePage=await exchanges.names({limit:'10',offset:'10'});assert.equal(namePage.page.total,25);assert.equal(namePage.page.rows.length,10);assert.equal(namePage.page.rows[0].id,'synthetic-name-10');assert.equal(namePage.page.nextOffset,20);assert.equal((await exchanges.names({search:'SYN-NAME-024'})).page.rows[0].id,'synthetic-name-24');await assert.rejects(exchanges.names({offset:'2001'}),{code:'INVALID_ARGUMENT'});
     const parts=await exchanges.names({kind:'part',limit:'10',offset:'10'});assert.equal(parts.page.total,25);assert.equal(parts.page.rows[0].sourceName,nameEntries[10].name);assert.equal(parts.page.rows[0].nameUsage,'part-v1');
     const nameSession=await services.sales_a.state.session(await services.sales_a.state.config()),websiteNames=await fetch(origin+'/api/workspace/ie-material-names?kind=part',{headers:{Cookie:nameSession.cookie}});assert.equal(websiteNames.status,200);const fullChecklist=await websiteNames.json();assert.equal(fullChecklist.items.length,25);assert.equal(fullChecklist.kind,'part');pass();
-    const runFileCommands=await verifyQuoteFiles({services,dir,customerFields,ieFields});pass();
+    const runFileCommands=await verifyQuoteFiles({services,dir,customerFields,ieId:priorFile[0].id});pass();
     const runPriceCommands=await verifyPriceArchive({services,dir});pass();
     if(processState){
       await new FoundationService(processState).login(async()=>({username:'sales_a',password:'Synthetic-Only-2026!'}));const flag=process.argv.indexOf('--cli-root'),cliRoot=flag<0?path.join(root,'cli'):path.resolve(process.argv[flag+1]),nodeBinary=flag<0?process.execPath:path.join(cliRoot,'node.exe');

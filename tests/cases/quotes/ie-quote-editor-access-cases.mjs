@@ -1,6 +1,8 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 
 export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert,rawUpdate}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const member=name=>rawRecords().find(r=>r.id==='ie_test_synthetic-'+name);
  const user=m=>({userId:m.userId,email:m.email,displayName:m.name,fullName:m.name});
  const engineer=member('engineer'),reviewer=member('reviewer'),manager=member('manager');
@@ -32,7 +34,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
   assert.deepEqual(await ok(taskPath,undefined,user(sales)),{canUse:true,quotes:[]},'只读客户报价权限不能产生工程待办');
  }
 
- let adminQuote=(await ok('ie-quote-save',fresh('IE-ADMIN-EDITOR'))).quote;
+ let adminQuote=await seedQuote(fresh('IE-ADMIN-EDITOR'));
  const adminId=adminQuote.createdById;
  assert(adminQuote.canEdit&&adminQuote.canSubmit);assert.deepEqual(adminQuote.preparedByIds,[adminId]);
  const full=await ok('ie-quotes');
@@ -57,9 +59,9 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  assert(adminQuote.canEdit&&adminQuote.preparedByIds.includes(adminId));
  assert.equal(revisionSnapshot({...adminQuote,version:1}),v1);
  assert.equal(revisionSnapshot({...adminQuote,version:releasedVersion}),released);
- pass('管理员可创建、编辑、修订工程草稿并留真实身份；提交仍由杨独立审核，管理员不能自批或覆盖旧版本');
+ pass('管理员可编辑、修订已有工程草稿并留真实身份；提交仍由杨独立审核，管理员不能自批或覆盖旧版本');
 
- let returned=(await ok('ie-quote-save',fresh('IE-RETURNED-REVIEW-ROUTING'),e)).quote;
+ let returned=await seedQuote(fresh('IE-RETURNED-REVIEW-ROUTING'),e);
  returned=(await ok('ie-quote-submit',{id:returned.id,version:returned.version},e)).quote;
  returned=(await ok('ie-quote-review',decision(returned,'return'),r)).quote;
  assert.deepEqual(await task(returned,e),{...card(returned),canEdit:true,canReview:false});
@@ -71,7 +73,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  pass('IE 待办与完整报价的授权顺序一致，仅返回卡片字段，退回后可补充，提交后仅指定独立复核人可见，释放后移除');
  pass('退回报价按实际提交人显示下一复核人，已提交快照仍保留原指定审核字段');
 
- let gm=(await ok('ie-quote-save',fresh('IE-MANAGER-EDITOR'),g)).quote;
+ let gm=await seedQuote(fresh('IE-MANAGER-EDITOR'),g);
  assert(gm.canEdit&&gm.canSubmit);assert.deepEqual(gm.preparedByIds,[manager.id]);
  assert.equal((await ok('ie-quotes',undefined,g)).capabilities.canCreate,true);
  gm=(await ok('ie-quote-submit',{id:gm.id,version:gm.version},g)).quote;
@@ -90,7 +92,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  assert.equal(revisionSnapshot({...gm,version:gm.version-2}),managerReleased);
  pass('曲艳红可填报并由杨审核；杨与曲均参与同笔报价后阻止提交，修订不清空参与者');
 
- let fallback=(await ok('ie-quote-save',fresh('IE-SUBMITTER-PARTICIPATION'),e)).quote;
+ let fallback=await seedQuote(fresh('IE-SUBMITTER-PARTICIPATION'),e);
  fallback=(await ok('ie-quote-submit',{id:fallback.id,version:fallback.version},r)).quote;
  assert(fallback.preparedByIds.includes(reviewer.id));assert.equal(fallback.requiredReviewMemberId,manager.id);
  assert.equal((await call('ie-quote-review',decision(fallback),r)).status,403);
@@ -108,7 +110,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  fallback=(await ok('ie-quote-review',decision(fallback),g)).quote;
  pass('提交人计入填报参与者；旧修订曾重置人员时仍从历史快照恢复，不能借修订规避独立审核');
 
- let revoke=(await ok('ie-quote-save',fresh('IE-REVOKED-EDITOR'),g)).quote;
+ let revoke=await seedQuote(fresh('IE-REVOKED-EDITOR'),g);
  rawUpdate({...manager,active:false});
  assert.equal((await call('ie-quote-save',fields(revoke),g)).status,403);
  const blocked=(await ok('ie-quote?id='+revoke.id,undefined,e)).quote;
@@ -122,7 +124,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  revoke=(await ok('ie-quote-review',decision(revoke),r)).quote;
  const tempAdmin={id:'ie_additional_admin',kind:'member',userId:'ie_additional_admin',email:'ie_additional_admin@test.invalid',name:'合成临时管理员',role:'admin',customers:[],active:true,createdAt:'2026-10-01'};
  rawInsert(tempAdmin);const a=user(tempAdmin);
- let temp=(await ok('ie-quote-save',fresh('IE-REVOKED-ADMIN'),a)).quote;
+ let temp=await seedQuote(fresh('IE-REVOKED-ADMIN'),a);
  rawUpdate({...tempAdmin,role:'production'});
  assert.equal((await call('ie-quote-save',fields(temp),a)).status,403);
  rawUpdate(tempAdmin);
@@ -131,7 +133,7 @@ export async function testIeAdditionalEditors({ok,call,pass,rawRecords,rawInsert
  assert.equal((await ok('ie-quote-catalog-save',{...catalog,name:'合成总经理目录'},g)).catalog.version,1);
  pass('管理员与总经理目录维护可用；停用填报人、停用指定审核人及撤回管理员权限均由服务端拦截');
 
- let drawings=(await ok('ie-quote-save',fresh('IE-ADDITIONAL-EDITOR-DRAWINGS'),e)).quote;
+ let drawings=await seedQuote(fresh('IE-ADDITIONAL-EDITOR-DRAWINGS'),e);
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=','base64');
  const form=q=>{const f=new FormData();f.set('quoteId',q.id);f.set('version',String(q.version));f.set('lineId',q.lines[0].id);f.set('file',new File([png],'synthetic-editor.png',{type:'image/png'}));return f;};
  drawings=(await ok('ie-quote-attachment-upload',form(drawings))).quote;

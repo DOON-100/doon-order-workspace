@@ -1,6 +1,8 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 
 export async function testCustomerQuoteIe({ok,call,pass,rawRecords,rawInsert}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const member=id=>rawRecords().find(r=>r.kind==='member'&&r.id==='ie_test_'+id),user=m=>({userId:m.userId,email:m.email,displayName:m.name,fullName:m.name});
  const engineer=user(member('synthetic-engineer')),reviewer=user(member('synthetic-reviewer')),manager=user(member('synthetic-manager')),intruder=user(member('synthetic-other'));
  const account=rawRecords().find(r=>r.id==='ie_test_account'),accountB=rawRecords().find(r=>r.id==='ie_test_account_b');
@@ -8,7 +10,7 @@ export async function testCustomerQuoteIe({ok,call,pass,rawRecords,rawInsert}){
  const ieKeys=['customerAccountId','quoteNo','quoteDate','validUntil','batchId','exchangeRateCnyPerUsd','exchangeRateDate','exchangeRateSource','notes','lines','tooling'];
  const ieFields=q=>Object.fromEntries([...ieKeys,'id','version'].filter(k=>q[k]!==undefined).map(k=>[k,structuredClone(q[k])]));
  const seed=ieFields(original);delete seed.id;delete seed.version;seed.quoteNo='IE-SALES-LINK';seed.batchId='IE-SALES-LINK';
- let ie=(await ok('ie-quote-save',seed,engineer)).quote;
+ let ie=await seedQuote(seed,engineer);
  const draftVersion=ie.version;
  ie=(await ok('ie-quote-submit',{id:ie.id,version:ie.version},engineer)).quote;
  ie=(await ok('ie-quote-review',{id:ie.id,version:ie.version,decision:'approve',reason:''},reviewer)).quote;
@@ -54,7 +56,7 @@ export async function testCustomerQuoteIe({ok,call,pass,rawRecords,rawInsert}){
 
  const t=(await ok('ie-quote-tooling-register',{customerAccountId:account.id,name:'客价共模合成',reference:'IE-SALES-TOOL-01',chargeStatus:'uncollected',evidence:''},engineer)).tooling;
  const toolingSeed={...seed,quoteNo:'IE-SALES-TOOL',batchId:'IE-SALES-TOOL',tooling:[{id:'ie-sales-tool',toolingId:t.id,name:t.name,lineIds:[seed.lines[0].id],amount:500,chargeMode:'charge',evidence:'合成一次性费',notes:''}]};
- let source=(await ok('ie-quote-save',toolingSeed,engineer)).quote;source=(await ok('ie-quote-submit',{id:source.id,version:source.version},engineer)).quote;source=(await ok('ie-quote-review',{id:source.id,version:source.version,decision:'approve',reason:''},reviewer)).quote;
+ let source=await seedQuote(toolingSeed,engineer);source=(await ok('ie-quote-submit',{id:source.id,version:source.version},engineer)).quote;source=(await ok('ie-quote-review',{id:source.id,version:source.version,decision:'approve',reason:''},reviewer)).quote;
  const charge={id:'sales-charge',labelZh:'合成模具费',labelEn:'Synthetic tooling',amount:120,basisZh:'一次收费',basisEn:'One time charge',conditional:false,needsReview:false};
  let a=(await ok('customer-quote-save',{...salesDraft,quoteNo:'IE-SALES-TOOL-A',customerCharges:[charge]})).quote;
  const tm=[{toolingId:t.id,customerChargeId:charge.id}];a=(await ok('customer-quote-adopt-ie',adopt(a,source,tm))).quote;a=(await ok('customer-quote-confirm',confirm(a),manager)).quote;

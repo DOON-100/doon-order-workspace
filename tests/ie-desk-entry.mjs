@@ -24,6 +24,8 @@ const result=await build({
   export {prepareWorkspaceView} from './app/workspace-routes';
   export {DepartmentWorkspaceNavigation} from './app/department-workspace-navigation';
   export {canOpenIeDesk,showIeDeskEntry} from './app/ie-desk-access';
+  export {workspaceEntryRoute} from './app/workspace-start';
+  export {ieDeskHref} from './lib/handoff-navigation';
  `,resolveDir:process.cwd()},
  platform:'node',format:'cjs',bundle:true,packages:'external',write:false,
  alias:{'@':process.cwd()},loader:{'.css':'empty'},jsx:'automatic',supported:{'dynamic-import':false},
@@ -39,7 +41,7 @@ compileFunction(result.outputFiles[0].text,['module','exports','require'])(mod,m
  }
  return require(id);
 });
-const {Workspace,prepareWorkspaceView,canOpenIeDesk,showIeDeskEntry}=mod.exports;
+const {Workspace,prepareWorkspaceView,canOpenIeDesk,showIeDeskEntry,workspaceEntryRoute,ieDeskHref}=mod.exports;
 const member={id:'m1',userId:'u1',name:'合成成员',role:'sales',active:true,personnelType:'internal',customers:[],departments:[]};
 const admin={...member,role:'admin'};
 const calls=[];
@@ -126,6 +128,35 @@ try{
  assert.ok(loaded.includes('./ie-quote-panel'),'授权后应加载报价工作台');
  assert.deepEqual(calls,[]);
  console.log('PASS 管理员和指定成员保留独立链接，兼容旧服务缺少授权字段的管理员');
+
+ for(const [path,context] of [
+  ['/ie-quotes',{tab:'desk'}],
+  ['/ie-quotes?tab=work&recordId=qa&customerId=c',{tab:'desk',recordId:'qa',customerId:'c'}],
+  ['/ie-quotes?sourceId=s%2B1&customerId=c&orderId=o',{tab:'desk',sourceId:'s+1',customerId:'c'}],
+  ['/ie-quotes?recordId=q&sourceId=s',{tab:'desk',recordId:'q'}],
+ ]){
+  const html=await render(path,member,true);
+  assert.equal(navigation,undefined,'旧地址不得挂载中台侧栏 '+path);
+  assert.doesNotMatch(html,/workspace-navigation|>未授权</);
+  assert.deepEqual(workspaceEntryRoute(),{view:'ie-quotes',context});
+  globalThis.location=new URL(ieDeskHref(context),'https://workspace.invalid');
+  assert.deepEqual(workspaceEntryRoute(),{view:'ie-quotes',context},'刷新保留单据类别和客户');
+ }
+ console.log('PASS 旧链接统一独立页，工程单和款色来源分别定位，刷新保留客户');
+
+ await render('/personal-tasks',member,true);
+ globalThis.window={open:(...args)=>calls.push(args)};
+ navigation.props.onNavigate('ie-quotes',{recordId:'a+b',customerId:'c/d'});
+ navigation.props.onNavigate('ie-quotes',{sourceId:'s & t',customerId:'c'});
+ navigation.props.onNavigate('ie-quotes');
+ delete globalThis.window;
+ assert.deepEqual(calls,[
+  ['/ie-quotes?tab=desk&recordId=a%2Bb&customerId=c%2Fd','_blank','noopener,noreferrer'],
+  ['/ie-quotes?tab=desk&sourceId=s+%26+t&customerId=c','_blank','noopener,noreferrer'],
+  ['/ie-quotes?tab=desk','_blank','noopener,noreferrer'],
+ ]);
+ assert.equal(location.pathname,'/personal-tasks');
+ console.log('PASS 站内报价跳转在新标签页打开，不替换原页和历史记录');
 }finally{
  globals.forEach((key,i)=>{
   if(before[i])Object.defineProperty(globalThis,key,before[i]);

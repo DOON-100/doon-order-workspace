@@ -315,7 +315,7 @@
 | `doon sales quotes action --type <type> --input <file> --version <number>` | 执行既有报价业务动作并回读 | business-write |
 | `doon engineering ie-quotes schema` | 查询报价表单与动作字段 | local-read |
 | `doon engineering ie-quotes form <id> [--version <number>]` | 读取授权的可编辑报价字段 | business-read-and-session-last-seen |
-| `doon engineering ie-quotes save --input <file> [--version <number>]` | 新增报价或更新指定字段并回读 | business-write |
+| `doon engineering ie-quotes save --input <file> --version <number>` | 仅更新已有工程报价并回读，新建请到独立报价工作台 | business-write |
 | `doon engineering ie-quotes action --type <type> --input <file> --version <number>` | 执行既有报价业务动作并回读 | business-write |
 | `doon sales teams list` | 查询本人可见业务组 | business-read-and-session-last-seen |
 | `doon sales customers list` | 查询客户清单 | business-read-and-session-last-seen |

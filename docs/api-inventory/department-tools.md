@@ -6,11 +6,11 @@
 
 ## 范围与组织方式
 
-共 678 个去重接口，其中工作区 648 个、基础接口 30 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
+共 679 个去重接口，其中工作区 649 个、基础接口 30 个。使用左侧除“工作总览”之外的 12 组。共用接口只登记一次，通过 groups 在多组展示，各组数量不可相加当作接口总数。
 
 - 分组帮助 Agent 找到业务能力，不是角色或授权列表。账号能否操作，由原中台逐请求、逐记录、逐字段校验。
 - 同一 Agent 可以使用多个分组；进入某组、创建 Agent 或勾选工具都不增加权限。
-- 按业务对象生成具体动作工具，共用执行层；不会将 648 个接口全部作为独立工具一次塞给模型。
+- 按业务对象生成具体动作工具，共用执行层；不会将 649 个接口全部作为独立工具一次塞给模型。
 - 通用流程按 14 种 type 固定各自字段与规则。模型不能任意切换 type、直接更新状态绕过专用动作。
 - 账号、密码、会话、服务身份和调度属于系统管理清点范围，其中应用内/后台专用入口不能作为普通模型工具。
 - 管理组只是目录归属：human-admin-flow 不表示所有动作都必须是 admin，仍采用原角色/负责人规则。
@@ -18,7 +18,7 @@
 
 | 分组 | 接口关联数（含共用） | 所含业务流程类型 |
 | --- | ---: | --- |
-| [业务部](#sales) | 167 | 询价与需求评估 |
+| [业务部](#sales) | 168 | 询价与需求评估 |
 | [客服与单证](#service) | 151 | 客诉与复盘 |
 | [工程部](#engineering) | 152 | 样品与签样、工程变更 |
 | [PMC 计划](#planning) | 92 | 配套齐料 |
@@ -50,6 +50,7 @@
 | 项目跟进与历史邮件 | `customer-project-followup-data`、`customer-project-followup-history`、`customer-project-followup-source-file` | `customer-project-followup-import`、`customer-project-followup-mail-classify`、`customer-project-followup-promote`、`customer-project-followup-save` | [customer-project-followup-api.ts](../../lib/customer-project-followup-api.ts) |
 | 客户报价 | `customer-quote-access`、`customer-quote-completed`、`customer-quote-file`、`customer-quote-ie-candidates`、`customer-quote-media-file`、`customer-quote-version`、`customer-quotes` | `customer-quote-adopt-ie`、`customer-quote-confirm`、`customer-quote-media-upload`、`customer-quote-record-sent`、`customer-quote-revise`、`customer-quote-save`、`customer-quote-upload` | [customer-quote-api.ts](../../lib/customer-quote-api.ts) |
 | 报价模板 | `customer-quote-completed-export`、`customer-quote-template-output-file`、`customer-quote-templates` | `customer-quote-template-apply`、`customer-quote-template-archive`、`customer-quote-template-register` | [customer-quote-template-api.ts](../../lib/customer-quote-template-api.ts) |
+| 销售报价汇总 | `customer-quote-engineering` | 此对象未登记 POST 动作 | [customer-quote-api.ts](../../lib/customer-quote-api.ts) |
 | 客户报价模板成品 | `customer-quote-template-export` | 此对象未登记 POST 动作 | [customer-quote-template-api.ts](../../lib/customer-quote-template-api.ts) |
 | 跨款供应商报价历史 | `customer-srm-history` | 此对象未登记 POST 动作 | [route.ts](../../app/api/workspace/%5Baction%5D/route.ts) |
 | 客户公海与交接 | `customer-workflow-transfers` | `customer-workflow-accept`、`customer-workflow-cancel-handoff`、`customer-workflow-claim`、`customer-workflow-claim-approve`、`customer-workflow-handoff`、`customer-workflow-pool-approve`、`customer-workflow-pool-reject`、`customer-workflow-pool-request`、`customer-workflow-pool-withdraw`、`customer-workflow-primary` | [customer-workflow-transfers.ts](../../lib/customer-workflow-transfers.ts) |
@@ -72,7 +73,7 @@
 
 本组接入边界：
 
-- 读取候选，待核验返回字段及副作用：70 项。
+- 读取候选，待核验返回字段及副作用：71 项。
 - 业务动作，按具体内容确认后执行：90 项。
 - 文件生成/归档，非纯读取：1 项。
 - 应用内流程，不交模型凭据：6 项。
@@ -594,7 +595,7 @@
 
 ## 当前交付与待实施项
 
-- 12 组与页面导航对应，678 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
+- 12 组与页面导航对应，679 项接口全部有组别。已列出跨部门共用关系、14 类流程及其明细字段、业务单据和客服记录的分组、字段来源与应用和后台专用边界。
 - 字段来源索引是文件级导航，不是已完成的每个动作输入/输出契约。JSON 的 contractStatus 明确为 source-located-not-adapted。
 - 下一步实施：从原 schema 提取动作精确入参和返回投影，建立公共执行层及变更确认入口，再逐组接入 Studio 并做权限/业务回归。
 - 原表导入预览、固定工具结果和报价模板导出可能落盘，不能仅用 GET/POST 或名称决定副作用。

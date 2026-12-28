@@ -243,12 +243,17 @@ export async function ieQuotePost(action:string,req:Request,s:State,m:Member):Pr
  }
  if(action==='ie-quote-save'){
   const {fields,before,scope,attachmentRefs,a}=prepareIeDraft(req,s,m,await req.json());
+  if(!before)throw new AppError('原工程报价只支持维护已有单据。请到工程部 → 报价工作台（/ie-quotes?tab=desk）新建报价。',409);
   const previewId=req.headers.get('x-ie-quote-preview');
   const preview=previewId===null?null:await ieQuotePreview(scope,fields,before,previewId);
   if(previewId!==null&&!preview)throw new AppError('试算已过期或报价依据已变动，请重新试算并核对后保存。',409);
-  const at=now(),q:IeQuote={...before,...fields,id:before?.id||newId('ie_quote'),kind:'ie_quote',version:(before?.version||0)+1,revision:before?.revision||1,status:before?.status==='returned'?'returned':'draft',customerName:a.customer,customerCode:a.customerCode,preparedByIds:before?ieQuotePreparedByIds(s,before,m.id):[m.id],policyVersion:ieQuotePolicy(s)!.version,requiredReviewMemberId:'',costs:preview?.costs??ieDraftCosts(fields,before),createdAt:before?.createdAt||at,createdBy:before?.createdBy||m.name,createdById:before?.createdById||m.id,updatedAt:at,updatedBy:m.name,updatedById:m.id};
-  q.attachmentRefs=attachmentRefs;
-  const result=await persist(s,m,q,before,before?'保存工程报价草稿':'创建工程报价草稿');
+  const q:IeQuote={
+   ...before,...fields,version:before.version+1,customerName:a.customer,customerCode:a.customerCode,
+   preparedByIds:ieQuotePreparedByIds(s,before,m.id),policyVersion:ieQuotePolicy(s)!.version,
+   requiredReviewMemberId:'',costs:preview?.costs??ieDraftCosts(fields,before),attachmentRefs,
+   updatedAt:now(),updatedBy:m.name,updatedById:m.id
+  };
+  const result=await persist(s,m,q,before,'保存工程报价草稿');
   if(preview)forgetIeQuotePreview(preview.previewId);
   return result;
  }

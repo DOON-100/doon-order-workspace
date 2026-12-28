@@ -137,6 +137,7 @@ await import('./ie-supplier-lookup.mjs');
 const {testIeQuoteSources}=await import('./cases/quotes/ie-quote-source-cases.mjs');await testIeQuoteSources(ieHarness);
 const {testSrm}=await import('./cases/quotes/srm-cases.mjs');await testSrm(ieHarness);
 execFileSync(process.execPath,['tests/customer-rfq-history.mjs'],{stdio:'inherit',windowsHide:true});
+execFileSync(process.execPath,['tests/customer-quote-engineering.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-desk-access.mjs'],{stdio:'inherit',windowsHide:true});
 execFileSync(process.execPath,['tests/ie-desk-entry.mjs'],{stdio:'inherit',windowsHide:true});
 const {testIeSourceProcesses}=await import('./cases/quotes/ie-source-process-cases.mjs');await testIeSourceProcesses(ieHarness);

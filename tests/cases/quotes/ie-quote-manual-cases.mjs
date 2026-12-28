@@ -1,15 +1,17 @@
+import {historicalIeQuotes} from '../../helpers/historical-ie-quote.mjs';
 import assert from 'node:assert/strict';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 import {syntheticIeTemplate} from '../../ie-quote-workbook-cases.mjs';
 
 export async function testIeManualAdjustments({ok,call,rawRecords,rawInsert,pass}){
+ const seedQuote=historicalIeQuotes({ok,rawRecords,rawInsert});
  const member=name=>{const m=rawRecords().find(r=>r.id==='ie_test_synthetic-'+name);assert(m);return {userId:m.userId,email:m.email,displayName:m.name,fullName:m.name};};
  const engineer=member('engineer'),reviewer=member('reviewer'),other=member('other');
  const source=rawRecords().find(r=>r.kind==='ie_quote'&&r.quoteNo==='IE-SYNTHETIC-01');assert(source);
  const keys=['customerAccountId','quoteNo','quoteDate','validUntil','batchId','exchangeRateCnyPerUsd','exchangeRateDate','exchangeRateSource','notes','lines','tooling'];
  const fields=q=>Object.fromEntries([...keys,'id','version',...(q.manualAdjustments===undefined?[]:['manualAdjustments'])].map(k=>[k,structuredClone(q[k])]));
  const input=Object.fromEntries(keys.map(k=>[k,structuredClone(source[k])]));input.quoteNo='IE-SYNTH-MANUAL';input.manualAdjustments=[];
- let q=(await ok('ie-quote-save',input,engineer)).quote;
+ let q=await seedQuote(input,engineer);
  const cell=target=>q.costs.adjustmentCells.find(c=>c.target===target),t='line:style-a:material:m1:amount',factory='line:style-a:factoryPriceCny';
  const adjustment=(target,value,reason='合成逐行人工核价')=>({target,value,reason,sourceSignature:cell(target).sourceSignature});
  assert.equal(q.costs.formulaVersion,'ie-cost-v4-manual');
@@ -47,7 +49,7 @@ export async function testIeManualAdjustments({ok,call,rawRecords,rawInsert,pass
  const register=(name,chargeStatus,evidence,user)=>ok('ie-quote-tooling-register',{customerAccountId:account.id,name,reference:name,chargeStatus,evidence},user);
  const newTool=(await register('SYNTH-MANUAL-NEW','uncollected','',engineer)).tooling,paidTool=(await register('SYNTH-MANUAL-PAID','collected','SYNTHETIC-PAID-RECEIPT',reviewer)).tooling;
  const fees=structuredClone(input);fees.customerAccountId=account.id;fees.quoteNo='IE-SYNTHETIC-MANUAL-FEES';fees.lines[0].model='SYNTHETIC-MODEL-1';fees.tooling=[{id:'new-fee',toolingId:newTool.id,name:newTool.name,lineIds:['style-a'],amount:100,chargeMode:'charge',chargeQuoteId:'',chargeVersion:null,evidence:'',notes:''},{id:'paid-fee',toolingId:paidTool.id,name:paidTool.name,lineIds:['style-a'],amount:null,chargeMode:'already_charged',chargeQuoteId:'',chargeVersion:null,evidence:'',notes:''}];
- q=(await ok('ie-quote-save',fees,engineer)).quote;q=(await ok('ie-quote-save',{...fields(q),manualAdjustments:[adjustment('toolingChargeCny',80,'合成当前收费总额核定')]},engineer)).quote;assert.deepEqual(q.issues,[]);
+ q=await seedQuote(fees,engineer);q=(await ok('ie-quote-save',{...fields(q),manualAdjustments:[adjustment('toolingChargeCny',80,'合成当前收费总额核定')]},engineer)).quote;assert.deepEqual(q.issues,[]);
  const templateEntries=unzipSync(syntheticIeTemplate());for(const key of Object.keys(templateEntries))if(/^xl\/worksheets\/sheet\d+\.xml$/.test(key))templateEntries[key]=strToU8(strFromU8(templateEntries[key]).replaceAll('SYNTHETIC-CUSTOMER',account.customerCode));
  const form=new FormData();form.set('quoteId',q.id);form.set('version',String(q.version));form.set('sheetBindings',JSON.stringify([{sheetName:'STYLE1',lineId:'style-a'}]));form.set('acknowledgeRemoveUnmapped','true');form.set('file',new File([zipSync(templateEntries)],'synthetic-fees-template.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));await ok('ie-quote-template-register',form);
  const exportResponse=await call(`ie-quote-export?id=${q.id}&version=${q.version}`,undefined,engineer);assert.equal(exportResponse.status,200,await exportResponse.clone().text());const exported=unzipSync(new Uint8Array(await exportResponse.arrayBuffer())),xml=Object.values(exported).map(v=>strFromU8(v)).join('\n');assert(xml.includes('SYNTHETIC-PAID-RECEIPT'));assert(xml.includes('合成当前收费总额核定'));

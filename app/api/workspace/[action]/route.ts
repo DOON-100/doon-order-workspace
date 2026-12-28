@@ -21,6 +21,7 @@ import {engineeringSopGet,engineeringSopPost} from '@/lib/engineering-sop-api';
 import {finishedSupplierGet,finishedSupplierPost,assertLegacyFinishedMutation} from '@/lib/finished-supplier-api';
 import {srmGet,srmPost,srmReads,srmWrites,srmKinds} from '@/lib/srm-api';
 import {customerSrmHistory,customerSrmKinds} from '@/lib/customer-srm-history-api';
+import {customerEngineeringKinds} from '@/lib/customer-quote-engineering-api';
 import {active,warehouse,balance,currentStage,matchesOrderSearch,normalizeOwnerLabel,ownerLabel} from '@/lib/ledger';
 import {departmentColumns} from '@/lib/departments';
 import {operationGet,operationPost} from '@/lib/operations';
@@ -370,6 +371,10 @@ async function workspaceGet(req:Request,ctx:Context,s:State,m:Member){try{
 }catch(e){return failure(e);}}
 export async function GET(req:Request,ctx:Context){try{
  const {action}=await ctx.params;
+ if(action==='customer-quote-engineering'){
+  return await readAtWorkspaceRevision(()=>snapshot([...deskDirectoryReadKinds(req),...customerEngineeringKinds]),
+   (s,m)=>workspaceRead(req,ctx,action,s,m));
+ }
  if(action==='customer-srm-history'){
   return await readAtWorkspaceRevision(()=>snapshot([...deskDirectoryReadKinds(req),...customerSrmKinds]),
    async(s,m)=>customerSrmHistory(req,s,m));
