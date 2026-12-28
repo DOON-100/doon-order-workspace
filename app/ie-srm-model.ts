@@ -52,16 +52,33 @@ export function loadSheet({editor,materials,selected,data}:SrmStaffView,reset:bo
  return {...version,title:'',deadline:'',tax:13,freight:'',leadStart:'',note:'',items,recipients:[]};
 }
 
+export function removeSrmItem(sheet:SrmSheet,materialId:string):SrmSheet{
+ return {...sheet,
+  items:sheet.items.filter(row=>row.materialId!==materialId),
+  recipients:sheet.recipients.map(target=>({...target,lines:target.lines.filter(line=>line.materialId!==materialId)}))
+ };
+}
+
+export class SrmInputError extends Error{
+ constructor(message:string,readonly field:'title'|'freight'|'leadStart'|'deadline'|'name'|'qty',readonly materialId?:string){
+  super(message);
+ }
+}
+
 export function checkedItems(sheet:SrmSheet){
- if(!sheet.title.trim())throw Error('请填写对外询价标题。');
- if(!sheet.freight.trim()||!sheet.leadStart.trim())throw Error('请明确运费承担和交期起算点。');
+ if(!sheet.items.length)throw Error('本次询价至少保留一项物料，请撤销删除或重新勾选。');
+ if(!sheet.title.trim())throw new SrmInputError('请填写对外询价标题。','title');
+ if(!sheet.freight.trim())throw new SrmInputError('请填写运费承担。','freight');
+ if(!sheet.leadStart.trim())throw new SrmInputError('请填写交期起算点。','leadStart');
  const deadline=new Date(sheet.deadline+':00+08:00');
- if(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now())throw Error('请输入尚未到达的报价截止时间。');
+ if(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now())throw new SrmInputError('请填写晚于当前时间的报价截止时间（北京时间）。','deadline');
  const items=sheet.items.map(({materialId,name,spec,qty,unit,requirement},i)=>{
-  if(!name.trim())throw Error('请补齐第 '+(i+1)+' 行的对外名称。');
+  const line='第 '+(i+1)+' 行';
+  if(!name.trim())throw new SrmInputError(line+'缺少对外名称，请补填或删除该行。','name',materialId);
   const amount=Number(qty);
-  if(!/^\d+(?:\.\d{1,8})?$/.test(qty)||!Number.isFinite(amount)||amount<=0)
-   throw Error(name+'的需求数量应大于零，最多保留 8 位小数。');
+  if(!qty.trim())throw new SrmInputError(line+'「'+name+'」缺少需求量，请补填或删除该行。','qty',materialId);
+  if(!/^\d+(?:\.\d{1,8})?$/.test(qty)||!Number.isFinite(amount)||amount<=0||amount>1e10)
+   throw new SrmInputError(line+'「'+name+'」的需求量应大于 0 且不超过 100 亿，最多保留 8 位小数。','qty',materialId);
   return {materialId,name:name.trim(),spec:spec.trim(),qty:amount,unit,requirement:requirement.trim()};
  });
  return {items,deadline:deadline.toISOString()};

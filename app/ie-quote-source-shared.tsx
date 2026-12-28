@@ -18,6 +18,7 @@ export function useSourcePage<T>(model:ExcelFilterModel<T>,search=''){
  const current=Math.min(page,Math.max(0,Math.ceil(model.rows.length/pageSize)-1));
  return {
   visible:model.rows.slice(current*pageSize,(current+1)*pageSize),
+  setPage,
   pager:<Pager count={model.rows.length} page={current} setPage={setPage} size={pageSize}/>,
  };
 }

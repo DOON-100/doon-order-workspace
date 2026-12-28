@@ -49,8 +49,8 @@ export default function IeSrmDialog(props:SrmEditor&{mode:'publish'|'inbox';rece
    </DialogHeader>
    {denied||read.error?<ReadFailure message={denied||read.error} retry={retry}/>:!view?
     <p role="status">正在核对本款询价与授权企业…</p>:
-    mode==='publish'?<IeSrmCompose {...view}/>:<IeSrmInbox {...view} refresh={read.refresh} receiptNo={props.receiptNo}/>}
-   {error&&<p className="desk-note warning" role="alert">{error}</p>}
+    mode==='publish'?<IeSrmCompose {...view} error={error}/>:<IeSrmInbox {...view} refresh={read.refresh} receiptNo={props.receiptNo}/>}
+   {mode==='inbox'&&error&&<p className="desk-note warning" role="alert">{error}</p>}
    {file&&view&&<SrmPreview url={'/api/workspace/ie-srm-file?'+new URLSearchParams({sourceId:source.id,fileId:file.id})}
     name={file.name} onClose={()=>preview(undefined)}/>}
   </DialogContent>

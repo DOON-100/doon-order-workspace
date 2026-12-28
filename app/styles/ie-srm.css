@@ -28,7 +28,15 @@
 .ie-srm .ie-srm-attach:focus-within{outline:2px solid var(--brand)}
 .ie-srm .ie-srm-files {min-width:112px}
 .ie-srm .ie-srm-files button.link {white-space:normal;overflow-wrap:anywhere}
-.ie-srm .ie-srm-footer {border-top:1px solid var(--border);padding-top:14px}
+.ie-srm .ie-srm-footer {
+ position:sticky;bottom:0;z-index:5;background:var(--surface);
+ border-top:1px solid var(--border);padding-block:12px 4px;
+}
+.ie-srm .ie-srm-footer .btnrow {margin-left:auto}
+.ie-srm .ie-srm-error {flex:1 1 240px;color:var(--danger-fg);font-size:14px;overflow-wrap:anywhere}
+.ie-srm input[aria-invalid="true"] {border-color:var(--danger);background:var(--danger-bg);outline-color:var(--danger)}
+.ie-srm .ie-srm-table button.ie-srm-delete {color:var(--danger-fg);padding-inline:4px}
+.ie-srm .ie-srm-table button.ie-srm-delete:hover {background:var(--danger-bg)}
 .ie-srm-replies {padding:0 18px 18px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .ie-desk .ie-srm-table {min-width:0}
 .ie-desk .ie-srm-table .ieq-source-scroll {max-height:37dvh;overflow:auto}
