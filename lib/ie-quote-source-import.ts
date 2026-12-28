@@ -32,9 +32,10 @@ function normalize(raw:unknown):IeQuoteSource{
  return {...value,id,sha256};
 }
 
-export async function importIeQuoteSources(req:Request,s:State,m:Member){
+export async function importIeQuoteSources(req:Request,s:State,m:Member,previewOnly=false){
  if(!canConfigureIeQuotes(m)||!canFillIeQuote(s,m))throw new AppError('仅有工程报价配置及填报权限的管理员可接收历史报价。',403);
- if(/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get('content-type')??''))return importLegacyWorkbook(req,s,m);
+ if(/^multipart\/form-data(?:\s*;|$)/i.test(req.headers.get('content-type')??''))return importLegacyWorkbook(req,s,m,previewOnly);
+ if(previewOnly)throw new AppError('旧报价预览只接受上传的 XLSX 文件。');
  const customers=visibleCustomers(req,s,m);
  const body=bodySchema.safeParse(await req.json().catch(()=>null));
  if(!body.success)throw new AppError('请提供 1 至 100 条规范化报价来源，写入前请先预检。');

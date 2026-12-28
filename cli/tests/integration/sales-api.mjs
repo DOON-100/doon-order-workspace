@@ -36,11 +36,14 @@ import {verifyDeliveryWrites} from './delivery-writes.mjs';
 import {verifyLogisticsWrites} from './logistics-writes.mjs';
 import {stageNativeRuntime, temporary, root, testCodec} from '../helpers.mjs';
 import {verifyQuoteFiles} from './quote-files.mjs';
+import {quoteDeskCommands,verifyQuoteDesk} from './quote-desk.mjs';
 import {historicalIeQuoteRecords} from '../../../tests/helpers/historical-ie-quote.mjs';
 import {verifyPriceArchive} from './price-archive.mjs';
 import {verifySalesEntry} from './sales-entry.mjs';
 import {salesEntryCommands} from '../../dist/sales-entry-catalog.js';
 for (const command of salesEntryCommands) orderWriteNames.add(command.name);
+// These commands need the workbook and source IDs created in the W2 quote flow.
+for (const name of quoteDeskCommands) orderWriteNames.add(name);
 
 const dir=await temporary(), runtime=path.join(dir,'runtime');await stageNativeRuntime(runtime);
 await fs.writeFile(path.join(runtime,'client/index.html'),'Synthetic sales CLI integration');
@@ -507,6 +510,7 @@ try{
     const nameSession=await services.sales_a.state.session(await services.sales_a.state.config()),websiteNames=await fetch(origin+'/api/workspace/ie-material-names?kind=part',{headers:{Cookie:nameSession.cookie}});assert.equal(websiteNames.status,200);const fullChecklist=await websiteNames.json();assert.equal(fullChecklist.items.length,25);assert.equal(fullChecklist.kind,'part');pass();
     const runFileCommands=await verifyQuoteFiles({services,dir,customerFields,ieId:priorFile[0].id});pass();
     const runPriceCommands=await verifyPriceArchive({services,dir});pass();
+    const runDeskCommands=await verifyQuoteDesk({services,dir,snapshot});pass();
     if(processState){
       await new FoundationService(processState).login(async()=>({username:'sales_a',password:'Synthetic-Only-2026!'}));const flag=process.argv.indexOf('--cli-root'),cliRoot=flag<0?path.join(root,'cli'):path.resolve(process.argv[flag+1]),nodeBinary=flag<0?process.execPath:path.join(cliRoot,'node.exe');
       const run=(args,state=processState)=>JSON.parse(execFileSync(nodeBinary,[path.join(cliRoot,'dist/index.js'),...args,'--json'],{env:{...env,DOON_CLI_HOME:state.directory},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024}));
@@ -519,7 +523,10 @@ try{
       const recipientState=new StateStore(path.join(dir,'process-quote-recipient'),windowsCodec);await recipientState.setup(origin,true);await new FoundationService(recipientState).login(async()=>({username:'quote_recipient',password:'Synthetic-Only-2026!'}));const acceptedAgain=JSON.parse(execFileSync(nodeBinary,[path.join(cliRoot,'dist/index.js'),'engineering','ie-quotes','handoff','--action','accept','--input',await input({id:accepted.record.id}),'--version','2','--json'],{env:{...env,DOON_CLI_HOME:recipientState.directory},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024}));assert.equal(acceptedAgain.command,'engineering ie-quotes handoff');assert.equal(acceptedAgain.data.record.version,2);testedCommands.push(acceptedAgain.command);await new FoundationService(recipientState).logout();
       const namesAdminState=new StateStore(path.join(dir,'process-names-admin'),windowsCodec);await namesAdminState.setup(origin,true);await new FoundationService(namesAdminState).login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));const namesResult=JSON.parse(execFileSync(nodeBinary,[path.join(cliRoot,'dist/index.js'),'engineering','ie-quotes','names-import','--input',namesFile,'--version','1','--request-id',randomUUID(),'--json'],{env:{...env,DOON_CLI_HOME:namesAdminState.directory},windowsHide:true,encoding:'utf8',maxBuffer:1024*1024}));assert.equal(namesResult.command,'engineering ie-quotes names-import');assert.equal(namesResult.data.record.version,2);testedCommands.push(namesResult.command);await new FoundationService(namesAdminState).logout();
       testedCommands.push(...await runFileCommands(run));
-      await new FoundationService(adminProcessState).login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));testedCommands.push(...await runPriceCommands(run,adminProcessState));await new FoundationService(adminProcessState).logout();
+      await new FoundationService(adminProcessState).login(async()=>({username:'admin_test',password:'Synthetic-Only-2026!'}));
+      testedCommands.push(...await runPriceCommands(run,adminProcessState));
+      testedCommands.push(...await runDeskCommands(run,adminProcessState));
+      await new FoundationService(adminProcessState).logout();
       await new FoundationService(processState).logout();
     }
     const afterW2=new Map(snapshot().records.map(row=>[row.id,row.data]));for(const row of beforeW2.records)assert.equal(afterW2.get(row.id),row.data,'Quote writes changed unrelated original records');

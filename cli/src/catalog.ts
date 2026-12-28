@@ -33,7 +33,7 @@ export {engineeringWriteCommands} from './engineering-write-catalog.js';
 import {orderWriteCommands} from './order-write-catalog.js';
 export {orderWriteCommands} from './order-write-catalog.js';
 import {salesEntryCommands} from './sales-entry-catalog.js';
-export const version = '0.56.0';
+export const version = '0.57.0';
 export const outputSchema = 'doon-cli-output-v1';
 export const foundationCommands = [
   {name: 'setup', usage: 'setup --server <origin> [--allow-local-http]', description: '保存公司 HTTPS 地址；HTTP 仅供显式启用的本机测试', effect: 'local-config'},
@@ -152,6 +152,12 @@ export const quoteFileCommands=['sales quotes','engineering ie-quotes'].flatMap(
 ...(prefix.startsWith('sales')?[{name:'sales quotes record-sent',namespace:'sales',usage:'sales quotes record-sent --input <file> --version <number> --request-id <uuid>',description:'登记已发送事实，不发送消息',effect:'business-write'},{name:'sales quotes templates',namespace:'sales',usage:'sales quotes templates --customer <id>',description:'查询客户报价模板',effect:'business-read-and-session-last-seen'}]:[])
 ]);
 export const quoteReferenceCommands=[
+{name:'engineering ie-quotes desk-list',usage:'engineering ie-quotes desk-list [--team <id>] [--search <text>] [--limit <number>] [--offset <number>]',description:'按授权工作组查询报价台账的款色、来源编号及草稿版本',effect:'business-read-and-session-last-seen'},
+{name:'engineering ie-quotes desk-show',usage:'engineering ie-quotes desk-show <id> [--team <id>]',description:'按来源编号查看报价工作台当前款色和核价明细',effect:'business-read-and-session-last-seen'},
+{name:'engineering ie-quotes desk-review',usage:'engineering ie-quotes desk-review <id> [--team <id>]',description:'只读查看当前款色的报价审批和待核事项',effect:'business-read-and-session-last-seen'},
+{name:'engineering ie-quotes legacy-preview',usage:'engineering ie-quotes legacy-preview --file <file.xlsx> [--team <id>]',description:'管理员预览旧报价明细页、客户匹配和重复款色',effect:'business-read-and-session-last-seen'},
+{name:'engineering ie-quotes legacy-apply',usage:'engineering ie-quotes legacy-apply --file <file.xlsx> --preview-key <key> --sheets <indexes> --confirm [--team <id>]',description:'管理员确认按页导入旧报价为核价草稿并回读',effect:'business-write'},
+{name:'engineering ie-quotes legacy-download',usage:'engineering ie-quotes legacy-download <id> --output <file.xlsx> [--team <id>]',description:'管理员核验并下载整本旧报价原件',effect:'local-file-and-session-last-seen'},
 {name:'engineering ie-quotes handoffs',usage:'engineering ie-quotes handoffs [id] [--quote <id>]',description:'查询工程交接目录或详情',effect:'business-read-and-session-last-seen'},
 {name:'engineering ie-quotes handoff',usage:'engineering ie-quotes handoff --action push|accept --input <file> --version <number>',description:'下推工程报价或本人接收并回读',effect:'business-write'},
 {name:'engineering ie-quotes names-schema',usage:'engineering ie-quotes names-schema',description:'查询材料名称资料导入字段',effect:'local-read'},

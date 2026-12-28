@@ -58,9 +58,10 @@ function fieldsFor({model,color,drawingNo,drawingVersion}:IeQuoteSource){
  return {model,color,drawingNo,drawingVersion,rfq:'',title:'',maker:'',description:'',design:''};
 }
 
-export async function importLegacyWorkbook(req:Request,s:State,m:Member){
+export async function importLegacyWorkbook(req:Request,s:State,m:Member,previewOnly=false){
  const c=ieDeskSession(req,s,m);
  const {bytes,filename,sha256,provided,selected}=await readUpload(req);
+ if(previewOnly&&provided!==null)throw new AppError('只读预览不接受导入确认参数。');
  let book:ReturnType<typeof parseLegacyWorkbook>,artwork:ReturnType<typeof readLegacyArtwork>;
  try{
   book=parseLegacyWorkbook(bytes,filename,sha256);

@@ -20,6 +20,11 @@ export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert
  const before=rawRecords(),fileCount=files.size;
  for(const actor of [other,engineer])assert.equal((await call(action,upload(),actor)).status,403);
  const preview=await read(action,upload()),{previewKey,rows}=preview;
+ const previewOnly=action+'-preview';
+ assert.deepEqual(await read(previewOnly,upload()),preview);
+ assert.equal((await scoped(previewOnly,upload(bytes,previewKey,[2]))).status,400);
+ assert.equal((await scoped(previewOnly,{sources:[]})).status,400);
+ assert.equal((await call(previewOnly,upload(),engineer)).status,403);
  assert.equal(preview.preview,true);
  assert.deepEqual(preview.insertedIds,[]);
  assert.equal(preview.sheetCount,3);
@@ -76,6 +81,10 @@ export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert
  assert.deepEqual(listed.find(row=>row.id===first).artworkBox,[0,0,1,1,1,1]);
  assert(!listed.some(row=>row.id===second));
  const detail=list+'?id='+first,download=detail+'&legacy=1';
+ const legacyDownload='ie-quote-legacy-download?id='+first;
+ assert.equal((await scoped(legacyDownload)).status,400);
+ assert.equal((await call(legacyDownload+'&legacy=1',undefined,engineer)).status,403);
+ assert.deepEqual(new Uint8Array(await (await scoped(legacyDownload+'&legacy=1')).arrayBuffer()),bytes);
  const picture=await scoped(detail+'&artwork=1');
  assert.equal(picture.status,200);
  assert.equal(picture.headers.get('Content-Type'),'image/png');

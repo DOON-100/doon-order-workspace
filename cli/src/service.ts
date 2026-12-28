@@ -30,6 +30,8 @@ import {ProjectEntryService} from './project-entries.js';
 import {FollowupActionService} from './followup-actions.js';
 import {QuoteWriteService} from './quote-write.js';
 import {QuoteResourceService} from './quote-resources.js';
+import {QuoteDeskService} from './quote-desk.js';
+import {QuoteLegacyImportService} from './quote-legacy-import.js';
 import {QuoteHandoffService} from './quote-handoffs.js';
 import {QuoteFileService} from './quote-files.js';
 import {PriceArchiveService} from './price-archive.js';
@@ -69,6 +71,8 @@ export class FoundationService {
   followupActions() { return new FollowupActionService(this.store, this.transport); }
   quoteWrite() { return new QuoteWriteService(this.store, this.transport); }
   quoteResources() { return new QuoteResourceService(this.store, this.transport); }
+  quoteDesk() { return new QuoteDeskService(this.store, this.transport); }
+  quoteLegacyImport() { return new QuoteLegacyImportService(this.store, this.transport); }
   quoteHandoffs() { return new QuoteHandoffService(this.store, this.transport); }
   quoteFiles() { return new QuoteFileService(this.store, this.transport); }
   priceArchives() { return new PriceArchiveService(this.store, this.transport); }

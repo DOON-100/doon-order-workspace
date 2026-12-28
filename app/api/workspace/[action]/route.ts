@@ -399,11 +399,11 @@ export async function GET(req:Request,ctx:Context){try{
   const directory=deskDirectoryReadKinds(req);
   return await readIeDesk(()=>snapshot([...directory,'ie_production_bom','ie_quote_source_draft','ie_quote_source_profile']),(s,m)=>ieProductionBom(req,s,m));
  }
- if(action==='ie-quote-sources'){
+ if(action==='ie-quote-sources'||action==='ie-quote-legacy-download'){
   const directory=deskDirectoryReadKinds(req);
   const kinds=[...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_source_profile','ie_legacy_workbook'];
   if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source');
-  return await readIeDesk(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m));
+  return await readIeDesk(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m,action==='ie-quote-legacy-download'));
  }
  if(action==='drawing-todos'){
   return await readAtWorkspaceRevision(()=>snapshot(team?teamDirectoryReadKinds:['member']),(s,m)=>drawingTodos(req,s,m));
@@ -500,10 +500,10 @@ export async function POST(req:Request,ctx:Context){try{
   const s=await snapshot(kinds);
   return await importSupplierPrices(req,s,requireIeDesk(s,await actor(s)));
  }
- if(action==='ie-quote-source-import'){
+ if(action==='ie-quote-source-import'||action==='ie-quote-source-import-preview'){
   const directory=deskDirectoryReadKinds(req);
   const s=await snapshot([...directory,'ie_quote_source','ie_quote_source_profile','ie_quote_source_draft','ie_quote_source_artwork','ie_legacy_workbook']);
-  return await importIeQuoteSources(req,s,requireIeDesk(s,await actor(s)));
+  return await importIeQuoteSources(req,s,requireIeDesk(s,await actor(s)),action==='ie-quote-source-import-preview');
  }
  if(action==='ie-production-bom-save'){
   const directory=deskDirectoryReadKinds(req);

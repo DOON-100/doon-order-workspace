@@ -186,10 +186,10 @@ async function sourceArtwork(s:State,source:IeQuoteSource){
   'Cache-Control':'private, no-store','Cross-Origin-Resource-Policy':'same-origin','Vary':businessTeamHeader}});
 }
 
-export async function ieQuoteSources(req:Request,s:State,m:Member){
+export async function ieQuoteSources(req:Request,s:State,m:Member,downloadOnly=false){
  const customers=visibleCustomers(req,s,m),params=new URL(req.url).searchParams;
  if(params.getAll('id').length>1)throw new AppError('每次只能查看一条来源。');
- if(params.has('legacy')){
+ if(downloadOnly||params.has('legacy')){
   if(!canConfigureIeQuotes(m))throw new AppError('仅报价配置管理员可下载整本报价原件。',403);
   if(!params.get('id')||params.getAll('legacy').length!==1||params.get('legacy')!=='1'||params.has('reply')||params.has('artwork'))
    throw new AppError('请指定一份报价来源下载旧表原件。');

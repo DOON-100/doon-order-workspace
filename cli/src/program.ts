@@ -220,6 +220,22 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
     if(resource==='ie-quotes')registerQuoteWrites(group,'ie','engineering ie-quotes');
     if(resource==='ie-quotes')registerQuoteFiles(group,'ie','engineering ie-quotes');
     if(resource==='ie-quotes'){
+      const deskCommand=(action:string,description:string)=>group.command(action).description(description).option('--team <id>','当前业务组编号');
+      deskCommand('desk-list','查询报价工作台款色和草稿版本').option('--search <text>','客户、款号或配色')
+        .option('--limit <number>','每页条数','20').option('--offset <number>','起始偏移','0')
+        .action(async options=>result('engineering ie-quotes desk-list',await foundation().quoteDesk().list(options)));
+      deskCommand('desk-show <id>','按来源编号查看报价工作台明细')
+        .action(async(id,options)=>result('engineering ie-quotes desk-show',await foundation().quoteDesk().show(id,options)));
+      deskCommand('desk-review <id>','只读查看当前款色的报价审批')
+        .action(async(id,options)=>result('engineering ie-quotes desk-review',await foundation().quoteDesk().review(id,options)));
+      deskCommand('legacy-preview','管理员预览旧报价明细及冲突').requiredOption('--file <file.xlsx>','旧版报价表，最大 12 MB')
+        .action(async options=>result('engineering ie-quotes legacy-preview',await foundation().quoteLegacyImport().preview(options)));
+      deskCommand('legacy-apply','管理员确认导入已预览的报价页').requiredOption('--file <file.xlsx>','与预览一致的旧报价表')
+        .requiredOption('--preview-key <key>','本次预览返回的 previewKey').requiredOption('--sheets <indexes>','原表页签序号，从 1 开始，多个用英文逗号分隔')
+        .requiredOption('--confirm','确认新建所选款色的核价草稿')
+        .action(async options=>result('engineering ie-quotes legacy-apply',await foundation().quoteLegacyImport().import(options)));
+      deskCommand('legacy-download <id>','管理员下载整本旧报价原件').requiredOption('--output <file.xlsx>','新输出文件，已有文件拒绝覆盖')
+        .action(async(id,options)=>result('engineering ie-quotes legacy-download',await foundation().quoteDesk().download(id,options)));
       group.command('handoffs [id]').description('查询工程报价交接目录或详情').option('--quote <id>','按工程报价筛选').action(async(id,options)=>result('engineering ie-quotes handoffs',await foundation().quoteHandoffs().list(id,options.quote)));
       group.command('handoff').description('下推已复核工程报价或本人接收').requiredOption('--action <action>','push|accept').requiredOption('--input <file>','JSON输入文件').requiredOption('--version <number>','工程报价或交接记录版本').action(async options=>result('engineering ie-quotes handoff',await foundation().quoteHandoffs().execute(options.action,options.input,options.version)));
       group.command('names-schema').description('查询材料名称资料导入字段').action(()=>result('engineering ie-quotes names-schema',foundation().quoteHandoffs().namesSchema()));
