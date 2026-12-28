@@ -7,6 +7,7 @@ import {ieIndirectCosts} from '@/lib/ie-quote-calculation';
 import {ieProcessAmount,ieProcessTotal,type IeProcessGroup,type IeProcessKey,type IeProcessRow} from '@/lib/ie-source-process';
 import type {DeskEditorProps} from './ie-desk-types';
 import {ProcessPicker,HistoryPicker,processOptions,type PickerMode,type ProcessOption} from './ie-desk-process-picker';
+import {useProcessOrder} from './ie-desk-process-order';
 import {defaultPlatingUnit,entryKey,rateEntry,platingUsage,processLabels,type ProcessEntry,type ProcessKind} from '@/lib/ie-process-settings';
 import {platingNet} from '@/lib/ie-plating-plan';
 import {PlatingUnitSelect,platingUnits,ProcessManager,type SettingsEditor} from './ie-desk-process-settings';
@@ -119,7 +120,15 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
  }
  const manage=()=>setManager({kind:picker?.mode==='grade'?'difficulty':picker?.mode==='vendor'?'rate':listKind});
  const model=useSortedExcelColumnFilters(rows,r=>cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key]));
- const {visible,pager}=useSourcePage(model);
+ const {visible,pager,setPage}=useSourcePage(model);
+ const canReorder=labor&&model.rows.length>1&&!model.sort.value;
+ const sequence=useProcessOrder(model.rows,(ordered,to)=>{
+  // 未匹配的行保留原位，只按新顺序填回筛选命中的位置。
+  const included=new Set(model.rows);
+  let i=0;
+  change({rows:rows.map(row=>included.has(row)?ordered[i++]:row)});
+  setPage(Math.floor(to/pageSize));
+ });
  function change(values:Partial<IeProcessGroup>){
   const override=plate&&manual?{override:fee}:{};
   patch({processes:{...input.processes,[kind]:{rows,...group,manual,...override,...values}}});
@@ -259,6 +268,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   const hit=options.findIndex(o=>o.values.name===row.name&&(labor||
    (o.values.unit??'')===(row.unit??'')&&(o.values.part??'')===(row.part??'')&&(o.values.vendor??'')===(row.vendor??'')));
   return <div className="row tight">
+   {canReorder&&sequence.handle(model.rows.indexOf(row))}
    {plate||!options.length||custom==='name-'+row.id?text:<ServiceSearchSelect aria-label={title} value={hit<0?'':String(hit)}
     onChange={e=>e.target.value==='custom'?setCustom('name-'+row.id):edit(options[Number(e.target.value)].values)}>
     {hit<0&&<option value="" disabled>{row.name||pick}</option>}
@@ -292,7 +302,10 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
      {add}
     </div>
    </div>
-   <p className="desk-tip">{hint}</p>
+   <p className="desk-tip">{hint}
+    {canReorder&&' 拖动工序左侧手柄调整顺序。'}
+    {labor&&model.rows.length>1&&model.sort.value&&<button type="button" className="link small" onClick={()=>model.sort.set(null)}>取消列排序后拖动工序</button>}
+   </p>
    {labor&&<div className="desk-foot wrap"><div className="btnrow">
     <LaborTemplateTools editor={editor} rows={rows} description={group?.description??''} complete={total!==null}
      canEdit={settings.value?.canEdit===true} apply={next=>{
@@ -313,7 +326,8 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
      <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
      <tbody>{visible.map(row=>{
       const index=rows.indexOf(row);
-      return <tr key={row.id}>{cols.map(col=><td key={col[0]} data-field={col[0]}>{cell(row,col,index)}</td>)}
+      return <tr key={row.id} {...(canReorder&&sequence.position(model.rows.indexOf(row)))}>
+       {cols.map(col=><td key={col[0]} data-field={col[0]}>{cell(row,col,index)}</td>)}
        <td><button type="button" aria-label={'删除'+title+'，第 '+(index+1)+' 行'} title="删除此项"
         onClick={()=>change({rows:rows.filter(r=>r.id!==row.id)})}><Trash2 size={15}/></button></td>
       </tr>;
@@ -344,6 +358,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   {picker&&(picker.mode==='history'?<HistoryPicker sourceId={detail.source.id} kind={kind} multiple={!picker.row} remaining={500-rows.length}
    currentRate={currentRate} close={()=>setPicker(null)} manage={manage} choose={choose}/>:
    <ProcessPicker title={picker.mode==='vendor'?'电镀供应商报价库':picker.mode==='grade'?'选择难度系数':pick}
+    labor={labor&&picker.mode==='name'}
     rates={picker.mode==='vendor'} currentRate={picker.mode==='vendor'?currentRate:undefined}
     multiple={!picker.row} plating={plate} remaining={500-rows.length} close={()=>setPicker(null)} manage={manage} options={pickerOptions} choose={choose}
     history={picker.mode==='grade'?undefined:()=>setPicker({...picker,mode:'history'})}/>)}

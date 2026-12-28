@@ -5,6 +5,7 @@ import {newId,now,type Entity,type Member,type State} from './domain';
 import {iePolicyMember,ieQuotePolicy,isIeEngineeringMember,canConfigureIeQuotes,canFinalApproveIeSales} from './ie-quote-access';
 import {profileFor} from './ie-desk-profile-record';
 import {readableSource,requireSource,visibleCustomers} from './ie-quote-source-api';
+import {legacyWorkbookFor} from './ie-legacy-files';
 import {readProcessBook,readSourceExtras} from './ie-quote-source-extras';
 import {readSourceDraft,sourceDraftContext} from './ie-quote-source-draft';
 import {ieSourceTargetCny} from './ie-quote-source-costs';
@@ -98,8 +99,9 @@ async function originals({source,customers}:Context,withRows:boolean){
   return current?.customerAccountId===source.customerAccountId?[{...r,source:current}]:[];
  });
 }
-async function presented(ctx:Context){
- if(!ctx.source.sourceFilename){
+async function presented(ctx:Context,s:State){
+ // 旧表导入保留原文件名，但和手工新建一样不自带工艺目录。仅对已核验原件关联的报价继承清单。
+ if(!ctx.source.sourceFilename||legacyWorkbookFor(s,ctx.source)){
   const candidates=await originals(ctx,false);
   if(candidates.length&&new Set(candidates.map(c=>c.catalogHash)).size===1)
    ctx.data.inheritedCatalog=(await readSourceExtras(candidates[0].source)).processCatalog;
@@ -149,7 +151,7 @@ export async function ieProcessSettings(req:Request,s:State,m:Member){
   return response(await laborTemplates(s,m,{customerAccountId:source.customerAccountId,visible:customers.byId,canEdit}));
  }
  const ctx=await context(req,s,m,params.get('id'));
- return params.get('history')==='1'?response(await history(ctx)):presented(ctx);
+ return params.get('history')==='1'?response(await history(ctx)):presented(ctx,s);
 }
 
 export async function saveIeProcessSettings(req:Request,s:State,m:Member){

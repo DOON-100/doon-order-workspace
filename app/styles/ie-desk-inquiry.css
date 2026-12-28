@@ -1,4 +1,6 @@
 .ie-desk .desk-inquiry-table .soe-row-number {background:transparent;border:0;padding:0}
+.cp-search-popup.ie-material-options {width:max(310px,var(--anchor-width));max-width:var(--available-width)}
+.ie-material-options .cp-search-option small {color:var(--text-2);text-align:right}
 .ie-desk .desk-inquiry-table .soe-grid td[data-field] input {min-height:0;outline:none;font-size:inherit}
 .ie-desk .desk-inquiry-table .soe-grid td[data-field] input[readonly] {color:var(--text-2);cursor:default}
 .ie-desk .desk-inquiry-table .soe-grid td select {

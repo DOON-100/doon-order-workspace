@@ -5,7 +5,7 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
  const model='SYN-LEGACY',action='ie-quote-source-import';
  const buffer=Buffer.from(withLegacyPicture(legacyWorkbook({model,customerCode:customer.customerCode,
   pages:['col.01','col.02','col.03'].map(name=>({name,cells:{
-   H61:{t:'n',v:3.1,f:'SUM(H53:H60)'},H67:'300副订单数量对应最低美金报价'
+   C7:'SYN-001',H61:{t:'n',v:3.1,f:'SUM(H53:H60)'},H67:'300副订单数量对应最低美金报价'
   }}))})));
  const file={name:'synthetic-old.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer};
  const choose=field(dialog,'旧报价 Excel 文件');
@@ -54,6 +54,42 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
  const usage=field(desk.locator('.desk-inquiry-table'),'用量 / 副，第 1 行');
  await button(tabs,'BOM 材料').click();
  assert.equal(await usage.inputValue(),'2');
+ const heading=desk.locator('.desk-inquiry-table table.soe-grid thead');
+ assert.equal(await heading.locator('tr').count(),2);
+ await button(heading,'筛选物料名称').waitFor();
+ const toolbar=desk.locator('.desk-inquiry-table .soe-grid-toolbar');
+ const selection=toolbar.getByLabel('当前单元格');
+ const addRow=button(toolbar,'新增一行');
+ assert.equal(await selection.count(),0);
+ const before=await addRow.boundingBox();
+ await usage.click();
+ assert.equal(await selection.innerText(),'第 1 行 · 用量 / 副');
+ assert.equal((await addRow.boundingBox()).x,before.x);
+ await addRow.focus();
+ assert.equal(await selection.count(),0);
+ const cell=name=>field(desk.locator('.desk-inquiry-table'),name+'，第 1 行');
+ const material=cell('物料名称');
+ async function checkMaterial(name,code,abbr,unit){
+  assert.equal(await material.inputValue(),name);
+  assert.equal(await cell('物料编码').inputValue(),code);
+  assert.equal(await cell('字母简称').inputValue(),abbr);
+  assert.equal(await cell('单位').inputValue(),unit);
+  assert.equal(Number(await cell('未税单价').inputValue()),3.5);
+ }
+ await checkMaterial('合成镜脚','SYN-001','HJ','支');
+ await material.fill('SP');
+ await page.getByRole('option',{name:/合成锁片/}).click();
+ await checkMaterial('合成锁片','SYN-PL','SP','片');
+ await button(desk,'调整报价 BOM').click();
+ const dialogName=field(dialog,'物料名称，第 1 行');
+ await dialogName.fill('SYN-001');
+ await page.getByRole('option',{name:/合成镜脚/}).waitFor();
+ await dialogName.press('Enter');
+ await button(dialog,'应用至当前报价').click();
+ await checkMaterial('合成镜脚','SYN-001','HJ','支');
+ await material.fill('锁片');
+ await page.getByRole('option',{name:/合成锁片/}).click();
+ await checkMaterial('合成锁片','SYN-PL','SP','片');
  await usage.fill('3');
  await usage.press('Enter');
  await button(tabs,'核价总览').click();
@@ -76,6 +112,8 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
  assert.equal(await margin.inputValue(),'35');
  await button(tabs,'BOM 材料').click();
  assert.equal(await usage.inputValue(),'3');
+ await checkMaterial('合成锁片','SYN-PL','SP','片');
+ console.log('PASS 旧表按编码自动匹配，行内及弹窗支持简称、名称和编码点选与键选，改名保留原价且重开不覆盖');
  await button(tabs,'核价总览').click();
  assert.match(await original.innerText(),/15\.6/);
  await button(desk,'报价版本').click();

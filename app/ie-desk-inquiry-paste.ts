@@ -33,6 +33,7 @@ export function pasteInquiryCells(event:ClipboardEvent<HTMLElement>,start:PasteS
  if(!loss&&(col<0||row<0||cells[0].length+col>inquiryFields.length))throw Error('只可从物料名称到未税单价粘贴，请检查起始列和列数。');
  if(start.filtered&&!start.fresh&&row+cells.length>start.order.length)throw Error('粘贴超出筛选结果。请取消筛选或从新增行开始。');
  const patch:Partial<IeSourceInput>={};
+ const legacyMaterials=editor.detail.legacyWorkbook?editor.originalSource.materials:undefined;
  for(const [offset,values] of cells.entries()){
   const fields:InquiryFields=offset===0?{...start.fields}:{};
   const id=offset===0?start.id:start.order[row+offset]??'part-'+clientId();
@@ -46,7 +47,7 @@ export function pasteInquiryCells(event:ClipboardEvent<HTMLElement>,start:PasteS
     }else if(key==='basePrice')fields.basePrice=parseFixedPrice(value);
     else fields[key]=value;
    });
-   Object.assign(patch,editInquiryLine({...editor.input,...patch},patch.bom??bom,id,fields,standards,mode));
+   Object.assign(patch,editInquiryLine({...editor.input,...patch},patch.bom??bom,id,fields,standards,mode,legacyMaterials));
   }catch(e){throw Error('粘贴第 '+(offset+1)+' 行未通过，整批未写入。'+(e instanceof Error?e.message:''));}
  }
  return patch;

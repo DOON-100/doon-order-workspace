@@ -10,6 +10,12 @@ import {materialPriceChoices,rfqCanAsk} from './ie-source-rfq';
 export type InquiryFields=Partial<Pick<DeskMaterial,'name'|'materialCode'|'abbr'|'specification'|'unit'|'usage'|'basePrice'|'lossPercent'> &
  Pick<BomRouting,'slot'|'supply'>>;
 export type InquiryMode='buy'|'inquiry';
+type LegacyMaterials=readonly Pick<DeskMaterial,'id'|'basePrice'>[];
+
+export function keepLegacyPrice(row:DeskMaterial,legacyMaterials?:LegacyMaterials):boolean{
+ return row.basePrice!=null&&row.priceBasis===undefined&&row.bidA==null&&row.bidB==null&&row.pick===undefined&&
+  !!legacyMaterials?.some(item=>item.id===row.id&&item.basePrice!=null);
+}
 
 export function inquiryLineLock(input:IeSourceInput,id:string){
  if(input.rfq?.sheets.some(sheet=>sheet.items.some(item=>item.id===id)))return '该行已有供应商回价，请先撤回相关回价。';
@@ -69,7 +75,8 @@ export function addInquiryStandards(bom:DeskBom,items:DeskStandard[],mode:Inquir
  return {...bom,rows,routes};
 }
 
-export function editInquiryLine(input:IeSourceInput,bom:DeskBom,id:string,fields:InquiryFields,standards:DeskStandard[],mode:InquiryMode='buy'):Partial<IeSourceInput>{
+export function editInquiryLine(input:IeSourceInput,bom:DeskBom,id:string,fields:InquiryFields,standards:DeskStandard[],
+ mode:InquiryMode='buy',legacyMaterials?:LegacyMaterials):Partial<IeSourceInput>{
  const index=bom.rows.findIndex(m=>m.id===id);
  const old=bom.rows[index],previous=bom.routes[index];
  if(!old&&bom.rows.length>=1000)throw Error('每份报价最多 1000 行。');
@@ -100,10 +107,12 @@ export function editInquiryLine(input:IeSourceInput,bom:DeskBom,id:string,fields
  if(unitChanged){
   row.unit=unit;row.unitStatus=unit?'confirmed':'unknown';row.candidateUnit='';row.alternateUnit='';
  }
- const replaced=!!old&&bomKey(old.name)!==bomKey(name);
+ const renamed=!!old&&bomKey(old.name)!==bomKey(name);
+ const replaced=renamed&&!keepLegacyPrice(old,legacyMaterials);
+ if(renamed)row.tool=null;
  if(replaced||!old||(old.priceBasis==='standard'||old.basePrice===null&&old.bidA==null&&old.bidB==null)&&
     (materialCode!==(old.materialCode??'')||unitChanged)){
-  if(replaced){row.basePrice=null;row.bidA=null;row.bidB=null;row.tool=null;delete row.pick;}
+  if(replaced){row.basePrice=null;row.bidA=null;row.bidB=null;delete row.pick;}
   setStandardPrice(row,standard??standards.find(item=>bomKey(item.name)===bomKey(name)));
  }
  const route={...(previous??routeFor(row))};

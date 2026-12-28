@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {BookOpen,Calculator,Clock3,Database,FileText,FileUp,FolderOpen,Infinity as Loops,Layers,Plus,Save} from 'lucide-react';
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
@@ -8,6 +8,8 @@ import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
 import type {DeskCustomer,DeskList} from '@/lib/ie-desk-management';
 import {ServiceSearchSelect} from './service-search-select';
 import {deskSource} from '@/lib/ie-desk-materials';
+import type {DeskCatalogResponse} from '@/lib/ie-desk-catalog';
+import {matchLegacyBom} from '@/lib/ie-legacy-material-match';
 import type {Catalog} from './ie-quote-panel';
 import {SourceReview,type SourceEditor} from './ie-quote-source-panel';
 import {ReadFailure,useSourceRead} from './ie-quote-source-shared';
@@ -37,6 +39,24 @@ type WorkProps={selection:IeSourceSummary;team:string;reject:(msg:string)=>void;
  render:(detail:IeSourceDetail,editor:SourceEditor,artwork?:string)=>ReactNode;
  placeholder:(state:ReactNode)=>ReactNode};
 
+function LegacyMaterials({detail,team,reject,placeholder,children}:Pick<WorkProps,'team'|'reject'|'placeholder'>&{
+ detail:IeSourceDetail;children:(detail:IeSourceDetail)=>ReactNode;
+}){
+ const {value,error,retry}=useSourceRead<DeskCatalogResponse>('ie-desk-catalog',team,reject);
+ const working=useMemo(()=>{
+  if(!value)return detail;
+  const bom=matchLegacyBom(detail.source,detail.input,value.catalog.standards);
+  if(!bom)return detail;
+  const confirmed=new Set(detail.input.units.map(item=>item.id));
+  const pendingUnits=bom.rows.filter(row=>row.unitStatus!=='confirmed'&&!confirmed.has(row.id)).length;
+  // 用匹配结果初始化编辑基线，打开旧表不触发自动保存或改写原件。
+  return {...detail,input:{...detail.input,bom},trial:{...detail.trial,pendingUnits}};
+ },[detail,value]);
+ if(error)return placeholder(<ReadFailure message={error} retry={retry}/>);
+ if(!value)return placeholder(<p role="status">正在匹配配件清单…</p>);
+ return children(working);
+}
+
 function Work({selection,team,reject,saving,setSaving,onDirtyChange,onSave,render,placeholder}:WorkProps){
  const action='ie-quote-sources?id='+encodeURIComponent(selection.id);
  const {value,setValue,error,retry}=useSourceRead<IeSourceDetail>(action,team,reject);
@@ -61,13 +81,16 @@ function Work({selection,team,reject,saving,setSaving,onDirtyChange,onSave,rende
  },[hasImage,action,team,reject]);
  if(error||changed)return placeholder(<ReadFailure message={error||'报价来源已变化。'} retry={retry}/>);
  if(!value)return placeholder(<p role="status">正在读取款色资料…</p>);
- return <>
+ const review=(detail:IeSourceDetail)=><>
   {unavailable&&<div className="desk-error" role="alert">彩图暂不可用，请重新读取。</div>}
-  <SourceReview detail={value} team={team} reject={reject} saving={saving} setSaving={setSaving}
+  <SourceReview detail={detail} team={team} reject={reject} saving={saving} setSaving={setSaving}
    onDirtyChange={onDirtyChange} accept={d=>{setValue(d);onSave(d);}} reload={retry}>
-   {editor=>render(value,editor,artwork)}
+   {editor=>render(detail,editor,artwork)}
   </SourceReview>
  </>;
+ return value.legacyWorkbook?<LegacyMaterials detail={value} team={team} reject={reject} placeholder={placeholder}>
+  {review}
+ </LegacyMaterials>:review(value);
 }
 
 export default function IeDesk(props:DeskProps){

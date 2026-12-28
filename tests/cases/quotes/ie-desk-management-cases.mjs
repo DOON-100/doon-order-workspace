@@ -41,9 +41,16 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  assert.equal(blank.trial.amounts.cost,null);
  {
   const outfile='test-output/ie-desk-inquiry-edit-test.mjs';
-  await build({stdin:{resolveDir:process.cwd(),contents:"export * from './lib/ie-desk-inquiry-edit';export * from './lib/ie-source-rfq';export * from './lib/ie-desk-materials';"},
+  await build({stdin:{resolveDir:process.cwd(),contents:`
+   export * from './lib/ie-desk-inquiry-edit';
+   export * from './lib/ie-source-rfq';
+   export * from './lib/ie-desk-materials';
+   export * from './app/ie-desk-inquiry-paste';
+   export * from './lib/ie-legacy-material-match';
+  `},
    outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
-  const {addInquiryStandards,editInquiryLine,removeInquiryLine,editableBom,deskBomSchema,normalizeRfq,applyRfqSheet,deskLinePrice,fixedPriceChanges}=await import('../../../'+outfile);
+  const {addInquiryStandards,editInquiryLine,removeInquiryLine,editableBom,deskBomSchema,normalizeRfq,applyRfqSheet,
+   deskLinePrice,fixedPriceChanges,pasteInquiryCells,matchLegacyBom}=await import('../../../'+outfile);
   const empty=editableBom(blank.source,blank.input),first={name:'合成部件甲',abbr:'SYN',unit:'粒',code:'001',slot:'pack',launch:'合成计划'};
   const other={...first,name:'合成部件乙',code:'002'},standards=[first,other];
   const priced=[{...first,fixedPrice:1.234567},{...other,fixedPrice:0},{...first,name:'待定价',code:'003'}];
@@ -100,6 +107,89 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
   normalizeRfq(blank.source,updated);
   assert.equal(updated.materialEdits[0].basePrice,9);assert.equal(updated.bom.rows[0].usage,2.5);
   pass('询价与 BOM 可直接录入清单外配件，批量去重带出单位和去向，保留取价与调整并保护已回价行');
+
+  const legacy=[{id,basePrice:3.25}],original={...manual.rows[0],basePrice:3.25};
+  const rename=(row,input=blank.input,materials=legacy,fields={})=>
+   editInquiryLine(input,{...manual,rows:[row]},id,{name:first.name,...fields},priced,'buy',materials);
+  const corrected=rename(original);
+  const line=corrected.bom.rows[0];
+  assert.deepEqual([line.id,line.basePrice,line.abbr,line.materialCode,line.unit,line.priceBasis],
+   [id,3.25,first.abbr,first.code,first.unit,undefined]);
+  assert.deepEqual(fixedPriceChanges(blank.input,corrected,corrected.bom,priced),[]);
+  deskBomSchema.parse(corrected.bom);
+  const unpriced=rename(original,blank.input,legacy,{name:priced[2].name}).bom.rows[0];
+  assert.equal(unpriced.abbr,priced[2].abbr);
+  assert.equal(unpriced.basePrice,3.25);
+  assert.equal(rename({...original,basePrice:0},blank.input,[{id,basePrice:0}]).bom.rows[0].basePrice,0);
+  assert.equal(rename({...original,basePrice:2.3}).bom.rows[0].basePrice,2.3);
+  const adjusted={...blank.input,materialEdits:[{id,usage:2,basePrice:4.5}]};
+  const retained={...adjusted,...rename(original,adjusted)};
+  assert.deepEqual(retained.materialEdits,adjusted.materialEdits);
+  assert.deepEqual(rename(original,adjusted,legacy,{basePrice:0}).materialEdits,[{id,usage:2,basePrice:0}]);
+  assert.deepEqual(rename(original,adjusted,legacy,{basePrice:null}).materialEdits,[{id,usage:2}]);
+  for(const [row,materials] of [
+   [original,[]],[original,[{id:'other',basePrice:3.25}]],[original,[{id,basePrice:null}]],
+   [{...original,basePrice:null},legacy],[{...original,priceBasis:'standard'},legacy],
+   [{...original,bidA:0},legacy],[{...original,bidB:5},legacy],[{...original,pick:'manual'},legacy]
+  ]){
+   const reset=rename(row,adjusted,materials);
+   assert.equal(reset.bom.rows[0].basePrice,priced[0].fixedPrice);
+   assert.equal(reset.bom.rows[0].priceBasis,'standard');
+   assert.deepEqual(reset.materialEdits,[{id,usage:2}]);
+  }
+  assert.throws(()=>rename(original,quoted),/回价/);
+  assert.throws(()=>rename(original,{...blank.input,materialEdits:[{id,basePrice:6,offer:{id:'ref'}}]}),/报价库/);
+  const paste=legacyWorkbook=>pasteInquiryCells({
+   preventDefault(){},clipboardData:{getData:type=>type==='text/plain'?first.name+'\n':''}
+  },{id,order:[id],field:'name',fields:{},fresh:false,filtered:false},
+  {input:blank.input,detail:{legacyWorkbook},originalSource:{materials:legacy}},
+  {...manual,rows:[original]},priced,'inquiry');
+  assert.equal(paste({canDownload:false}).bom.rows[0].basePrice,3.25);
+  assert.equal(paste(undefined).bom.rows[0].basePrice,priced[0].fixedPrice);
+  pass('旧表更名和粘贴保留导入价及手调价，零价有效，换件不继承固定价或供应商报价');
+
+  const parts=[{...first,name:'配件A',code:'AB-123456',fixedPrice:9},{...other,name:'配件B',code:'B2'},
+   {...first,name:'配件C',code:'',unit:'粒/支'}];
+  const raw={...original,unit:'',unitStatus:'unknown',specification:'原表规格',usage:2,materialCode:''};
+  const source={...blank.source,materials:[
+   {...raw,id:'m7',name:'旧名',materialCode:'ab123456'},
+   {...raw,id:'m8',name:'配件ｂ',basePrice:0},
+   {...raw,id:'m9',name:'配件C',materialCode:'KEEP',basePrice:null}
+  ]};
+  const before=structuredClone({source,input:blank.input,parts});
+  const matched=matchLegacyBom(source,blank.input,parts);
+  deskBomSchema.parse(matched);
+  assert.deepEqual(matched.rows.map(r=>[r.id,r.name,r.materialCode,r.abbr,r.unit,r.unitStatus,r.basePrice]),[
+   ['m7','配件A','AB-123456','SYN','粒','confirmed',3.25],['m8','配件B','B2','SYN','粒','confirmed',0],
+   ['m9','配件C','KEEP','SYN','','unknown',null]
+  ]);
+  assert.deepEqual(matched.routes.map(r=>r.unit),['粒','粒','']);
+  assert(matched.rows.every(r=>r.usage===2&&r.specification===raw.specification&&!r.priceBasis));
+  assert.deepEqual({source,input:blank.input,parts},before);
+  assert.equal(matchLegacyBom(source,{...blank.input,bom:matched},parts),undefined);
+  const single={...source,materials:[source.materials[0]]};
+  const one=editableBom(single,blank.input);
+  const match=(fields={},catalog=parts)=>matchLegacyBom(single,{...blank.input,...fields},catalog);
+  const routed={...one,rows:[{...one.rows[0],lossPercent:6}],routes:[{...one.routes[0],slot:'semi',launch:'已有计划',supply:'自制'}]};
+  const existing=match({bom:routed});
+  assert.deepEqual(existing.routes,[{...routed.routes[0],unit:'粒'}]);
+  assert.equal(existing.rows[0].lossPercent,6);
+  assert.equal(routed.routes[0].unit,'');
+  assert.equal(match({bom:empty}),undefined);
+  for(const row of [{name:'已修正'},{materialCode:'手改'},{abbr:'M'},{basePrice:2},{bidB:0},{priceBasis:'standard'},
+   {unit:'支',unitStatus:'confirmed'},{pick:'manual'},{id:'added'}])
+   assert.equal(match({bom:{...one,rows:[{...one.rows[0],...row}]}}),undefined);
+  for(const fields of [{units:[{id:'m7',unit:'支'}]},{materialEdits:[{id:'m7',basePrice:0}]},
+   {materialEdits:[{id:'m7',offer:{id:'price'}}]},{rfq:{sheets:[{items:[{id:'m7'}]}]}},
+   {rfq:{applied:[{id:'m7'}]}},{rfq:{purchase:[{id:'m7'}]}},{id:'other'},{version:2}])
+   assert.equal(match(fields),undefined);
+  assert.equal(match({},[...parts,{...first,code:'AB123456'}]),undefined);
+  assert.equal(match({},[...parts,{...other,name:'旧名'}]),undefined);
+  const byName={...single,materials:[source.materials[1]]};
+  assert.equal(matchLegacyBom(byName,blank.input,[...parts,{...first,name:'配件B'}]),undefined);
+  const conflict={...single,materials:[{...source.materials[1],materialCode:'NO-MATCH'}]};
+  assert.equal(matchLegacyBom(conflict,blank.input,parts),undefined);
+  pass('旧表配件按唯一编码或名称补资料，保留原价、损耗和已有路线，跳过歧义、手改、回价、采购及已删行');
  }
  const detail=await read(src.id);
  const labor={rows:[{id:'labor-1',name:'合成工序',price:8,quantity:1,factor:1}]};

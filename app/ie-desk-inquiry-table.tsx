@@ -1,6 +1,6 @@
 'use client';
 
-import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {List,Plus,Trash2} from 'lucide-react';
 import {Dialog,DialogContent,DialogDescription,DialogTitle} from '@/components/ui/dialog';
 import {clientId} from '@/lib/client-id';
@@ -8,7 +8,7 @@ import {deskNumber} from '@/lib/ie-desk-format';
 import {parseFixedPrice,type DeskStandard} from '@/lib/ie-desk-catalog';
 import {deskLinePrice,editableBom,excludedFor,type DeskMaterial} from '@/lib/ie-desk-materials';
 import {supply} from '@/lib/ie-desk-inquiry-import';
-import {addInquiryStandards,editInquiryLine,inquiryDefaults,inquiryStandardAllowed,newInquiryLine,standardPrice,
+import {addInquiryStandards,editInquiryLine,inquiryDefaults,inquiryStandardAllowed,keepLegacyPrice,newInquiryLine,standardPrice,
  removeInquiryLine,type InquiryFields,type InquiryMode} from '@/lib/ie-desk-inquiry-edit';
 import {bomKey,destination,productionSlots,type BomRouting} from '@/lib/ie-production-bom';
 import {hasIeCostPrecision,ieCostMultiply} from '@/lib/ie-quote-calculation';
@@ -16,6 +16,7 @@ import {appliedRfqQuotes,normalizeRfq,rfqCanAsk,rfqVendorLabel} from '@/lib/ie-s
 import type {IeSourceInput} from '@/lib/ie-quote-source';
 import type {DeskEditorProps} from './ie-desk-types';
 import {inquiryFields,parseInquiryLoss,pasteInquiryCells} from './ie-desk-inquiry-paste';
+import {DeskMaterialName} from './ie-desk-material-name';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
 import {EntryGridAddButton,EntryGridHeader,EntryGridInput,EntryGridRowNumber,EntryGridTools,entryGridShortcut,type EntryGridColumn} from './entry-grid';
 import {pageSize,show,SourceNumber,useSourcePage} from './ie-quote-source-shared';
@@ -169,7 +170,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
 }){
  const {input,detail,patch,setAuxDirty,trial}=editor;
  const inquiry=mode==='inquiry',title=caption??(inquiry?'配件询价清单':'采购 BOM 用量');
- const listId=useId();
+ const legacyMaterials=detail.legacyWorkbook?editor.originalSource.materials:undefined;
  const table=useRef<HTMLTableElement>(null);
  const [selection,select]=useState<{id:string;field:string;caption:string}>();
  const [picker,setPicker]=useState(false),[draft,setDraft]=useState<Draft>(),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -221,13 +222,15 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
   if(input.rfq?.sheets.length)normalizeRfq(editor.originalSource,next,excludedFor(next,detail.inquiryExcluded));
   (applyPrice??patch)(fields);
  }
- function commit(){
-  if(!draft)return true;
+ function commitRow(id:string,fields:Draft['fields'],part?:DeskStandard){
   try{
-   apply(editInquiryLine(input,bom,draft.id,fieldsFor(draft.fields),standards,mode));
+   const values=fieldsFor(fields);
+   if(part)Object.assign(values,inquiryDefaults(part));
+   apply(editInquiryLine(input,bom,id,values,standards,mode,legacyMaterials));
    finish();return true;
   }catch(cause){setError((cause as Error).message);return false;}
  }
+ function commit(){return !draft||commitRow(draft.id,draft.fields);}
  function add(){
   if(draft)return;
   if(bom.rows.length>=1000){setError('每份报价最多 1000 行。');return;}
@@ -255,7 +258,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
   const values={...row,...(part?inquiryDefaults(part):{}),...fields};
   const replaced=fields.name!==undefined&&bomKey(fields.name)!==bomKey(row.name);
   const skip=picked==='skip'&&!replaced;
-  const preview=replaced||picked==='standard'&&(values.unit!==row.unit||values.materialCode!==row.materialCode);
+  const preview=replaced&&!keepLegacyPrice(row,legacyMaterials)||picked==='standard'&&(values.unit!==row.unit||values.materialCode!==row.materialCode);
   const net=preview?standardPrice(part??standards.find(item=>bomKey(item.name)===bomKey(values.name)),values.unit,values.materialCode??''):price;
   const origin=preview?(net==null?'待回价':'配件清单固定价'):source;
   const label=(field:string)=>field+'，第 '+n+' 行';
@@ -265,6 +268,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    setAuxDirty(true);setError('');setNotice('');
   }
   return <tr key={id} data-soe-row={index} onBlur={e=>{
+   select(undefined);
    if(active&&!e.currentTarget.contains(e.relatedTarget))commit();
   }} onFocus={e=>{
    const field=(e.target as HTMLElement).closest('td')?.dataset.field;
@@ -311,11 +315,14 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
     const reason=key==='usage'||key==='abbr'?'':lock;
     return <td key={key} data-field={key} data-filter-value={row[key]??''} data-numeric={key==='usage'||undefined}
      data-picked={selection?.id===id&&selection.field===key||undefined}>
+     {key==='name'&&!reason&&options.length?<DeskMaterialName label={label(editable[i].zh)}
+      value={values.name} options={options} autoFocus={fresh} onChange={name=>update({name})}
+      onPick={item=>{if(!draft||active)commitRow(id,fields,item);}}/>:
      <EntryGridInput aria-label={label(editable[i].zh)}
-     list={key==='name'&&!reason?listId:undefined} placeholder={key==='name'?'选择或填写名称':key==='unit'?'待补':''}
+     placeholder={key==='name'?'选择或填写名称':key==='unit'?'待补':''}
      autoFocus={fresh&&key==='name'} readOnly={!!reason} title={reason||String(values[key]??'')} value={String(values[key]??'')}
      maxLength={key==='materialCode'?240:key==='unit'||key==='abbr'?40:500} numeric={key==='usage'}
-     onChange={value=>update({[key]:value})}/></td>;
+     onChange={value=>update({[key]:value})}/>}</td>;
    })}
    {quote&&<>
     <td data-field="amount" data-numeric data-filter-value={trial?.materialAmounts[index]??''}>
@@ -353,7 +360,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
   </div>
   {inquiry&&<div className="desk-tip">只导出勾选的外购配件，不外发内部单价和备注。取消勾选只跳过本次询价，BOM 用量、单价和模具费均保留。</div>}
   <div className="soe-editor entry-grid grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3">
-  <EntryGridTools selection={selection?.caption??'未选中'}>
+  <EntryGridTools selection={selection?.caption}>
    {newPart&&<button type="button" className="small" title="向配件清单添加标准件" onClick={newPart}><Plus size={15}/>新增配件</button>}
    <button type="button" className="small soft" onClick={()=>{if(!draft)setPicker(true);}}><List size={15}/>从清单选配件</button>
    <EntryGridAddButton onClick={add}>新增一行</EntryGridAddButton>
@@ -363,7 +370,6 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
    单价清空恢复原取价 · 支持粘贴 Excel · Enter 应用并下移 · Shift + Enter 上移 · Ctrl + D 填入上一行同列值 · Esc 取消编辑
   </div>
   {error&&<p role="alert" className="desk-note warning">{error}</p>}
-  <datalist id={listId}>{options.map(item=><option key={item.name} value={item.name}>{[item.code,item.abbr,item.unit].filter(Boolean).join(' · ')}</option>)}</datalist>
   <div className="soe-table-scroll">
    <ExcelTable ref={table} className="soe-grid" aria-label={title} filterModel={model}>
     <EntryGridHeader columns={headers}/>

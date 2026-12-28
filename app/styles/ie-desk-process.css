@@ -20,6 +20,42 @@
 .ie-desk .desk-plate-supplier output,.ie-desk .desk-plate-vendors,.ie-desk-current-rate output {color:var(--brand);font-weight:600;overflow-wrap:anywhere}
 .ie-desk .desk-process td[data-field=amount] {text-align:right}
 .ie-desk-process-picker {max-height:94dvh;overflow:auto;grid-template-columns:minmax(0,1fr)}
+.ie-desk-labor-picker .ie-desk-process-all,.ie-desk-labor-options td>label {
+ display:flex;align-items:center;gap:8px;cursor:pointer;font-variant-numeric:tabular-nums
+}
+.ie-desk-labor-picker input[type=checkbox] {width:16px;height:16px;accent-color:var(--brand)}
+.ie-desk-labor-options {overflow:auto;max-height:min(46dvh,480px);font-size:13px}
+.ie-desk-labor-options table {width:100%;min-width:800px}
+.ie-desk-labor-options th {position:sticky;top:0;z-index:1;white-space:nowrap}
+.ie-desk-labor-options td {white-space:normal;overflow-wrap:anywhere}
+.ie-desk-labor-options td[data-numeric] {text-align:right;white-space:nowrap}
+.ie-desk-labor-options td>label {min-width:52px;color:var(--brand)}
+.ie-desk-labor-options .ie-desk-labor-name {
+ display:block;width:100%;min-width:130px;text-align:left;color:var(--brand);white-space:normal;cursor:pointer
+}
+.ie-desk-labor-options tr[data-picked] td {background-color:var(--subtle);box-shadow:inset 0 -1px var(--brand)}
+.ie-picked-processes {
+ display:flex;flex-wrap:wrap;gap:6px;max-height:16dvh;overflow:auto;padding:3px;
+}
+.ie-picked-processes li {
+ display:flex;align-items:center;min-width:0;max-width:100%;padding:0 4px;
+ background:var(--subtle);border:1px solid var(--border);border-radius:var(--r-sm);font-size:13px
+}
+.ie-picked-processes span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:260px}
+.ie-picked-processes button,.ie-desk .desk-process .ie-process-grip {
+ display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:4px;
+ min-width:0;min-height:30px;border:0;background:transparent;color:var(--text-2);cursor:pointer
+}
+.ie-picked-processes svg {flex:none}
+.ie-picked-processes button:hover,.ie-desk .desk-process .ie-process-grip:hover {color:var(--brand)}
+.ie-picked-processes .ie-process-grip,.ie-desk .desk-process .ie-process-grip {
+ cursor:grab;touch-action:none;user-select:none
+}
+:is(.ie-picked-processes,.desk-process) [data-process-drag=source] .ie-process-grip {color:var(--brand);cursor:grabbing}
+.ie-picked-processes [data-process-drag=before] {box-shadow:-3px 0 var(--brand)}
+.ie-picked-processes [data-process-drag=after] {box-shadow:3px 0 var(--brand)}
+.ie-desk .desk-process tr[data-process-drag=before] td {box-shadow:inset 0 2px var(--brand)}
+.ie-desk .desk-process tr[data-process-drag=after] td {box-shadow:inset 0 -2px var(--brand)}
 .ie-desk-process-options {overflow:auto;min-height:90px;max-height:min(45vh,440px);border:1px solid var(--border);border-radius:var(--r-md)}
 .ie-desk-process-options :is(button,label) {width:100%;padding:10px 12px;display:flex;justify-content:space-between;gap:12px;text-align:left;align-items:center;overflow-wrap:anywhere;cursor:pointer}
 .ie-desk-process-options :is(button+button,label+label) {border-top:1px solid var(--border)}

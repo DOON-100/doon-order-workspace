@@ -203,6 +203,10 @@ async function exercise(context){
   await field(dialog,label).fill(text);
  const book=await result('ie-desk-catalog',()=>button(dialog,'保存').click());
  assert.equal(book.catalog.standards[0].name,'合成镜脚');
+ await button(dialog,'新增配件').click();
+ for(const [label,text] of [['物料名称','合成锁片'],['字母简称','SP'],['单位','片'],['物料编码','SYN-PL'],['固定价格','9.876']])
+  await field(dialog,label).fill(text);
+ await result('ie-desk-catalog',()=>button(dialog,'保存').click());
  await field(dialog,'搜索配件清单').fill('镜脚');
  await dialog.getByText('合成镜脚',{exact:true}).waitFor();
  for(const title of ['颜色编号','工序 / 工艺路线','难度系数','外发项目','配件清单']){

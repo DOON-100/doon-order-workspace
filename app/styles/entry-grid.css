@@ -40,7 +40,7 @@
     border-color:color-mix(in srgb, var(--on-brand) 22%, #1e386b);
   }
   > thead > tr:not(:first-child) > th {height:28px;color:var(--text);background:#dae3f5;border-color:var(--border-strong)}
-  > thead > tr:last-child > th {height:27px;font-weight:700;background:#e3f2d9;white-space:nowrap}
+  > thead > tr:nth-child(3) > th {height:27px;font-weight:700;background:#e3f2d9;white-space:nowrap}
   > tbody:not([data-excel-ui]) > tr > td {
     position:relative;
     height:var(--soe-cell-height);

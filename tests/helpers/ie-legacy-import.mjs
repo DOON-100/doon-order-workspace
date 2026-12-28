@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
+import {sourceFixture} from './ie-quote-source-fixture.mjs';
 
 export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert,rawUpdate,files,engineer,other,customer}){
  const action='ie-quote-source-import',list='ie-quote-sources';
@@ -153,4 +155,34 @@ export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert
  }
  assert.equal(files.size,fileCount+2);
  pass('同一原件按页带图、补导其他配色和安全重试，拒绝损坏原件、同款色及被其他记录占用的编号');
+
+ const reference=sourceFixture(customer,{id:'synthetic-legacy-reference',model:'SYN-REFERENCE'});
+ const data={
+  labor:[{name:'合成工序',base:1,factor:1,remark:''}],
+  out:[{name:'合成外发',part:'配件',unit:'件',price:2}],
+  plate:[{code:'S1',name:'合成色',en:''}],
+  difficulty:[{code:'D1',name:'合成难度',factor:1.2}]
+ };
+ const catalogHash=createHash('sha256').update(JSON.stringify(data)).digest('hex');
+ rawInsert(reference);
+ rawInsert({kind:'ie_quote_process_catalog',id:'ie_process_catalog_'+catalogHash,data});
+ rawInsert({kind:'ie_quote_source_processes',id:'ie_processes_'+reference.id,sourceId:reference.id,
+  customerAccountId:customer.id,sourceVersion:reference.version,sourceSha256:reference.sha256,
+  sheetIndex:reference.sheetIndex,processes:{},catalogHash});
+ const workbook=additions.find(row=>row.kind==='ie_legacy_workbook');
+ const manual=before.find(row=>row.kind==='ie_quote_source'&&row.customerAccountId===customer.id&&!row.sourceFilename);
+ const settings=id=>'ie-process-settings?id='+id;
+ const beforeRead=rawRecords();
+ assert.deepEqual((await read(settings(manual.id))).inheritedCatalog,data);
+ assert.deepEqual((await read(settings(first))).inheritedCatalog,data);
+ assert.deepEqual((await ok(settings(second),undefined,engineer)).inheritedCatalog,data);
+ assert.equal((await scoped(settings(first),undefined,'__ungrouped')).status,403);
+ for(const mismatch of [{customerAccountId:'another-customer'},{sourceSha256:'0'.repeat(64)},{sourceIds:[second]}]){
+  rawUpdate({...workbook,...mismatch});
+  assert.equal((await read(settings(first))).inheritedCatalog,undefined);
+ }
+ rawUpdate(workbook);
+ assert.deepEqual(rawRecords(),beforeRead);
+ assert.equal(files.size,fileCount+2);
+ pass('旧表导入与手工报价同享本客户四类基础清单，关联错客户、错原件或错页时不继承，读取不改报价');
 }

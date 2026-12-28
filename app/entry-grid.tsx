@@ -11,13 +11,17 @@ export type EntryGridColumn={field:string;en:string;zh:string;width:number;code?
 const keyOf=(column:EntryGridColumn)=>column.code||column.field;
 
 export function EntryGridHeader({columns}:{columns:EntryGridColumn[]}){
+ const hasCodes=columns.some(column=>column.code);
+ const filter=(column:EntryGridColumn)=>({
+  'data-excel-no-filter':column.noFilter||undefined,
+  'data-filter-value':[column.code,column.zh].filter(Boolean).join(' ')
+ });
  return <>
   <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
   <thead>
    <tr>{columns.map(column=><th key={keyOf(column)}>{column.en}</th>)}</tr>
-   <tr>{columns.map(column=><th key={keyOf(column)}>{column.zh}{column.required&&<b> *</b>}</th>)}</tr>
-   <tr>{columns.map((column,i)=><th key={keyOf(column)} data-excel-no-filter={column.noFilter||undefined}
-    data-filter-value={[column.code,column.zh].filter(Boolean).join(' ')}>{i===0?'编号':column.code}</th>)}</tr>
+   <tr>{columns.map(column=><th key={keyOf(column)} {...(!hasCodes&&filter(column))}>{column.zh}{column.required&&<b> *</b>}</th>)}</tr>
+   {hasCodes&&<tr>{columns.map((column,i)=><th key={keyOf(column)} {...filter(column)}>{i===0?'编号':column.code}</th>)}</tr>}
   </thead>
  </>;
 }
@@ -38,8 +42,8 @@ export function EntryGridInput({multiline,numeric,onChange,list,...props}:{
 
 export function EntryGridTools({selection,children}:{selection:ReactNode;children:ReactNode}){
  return <div className="soe-grid-toolbar row-actions min-w-0 border-y border-border py-2">
-  <output aria-label="当前单元格" className="min-w-28 rounded-sm px-2.5 py-1.5 text-center text-xs font-semibold bg-secondary">{selection}</output>
-  <div className="row-actions min-w-0">{children}</div>
+  {selection!=null&&<output aria-label="当前单元格" className="min-w-28 rounded-sm px-2.5 py-1.5 text-center text-xs font-semibold bg-secondary">{selection}</output>}
+  <div className="row-actions min-w-0 only:ml-auto">{children}</div>
  </div>;
 }
 

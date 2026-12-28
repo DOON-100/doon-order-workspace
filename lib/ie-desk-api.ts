@@ -26,6 +26,7 @@ export function deskKinds(action:string,directory:readonly string[],write=false)
    return [...shared,'ie_desk_flow','ie_quote_source_artwork','ie_desk_file',
     ...(write&&action==='ie-desk-flow'?['ie_quote_catalog','ie_quote_catalog_revision','supplier']:[])];
   case 'ie-desk-catalog':return [...shared,'ie_desk_catalog'];
+  case 'ie-process-settings':return [...shared,'ie_legacy_workbook'];
   default:return shared;
  }
 }

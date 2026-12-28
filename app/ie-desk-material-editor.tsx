@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@/components/ui/dialog';
-import {deskCatalog,certainUnit,baseItem,checkedStandard,emptyStandard,standardLabel,type DeskCatalogResponse,type DeskCatalog,type DeskPart} from '@/lib/ie-desk-catalog';
+import {deskCatalog,certainUnit,baseItem,checkedStandard,emptyStandard,standardLabel,type DeskCatalogResponse,type DeskCatalog,type DeskPart,type DeskStandard} from '@/lib/ie-desk-catalog';
 import {productionSlots,bomKey,slotTitle,type BomRouting} from '@/lib/ie-production-bom';
 import {defaultBomLineLoss,deskLinePrice,editableBom,routeFor,type DeskBom,type DeskMaterial} from '@/lib/ie-desk-materials';
 import type {IncomingMaterial} from '@/lib/ie-desk-bom-io';
@@ -12,7 +12,8 @@ import {useSourceRead} from './ie-quote-source-shared';
 import {Field,request} from './ui';
 import {ServiceSearchSelect} from './service-search-select';
 import {planned,supply} from '@/lib/ie-desk-inquiry-import';
-import {addInquiryStandards,setStandardPrice} from '@/lib/ie-desk-inquiry-edit';
+import {addInquiryStandards,inquiryLineLock,keepLegacyPrice,setStandardPrice} from '@/lib/ie-desk-inquiry-edit';
+import {DeskMaterialName} from './ie-desk-material-name';
 import {InquiryPicker} from './ie-desk-inquiry-table';
 import {deskNumber} from '@/lib/ie-desk-format';
 
@@ -33,6 +34,7 @@ function material(name:string,unit=''):DeskMaterial{
 function amount(value:string){return value===''?null:Number(value);}
 export function DeskMaterialEditor(props:Props){
  const {input,detail,scope}=props;
+ const legacyMaterials=detail.legacyWorkbook?props.originalSource.materials:undefined;
  const manualPrices=useRef(new Set<string>());
  const team=getBusinessTeamScope();
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -103,8 +105,11 @@ export function DeskMaterialEditor(props:Props){
    setError('相关配件已有回价，改名、改单位、变更供应方式或移除前，请先撤回对应回价。');return;
   }
   const current=(row:{id:string})=>ids.has(row.id)&&!changed.has(row.id);
-  props.applyPrice({bom:draft,units:input.units.filter(current),materialEdits:input.materialEdits.filter(edit=>current(edit)&&
-    (draft.rows.find(r=>r.id===edit.id)?.usage===original.get(edit.id)?.usage||edit.usage===undefined))},manualPrices.current);
+  props.applyPrice({bom:draft,units:input.units.filter(current),materialEdits:input.materialEdits.filter(edit=>{
+   const row=draft.rows.find(r=>r.id===edit.id);
+   return row&&(current(edit)||!edit.offer&&keepLegacyPrice(row,legacyMaterials))&&
+    (row.usage===original.get(edit.id)?.usage||edit.usage===undefined);
+  })},manualPrices.current);
   close();
  }
  async function upload(f:File){
@@ -241,7 +246,7 @@ export function DeskMaterialEditor(props:Props){
       <input value={draft['supplier'+k as 'supplierA'|'supplierB']??''} placeholder="供应商名称" onChange={e=>setDraft({...draft,['supplier'+k]:e.target.value})}/>
       税率 % <input type="number" min="0" max="100" value={draft['tax'+k as 'taxA'|'taxB']??13} onChange={e=>setDraft({...draft,['tax'+k]:Number(e.target.value)})}/>
      </label>)}</div>}
-     <div className="scroll"><datalist id="desk-parts">{c.standards.map(s=><option key={s.name}>{s.name}</option>)}</datalist>
+     <div className="scroll">
       <table><thead><tr>{['物料名称','简称','物料编码','部位','规格','单位','用量','单价','系数','模具费',
        ...(draft.mode==='pair'?['供应商 A','供应商 B']:[]),...(draft.mode!=='ie'?['采用','未税价']:[]),
        '层级与去向','供应方式','投产计划','备注',''].map((h,i)=><th key={i}>{h}</th>)}</tr></thead>
@@ -261,20 +266,24 @@ export function DeskMaterialEditor(props:Props){
             }else update(i,{[key]:amount(e.target.value)});
            }}/></td>;
         };
-        return <tr key={r.id}>
-         <td><input list="desk-parts" placeholder="物料名称" value={r.name} onChange={e=>{
-          const name=e.target.value,ref=finding(name);
-          if(!ref){update(i,r.priceBasis&&name!==r.name?{name,priceBasis:undefined,basePrice:null}:{name});return;}
+        const lock=inquiryLineLock(input,r.id);
+        function choosePart(ref:DeskStandard){
           const original=initial.rows.find(m=>m.id===r.id)??r;
-          const replacing=bomKey(original.name)!==bomKey(name)||
+          const replacing=bomKey(original.name)!==bomKey(ref.name)||
            !!ref.code&&!!original.materialCode&&bomKey(ref.code)!==bomKey(original.materialCode);
-          if(replacing&&input.rfq?.sheets.some(sheet=>sheet.items.some(item=>item.id===r.id))){
-           setError('请先撤回该配件回价，再更换标准件。');update(i,{name:original.name});return;
-          }
-          const fresh=replacing?{id:'part-'+newId(),priceBasis:undefined,basePrice:null,bidA:null,bidB:null,tool:null,pick:undefined}:{};
-          const {line,route:next}=planned({...r,...fresh,name,materialCode:ref.code??'',unit:'',candidateUnit:'',alternateUnit:'',abbr:''},c,route.pos);
+          const fresh=replacing&&!keepLegacyPrice(r,legacyMaterials)?
+           {id:'part-'+newId(),priceBasis:undefined,basePrice:null,bidA:null,bidB:null,tool:null,pick:undefined}:{};
+          const {line,route:next}=planned({...r,...fresh,name:ref.name,materialCode:ref.code??'',unit:'',candidateUnit:'',alternateUnit:'',abbr:''},c,route.pos);
           update(i,line,next);
-         }}/></td>
+        }
+        return <tr key={r.id}>
+         <td>{lock?<input value={r.name} readOnly title={lock} aria-label={'物料名称，第 '+(i+1)+' 行'}/>:
+          <DeskMaterialName label={'物料名称，第 '+(i+1)+' 行'} value={r.name} options={c.standards}
+           onChange={name=>update(i,r.priceBasis&&name!==r.name?{name,priceBasis:undefined,basePrice:null}:{name})}
+           onPick={choosePart} onFinish={()=>{
+            const ref=finding(r.name);
+            if(ref&&initial.rows.find(m=>m.id===r.id)?.name!==r.name)choosePart(ref);
+           }}/>}</td>
          <td><input value={r.abbr??''} onChange={e=>update(i,{abbr:e.target.value})}/></td>
          <td><input value={r.materialCode??''} onChange={e=>update(i,{materialCode:e.target.value})}/></td>
          <td><input value={route.pos} onChange={e=>update(i,{},{pos:e.target.value})}/></td>

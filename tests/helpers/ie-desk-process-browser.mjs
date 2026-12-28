@@ -350,4 +350,103 @@ export async function checkDeskProcess({page,button,pass,capture}){
  assert.ok(!plateRows[3].condition&&plateRows[3].surchargePercent==null);
  await checkPlateAmount(2,2,4.5);
  pass('按副计价的电镀报价单选和多选均自动带入用量 1 并即时计价，手改用量保存后保留，换厂清除旧条件及加价。');
+ await go('直接人工');
+ await checkLaborPicker({page,grid,form,button,save});
+ pass('直接人工按工序、单价和难度组合筛选，跨页全选受行数限制，已选工序和明细均支持拖动与键盘调序，保存后顺序、行标识和金额正确，单行替换仅改目标行。');
+}
+
+async function checkLaborPicker({page,grid,form,button,save}){
+ const handle=(scope,n)=>scope.getByRole('button',{name:'调整工序顺序，第 '+n+' 行',exact:true});
+ async function drag(scope,from,to){
+  const source=handle(scope,from),target=handle(scope,to);
+  await target.scrollIntoViewIfNeeded();
+  await source.hover();
+  const box=await target.boundingBox();
+  assert.ok(box);
+  await page.mouse.down();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2,{steps:8});
+  await page.mouse.up();
+ }
+ const before=await grid.locator('td[data-field="quantity"]').count();
+ await grid.getByRole('button',{name:/^清单管理/}).click();
+ await form.getByLabel('导入清单',{exact:true}).setInputFiles({
+  name:'synthetic-labor.csv',mimeType:'text/csv',
+  buffer:Buffer.from([
+   '工序名称,基准人工,难度系数,工艺说明',
+   '合成批选甲,1.234567,1.5,焊接','合成批选乙,10,1.5,装配','合成批选丙,0,1,校正','合成批选丁,2.2,2,打磨',
+   ...Array.from({length:497},(_,i)=>'合成分页'+i+',0.2,1,校正')
+  ].join('\n'))
+ });
+ await button(form,'确认保存 501 项').click();
+ await form.waitFor({state:'hidden'});
+ await button(grid,'选择工序').first().click();
+ const search=form.getByLabel('搜索清单',{exact:true});
+ const all=form.getByRole('checkbox',{name:'全选筛选结果'});
+ const check=name=>form.getByRole('checkbox',{name:'选择工序 '+name,exact:true});
+ await search.fill('合成');
+ await all.check();
+ await form.getByRole('alert').filter({hasText:'单类工序最多 500 行'}).waitFor();
+ assert(await form.getByRole('button',{name:/^加入报价/}).isDisabled());
+ await button(form,'下一页').click();
+ assert.equal(await form.locator('td input[type=checkbox]:checked').count(),20);
+ await button(form,'清空已选').click();
+ await search.fill('合成批选丙');
+ await check('合成批选丙').press('Space');
+ assert.equal(await handle(form,1).count(),0);
+ await search.fill('');
+ async function filter(column,kind,operator,value){
+  const title='筛选'+column;
+  await button(form,title).click();
+  const menu=page.getByRole('dialog',{name:title,exact:true});
+  await button(menu,'按条件筛选').click();
+  await menu.getByLabel(title+'字段类型',{exact:true}).selectOption(kind);
+  await menu.getByLabel(title+'条件',{exact:true}).selectOption(operator);
+  await menu.getByLabel(title+'起始值',{exact:true}).fill(value);
+  await button(menu,'确定').click();
+  await menu.waitFor({state:'hidden'});
+ }
+ await filter('工序名称','text','contains','合成批选');
+ await filter('单价（元）','number','gte','1.234567');
+ await filter('难度系数','number','equals','1.5');
+ await button(form,'筛选单价（元）').click();
+ await page.getByRole('dialog',{name:'筛选单价（元）'}).getByRole('button',{name:/^降序/}).click();
+ await form.getByText('全选筛选结果（0 / 2）',{exact:true}).waitFor();
+ await all.check();
+ await all.uncheck();
+ await button(form,'加入报价 · 1').waitFor();
+ await all.check();
+ await button(form,'清除全部筛选').click();
+ await search.fill('合成批选丙');
+ assert(await check('合成批选丙').isChecked());
+ const picked=form.getByRole('group',{name:'已选工序',exact:true});
+ const order=async()=> (await picked.innerText()).match(/合成批选[甲乙丙]/g);
+ assert.deepEqual(await order(),['合成批选丙','合成批选乙','合成批选甲']);
+ await drag(picked,1,2);
+ assert.deepEqual(await order(),['合成批选乙','合成批选丙','合成批选甲']);
+ await handle(picked,3).press('ArrowUp');
+ assert.deepEqual(await order(),['合成批选乙','合成批选甲','合成批选丙']);
+ await button(form,'加入报价 · 3').click();
+ await form.waitFor({state:'hidden'});
+ const added=(await save()).input,rows=added.processes.labor.rows;
+ assert.equal(rows.length,before+3);
+ assert.deepEqual(rows.slice(before).map(r=>[r.name,r.price,r.factor,r.remark,r.quantity]),[
+  ['合成批选乙',10,1.5,'装配',1],['合成批选甲',1.234567,1.5,'焊接',1],['合成批选丙',0,1,'校正',1]
+ ]);
+ await drag(grid,before+1,before+2);
+ const moved=(await save()).input;
+ const expected=[...rows.slice(0,before),rows[before+1],rows[before],rows[before+2]];
+ assert.deepEqual(moved.processes.labor,{...added.processes.labor,rows:expected});
+ assert.equal(moved.fees.labor,added.fees.labor);
+ await handle(grid,before+1).press('ArrowDown');
+ assert.equal(await grid.locator('td[data-field="remark"] input').nth(before).inputValue(),'装配');
+ await button(grid,'选择工序 / 工艺路线，第 '+(before+1)+' 行').click();
+ await search.fill('合成批选丁');
+ assert.equal(await all.count(),0);
+ await button(form,'合成批选丁').click();
+ await form.waitFor({state:'hidden'});
+ const replaced=(await save()).input.processes.labor.rows;
+ assert.equal(replaced.length,rows.length);
+ assert.equal(replaced[before].name,'合成批选丁');
+ assert.equal(replaced[before].id,rows[before].id);
+ assert.deepEqual(replaced.slice(before+1),rows.slice(before+1));
 }
