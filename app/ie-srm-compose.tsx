@@ -7,7 +7,7 @@ import {ArrowLeft,ArrowRight,FilePlus2,Save,Send,Trash2,Undo2,X} from 'lucide-re
 import {Button} from '@/components/ui/button';
 import type {SrmFile,SrmPublication,SrmPublishInput,SrmStaffDraftInput} from '@/lib/srm-contract';
 import {Field,Input,request} from './ui';
-import {checkedItems,loadSheet,publishPayload,removeSrmItem,SrmInputError,type SrmRow,type SrmSheet,type SrmStaffView} from './ie-srm-model';
+import {checkedItems,loadSheet,omitBlankSrmItems,publishPayload,removeSrmItem,SrmInputError,type SrmRow,type SrmSheet,type SrmStaffView} from './ie-srm-model';
 import {IeSrmTable} from './ie-srm-table';
 import {Distribution,PublicationPreview} from './ie-srm-distribution';
 
@@ -66,7 +66,7 @@ function Basics({sheet,change,view,remove,issue,errorId}:BasicsProps){
    <Field label="对外说明" wrapLabel><Input aria-label="对外说明" placeholder="选填" value={sheet.note} maxLength={1000}
     onChange={event=>change({note:event.target.value})}/></Field>
   </div>
-  <p className="hint">核对预填的需求量。不询价的物料可直接删除，不影响原 BOM。仅上传可外发的图纸或图片，核对文件名与图框后逐家授权。</p>
+  <p className="hint">保存和分配时自动跳过全空行。不询价的物料可直接删除，不影响原 BOM。仅上传可外发的图纸或图片，核对文件名与图框后逐家授权。</p>
   {!sheet.items.length?<p className="desk-note warning" role="alert">本次询价至少保留一项物料，请撤销删除或返回配件列表重新勾选。</p>:
   <IeSrmTable label="对外询价物料" records={sheet.items} reveal={issue} actions={[6]}
    headings={['对外名称','规格与材质','需求量','单位','加工要求','对外预览件','操作']}
@@ -135,11 +135,14 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
  function save(){
   if(!sheet?.items.length)return;
   setIssue(undefined);
+  const draft=omitBlankSrmItems(sheet);
+  if(!draft.items.length){fail('没有可保存的物料，请至少填写一项。');return;}
   run(async active=>{
-   const input:SrmStaffDraftInput={sourceId:source.id,draft:sheet,version};
+   const input:SrmStaffDraftInput={sourceId:source.id,draft,version};
    const saved:SrmStaffDraftInput=await request('ie-srm-draft',input);
    if(!active())return;
    if(saved.sourceId!==source.id||!(saved.version>version))throw Error('请重新读取询价草稿核对保存结果。');
+   setModel({sheet:draft});
    setVersion(saved.version);setAuxDirty(false);setBeforeRemoval(undefined);
    setNotice('已保存为草稿，供应商暂不可见。');
   });
@@ -148,7 +151,12 @@ export function IeSrmCompose(view:SrmStaffView&{error:string}){
   if(!sheet)return;
   try{
    fail('');setIssue(undefined);
-   if(step===0){checkedItems(sheet);setStep(1);return;}
+   if(step===0){
+    const checked=checkedItems(sheet);
+    if(checked.sheet!==sheet)change(checked.sheet);
+    setStep(1);
+    return;
+   }
    setPayload(publishPayload(sheet,suppliers,source.id,version,clientId()));
    setStep(2);
   }catch(cause){

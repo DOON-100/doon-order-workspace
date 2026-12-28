@@ -52,11 +52,25 @@ export function loadSheet({editor,materials,selected,data}:SrmStaffView,reset:bo
  return {...version,title:'',deadline:'',tax:13,freight:'',leadStart:'',note:'',items,recipients:[]};
 }
 
-export function removeSrmItem(sheet:SrmSheet,materialId:string):SrmSheet{
+function withoutItems(sheet:SrmSheet,ids:Set<string>):SrmSheet{
+ if(!ids.size)return sheet;
  return {...sheet,
-  items:sheet.items.filter(row=>row.materialId!==materialId),
-  recipients:sheet.recipients.map(target=>({...target,lines:target.lines.filter(line=>line.materialId!==materialId)}))
+  items:sheet.items.filter(row=>!ids.has(row.materialId)),
+  recipients:sheet.recipients.map(target=>({...target,lines:target.lines.filter(line=>!ids.has(line.materialId))}))
  };
+}
+
+export function removeSrmItem(sheet:SrmSheet,materialId:string){
+ return withoutItems(sheet,new Set([materialId]));
+}
+
+export function omitBlankSrmItems(sheet:SrmSheet){
+ const blankIds=new Set<string>();
+ for(const row of sheet.items){
+  if(!row.name.trim()&&!row.spec.trim()&&!row.qty.trim()&&!row.requirement.trim()&&!row.files.length)
+   blankIds.add(row.materialId);
+ }
+ return withoutItems(sheet,blankIds);
 }
 
 export class SrmInputError extends Error{
@@ -65,28 +79,30 @@ export class SrmInputError extends Error{
  }
 }
 
-export function checkedItems(sheet:SrmSheet){
- if(!sheet.items.length)throw Error('本次询价至少保留一项物料，请撤销删除或重新勾选。');
+export function checkedItems(input:SrmSheet){
+ const sheet=omitBlankSrmItems(input);
+ if(!sheet.items.length)throw Error('本次询价至少保留一项物料，请填写物料名称和需求量。');
  if(!sheet.title.trim())throw new SrmInputError('请填写对外询价标题。','title');
  if(!sheet.freight.trim())throw new SrmInputError('请填写运费承担。','freight');
  if(!sheet.leadStart.trim())throw new SrmInputError('请填写交期起算点。','leadStart');
  const deadline=new Date(sheet.deadline+':00+08:00');
  if(!Number.isFinite(deadline.getTime())||deadline.getTime()<=Date.now())throw new SrmInputError('请填写晚于当前时间的报价截止时间（北京时间）。','deadline');
- const items=sheet.items.map(({materialId,name,spec,qty,unit,requirement},i)=>{
-  const line='第 '+(i+1)+' 行';
-  if(!name.trim())throw new SrmInputError(line+'缺少对外名称，请补填或删除该行。','name',materialId);
+ const items=sheet.items.map(row=>{
+  const {materialId,name,spec,qty,unit,requirement}=row;
+  const invalid=(field:'name'|'qty',message:string)=>new SrmInputError('第 '+(input.items.indexOf(row)+1)+' 行'+message,field,materialId);
+  if(!name.trim())throw invalid('name','缺少对外名称，请补填或删除该行。');
   const amount=Number(qty);
-  if(!qty.trim())throw new SrmInputError(line+'「'+name+'」缺少需求量，请补填或删除该行。','qty',materialId);
+  if(!qty.trim())throw invalid('qty','「'+name+'」缺少需求量，请补填或删除该行。');
   if(!/^\d+(?:\.\d{1,8})?$/.test(qty)||!Number.isFinite(amount)||amount<=0||amount>1e10)
-   throw new SrmInputError(line+'「'+name+'」的需求量应大于 0 且不超过 100 亿，最多保留 8 位小数。','qty',materialId);
+   throw invalid('qty','「'+name+'」的需求量应大于 0 且不超过 100 亿，最多保留 8 位小数。');
   return {materialId,name:name.trim(),spec:spec.trim(),qty:amount,unit,requirement:requirement.trim()};
  });
- return {items,deadline:deadline.toISOString()};
+ return {sheet,items,deadline:deadline.toISOString()};
 }
 
-export function publishPayload(sheet:SrmSheet,suppliers:SrmStaffData['suppliers'],sourceId:string,
+export function publishPayload(input:SrmSheet,suppliers:SrmStaffData['suppliers'],sourceId:string,
  staffDraftVersion:number,token:string):SrmPublishInput{
- const {items,deadline}=checkedItems(sheet);
+ const {sheet,items,deadline}=checkedItems(input);
  const {recipients}=sheet;
  if(!recipients.length)throw Error('请先选择要邀请的企业。');
  const rows=new Map(sheet.items.map(row=>[row.materialId,row]));

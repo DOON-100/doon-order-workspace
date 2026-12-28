@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 export async function testIeSrmStaff({source,input,basisKey,rfqMaterials,pass}){
  const outfile='test-output/ie-srm-staff-test.mjs';
  await build({entryPoints:['app/ie-srm-model.ts'],outfile,bundle:true,platform:'node',format:'esm',packages:'external'});
- const {loadSheet,publishPayload,distribute,checkedItems,removeSrmItem}=await import('../../'+outfile);
+ const {loadSheet,publishPayload,distribute,checkedItems,removeSrmItem,omitBlankSrmItems}=await import('../../'+outfile);
  const materials=rfqMaterials(source,input);
  const suppliers=[{id:'sup-1',name:'合成甲'},{id:'sup-2',name:'合成乙'}];
  const editor={input,detail:{source,basisKey,draft:null}};
@@ -70,4 +70,33 @@ export async function testIeSrmStaff({source,input,basisKey,rfqMaterials,pass}){
  assert.deepEqual(complete,original);
  assert.deepEqual({source,input,materials,loaded,saved},before);
  pass('SRM 删除有效行时同步撤销各企业对应图纸授权，保留勾选企业，空单不能分发，不改原草稿和 BOM');
+
+ const blank={materialId:'blank',unit:'粒',name:'',spec:'',qty:'',requirement:'',files:[]};
+ const spaces={...blank,materialId:'spaces',name:'　',spec:' ',qty:'  ',requirement:'\t'};
+ const padded={...complete,items:[blank,complete.items[0],spaces,complete.items[1],{...blank,materialId:'end'}],
+  recipients:complete.recipients.map(target=>({...target,lines:[
+   {materialId:'blank',fileIds:[]},...target.lines,{materialId:'spaces',fileIds:[]},{materialId:'end',fileIds:[]}
+  ]}))};
+ const prior=structuredClone(padded);
+ const cleaned=omitBlankSrmItems(padded);
+ assert.deepEqual(cleaned,original);
+ assert.deepEqual(reopen(cleaned),original);
+ assert.deepEqual(checkedItems(reopen(padded)),checkedItems(original));
+ assert.deepEqual(checkedItems(padded).sheet,original);
+ assert.deepEqual(publishPayload(padded,suppliers,source.id,1,'token'),publishPayload(original,suppliers,source.id,1,'token'));
+ assert.deepEqual(padded,prior);
+ const onlyBlanks={...draft,items:[blank,spaces],recipients:suppliers.map(s=>({
+  supplierId:s.id,lines:[{materialId:'blank',fileIds:[]}]
+ }))};
+ assert.deepEqual(omitBlankSrmItems(onlyBlanks),empty);
+ assert.throws(()=>checkedItems(onlyBlanks),/至少保留/);
+ pass('SRM 自动忽略首尾及中间全空行，清除对应分发且保留企业和其他附件，回载、核对和发布一致');
+
+ for(const field of [{name:'合成配件'},{spec:'不锈钢'},{qty:'0'},{qty:'12'},{requirement:'抛光'},{files:first.files}]){
+  const partial={...blank,...field};
+  const mixed={...draft,items:[first,spaces,partial]};
+  assert.deepEqual(omitBlankSrmItems(mixed).items,[first,partial]);
+  assert.throws(()=>checkedItems(mixed),{message:/第 3 行/,materialId:'blank',field:field.name?'qty':'name'});
+ }
+ pass('SRM 保留有名称、规格、数量、加工要求或附件的未完成行，零数量也须逐行校验');
 }
