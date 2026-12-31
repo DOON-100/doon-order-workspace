@@ -7,7 +7,8 @@ import {Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle} from '@
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
 import type {IeQuoteLibraryDetail,IeQuoteLibraryRow} from '@/lib/ie-quote-library';
 import {ieCostSum} from '@/lib/ie-quote-calculation';
-import {deskRef,detailRef,type DeskList,type DeskChangeResult} from '@/lib/ie-desk-management';
+import {colorText,suggestColors} from '@/lib/ie-desk-colors';
+import {deskModelKey as key,deskRef,detailRef,type DeskList,type DeskChangeResult} from '@/lib/ie-desk-management';
 import type {DeskEditorProps} from './ie-desk-types';
 import {useSourceTrial,type SourceEditor} from './ie-quote-source-panel';
 import {useSourceRead,ReadFailure} from './ie-quote-source-shared';
@@ -25,22 +26,6 @@ type Props=Pick<DeskProps,'customers'|'openTools'>&{
  list:DeskList;refreshSource:(id:string)=>void;saving:boolean;setSaving:(v:boolean)=>void;changed:boolean;
 };
 type ActionProps=Props&ReturnType<typeof useDeskChange>;
-const key=(v:string)=>v.normalize('NFKC').trim().toUpperCase();
-
-function suggestColors(source:IeSourceSummary,others:IeSourceSummary[],count=1){
- const existing=new Set(others.map(row=>key(row.color)));
- const suffix=/^(.*?)(\d+)$/.exec(source.color.trim());
- const prefix=suffix?.[1]??'C',digits=suffix?.[2]??'0';
- const start=Number(digits);
- let n=Number.isSafeInteger(start)&&start<1e8?start:0;
- const result=[];
- while(result.length<count){
-  const color=prefix+String(++n).padStart(digits.startsWith('0')?Math.min(16,digits.length):1,'0');
-  if(!existing.has(key(color)))result.push(color);
- }
- return result.join('、');
-}
-
 const yuan=(value:number|null|undefined)=>value==null?'—':'¥ '+money(value);
 const customerPrice=(row:IeQuoteLibraryRow)=>row.breakdown?.unitPrice==null?'—':
  (row.breakdown.currency==='USD'?'$ ':'¥ ')+money(row.breakdown.unitPrice);
@@ -75,11 +60,18 @@ function OtherColorPreview({source,quantity}:{source:IeSourceSummary;quantity:nu
 function NewQuote(props:ActionProps){
  const {active,apply,close,customer,customers,modal,refreshSource,context,list,setFailure}=props;
  const clone=(modal==='color'||modal==='copy')&&!!active;
- const siblings=clone?list.items.filter(row=>row.customerAccountId===active.customerAccountId&&row.model===active.model):[];
+ const siblings=clone?list.items.filter(row=>row.customerAccountId===active.customerAccountId&&key(row.model)===key(active.model)):[];
  const [sourceId,setSourceId]=useState(active?.id);
  const source=clone?siblings.find(row=>row.id===sourceId)??active:undefined;
  const [copyModel,setCopyModel]=useState(modal==='copy');
- const [names,setNames]=useState(()=>source?copyModel?source.color:suggestColors(source,siblings):'C1');
+ const [automatic,setAutomatic]=useState(!copyModel);
+ const [names,setNames]=useState(()=>source?copyModel?source.color:suggestColors(source,siblings).join('、'):'C1');
+ function suggest(row:IeSourceSummary,n=1){
+  setNames(suggestColors(row,siblings,n).join('、'));setAutomatic(true);
+ }
+ function enterNames(text:string){
+  setAutomatic(false);setNames(text);setFailure('');
+ }
  const [model,setModel]=useState(copyModel?'':source?.model??'');
  const [customerId,setCustomerId]=useState(source?.customerAccountId??customer);
  const [manual,setManual]=useState(false);
@@ -95,13 +87,15 @@ function NewQuote(props:ActionProps){
   if(outside?!prospect.trim():!customerId){setFailure(outside?'请填写客户名称。':'请从搜索结果选择客户，或填写清单外客户。');return;}
   const colors=names.split(/[,，、;；\r\n]+/).map(s=>s.trim()).filter(Boolean);
   if(!colors.length||colors.length>50||colors.some(v=>v.length>120)){setFailure('请填写 1 至 50 个色号，每个最多 120 个字符。');return;}
-  const used=new Set(list.items.filter(row=>!outside&&row.customerAccountId===customerId&&key(row.model)===key(model)).map(row=>key(row.color)));
+  const auto=automatic&&!copyModel&&colors.every(v=>/^C\d{1,16}$/.test(v));
+ const used=new Set(list.items.filter(row=>!outside&&row.customerAccountId===customerId&&key(row.model)===key(model))
+  .flatMap(row=>auto?[key(colorText(row))]:[key(row.color),key(colorText(row))]));
   for(const color of colors){
    if(used.has(key(color))){setFailure('色号 '+color+' 已存在或重复，请核对。');return;}
    used.add(key(color));
   }
   if(copyModel&&source&&key(model)===key(source.model)){setFailure('请填写新的款号。');return;}
-  const result=await apply({action:'create',model:model.trim(),colors,
+  const result=await apply({action:'create',model:model.trim(),colors,...(auto?{automatic:true}:{}),
    quantity:Number(fields.get('quantity')),rfq:String(fields.get('rfq')??'').trim(),
    ...(outside?{prospectName:prospect.trim()}:{customerAccountId:customerId,from:source?deskRef(source):undefined})});
   if(result)refreshSource(result.ids[0]);
@@ -112,8 +106,8 @@ function NewQuote(props:ActionProps){
   <div className="grid2">
    {source&&<div className="desk-picker">复制哪个配色<ServiceSearchSelect aria-label="复制哪个配色" value={source.id} onChange={e=>{
     const next=siblings.find(s=>s.id===e.target.value);
-    if(next){setFailure('');setSourceId(next.id);setQuantity(String(quantityOf(next)??''));setNames(copyModel?next.color:suggestColors(next,siblings));}
-   }}>{siblings.map(v=><option key={v.id} value={v.id}>{v.color||'未填色号'}　{quantityOf(v)??'—'} 副</option>)}</ServiceSearchSelect></div>}
+    if(next){setFailure('');setSourceId(next.id);setQuantity(String(quantityOf(next)??''));if(copyModel)setNames(next.color);else suggest(next);}
+   }}>{siblings.map(v=><option key={v.id} value={v.id}>{colorText(v)||'未填色号'}　{quantityOf(v)??'—'} 副</option>)}</ServiceSearchSelect></div>}
    {clone&&qty}
    <div className="desk-picker">
     <div className="between"><span>{outside?'清单外客户':'客户编码'}</span>
@@ -134,17 +128,17 @@ function NewQuote(props:ActionProps){
    </div>
    <label>询价单号 / RFQ<input key={'rfq'+source?.id} name="rfq" maxLength={500} defaultValue={source?.rfq??''}/></label>
    <label>款号<input required placeholder="度昂款号" maxLength={120} readOnly={clone&&!copyModel} value={model} onChange={e=>setModel(e.target.value)}/></label>
-   {!clone&&<label>色号<input required value={names} onChange={e=>setNames(e.target.value)} placeholder="输入新色号"/></label>}
+   {!clone&&<label>色号<input required value={names} onChange={e=>enterNames(e.target.value)} placeholder="输入新色号"/></label>}
    {!clone&&qty}
   </div>
   {source&&<>
    <div>
     <div className="wrap"><label htmlFor="desk-color-names">新色号</label><div className="btnrow">
      {[1,3].map(n=><button type="button" key={n} className="small link" onClick={()=>{
-      setFailure('');setNames(suggestColors(source,siblings,n));namesRef.current?.focus();
+      setFailure('');suggest(source,n);namesRef.current?.focus();
      }}>{n===1?'新增一个':'连续新增三个'}</button>)}
     </div></div>
-    <textarea ref={namesRef} id="desk-color-names" rows={2} required value={names} onChange={e=>{setNames(e.target.value);setFailure('');}}
+    <textarea ref={namesRef} id="desk-color-names" rows={2} required value={names} onChange={e=>enterNames(e.target.value)}
      onFocus={e=>e.currentTarget.select()} placeholder="例如 C2、C3、C4"/>
     <p className="hint">可填写多个色号，用逗号、顿号或换行分隔。已有色号不会被覆盖。</p>
    </div>
@@ -156,7 +150,7 @@ function NewQuote(props:ActionProps){
   <div className="btnrow"><button className="primary" type="submit">{clone&&!copyModel?<><Copy size={16}/>创建配色</>:'创建报价'}</button>
    <button type="button" onClick={close}>取消</button>
    {source&&<button type="button" className="small link" onClick={()=>{
-    setFailure('');setModel(copyModel?source.model:'');setNames(copyModel?suggestColors(source,siblings):source.color);setCopyModel(!copyModel);
+    setFailure('');setModel(copyModel?source.model:'');if(copyModel)suggest(source);else{setNames(source.color);setAutomatic(false);}setCopyModel(!copyModel);
    }}>{copyModel?'返回同款配色':'复制为其他款号'}</button>}
   </div>
  </form>;

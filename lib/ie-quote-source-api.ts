@@ -11,6 +11,7 @@ import {inquiryExcluded,readSourceExtras} from './ie-quote-source-extras';
 import {downloadRfq,readDraftBody} from './ie-quote-rfq-evidence';
 import {profileInfo,profilesOf,projectSource} from './ie-desk-profile-record';
 import type {DeskCustomer,DeskList,DeskSourceDetail} from './ie-desk-management';
+import {arrangeColorTabs} from './ie-desk-color-order';
 import {visibleProspects} from './ie-desk-customers';
 import {deskSource} from './ie-desk-materials';
 import {ieCostSum} from './ie-quote-calculation';
@@ -228,6 +229,7 @@ export async function ieQuoteSources(req:Request,s:State,m:Member,downloadOnly=f
    candidateCount:candidates.get(styleKey(customerAccountId,model))?.length??0,
    filenameMismatch:!!source.sourceFilename&&source.filename!==source.sourceFilename};
  });
+ arrangeColorTabs(s,items,customers.profiles);
  return response({items,customers:[...customers.byId.values()],...(canManage?{canManage,deleted}:{})} satisfies DeskList);
 }
 

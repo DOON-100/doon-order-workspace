@@ -9,7 +9,7 @@ export type DeskSourceDetail=IeSourceDetail&{profile?:DeskProfileInfo};
 export type DeskRef={id:string;version:number;draftVersion:number;profileVersion:number};
 export type DeskCustomer={id:string;customer:string;customerCode:string;prospect?:boolean};
 export type DeskList={
- items:(IeSourceSummary&{profileVersion?:number})[];
+ items:IeSourceSummary[];
  customers?:DeskCustomer[];
  canManage?:boolean;
  deleted?:Array<DeskRef&{model:string;color:string;customerCode:string}>;
@@ -22,8 +22,10 @@ export const syncTables=['materials','plating','labor','outsourcing','fixed'] as
 export type SyncTable=typeof syncTables[number];
 export const deskModelKey=(value:string)=>value.trim().normalize('NFKC').toUpperCase();
 export type DeskChange=
- |({action:'create';rfq:string;model:string;colors:string[];quantity:number}&(
+ |({action:'create';rfq:string;model:string;colors:string[];quantity:number;automatic?:boolean}&(
     {customerAccountId:string;prospectName?:never;from?:DeskRef}|{prospectName:string;customerAccountId?:never;from?:never}))
+ |{action:'renameColor';target:DeskRef;color:string}
+ |{action:'orderColors';targets:DeskRef[];orderVersion:number}
  |{action:'profile';target:DeskRef;fields:DeskFields}
  |{action:'archive'|'undelete';target:DeskRef}
  |{action:'restore';target:DeskRef;version:number}

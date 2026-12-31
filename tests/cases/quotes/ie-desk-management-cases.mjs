@@ -292,10 +292,59 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  pass('旧公式快照继续可读，重新核对后另存 v2，历史金额和公式不覆写');
 
  const policy=rows.find(row=>row.kind==='ie_quote_policy');
+ await exerciseColorTabs({ok,pass,rawInsert,account,read,engineer,outsider,send,denied,ref});
  await exerciseTableSync({call,pass,rawInsert,account,customer2,read,save,engineer,outsider,send,denied,ref});
  await exerciseFlow({ok,call,pass,rawInsert,rawRecords,account,read,save,engineer,outsider,
   reviewer:identity(policy.reviewerMemberId),approver:identity(policy.finalApproverMemberId)});
  await exerciseProspects({ok,call,pass,rawInsert,rawRecords,account,customer2,engineer,outsider,send,denied,save,read,ref});
+}
+
+async function exerciseColorTabs({ok,pass,rawInsert,account,read,engineer,outsider,send,denied,ref}){
+ const model='SYN-COLOR-TABS';
+ const base={action:'create',customerAccountId:account.id,model,quantity:35,rfq:''};
+ const first=(await send({...base,colors:['C1'],automatic:true},engineer)).ids[0];
+ const from=ref(await read(first));
+ const auto={...base,from,automatic:true};
+ await denied({...auto,colors:['C9']},engineer,409);
+ const [second,third,fourth]=(await send({...auto,colors:['C2','C3','C4']},engineer)).ids;
+ const [manual]=(await send({...base,colors:['C06']},engineer)).ids;
+ const legacy=sourceFixture(account,{id:'syn-color-legacy',model,color:'C05',filename:'synthetic-import.xlsx'});
+ rawInsert(legacy);
+ const list=async()=> (await ok('ie-quote-sources',undefined,engineer)).items.filter(row=>row.model===model);
+ const labels=async()=> (await list()).map(row=>row.colorLabel??row.color);
+ const rename={action:'renameColor',target:ref(await read(fourth)),color:'枪色'};
+ await denied(rename,outsider);
+ await denied({...rename,color:'ｃ０５'},engineer,409);
+ const request=randomUUID();
+ const result=await send(rename,engineer,request);
+ assert.deepEqual(await send(rename,engineer,request),result);
+ await denied(rename,engineer,409);
+ const before=await read(third);
+ const original=await Promise.all([first,second,third,fourth,manual,legacy.id].map(async id=>ref(await read(id))));
+ const order={action:'orderColors',targets:[original[2],original[0],original[1],...original.slice(3)],orderVersion:0};
+ await denied(order,outsider);
+ await denied({...order,targets:order.targets.slice(1)},engineer,409);
+ await denied({...order,targets:[original[0],...order.targets.slice(1)]},engineer,409);
+ await send(order,engineer);
+ await denied(order,engineer,409);
+ await denied({...order,orderVersion:1,targets:[{...original[2],draftVersion:99},...order.targets.slice(1)]},engineer,409);
+ assert.deepEqual(await labels(),['C3','C1','C2','枪色','C06','C05']);
+ assert.equal((await list())[0].orderVersion,1);
+ await send({action:'archive',target:original[1]});
+ assert.deepEqual(await labels(),['C2','C1','枪色','C06','C05']);
+ const after=await read(third);
+ assert.deepEqual(after.source,before.source);
+ assert.deepEqual(after.input,before.input);
+ assert.equal(after.basisKey,before.basisKey);
+ assert.equal((await read(legacy.id)).source.color,'C05');
+ const [added]=(await send({...auto,colors:['C3']},engineer)).ids;
+ assert.equal((await read(added)).source.color,'C4');
+ assert.deepEqual(await labels(),['C2','C1','枪色','C06','C05','C3']);
+ const removed=(await ok('ie-quote-sources')).deleted.find(row=>row.id===second);
+ await send({action:'undelete',target:{...original[1],profileVersion:removed.profileVersion}});
+ assert.deepEqual(await labels(),['C3','C1','C2','枪色','C06','C05','C4']);
+ assert.equal((await read(manual)).source.color,'C06');
+ pass('配色快捷改名、单款排序冲突和撤销删除，补位后可新增，原始色号、核价、手工名和导入名保持独立');
 }
 
 async function exerciseTableSync({call,pass,rawInsert,account,customer2,read,save,engineer,outsider,send,denied,ref}){

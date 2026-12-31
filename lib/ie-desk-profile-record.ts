@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {all,recordOfKind,type Entity,type State} from './domain';
 import type {IeQuoteSource} from './ie-quote-source';
+import type {AutoColor} from './ie-desk-colors';
 import type {DeskFields,DeskProfileInfo} from './ie-desk-management';
 import {AppError} from './store';
 
@@ -12,6 +13,7 @@ export const deskFieldsSchema=z.object({
 export type Profile=Entity&{
  kind:'ie_quote_source_profile';version:number;sourceId:string;customerAccountId:string;
  sourceVersion:number;sourceSha256:string;fields:DeskFields;deleted:boolean;
+ autoColor?:AutoColor;
 };
 export const profileId=(id:string)=>'ie_profile_'+id;
 export const profilesOf=(s:State)=>new Map((all(s,'ie_quote_source_profile') as Profile[]).map(p=>[p.sourceId,p]));
@@ -26,6 +28,8 @@ export function projectSource(source:IeQuoteSource,p?:Profile,includeDeleted=fal
  if(!p)return source;
  if(p.id!==profileId(source.id)||p.sourceId!==source.id||p.customerAccountId!==source.customerAccountId||
     p.sourceVersion!==source.version||p.sourceSha256!==source.sha256||!Number.isSafeInteger(p.version)||p.version<1||
+    (p.autoColor!==undefined&&(!p.autoColor||!Number.isSafeInteger(p.autoColor.first)||p.autoColor.first<1||
+     !Number.isInteger(p.autoColor.width)||p.autoColor.width<1||p.autoColor.width>16))||
     !deskFieldsSchema.safeParse(p.fields).success)throw new AppError('报价资料与来源不一致，请核对款色及版本。',409);
  if(p.deleted&&!includeDeleted)return null;
  const {model,color,drawingNo,drawingVersion}=p.fields;

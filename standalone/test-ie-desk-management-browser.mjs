@@ -9,6 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {sourceFixture} from '../tests/helpers/ie-quote-source-fixture.mjs';
 import {checkDeskLedgerArchive} from '../tests/helpers/ie-desk-ledger-browser.mjs';
+import {checkDeskColorTabs} from '../tests/helpers/ie-desk-color-tabs-browser.mjs';
 import {checkDeskTableSync,checkSingleColorSync} from '../tests/helpers/ie-desk-table-sync-browser.mjs';
 import {checkLegacyImport} from '../tests/helpers/ie-legacy-import-browser.mjs';
 
@@ -88,8 +89,9 @@ async function exercise(context){
  assert.match(await account.inputValue(),/SYN-01/);
  assert(await dialog.isVisible());
  await dialog.getByPlaceholder('度昂款号').fill('SYN-CREATED');
- await manage(dialog,'创建报价');
+ const created=await manage(dialog,'创建报价');
  await active('SYN-CREATED','C1');
+ await checkDeskColorTabs({context,origin,desk,dialog,button,field,result,manage,active,firstId:created.ids[0],source});
  await field(picks,'款号').fill(source.model.toLowerCase());
  await page.getByRole('option',{name:source.model,exact:true}).click();
  await active(source.model,source.color);

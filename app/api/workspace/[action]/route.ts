@@ -402,7 +402,7 @@ export async function GET(req:Request,ctx:Context){try{
  if(action==='ie-quote-sources'||action==='ie-quote-legacy-download'){
   const directory=deskDirectoryReadKinds(req);
   const kinds=[...directory,'ie_quote','ie_quote_source_draft','ie_quote_source_artwork','ie_quote_source_profile','ie_legacy_workbook'];
-  if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source');
+  if(!new URL(req.url).searchParams.has('id'))kinds.push('ie_quote_source','ie_desk_color_order');
   return await readIeDesk(()=>snapshot(kinds),(s,m)=>ieQuoteSources(req,s,m,action==='ie-quote-legacy-download'));
  }
  if(action==='drawing-todos'){

@@ -34,6 +34,7 @@ export type IeSourceCandidate = {
 };
 export type IeSourceSummary = Pick<IeQuoteSource,'id'|'version'|'customerAccountId'|'customerCode'|'customerName'|'model'|'color'|'drawingNo'|'drawingVersion'|'quantity'|'basisOnly'> & {
  pendingUnits:number;candidateCount:number;filenameMismatch:boolean;draftVersion:number|null;
+ profileVersion?:number;orderVersion?:number;colorLabel?:string;
  description?:string;rfq?:string;artworkBox?:number[];
 };
 export type IeRfqTarget={id:string;version:number;draftVersion:number;basisKey:string};

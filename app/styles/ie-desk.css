@@ -106,8 +106,29 @@
 .ie-desk .desk-picks .desk-model {font-size:27px;font-weight:720;letter-spacing:-.4px;background-color:transparent;border:0;padding:0 30px 0 0;max-width:290px;min-height:36px}
 .ie-desk .desk-colors {gap:4px;background:#e7edef;padding:4px;border-radius:10px;max-width:100%;overflow:auto}
 .ie-desk .desk-colors button {border:1px solid transparent;background:none;color:#526575;font-size:14px;padding:6px 12px}
-.ie-desk .desk-colors button:last-child {background:#e6faf3;color:#047768}
+.ie-desk .desk-colors>button:last-child {background:#e6faf3;color:#047768}
 .ie-desk .desk-colors button[aria-pressed=true] {color:var(--accent);background:white;box-shadow:0 1px 4px #15374818}
+.ie-desk .desk-color {position:relative;flex:none;display:flex}
+.ie-desk .desk-color:hover button[aria-pressed=false] {color:var(--accent);background:var(--aqua)}
+.ie-desk .desk-colors button.desk-color-delete {
+ position:absolute;right:-3px;top:-4px;width:18px;height:18px;z-index:1;
+ padding:0;border-radius:50%;border-color:var(--surface);background:var(--danger);color:var(--surface);
+ visibility:hidden;
+}
+.ie-desk .desk-color:is(:hover,:has(:focus-visible)) button.desk-color-delete {visibility:visible}
+@media (hover:none) {
+ .ie-desk .desk-color:focus-within button.desk-color-delete {visibility:visible}
+}
+.ie-desk .desk-color[data-move=source] {opacity:.5}
+.ie-desk .desk-color[data-move=before] {box-shadow:-3px 0 var(--accent)}
+.ie-desk .desk-color[data-move=after] {box-shadow:3px 0 var(--accent)}
+.ie-desk .desk-color-edit {display:flex;align-items:center;flex:none;gap:4px}
+.ie-desk .desk-color-edit input {width:min(180px,42vw);min-height:33px;padding:5px 8px}
+.ie-desk .desk-color-edit button {padding:6px;color:var(--accent)}
+.ie-desk .desk-color-edit button:hover {background:var(--surface)}
+.ie-desk.desk-color-confirm {width:min(460px,94vw);overflow-wrap:anywhere}
+.ie-desk button.desk-color-danger {background:var(--danger);color:var(--surface);border-color:var(--danger)}
+.ie-desk button.desk-color-danger:hover {background:var(--danger-fg)}
 .ie-desk .desk-tabs {height:47px;gap:10px;border-bottom:1px solid #dbe3e8;margin-bottom:20px;overflow:auto;scrollbar-width:thin}
 .ie-desk .desk-tabs button {padding:0 12px}
 .ie-desk .desk-tabs button:first-child {padding-left:2px}

@@ -22,6 +22,7 @@ import {DeskDialog,type DeskModal} from './ie-desk-dialog';
 import {DeskHandoffDialog} from './ie-desk-handoff';
 import {LegacyImportDialog,LegacyOriginal} from './ie-legacy-import-dialog';
 import {useDeskTableSync} from './ie-desk-table-sync';
+import {useDeskColors} from './ie-desk-color-tabs';
 import './styles/ie-desk.css';
 
 const nav=[
@@ -191,11 +192,13 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
   if(mayLeave()){setDirty(false);openTools(page,id);}
  };
  const create=(customerId?:string)=>{setCustomer(customerId??active?.customerAccountId??'');setModal('new');};
- const refreshSource=(id:string)=>{
+ const refreshSource=(id:string,keepTab=false)=>{
   setDirty(false);setAuxDirty(false);setModal(undefined);setCurrency(undefined);
-  if(id!==active?.id||view!=='work')setTab('home');
+  if(!keepTab&&(id!==active?.id||view!=='work'))setTab('home');
   setView('work');onSelect(id);list.retry();history.retry();setEpoch(n=>n+1);
  };
+ const colors=useDeskColors({active,siblings,list:list.value,saving,setSaving,select,add:()=>setModal('color'),
+  refresh:id=>{setImported(undefined);refreshSource(id,!!id);}});
  function onSave(detail:IeSourceDetail){
   const updated=new Map(detail.updatedTargets?.map(target=>[target.id,target]));
   list.setValue(current=>current&&({...current,items:current.items.map(r=>r.id===detail.source.id?
@@ -209,6 +212,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  },[revision,dirty,auxDirty,saving,readRevision]);
  const display=(body:ReactNode,editor?:SourceEditor,context?:DeskEditorProps)=>{
   const status=saving?'保存中…':dirty||auxDirty?'未保存':editor?.saved?'已保存':'已同步 · V'+revision;
+  const changed=(editor?.dirty??dirty)||auxDirty||!!editor?.editing;
   return <div className="ie-desk" onKeyDown={e=>{
    if(editor&&!e.nativeEvent.isComposing&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
     e.preventDefault();if(!modal&&!auxDirty&&editor.canSave)void editor.save();
@@ -255,10 +259,8 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
         {[...models.keys()].map(model=><option key={model}>{model}</option>)}
        </ServiceSearchSelect>
        <span className="tag w">{active.draftVersion?'核价草稿':active.basisOnly?'仅供参考':'待核价'}</span>
-       <i/><div className="desk-colors" aria-label="同款配色">
-        {siblings.map(v=><button key={v.id} aria-pressed={v.id===active.id} onClick={()=>select(v.id)}>{v.color||v.drawingNo||'未填色号'}</button>)}
-        <button onClick={()=>setModal('color')}><Plus size={15}/>新增配色</button>
-       </div>
+       <i/>{colors.tabs(changed)}
+       {active.colorLabel&&<small className="hint">业务色号 {active.color}</small>}
       </div>
       <div className="btnrow">
        <button onClick={()=>setModal('history')}><Clock3 size={17}/>报价版本</button>
@@ -278,6 +280,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
       <button className="small flat" onClick={()=>setImported(undefined)}>知道了</button>
      </div>
     </div>}
+    {view==='work'&&colors.feedback(changed)}
     {view==='work'&&tableSync.feedback}
     {editor&&context?.detail.needsReview&&
      <div className="wrap desk-feedback" role="status">当前按更新后的回价与模具规则试算，确认并保存后才会生成新版本。旧版金额可在报价库查看。</div>}
@@ -296,13 +299,13 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
    </main>
     {modal==='review'&&context&&<DeskHandoffDialog key={context.detail.source.id} editor={context} close={()=>setModal(undefined)}/>}
     {modal==='legacy'&&list.value?.canManage&&<LegacyImportDialog close={()=>setModal(undefined)} setSaving={setSaving}
-     changed={(editor?.dirty??dirty)||auxDirty||!!editor?.editing} open={(id,count)=>{
+     changed={changed} open={(id,count)=>{
       setImported(count?{id,count}:undefined);refreshSource(id);
      }}/>}
     {modal&&modal!=='review'&&modal!=='legacy'&&<DeskDialog modal={modal} close={()=>setModal(undefined)} customers={customers} customer={customer}
      active={view==='work'?active:undefined} editor={editor} context={context} library={library} openTools={tools}
      list={list.value??{items:[]}} refreshSource={refreshSource} saving={saving} setSaving={setSaving}
-     changed={(editor?.dirty??dirty)||auxDirty||!!editor?.editing}/>}
+     changed={changed}/>}
   </div>;
  };
  if(list.error)return display(<ReadFailure message={list.error} retry={list.retry}/>);

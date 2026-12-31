@@ -12,6 +12,8 @@ import {editableBom} from './ie-desk-materials';
 import {filesFor} from './ie-desk-files-api';
 import {deskFieldsSchema,originalSource,profileFor,profileId,profileInfo,projectSource,type Profile} from './ie-desk-profile-record';
 import {deskModelKey as key,syncTables,type DeskChangeResult,type DeskCustomer,type DeskFields,type DeskRef,type SyncField} from './ie-desk-management';
+import {colorGroup,colorLabels,numberText,suggestColors,type AutoColor} from './ie-desk-colors';
+import {colorOrders,type ColorOrder} from './ie-desk-color-order';
 import {syncTableInput} from './ie-desk-table-sync';
 import {prospectName,resolveProspect} from './ie-desk-customers';
 import {AppError,audit,commit,database,json} from './store';
@@ -33,7 +35,9 @@ const undoRecord=z.object({
 type UndoRecord=z.infer<typeof undoRecord>;
 const operation=z.discriminatedUnion('action',[
  z.object({action:z.literal('create'),customerAccountId:id.optional(),prospectName:prospectName.optional(),rfq:deskFieldsSchema.shape.rfq,model:code,
-  colors:z.array(code).min(1).max(50),quantity:z.number().int().positive().max(1e9),from:ref.optional()}).strict(),
+  colors:z.array(code).min(1).max(50),automatic:z.boolean().optional(),quantity:z.number().int().positive().max(1e9),from:ref.optional()}).strict(),
+ z.object({action:z.literal('renameColor'),target:ref,color:code}).strict(),
+ z.object({action:z.literal('orderColors'),targets:z.array(ref).min(2).max(1000),orderVersion:version}).strict(),
  z.object({action:z.literal('profile'),target:ref,fields:deskFieldsSchema}).strict(),
  z.object({action:z.literal('archive'),target:ref}).strict(),
  z.object({action:z.literal('undelete'),target:ref}).strict(),
@@ -80,11 +84,12 @@ function session(req:Request,s:State,m:Member){
   if(colors.has(k)&&colors.get(k)!==except)throw duplicate();
   colors.set(k,except??'');
  }
- function profile(source:IeQuoteSource,fields:DeskFields,deleted=false){
+ function profile(source:IeQuoteSource,fields:DeskFields,deleted=false,generated?:AutoColor|null){
   const prior=profileFor(s,source);
+  const autoColor=generated===null?undefined:generated??(fields.color===source.color&&key(fields.model)===key(source.model)?prior?.autoColor:undefined);
   const row:Profile={id:profileId(source.id),kind:'ie_quote_source_profile',version:(prior?.version??0)+1,
    sourceId:source.id,customerAccountId:source.customerAccountId,sourceVersion:source.version,sourceSha256:source.sha256,
-   fields,deleted,updatedById:m.id,updatedAt:now()};
+   fields,deleted,...(autoColor?{autoColor}:{}),updatedById:m.id,updatedAt:now()};
   const change=deleted?'删除报价配色':prior?.deleted?'恢复报价配色':'保存报价资料';
   const revision={...row,id:newId('ie_profile_revision'),kind:'ie_quote_source_profile_revision'};
   batch.records.push(row,revision,audit(m,row,{version:prior?.version??0},change,'报价工作台',{version:row.version,revisionId:revision.id}));
@@ -149,12 +154,45 @@ function copyExtras(c:Session,from:IeQuoteSource,to:IeQuoteSource,keepArt:boolea
  });
 }
 // 手工新建和旧表导入都从可编辑的第一版资料和核价草稿开始。
-export async function stageNewQuote(c:Session,source:IeQuoteSource,fields:DeskFields,signature:string,legacy=false){
+export async function stageNewQuote(c:Session,source:IeQuoteSource,fields:DeskFields,signature:string,legacy=false,automatic?:AutoColor){
  c.batch.records.push(source,audit(c.m,source,null,legacy?'导入旧表报价':'新建报价','报价工作台',
   legacy?{version:1,sheetIndex:source.sheetIndex}:{version:1}));
- c.profile(source,fields);
+ c.profile(source,fields,false,automatic);
  await c.write(source,initialSourceReview(source).input,signature);
 }
+// 原始色号不随删除补位重写。新增时为已归档及仍在用的原号留位，避免撤销删除时冲突。
+function prepareColors(c:Session,op:Extract<Operation,{action:'create'}>,customerAccountId:string,from?:IeQuoteSource){
+ const group=colorGroup({customerAccountId,model:op.model});
+ const peers=[...c.current.values()].filter(row=>colorGroup(row)===group);
+ const profiles=c.customers.profiles,labels=colorLabels(peers,profiles);
+ const taken=new Set([...labels.values()].map(key));
+ if(op.colors.some(color=>taken.has(key(color))))throw duplicate();
+ if(!op.automatic)return {colors:op.colors};
+ if(from&&colorGroup(from)!==group)throw changed();
+ const visible=peers.map(row=>({...row,colorLabel:labels.get(row.id)}));
+ const expected=from?suggestColors({...from,colorLabel:labels.get(from.id)},visible,op.colors.length):['C1'];
+ if(expected.length!==op.colors.length||op.colors.some((color,i)=>color!==expected[i]||!/^C\d{1,16}$/.test(color)))throw changed();
+ const digits=expected[0].slice(1);
+ const sourceWidth=from&&profiles.get(from.id)?.autoColor?.width;
+ const width=sourceWidth??(digits.startsWith('0')?digits.length:1);
+ const occupied=new Set(visible.map(row=>key(row.colorLabel??row.color)));
+ let first=Number(digits);
+ while(first>1&&occupied.has(numberText(first-1,width)))first--;
+ const automatic={first,width};
+ const used=new Set(peers.map(row=>key(row.color)));
+ for(const p of profiles.values()){
+  if(p.deleted&&p.customerAccountId===customerAccountId&&key(p.fields.model)===key(op.model))used.add(key(p.fields.color));
+ }
+ const colors=expected.map(label=>{
+  let n=Number(label.slice(1));
+  while(used.has(numberText(n,width)))n++;
+  const code=numberText(n,width);
+  used.add(code);
+  return code;
+ });
+ return {automatic,colors};
+}
+
 async function create(c:Session,op:Extract<Operation,{action:'create'}>,signature:string){
  if(!!op.customerAccountId===!!op.prospectName||op.prospectName&&op.from)
   throw new AppError('请选择一位客户或填写新的临时客户，复制配色时须使用原客户。');
@@ -166,8 +204,9 @@ async function create(c:Session,op:Extract<Operation,{action:'create'}>,signatur
  const from=base?.source,template=base?await reviewed(base):undefined;
  const prior=from&&profileInfo(c.s,from,artworkFor(c.s,from)),same=!!from&&key(from.model)===key(op.model);
  const ids:string[]=[];
- for(const color of op.colors)c.reserve(customer.id,op.model,color);
- for(const color of op.colors){
+ const {colors,automatic}=prepareColors(c,op,customer.id,from);
+ for(const color of colors)c.reserve(customer.id,op.model,color);
+ for(const color of colors){
   const fresh=freshSource(customer,op.model,color,op.quantity);
   if(from)Object.assign(fresh,{
    filename:'工作台复制',drawingNo:same?from.drawingNo:'',drawingVersion:same?from.drawingVersion:'',
@@ -183,13 +222,13 @@ async function create(c:Session,op:Extract<Operation,{action:'create'}>,signatur
   if(from&&template){
    c.batch.records.push(source,audit(c.m,source,null,'复制报价配色','报价工作台',
     {version:1,sourceId:from.id,draftVersion:base?.ctx.current?.version}));
-   c.profile(source,fields);
+   c.profile(source,fields,false,automatic);
    copyExtras(c,from,source,same);
    const input={...template,id:source.id,version:source.version,quantity:source.quantity,priceOverride:null};
    if(!same){delete input.rfq;delete input.business;}
    else if(input.business)input.business={...input.business,customerModel:'',reference:''};
    await c.write(source,input,signature,from);
-  }else await stageNewQuote(c,source,fields,signature);
+  }else await stageNewQuote(c,source,fields,signature,false,automatic);
   ids.push(source.id);
  }
  return {ids};
@@ -347,7 +386,28 @@ async function importBundle(c:Session,op:Extract<Operation,{action:'import'}>,si
  return result;
 }
 
+async function orderColors(c:Session,op:Extract<Operation,{action:'orderColors'}>){
+ const ids=op.targets.map(target=>target.id),active=new Set(ids);
+ const first=c.current.get(ids[0]);
+ if(!first)throw denied();
+ const group=colorGroup(first);
+ const peers=[...c.current.values()].filter(row=>colorGroup(row)===group);
+ if(active.size!==ids.length||peers.length!==ids.length||peers.some(row=>!active.has(row.id)))throw changed();
+ const prior=colorOrders(c.s).get(group);
+ if((prior?.version??0)!==op.orderVersion)throw changed();
+ for(const target of op.targets)await c.read(target);
+ // 已归档色保留原有位置。排序单独记版本，不改变各配色的审批依据与草稿版本。
+ const slots=prior?.ids??[];
+ let index=0;
+ const ordered=slots.map(id=>active.has(id)?ids[index++]:id).concat(ids.slice(index));
+ const row:ColorOrder={id:prior?.id??newId('ie_color_order'),kind:'ie_desk_color_order',ids:ordered,
+  customerAccountId:first.customerAccountId,model:first.model,version:op.orderVersion+1,updatedAt:now(),updatedById:c.m.id};
+ c.batch.records.push(row,audit(c.m,row,{version:op.orderVersion},'调整配色顺序','报价工作台',{version:row.version,count:ids.length}));
+ return {ids};
+}
+
 async function run(c:Session,op:Operation,signature:string):Promise<DeskChangeResult>{
+ if(op.action==='orderColors')return orderColors(c,op);
  if(op.action==='create')return create(c,op,signature);
  if(op.action==='sync')return sync(c,op,signature);
  if(op.action==='syncTable')return syncTable(c,op,signature);
@@ -361,14 +421,14 @@ async function run(c:Session,op:Operation,signature:string):Promise<DeskChangeRe
   await c.write(source,input,signature);
  }else{
   const {version:_,...prior}=profileInfo(c.s,source,artworkFor(c.s,source));
-  const fields=op.action==='profile'?op.fields:prior;
+  const fields=op.action==='profile'?op.fields:op.action==='renameColor'?{...prior,color:op.color}:prior;
   if(op.action==='profile'&&source.color&&!fields.color)throw new AppError('请输入色号。');
   const changedId=source.model!==fields.model||source.color!==fields.color;
   if(op.action==='undelete'||changedId)c.reserve(source.customerAccountId,fields.model,fields.color,source.id);
   if((changedId||source.drawingNo!==fields.drawingNo||source.drawingVersion!==fields.drawingVersion)&&
     all(c.s,'ie_production_bom').some(row=>row.sourceId===source.id&&row.sourceVersion===source.version))
    throw new AppError('该款色已有生产 BOM。变更款色或图版请复制为新款，原投产版本将保留。',409);
-  c.profile(source,fields,op.action==='archive');
+  c.profile(source,fields,op.action==='archive',op.action==='renameColor'?null:undefined);
  }
  return {ids:[source.id]};
 }
