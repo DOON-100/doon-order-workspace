@@ -41,6 +41,15 @@ doon engineering ie-quotes legacy-download <来源编号> --output ".\报价原�
 
 六条命令均支持 `--team <工作组编号>`。示例中的页签序号取自预览的 `sheetIndex`，按原工作簿从 1 开始。核对预览中的 `warnings`，仅选择 `ready` 的明细。预览凭据、原件、客户或授权变化后须重新预览。导入后回读台账，已有报价不会被覆盖。结果未确认时先查台账和重新预览，不自动重试。
 
+同一款色的页签可能只差一个空格。默认预览将同名页标为冲突。只有 `distinguishable` 为 `true` 且确认这些页代表不同报价时，才用 `--split-duplicates` 重新预览。工作台会给配色加上原页码，例如 `01（第2页）`，原件不变。相同明细和已有报价不会重复导入。
+
+```powershell
+doon engineering ie-quotes legacy-preview --file ".\旧报价.xlsx" --split-duplicates --json
+doon engineering ie-quotes legacy-apply --file ".\旧报价.xlsx" --preview-key <重新预览的previewKey> --sheets 2,3 --split-duplicates --confirm --json
+```
+
+先核对新的配色、页码和价格，再确认导入。两步的 `--split-duplicates` 必须一致。取消区分时去掉该选项重新预览。若命令帮助中没有此选项，请使用网页的「按页码区分同名页」。
+
 使用 `desk-list` 中的来源编号查询明细及当前版本审批情况。修改、继续询价和提交审批在网页工作台完成。仅有报价配置和填报权限的管理员可导入和下载整本原件。原件包含未勾选页签，下载会核对摘要并拒绝覆盖已有文件。工作台保留原表已保存的数值，按现有规则独立核价，缺少的单价和单位须复核。
 
 

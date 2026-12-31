@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import {legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
+import {compactLegacyPage,legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
 
 export async function checkLegacyImport({page,desk,dialog,button,field,result,active,customer}){
  const model='SYN-LEGACY',action='ie-quote-source-import';
- const buffer=Buffer.from(withLegacyPicture(legacyWorkbook({model,customerCode:customer.customerCode,
-  pages:['col.01','col.02','col.03'].map(name=>({name,cells:{
-   C7:'SYN-001',H61:{t:'n',v:3.1,f:'SUM(H53:H60)'},H67:'300副订单数量对应最低美金报价'
-  }}))})));
+ const pages=['col.01','col.02'].map(name=>({name,cells:{
+  C7:'SYN-001',H61:{t:'n',v:3.1,f:'SUM(H53:H60)'},H67:'300副订单数量对应最低美金报价'
+ }}));
+ pages.push(compactLegacyPage({name:'col.03',cells:{
+  C7:'SYN-001',B21:2,C21:'SYN-ZERO',D21:'合成零价配件',F21:1,G21:0,H21:0
+ }}));
+ const buffer=Buffer.from(withLegacyPicture(legacyWorkbook({model,customerCode:customer.customerCode,pages})));
  const file={name:'synthetic-old.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer};
  const choose=field(dialog,'旧报价 Excel 文件');
  const preview=async()=>{
@@ -31,6 +34,12 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
  const rows=await preview();
  assert(rows.every(r=>r.status==='ready'));
  assert(rows[0].artwork);
+ assert.deepEqual(rows.map(r=>[r.sheetIndex,r.materials,r.cost,r.cny,r.usd]),[
+  [2,1,12,15.6,2.4],[3,1,12,15.6,2.4],[4,2,12,15.6,2.4]
+ ]);
+ const compactRow=dialog.getByRole('row').filter({has:field(page,'导入第 4 页')});
+ await compactRow.getByText('col.03',{exact:true}).waitFor();
+ await compactRow.getByText('15.6',{exact:true}).waitFor();
  const all=field(dialog,'全选可导入的明细');
  await all.uncheck();
  assert(await button(dialog,'确认导入 0 份报价').isDisabled());
@@ -129,6 +138,15 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
   if(color==='03'){
    await button(desk.locator('.desk-colors'),color).click();
    await active(model,color);
+   await original.getByText('原表报价 · col.03',{exact:true}).waitFor();
+   assert.match(await original.innerText(),/原表按 420 副计价/);
+   assert.deepEqual(await original.locator('b').allTextContents(),['12','15.6','2.4']);
+   await button(tabs,'BOM 材料').click();
+   const table=desk.locator('.desk-inquiry-table');
+   assert.equal(await field(table,'物料名称，第 2 行').inputValue(),'合成零价配件');
+   assert.equal(await field(table,'用量 / 副，第 2 行').inputValue(),'1');
+   assert.match(await field(table,'未税单价，第 2 行').inputValue(),/^0(?:\.0+)?$/);
+   await button(tabs,'核价总览').click();
   }
   await button(desk,'工程复核').click();
   await dialog.getByText('交接与审批 · '+model+' / '+color,{exact:true}).waitFor();
@@ -138,5 +156,72 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
   await dialog.waitFor({state:'hidden'});
   await active(model,color);
  }
- console.log('PASS 旧表选页、客户校验、取消、导入与防重，下载原件，台账更新用量和毛利至 V2，保留 V1 和原表价格');
+ console.log('PASS 长短版混合旧表选页、客户校验、取消、导入与防重，下载原件，台账更新至 V2，保留短版原价、计价数量和末行零价');
+ await checkSplitPages({page,desk,dialog,button,field,result,active,customer});
+}
+
+async function checkSplitPages({page,desk,dialog,button,field,result,active,customer}){
+ const model='SYN-DUPLICATE',action='ie-quote-source-import';
+ const buffer=Buffer.from(legacyWorkbook({model,customerCode:customer.customerCode,pages:[
+  compactLegacyPage({name:'col.01',cells:{E7:'合成规格甲'}}),
+  compactLegacyPage({name:'col.01 ',cells:{
+   E7:'合成规格乙',G7:4,H7:8,H22:8,H23:0.8,H24:8.8,H47:13.1,I51:16.25,I52:2.5,C58:2.5,D58:16.25,E58:6825
+  }}),
+  {name:'col.02'}
+ ]}));
+ const file={name:'synthetic-duplicate.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer};
+ const choose=field(dialog,'旧报价 Excel 文件');
+ const split=button(dialog,'按页码区分同名页'),restore=button(dialog,'取消按页码区分');
+ const checkbox=index=>field(dialog,'导入第 '+index+' 页');
+ const preview=async(start,separate=false)=>{
+  const response=await result(action,start);
+  assert(response.preview);
+  assert.deepEqual(response.insertedIds,[]);
+  await (separate?restore:split).waitFor();
+  const rows=response.rows.slice(0,2);
+  assert.deepEqual(rows.map(r=>r.sheetIndex),[2,3]);
+  assert.deepEqual(rows.map(r=>r.cost),[12,13.1]);
+  for(const row of rows){
+   const index=row.sheetIndex;
+   assert.equal(row.status,separate?'ready':'conflict');
+   assert.equal(await checkbox(index).isDisabled(),!separate);
+   const tr=dialog.getByRole('row').filter({has:field(page,'导入第 '+index+' 页')});
+   await tr.getByText('第 '+index+' 页',{exact:true}).waitFor();
+   if(separate)await tr.getByText('01（第'+index+'页）',{exact:true}).waitFor();
+   else assert.equal(row.distinguishable,true);
+  }
+  return response;
+ };
+ await button(desk,'导入旧报价').click();
+ await preview(()=>choose.setInputFiles(file));
+ await dialog.getByText(/工作台配色会标注页码/).waitFor();
+ await checkbox(4).uncheck();
+ await preview(()=>split.click(),true);
+ assert(!await checkbox(4).isChecked());
+ await preview(()=>restore.click());
+ assert(await button(dialog,'确认导入 0 份报价').isDisabled());
+ await preview(()=>split.click(),true);
+ await choose.setInputFiles({...file,buffer:Buffer.from('invalid-xlsx')});
+ await dialog.getByRole('alert').waitFor();
+ assert.equal(await restore.count(),0);
+ assert.equal(await dialog.getByRole('table',{name:'旧报价导入预览'}).count(),0);
+ await preview(()=>choose.setInputFiles(file));
+ await checkbox(4).uncheck();
+ const checked=await preview(()=>split.click(),true);
+ const saved=await result(action,()=>button(dialog,'确认导入 2 份报价').click());
+ assert.deepEqual(saved.insertedIds,checked.rows.slice(0,2).map(row=>row.id));
+ const tabs=desk.locator('.desk-tabs'),colors=desk.locator('.desk-colors');
+ for(const [index,spec,price] of [[2,'合成规格甲',3.5],[3,'合成规格乙',4]]){
+  const color='01（第'+index+'页）';
+  if(index===3)await button(colors,color).click();
+  await active(model,color);
+  await desk.getByRole('region',{name:'原表报价'}).getByText('synthetic-duplicate.xlsx · 第 '+index+' 个页签',{exact:true}).waitFor();
+  await button(tabs,'BOM 材料').click();
+  const table=desk.locator('.desk-inquiry-table');
+  assert.equal(await field(table,'规格，第 1 行').inputValue(),spec);
+  assert.equal(Number(await field(table,'未税单价，第 1 行').inputValue()),price);
+  await button(tabs,'核价总览').click();
+ }
+ assert.equal(await button(colors,'02').count(),0);
+ console.log('PASS 同名页默认提示冲突，按页码重新预览、撤销和换表后再确认，分别回读规格和原价，保留未选页');
 }

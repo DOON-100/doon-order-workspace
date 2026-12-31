@@ -1,6 +1,27 @@
 import * as XLSX from 'xlsx';
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 
+export function compactLegacyPage({name='col.15-07',cells,...page}={}){
+ const formula=(f,v)=>({t:'n',f,v});
+ return {name,...page,cells:{
+  B37:null,H37:null,B38:null,G38:null,H50:null,C53:null,H53:null,H54:null,H55:null,H56:null,H57:null,
+  H58:null,H59:null,H60:null,H61:null,B62:null,H62:null,I66:null,I67:null,B73:null,C73:null,D73:null,E73:null,
+  B22:'材料小计',H22:formula('SUM(H7:H21)',7),
+  B23:'损耗',G23:0.1,H23:formula('ROUND(H22*G23,2)',0.7),
+  B24:'材料合计',H24:formula('H22+H23',7.7),
+  B25:'(2)外发加工费用',C27:'电镀',H27:1,C28:'外发费用',H28:0.2,
+  B35:'外发加工费用小计',H35:formula('SUM(H27:H34)',1.2),
+  B36:'(3)人工及间接费用',C38:'直接人工',H38:2.5,
+  C39:'间接人工',H39:0.1,C40:'房租',H40:0.1,C41:'水费',H41:0.1,
+  C42:'电费',H42:0.1,C43:'耗材',H43:0.1,C44:'折旧',H44:0.1,H45:0,
+  B46:'人工及间接费用小计',H46:formula('SUM(H38:H45)',3.1),
+  B47:'成本合计(元/副)',H47:formula('H24+H35+H46',12),
+  I51:15.6,H52:'420副订单数量对应最低美金报价',I52:formula('I51/6.5',2.4),
+  B58:'工厂价格',C58:formula('I52',2.4),D58:formula('C58*6.5',15.6),E58:formula('D58*420',6552),
+  ...cells
+ }};
+}
+
 export function legacyWorkbook({customerCode='SYN-SRC-A',model='SYN-OLD',pages=[{name:'col.15-07'}]}={}){
  const book=XLSX.utils.book_new();
  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['报价统计表']]),'总表');

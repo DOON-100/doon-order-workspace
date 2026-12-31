@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
+import {compactLegacyPage,legacyWorkbook,withLegacyPicture} from './ie-legacy-workbook-fixture.mjs';
 import {sourceFixture} from './ie-quote-source-fixture.mjs';
 
 export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert,rawUpdate,files,engineer,other,customer}){
@@ -185,4 +185,91 @@ export async function testLegacyImport({call,ok,scoped,pass,rawRecords,rawInsert
  assert.deepEqual(rawRecords(),beforeRead);
  assert.equal(files.size,fileCount+2);
  pass('旧表导入与手工报价同享本客户四类基础清单，关联错客户、错原件或错页时不继承，读取不改报价');
+
+ const model='SYN-LEGACY-MIXED',fullPage={name:'col.01'};
+ const compact=compactLegacyPage({name:'col.03',cells:{
+  G7:1.7475,H7:{t:'n',f:'F7*G7*2',v:6.99},
+  B8:2,C8:'SYN-CENT',D8:'合成按分计价配件',F8:1,G8:0.0075,H8:{t:'n',f:'ROUND(F8*G8,2)',v:0.01},
+  B21:3,C21:'SYN-ZERO',D21:'合成零价配件',F21:1,G21:0,H21:0,
+  C29:'合成外发费',H29:0.8,H35:{t:'n',f:'SUM(H27:H34)',v:2},
+  H47:{t:'n',f:'H24+H35+H46',v:12.8}
+ }});
+ const mixedPages=hidden=>legacyWorkbook({model,pages:[fullPage,hidden,compact]});
+ const hidden=compactLegacyPage({name:'col.02',hidden:true});
+ const mixedBytes=mixedPages(hidden),beforeMixed=rawRecords(),priorFiles=files.size;
+ const hiddenOther=mixedPages({...hidden,customerCode:'SYN-SRC-B'});
+ assert.equal((await scoped(previewOnly,upload(hiddenOther))).status,400);
+ const damaged=legacyWorkbook({model,pages:[fullPage,compactLegacyPage({name:'col.03',cells:{G6:'单价（含税）'}})]});
+ assert.equal((await scoped(action,upload(damaged))).status,400);
+ const wrongTotal=legacyWorkbook({model,pages:[compactLegacyPage({cells:{H47:{t:'n',f:'H24+H35+H46',v:99}}})]});
+ const mismatch=(await read(previewOnly,upload(wrongTotal))).rows[0];
+ assert.equal(mismatch.cost,99);
+ assert(mismatch.warnings.some(text=>text.includes('H47')));
+ const checked=await read(previewOnly,upload(mixedBytes));
+ assert.equal(checked.sheetCount,4);
+ assert.deepEqual(checked.rows.map(r=>[r.sheetIndex,r.color,r.materials,r.cost,r.cny,r.usd,r.status]),[
+  [2,'01',1,12,15.6,2.4,'ready'],[4,'03',3,12.8,15.6,2.4,'ready']
+ ]);
+ assert.equal((await scoped(action,upload(mixedBytes,checked.previewKey,[2,3,4]))).status,400);
+ assert.deepEqual(rawRecords(),beforeMixed);
+ assert.equal(files.size,priorFiles);
+ const [longRow,shortRow]=checked.rows;
+ assert(!shortRow.warnings.some(text=>text.includes('不一致')||text.includes('不符')));
+ const applyCompact=()=>read(action,upload(mixedBytes,checked.previewKey,[4]));
+ assert.deepEqual((await applyCompact()).insertedIds,[shortRow.id]);
+ const afterMixed=rawRecords();
+ assert(!afterMixed.some(row=>row.id===longRow.id));
+ assert.deepEqual((await applyCompact()).insertedIds,[]);
+ assert.deepEqual(rawRecords(),afterMixed);
+ assert.equal(files.size,priorFiles+1);
+ const shortUrl=list+'?id='+shortRow.id,opened=await read(shortUrl);
+ const {source}=opened;
+ assert.deepEqual([source.model,source.color,source.sheetIndex,source.quantity,source.fx,source.lossPercent],
+  [model,'03',4,420,6.5,10]);
+ assert.deepEqual(source.materials.map(row=>[row.materialCode,row.usage,row.basePrice,row.coefficient]),[
+  ['SYN-1',2,1.7475,2],['SYN-CENT',1,0.0075,1],['SYN-ZERO',1,0,1]
+ ]);
+ assert.deepEqual([source.labor,source.fixed,source.outsourcing,source.rack,source.rackIncluded],[2.5,0.6,1,0,true]);
+ assert.deepEqual(source.original,{material:7,loss:0.7,plating:1,cost:12.8,cny:15.6,usd:2.4});
+ assert.equal(opened.draft.version,1);
+ assert.deepEqual(opened.trial.materialAmounts,[6.99,0.01,0]);
+ const {material,loss,plating,cost}=opened.trial.amounts;
+ assert.deepEqual([material,loss,plating,cost],[7,0.7,1,12.8]);
+ assert.deepEqual(new Uint8Array(await (await scoped(shortUrl+'&legacy=1')).arrayBuffer()),mixedBytes);
+ assert.deepEqual((await read(previewOnly,upload(mixedBytes))).rows.map(r=>r.status),['ready','existing']);
+ pass('长短版混合报价保留页码，拒绝隐藏跨客户页和含税明细，提示成本差异，回读系数、按分取价、末行零价、费用及整本原件');
+
+ const variants=legacyWorkbook({model:'SYN-VARIANTS',pages:[
+  compactLegacyPage({name:'A'}),compactLegacyPage({name:'A ',cells:{E7:'另一种规格'}})
+ ]});
+ function split(file,key,indexes){
+  const form=upload(file,key,indexes);
+  form.set('splitDuplicates','1');
+  return form;
+ }
+ const blocked=await read(previewOnly,upload(variants));
+ assert.ok(blocked.rows.every(row=>row.status==='conflict'&&row.distinguishable));
+ assert.ok((await read(previewOnly,split(repeated))).rows.every(row=>row.status==='conflict'&&!row.distinguishable));
+ const previewSplit=await read(previewOnly,split(variants));
+ assert.deepEqual(previewSplit.rows.map(r=>[r.color,r.status]),[['A（第2页）','ready'],['A（第3页）','ready']]);
+ const keep=rawRecords();
+ assert.equal((await scoped(action,split(variants,blocked.previewKey,[2]))).status,409);
+ assert.equal((await scoped(action,upload(variants,previewSplit.previewKey,[2]))).status,409);
+ const unsupported=split(variants);
+ unsupported.set('splitDuplicates','yes');
+ assert.equal((await scoped(action,unsupported)).status,400);
+ assert.deepEqual(rawRecords(),keep);
+ const saveVariants=()=>read(action,split(variants,previewSplit.previewKey,[2,3]));
+ const savedVariants=await saveVariants();
+ assert.equal(savedVariants.insertedIds.length,2);
+ assert.deepEqual((await saveVariants()).insertedIds,[]);
+ const savedRows=rawRecords().filter(r=>savedVariants.insertedIds.includes(r.id));
+ assert.deepEqual(savedRows.map(r=>r.color),['A','A']);
+ for(const row of previewSplit.rows){
+  const detail=await read(list+'?id='+row.id);
+  assert.equal(detail.source.color,row.color);
+  assert.equal(detail.draft.version,1);
+ }
+ assert.ok((await read(previewOnly,upload(variants))).rows.every(row=>row.status==='existing'));
+ pass('同名不同规格需按页码重新预览确认，原始配色不变，重复表、篡改选项和重放均不产生重复报价');
 }

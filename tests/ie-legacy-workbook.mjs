@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 import {strFromU8,strToU8,zipSync} from 'fflate';
-import {legacyWorkbook} from './helpers/ie-legacy-workbook-fixture.mjs';
+import {compactLegacyPage,legacyWorkbook} from './helpers/ie-legacy-workbook-fixture.mjs';
 
 const outfile='test-output/ie-legacy-workbook/entry.mjs';
 const bundle=await build({entryPoints:['lib/ie-legacy-workbook.ts'],outfile,bundle:true,platform:'node',
@@ -49,6 +49,51 @@ const inconsistent=one({H7:formula('F7*G7',99),H37:99,E72:formula('D72*200',0),E
 assert.equal(inconsistent.source.quantity,null);
 assert.equal(inconsistent.source.original.material,99);
 assert.ok(inconsistent.warnings.some(w=>w.includes('H7')));
+
+const compact=cells=>parse(legacyWorkbook({pages:[compactLegacyPage({cells})]})).rows[0];
+const mixed=compact({
+ F7:1,G7:1.21,H7:formula('$G$7*1.2',1.452),
+ D8:'合成配件',F8:1.5,G8:0.25,H8:formula('ROUND(F8*G8,2)',0.38),
+ H22:formula('SUM(H7:H21)',1.832),H23:formula('ROUND(H22*G23,2)',0.18),H24:2.012,H47:6.312,
+ I52:formula('I51/6',2.4),D58:formula('6.5*$C$58',15.6)
+});
+assert.deepEqual(mixed.source.materials.map(m=>[m.id,m.usage,m.basePrice,m.coefficient,m.roundToCents]),
+ [['m7',1,1.21,1.2,undefined],['m8',1.5,0.25,1,true]]);
+assert.deepEqual(mixed.source.original,{material:1.832,loss:0.18,plating:1,cost:6.312,cny:15.6,usd:2.4});
+assert.deepEqual([mixed.source.precision,mixed.source.quantity,mixed.source.fx,mixed.source.fixed,mixed.source.rackIncluded],[6,420,6.5,0.6,true]);
+assert.ok(mixed.warnings.some(w=>w.includes('两种汇率')));
+assert.ok(!mixed.warnings.some(w=>w.includes('不一致')||w.includes('不符')));
+assert.equal(compact({H7:formula('2*G7',7)}).source.materials[0].coefficient,1);
+assert.equal(compact({H7:formula('F7*1.5*G7',10.5)}).source.materials[0].coefficient,1.5);
+const unknown=compact({H7:formula('G7*3',10.5)});
+assert.equal(unknown.source.materials[0].coefficient,null);
+assert.ok(unknown.warnings.some(w=>w.includes('系数已留空')));
+const changed=compact({H22:9,H47:99,H52:'10副订单数量',C58:null});
+assert.equal(changed.source.quantity,null);
+assert.equal(changed.source.original.usd,null);
+for(const ref of ['H22','H47','E58'])assert.ok(changed.warnings.some(w=>w.includes(ref)));
+assert.throws(()=>compact({B60:'工厂价格'}),/多个.*工厂价格/);
+assert.throws(()=>compact({B47:null}),/未找到.*成本合计/);
+assert.throws(()=>compact({B35:'税费'}),/B35/);
+assert.throws(()=>compact({C38:null}),/直接人工/);
+assert.throws(()=>compact({B47:null,B36:'成本合计（元\/副）'}),/先后位置/);
+// 插入材料行后，所有费用和分析区段随小计下移，不能按原页码或行号选模板。
+const shifted=compactLegacyPage();
+const moved={};
+for(const [address,value] of Object.entries(shifted.cells)){
+ if(value==null||Number(address.slice(1))<22)continue;
+ moved[address]=null;
+}
+for(const [address,value] of Object.entries(shifted.cells)){
+ if(value==null||Number(address.slice(1))<22)continue;
+ const next=address[0]+(Number(address.slice(1))+2);
+ moved[next]=value.f?formula(value.f.replace(/([A-Z])(\d+)/g,(_,c,r)=>c+(Number(r)+2)),value.v):value;
+}
+const displaced=compact({...moved,H24:formula('SUM(H7:H23)',7),D23:'合成末行',F23:2,G23:0,H23:0});
+assert.deepEqual(displaced.source.original,compact({}).source.original);
+assert.equal(displaced.source.materials.at(-1).id,'m23');
+assert.equal(displaced.source.quantity,420);
+assert.equal(displaced.source.fx,6.5);
 
 assert.throws(()=>one({C3:null}),/C3/);
 assert.throws(()=>parse(legacyWorkbook({pages:[{name:'col.1'},{name:'col.2',customerCode:'SYN-OTHER',hidden:true}]})),/同一客户/);

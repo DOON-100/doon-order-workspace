@@ -304,8 +304,8 @@
 | `doon engineering ie-quotes desk-list [--team <id>] [--search <text>] [--limit <number>] [--offset <number>]` | 按授权工作组查询报价台账的款色、来源编号及草稿版本 | business-read-and-session-last-seen |
 | `doon engineering ie-quotes desk-show <id> [--team <id>]` | 按来源编号查看报价工作台当前款色和核价明细 | business-read-and-session-last-seen |
 | `doon engineering ie-quotes desk-review <id> [--team <id>]` | 只读查看当前款色的报价审批和待核事项 | business-read-and-session-last-seen |
-| `doon engineering ie-quotes legacy-preview --file <file.xlsx> [--team <id>]` | 管理员预览旧报价明细页、客户匹配和重复款色 | business-read-and-session-last-seen |
-| `doon engineering ie-quotes legacy-apply --file <file.xlsx> --preview-key <key> --sheets <indexes> --confirm [--team <id>]` | 管理员确认按页导入旧报价为核价草稿并回读 | business-write |
+| `doon engineering ie-quotes legacy-preview --file <file.xlsx> [--split-duplicates] [--team <id>]` | 管理员预览旧报价明细页、客户匹配和重复款色 | business-read-and-session-last-seen |
+| `doon engineering ie-quotes legacy-apply --file <file.xlsx> --preview-key <key> --sheets <indexes> --confirm [--split-duplicates] [--team <id>]` | 管理员确认按页导入旧报价为核价草稿并回读 | business-write |
 | `doon engineering ie-quotes legacy-download <id> --output <file.xlsx> [--team <id>]` | 管理员核验并下载整本旧报价原件 | local-file-and-session-last-seen |
 | `doon engineering ie-quotes handoffs [id] [--quote <id>]` | 查询工程交接目录或详情 | business-read-and-session-last-seen |
 | `doon engineering ie-quotes handoff --action push|accept --input <file> --version <number>` | 下推工程报价或本人接收并回读 | business-write |

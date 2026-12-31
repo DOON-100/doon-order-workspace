@@ -229,9 +229,11 @@ export async function main(argv = process.argv.slice(2), service?: FoundationSer
       deskCommand('desk-review <id>','只读查看当前款色的报价审批')
         .action(async(id,options)=>result('engineering ie-quotes desk-review',await foundation().quoteDesk().review(id,options)));
       deskCommand('legacy-preview','管理员预览旧报价明细及冲突').requiredOption('--file <file.xlsx>','旧版报价表，最大 12 MB')
+        .option('--split-duplicates','按原页码区分明细不同的同名配色，原件不变')
         .action(async options=>result('engineering ie-quotes legacy-preview',await foundation().quoteLegacyImport().preview(options)));
       deskCommand('legacy-apply','管理员确认导入已预览的报价页').requiredOption('--file <file.xlsx>','与预览一致的旧报价表')
         .requiredOption('--preview-key <key>','本次预览返回的 previewKey').requiredOption('--sheets <indexes>','原表页签序号，从 1 开始，多个用英文逗号分隔')
+        .option('--split-duplicates','按原页码区分同名配色，此选项须与预览一致')
         .requiredOption('--confirm','确认新建所选款色的核价草稿')
         .action(async options=>result('engineering ie-quotes legacy-apply',await foundation().quoteLegacyImport().import(options)));
       deskCommand('legacy-download <id>','管理员下载整本旧报价原件').requiredOption('--output <file.xlsx>','新输出文件，已有文件拒绝覆盖')

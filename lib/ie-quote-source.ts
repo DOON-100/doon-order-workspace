@@ -5,6 +5,7 @@ import type {BomRouting} from './ie-production-bom';
 import type {DeskBom} from './ie-desk-materials';
 
 export type IeSourceMaterial = {
+ roundToCents?:true;
  id:string;materialCode?:string;name:string;specification:string;usage:number|null;basePrice:number|null;coefficient:number|null;
  unit:string;candidateUnit:string;alternateUnit:string;unitStatus:'confirmed'|'candidate'|'conflict'|'unknown';
 };

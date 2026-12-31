@@ -56,10 +56,11 @@ export function LegacyOriginal({detail}:{detail:IeSourceDetail}){
 type Props={
  close:()=>void;changed:boolean;setSaving:(value:boolean)=>void;open:(id:string,count:number)=>void;
 };
+type LegacyPreview=IeLegacyImportResult&{splitDuplicates:boolean};
 
 export function LegacyImportDialog({close,changed,setSaving,open}:Props){
  const [file,setFile]=useState<File>();
- const [preview,setPreview]=useState<IeLegacyImportResult>();
+ const [preview,setPreview]=useState<LegacyPreview>();
  const [selected,select]=useState<number[]>([]);
  const [phase,setPhase]=useState<'preview'|'commit'>();
  const [error,setError]=useState('');
@@ -68,17 +69,20 @@ export function LegacyImportDialog({close,changed,setSaving,open}:Props){
  const team=getBusinessTeamScope();
  useEffect(()=>()=>running.current?.abort(),[team]);
  const ready=preview?.rows.filter(r=>r.status==='ready').map(r=>r.sheetIndex)??[];
+ const duplicate=preview?.rows.find(r=>r.distinguishable&&r.status==='conflict');
  const commonWarnings=preview?.rows[0]?.warnings.filter(w=>preview.rows.every(r=>r.warnings.includes(w)))??[];
  const commit=phase==='commit';
- async function upload(next:File,confirm?:IeLegacyImportResult){
+ async function upload(next:File,splitDuplicates=false,confirm?:LegacyPreview){
   if(changed||running.current||getBusinessTeamScope()!==team)return;
   setError('');
+  const skipped=next===file?ready.filter(index=>!selected.includes(index)):[];
   if(!confirm){setFile(next);setPreview(undefined);select([]);}
   if(!/\.xlsx$/i.test(next.name)||!next.size||next.size>ieLegacyMaxBytes){
    setError('请选择一份非空且不超过 12 MB 的 .xlsx 旧报价表。');return;
   }
   const data=new FormData();
   data.set('file',next);
+  if(splitDuplicates)data.set('splitDuplicates','1');
   if(confirm){
    data.set('previewKey',confirm.previewKey);
    data.set('sheetIndexes',JSON.stringify(selected));
@@ -100,7 +104,8 @@ export function LegacyImportDialog({close,changed,setSaving,open}:Props){
     open(ids[0],ids.length);
    }else{
     if(!result.preview)throw new Error('没有取得预览，请重试。');
-    setPreview(result);select(result.rows.filter(r=>r.status==='ready').map(r=>r.sheetIndex));
+    setPreview({...result,splitDuplicates});
+    select(result.rows.filter(r=>r.status==='ready'&&!skipped.includes(r.sheetIndex)).map(r=>r.sheetIndex));
    }
   }catch(e){
    if(!current())return;
@@ -115,11 +120,11 @@ export function LegacyImportDialog({close,changed,setSaving,open}:Props){
   const index=r.sheetIndex,checked=selected.includes(index);
   const status=statusText[r.status],customer=[r.customerCode,r.customerName].filter(Boolean).join(' · ');
   const warnings=r.warnings.filter(w=>!commonWarnings.includes(w)).join(' ');
-  const values=[r.sheet,customer,r.model,r.color,r.materials,r.cost,r.cny,r.usd,r.artwork?'有':'无',status,warnings];
+  const values=[index,r.sheet,customer,r.model,r.color,r.materials,r.cost,r.cny,r.usd,r.artwork?'有':'无',status,warnings];
   return {key:String(index),values,cells:[
    <input type="checkbox" aria-label={'导入第 '+index+' 页'} checked={checked} disabled={r.status!=='ready'}
     onChange={()=>select(checked?selected.filter(n=>n!==index):[...selected,index])}/>,
-   r.sheet,customer,r.model,r.color,r.materials,amount(r.cost),amount(r.cny),amount(r.usd),r.artwork?'有':'无',
+   '第 '+index+' 页',r.sheet,customer,r.model,r.color,r.materials,amount(r.cost),amount(r.cny),amount(r.usd),r.artwork?'有':'无',
    r.status==='existing'?<button className="small" onClick={()=>open(r.id,0)}>打开已有报价</button>:status,warnings||'—'
   ]};
  }
@@ -141,13 +146,22 @@ export function LegacyImportDialog({close,changed,setSaving,open}:Props){
      {phase==='preview'&&<p role="status">正在识别明细页并核对已有报价…</p>}
      {error&&<p role="alert" className="desk-error">{error}</p>}
      {preview&&<>
+      {file&&(duplicate||preview.splitDuplicates)&&<div className="btnrow">
+       <button type="button" onClick={()=>void upload(file,!preview.splitDuplicates)}>
+        {preview.splitDuplicates?'取消按页码区分':'按页码区分同名页'}
+       </button>
+       <span className="hint">{preview.splitDuplicates?
+        '同名页已按原页码分别预览。请核对工作台配色，再勾选要导入的明细。':
+        '同名页的报价明细不同。区分后，工作台配色会标注页码，如“'+duplicate?.color+'（第'+duplicate?.sheetIndex+'页）”。'
+       }原件和页签名不变。</span>
+      </div>}
       <div className="wrap">
        <b role="status">共 {preview.sheetCount} 页，识别 {preview.rows.length} 张报价明细，已选 {selected.length} 张</b>
        <label className="row"><input type="checkbox" disabled={!ready.length} checked={!!ready.length&&ready.length===selected.length}
         onChange={e=>select(e.target.checked?ready:[])}/>全选可导入的明细</label>
       </div>
       <IeSrmTable label="旧报价导入预览" records={preview.rows} actions={[0]} row={row}
-       headings={['选择','页签','客户','款号','配色','物料行','原成本（元）','原人民币价','原美元价','彩图','状态','核对提示']}/>
+       headings={['选择','页码','页签','客户','款号','配色','物料行','原成本（元）','原人民币价','原美元价','彩图','状态','核对提示']}/>
       <div className="hint">
        {commonWarnings.map(w=><p key={w}>{w}</p>)}
        <p>导入后按工作台规则试算。整本原件将留存，包括未勾选的页签，仅报价配置管理员可下载。</p>
@@ -157,7 +171,7 @@ export function LegacyImportDialog({close,changed,setSaving,open}:Props){
    <div className="btnrow">
     <button onClick={close} disabled={commit}>取消</button>
     {preview&&file&&!changed&&<button className="primary" disabled={!!phase||!selected.length}
-     onClick={()=>void upload(file,preview)}>{commit?'正在导入…':'确认导入 '+selected.length+' 份报价'}</button>}
+     onClick={()=>void upload(file,preview.splitDuplicates,preview)}>{commit?'正在导入…':'确认导入 '+selected.length+' 份报价'}</button>}
    </div>
   </DialogContent>
  </Dialog>;

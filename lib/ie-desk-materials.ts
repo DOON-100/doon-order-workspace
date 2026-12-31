@@ -8,6 +8,7 @@ const amount=z.number().nonnegative().max(1e9).refine(hasIeCostPrecision).nullab
 // 只在新增行时写入。旧快照无此字段，仍按原来的一次整单损耗计费。
 export const defaultBomLineLoss=10;
 const material=z.object({
+ roundToCents:z.literal(true).optional(),
  id:text.min(1).max(120),materialCode:text.max(240).optional(),name:text.min(1),specification:text,
  usage:amount,basePrice:amount,coefficient:amount,lossPercent:amount.optional(),unit,candidateUnit:unit,alternateUnit:unit,
  unitStatus:z.enum(['confirmed','candidate','conflict','unknown']),

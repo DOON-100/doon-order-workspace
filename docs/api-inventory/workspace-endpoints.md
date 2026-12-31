@@ -2,7 +2,7 @@
 
 由 `node scripts/audit-api-inventory.mjs` 静态生成，请勿手改。原生认证、更新和调度接口见[部门分组清单](department-tools.md)。
 
-按 HTTP 方法 + action 去重，共 **649 项**，其中 GET 237、POST 412。所有 action 的路径前缀为 `/api/workspace/`。
+按 HTTP 方法 + action 去重，共 **651 项**，其中 GET 238、POST 413。所有 action 的路径前缀为 `/api/workspace/`。
 
 “动作索引”仅帮助检索，不是 CRUD 授权声明；保存可能仅更新或兼有新增，取消/退回/退货不是物理删除。GET 不自动证明零副作用。权限说明为模块入口摘要，完整判定仍需沿处理器及其调用的规则函数核对。页面引用仅证明存在字符串引用，不证明请求方法、页面可见性或执行成功。
 
@@ -10,7 +10,7 @@
 
 | 模块 | GET | POST | 总计 |
 | --- | ---: | ---: | ---: |
-| [订单总表、导入、附件与成员](#module-1) | 16 | 25 | 41 |
+| [订单总表、导入、附件与成员](#module-1) | 17 | 26 | 43 |
 | [订单工序、外发收货与原表](#module-2) | 3 | 8 | 11 |
 | [客户主档、工厂订单与金蝶模板](#module-3) | 8 | 9 | 17 |
 | [销售颜色字段库](#module-4) | 1 | 1 | 2 |
@@ -132,11 +132,13 @@
 | GET | `file` | 读取/文件/导出 | [workspaceGet:359](../../app/api/workspace/%5Baction%5D/route.ts#L359) | [app/ar-field-catalog-panel.tsx:16](../../app/ar-field-catalog-panel.tsx#L16) |
 | GET | `ie-production-bom` | 查询/历史/能力 | [GET:398](../../app/api/workspace/%5Baction%5D/route.ts#L398) | [app/ie-desk-production.tsx:100](../../app/ie-desk-production.tsx#L100) |
 | POST | `ie-production-bom-save` | 保存（具体新增/修改见实现） | [POST:508](../../app/api/workspace/%5Baction%5D/route.ts#L508) | [app/business-team-client.ts:27](../../app/business-team-client.ts#L27) |
+| GET | `ie-quote-legacy-download` | 查询/历史/能力 | [GET:402](../../app/api/workspace/%5Baction%5D/route.ts#L402) | 未找到精确静态引用；不能据此认定未使用 |
 | GET | `ie-quote-library` | 查询/历史/能力 | [GET:394](../../app/api/workspace/%5Baction%5D/route.ts#L394) | [app/ie-desk-dialog.tsx:169](../../app/ie-desk-dialog.tsx#L169) |
 | POST | `ie-quote-preview` | 解析/预览/导入（不能假定无副作用） | [POST:523](../../app/api/workspace/%5Baction%5D/route.ts#L523) | [app/use-ie-quote-preview.ts:24](../../app/use-ie-quote-preview.ts#L24) |
 | POST | `ie-quote-price-import` | 解析/预览/导入（不能假定无副作用） | [POST:492](../../app/api/workspace/%5Baction%5D/route.ts#L492) | [app/business-team-client.ts:27](../../app/business-team-client.ts#L27) |
 | POST | `ie-quote-price-lookup` | 专用业务动作 | [POST:492](../../app/api/workspace/%5Baction%5D/route.ts#L492) | [app/ie-supplier-price-picker.tsx:66](../../app/ie-supplier-price-picker.tsx#L66) |
 | POST | `ie-quote-source-import` | 解析/预览/导入（不能假定无副作用） | [POST:503](../../app/api/workspace/%5Baction%5D/route.ts#L503) | [app/business-team-client.ts:27](../../app/business-team-client.ts#L27) |
+| POST | `ie-quote-source-import-preview` | 解析/预览/导入（不能假定无副作用） | [POST:503](../../app/api/workspace/%5Baction%5D/route.ts#L503) | 未找到精确静态引用；不能据此认定未使用 |
 | POST | `ie-quote-source-preview` | 解析/预览/导入（不能假定无副作用） | [POST:518](../../app/api/workspace/%5Baction%5D/route.ts#L518) | [app/ie-quote-source-panel.tsx:181](../../app/ie-quote-source-panel.tsx#L181) |
 | POST | `ie-quote-source-save` | 保存（具体新增/修改见实现） | [POST:513](../../app/api/workspace/%5Baction%5D/route.ts#L513) | [app/business-team-client.ts:27](../../app/business-team-client.ts#L27) |
 | GET | `ie-quote-sources` | 查询/历史/能力 | [GET:402](../../app/api/workspace/%5Baction%5D/route.ts#L402) | [app/ie-desk-dialog.tsx:67](../../app/ie-desk-dialog.tsx#L67) |
@@ -1544,8 +1546,8 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `ie-process-settings` | 查询/历史/能力 | [ieProcessSettings:145](../../lib/ie-source-process-api.ts#L145) | [app/ie-desk-labor-templates.tsx:50](../../app/ie-desk-labor-templates.tsx#L50) |
-| POST | `ie-process-settings-save` | 保存（具体新增/修改见实现） | [saveIeProcessSettings:155](../../lib/ie-source-process-api.ts#L155) | [app/business-team-client.ts:28](../../app/business-team-client.ts#L28) |
+| GET | `ie-process-settings` | 查询/历史/能力 | [ieProcessSettings:147](../../lib/ie-source-process-api.ts#L147) | [app/ie-desk-labor-templates.tsx:50](../../app/ie-desk-labor-templates.tsx#L50) |
+| POST | `ie-process-settings-save` | 保存（具体新增/修改见实现） | [saveIeProcessSettings:157](../../lib/ie-source-process-api.ts#L157) | [app/business-team-client.ts:28](../../app/business-team-client.ts#L28) |
 
 <a id="module-91"></a>
 
@@ -1565,8 +1567,8 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| POST | `ie-desk-manage` | 专用业务动作 | [manageIeDesk:303](../../lib/ie-desk-management-api.ts#L303) | [app/business-team-client.ts:28](../../app/business-team-client.ts#L28) |
-| GET | `ie-desk-package` | 查询/历史/能力 | [exportIeDesk:224](../../lib/ie-desk-management-api.ts#L224) | [app/ie-desk-dialog.tsx:235](../../app/ie-desk-dialog.tsx#L235) |
+| POST | `ie-desk-manage` | 专用业务动作 | [manageIeDesk:311](../../lib/ie-desk-management-api.ts#L311) | [app/business-team-client.ts:28](../../app/business-team-client.ts#L28) |
+| GET | `ie-desk-package` | 查询/历史/能力 | [exportIeDesk:232](../../lib/ie-desk-management-api.ts#L232) | [app/ie-desk-dialog.tsx:235](../../app/ie-desk-dialog.tsx#L235) |
 
 <a id="module-93"></a>
 
@@ -1610,15 +1612,15 @@
 
 | 方法 | action | 动作索引 | 处理器证据 | 页面引用示例 |
 | --- | --- | --- | --- | --- |
-| GET | `ie-srm-data` | 查询/历史/能力 | [srmGet:25](../../lib/srm-api.ts#L25) | [app/ie-srm-dialog.tsx:19](../../app/ie-srm-dialog.tsx#L19) |
-| POST | `ie-srm-draft` | 专用业务动作 | [srmPost:35](../../lib/srm-api.ts#L35) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
-| GET | `ie-srm-file` | 读取/文件/导出 | [srmGet:25](../../lib/srm-api.ts#L25) | [app/ie-srm-dialog.tsx:54](../../app/ie-srm-dialog.tsx#L54) |
-| POST | `ie-srm-publish` | 专用业务动作 | [srmPost:35](../../lib/srm-api.ts#L35) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
-| POST | `ie-srm-upload` | 新增/登记/上传 | [srmPost:35](../../lib/srm-api.ts#L35) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
-| GET | `srm-data` | 查询/历史/能力 | [srmGet:25](../../lib/srm-api.ts#L25) | [app/srm-workspace.tsx:45](../../app/srm-workspace.tsx#L45) |
-| GET | `srm-file` | 读取/文件/导出 | [srmGet:25](../../lib/srm-api.ts#L25) | [app/srm-quote.tsx:200](../../app/srm-quote.tsx#L200) |
-| POST | `srm-save` | 保存（具体新增/修改见实现） | [srmPost:35](../../lib/srm-api.ts#L35) | [app/srm-quote.tsx:21](../../app/srm-quote.tsx#L21) |
-| POST | `srm-submit` | 专用业务动作 | [srmPost:35](../../lib/srm-api.ts#L35) | [app/srm-quote.tsx:21](../../app/srm-quote.tsx#L21) |
+| GET | `ie-srm-data` | 查询/历史/能力 | [srmGet:26](../../lib/srm-api.ts#L26) | [app/ie-srm-dialog.tsx:19](../../app/ie-srm-dialog.tsx#L19) |
+| POST | `ie-srm-draft` | 专用业务动作 | [srmPost:36](../../lib/srm-api.ts#L36) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
+| GET | `ie-srm-file` | 读取/文件/导出 | [srmGet:26](../../lib/srm-api.ts#L26) | [app/ie-srm-dialog.tsx:54](../../app/ie-srm-dialog.tsx#L54) |
+| POST | `ie-srm-publish` | 专用业务动作 | [srmPost:36](../../lib/srm-api.ts#L36) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
+| POST | `ie-srm-upload` | 新增/登记/上传 | [srmPost:36](../../lib/srm-api.ts#L36) | [app/business-team-client.ts:29](../../app/business-team-client.ts#L29) |
+| GET | `srm-data` | 查询/历史/能力 | [srmGet:26](../../lib/srm-api.ts#L26) | [app/srm-workspace.tsx:45](../../app/srm-workspace.tsx#L45) |
+| GET | `srm-file` | 读取/文件/导出 | [srmGet:26](../../lib/srm-api.ts#L26) | [app/srm-quote.tsx:203](../../app/srm-quote.tsx#L203) |
+| POST | `srm-save` | 保存（具体新增/修改见实现） | [srmPost:36](../../lib/srm-api.ts#L36) | [app/srm-quote.tsx:21](../../app/srm-quote.tsx#L21) |
+| POST | `srm-submit` | 专用业务动作 | [srmPost:36](../../lib/srm-api.ts#L36) | [app/srm-quote.tsx:21](../../app/srm-quote.tsx#L21) |
 
 ## 静态核对
 

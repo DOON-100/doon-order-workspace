@@ -26,6 +26,7 @@ const price=z.object({
  currency:z.enum(['CNY','USD']),unitPrice:z.number().finite().nonnegative().max(1e9).refine(hasIeCostPrecision)
 });
 const material=z.object({
+ roundToCents:z.literal(true).optional(),
  id,materialCode:z.string().trim().max(240).optional(),name,specification:text,usage:amount,basePrice:amount,coefficient:amount,
  unit,candidateUnit:unit,alternateUnit:unit,unitStatus:z.enum(['confirmed','candidate','conflict','unknown'])
 }).refine(row=>{
@@ -80,7 +81,7 @@ function materialBreakdown(source:IeQuoteSource,input:IeSourceInput,lossPercent:
   const {usage,basePrice,coefficient}=edit?{...row,...edit}:row;
   const quote=input.rfq?.netPrecision===10?quotes.get(row.id):undefined;
   const choice=deskLinePrice(input,row,basePrice,quote,edit);
-  return {usage,basePrice:quote?.draft??choice.price,coefficient,lossPercent:input.bom?.rows[index].lossPercent,
+  return {usage,basePrice:quote?.draft??choice.price,coefficient,roundToCents:row.roundToCents,lossPercent:input.bom?.rows[index].lossPercent,
    quotedAmount:quote&&usage!=null?rfqLineAmount(quote.net,usage):undefined,
    perPiece:active.has(row.id)||input.bom?.mode==='library',pair:input.bom?.mode==='pair'&&!quote,skip:choice.picked==='skip'};
  });

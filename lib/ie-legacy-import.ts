@@ -4,7 +4,7 @@ export type IeLegacyImportRow={
  id:string;sheetIndex:number;sheet:string;customerCode:string;customerName:string;
  model:string;color:string;materials:number;unpriced:number;
  cost:number|null;cny:number|null;usd:number|null;artwork:boolean;
- status:'ready'|'existing'|'unmatched'|'conflict';warnings:string[];
+ status:'ready'|'existing'|'unmatched'|'conflict';warnings:string[];distinguishable?:true;
 };
 
 export type IeLegacyImportResult={

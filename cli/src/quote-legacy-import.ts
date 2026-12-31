@@ -6,11 +6,11 @@ import {CliError} from './errors.js';
 import {readQuoteFile} from './quote-files.js';
 import type {StateStore} from './state.js';
 
-type UploadOptions={file:string;team?:string};
+type UploadOptions={file:string;team?:string;splitDuplicates?:boolean};
 type ImportOptions=UploadOptions&{previewKey:string;sheets:string;confirm?:boolean};
 const maxBytes=12*1024*1024;
 const keyPattern=/^[0-9a-f]{64}$/;
-const previewFields=fields('id sheetIndex sheet customerCode customerName model color materials unpriced cost cny usd artwork status warnings');
+const previewFields=fields('id sheetIndex sheet customerCode customerName model color materials unpriced cost cny usd artwork status warnings distinguishable');
 const recordFields=fields('id customerCode model color draftVersion pendingUnits');
 
 function selection(options:ImportOptions){
@@ -25,7 +25,7 @@ function selection(options:ImportOptions){
  return indexes;
 }
 
-function rowsOf(data:any,digest:string,preview:boolean){
+function rowsOf(data:any,digest:string,preview:boolean,splitDuplicates=false){
  const invalid=()=>new CliError('INVALID_RESPONSE','旧报价结果无法核对，请重新预览原表。',5,preview?{}:{outcomeUnknown:true});
  if(data?.preview!==preview||typeof data.previewKey!=='string'||!keyPattern.test(data.previewKey)||
     !Number.isInteger(data.sheetCount)||data.sheetCount<1||data.sheetCount>100||
@@ -37,6 +37,8 @@ function rowsOf(data:any,digest:string,preview:boolean){
   if(!Number.isInteger(index)||index<1||index>data.sheetCount||seen.has(index)||
      row.id!=='ie_source_'+digest+'_'+index||!['ready','existing','unmatched','conflict'].includes(row.status)||
      !['sheet','customerCode','customerName','model','color'].every(key=>typeof row[key]==='string')||
+     (row.distinguishable!==undefined&&row.distinguishable!==true)||
+     (row.distinguishable&&(splitDuplicates?!row.color.endsWith('（第'+index+'页）'):row.status==='ready'))||
      !['materials','unpriced'].every(key=>Number.isSafeInteger(row[key])&&row[key]>=0)||
      !['cost','cny','usd'].every(key=>row[key]===null||Number.isFinite(row[key]))||
      typeof row.artwork!=='boolean'||!Array.isArray(row.warnings)||row.warnings.some((s:unknown)=>typeof s!=='string'))throw invalid();
@@ -50,6 +52,8 @@ export class QuoteLegacyImportService{
 
  private async upload(options:UploadOptions){
   const team=identifier(options.team,'业务组');
+  if(options.splitDuplicates!==undefined&&typeof options.splitDuplicates!=='boolean')
+   throw new CliError('INVALID_ARGUMENT','--split-duplicates 是开关，无需填写参数。',2);
   const filename=typeof options.file==='string'?basename(options.file):'';
   if(filename.length>255||!/^[^\\/:\u0000-\u001f\u007f]+\.xlsx$/i.test(filename))
    throw new CliError('INVALID_INPUT','请选择旧版 .xlsx 报价表。',2);
@@ -61,14 +65,16 @@ export class QuoteLegacyImportService{
   const digest=createHash('sha256').update(bytes).digest('hex');
   const form=new FormData();
   form.set('file',new File([Uint8Array.from(bytes)],filename,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  if(options.splitDuplicates)form.set('splitDuplicates','1');
   return {api:new ApiClient(config,this.transport,30000),session,team,scope:{teamId:team??null},form,digest};
  }
 
  async preview(options:UploadOptions){
   const {api,session,team,scope,form,digest}=await this.upload(options);
   const {data}=await api.request('/api/workspace/ie-quote-source-import-preview',session,form,{team});
-  const rows=rowsOf(data,digest,true);
-  return {scope,preview:true,previewKey:data.previewKey,sheetCount:data.sheetCount,rows};
+  const rows=rowsOf(data,digest,true,options.splitDuplicates);
+  return {scope,preview:true,previewKey:data.previewKey,sheetCount:data.sheetCount,rows,
+   ...(options.splitDuplicates?{splitDuplicates:true}:{})};
  }
 
  async import(options:ImportOptions){
@@ -77,7 +83,7 @@ export class QuoteLegacyImportService{
   form.set('previewKey',options.previewKey);
   form.set('sheetIndexes',JSON.stringify(indexes));
   const {data}=await api.request('/api/workspace/ie-quote-source-import',session,form,{team});
-  const selected=rowsOf(data,digest,false).filter(row=>indexes.includes(row.sheetIndex));
+  const selected=rowsOf(data,digest,false,options.splitDuplicates).filter(row=>indexes.includes(row.sheetIndex));
   const insertedIds:string[]=data.insertedIds;
   // 上次提交成功后原样重放，服务端只返回已存在的页，不再新增草稿。
   const replayed=insertedIds.length===0;
@@ -93,10 +99,11 @@ export class QuoteLegacyImportService{
     const matches=items.filter(item=>item.id===row.id);
     const current=matches[0];
     if(matches.length!==1||current.customerCode!==row.customerCode||!Number.isSafeInteger(current.draftVersion)||
-       current.draftVersion<1||!current.model||!current.color)throw Error();
+       current.draftVersion<1||!current.model||!current.color||
+       (!replayed&&row.distinguishable&&(current.model!==row.model||current.color!==row.color)))throw Error();
     return {sheetIndex:row.sheetIndex,...pick(current,recordFields)};
    });
-   return {scope,preview:false,insertedIds,replayed,records};
+   return {scope,preview:false,insertedIds,replayed,records,...(options.splitDuplicates?{splitDuplicates:true}:{})};
   }catch{
    throw new CliError('READBACK_FAILED','已收到导入响应，未能从报价台账核对全部草稿，请先重新预览原表。',5,{outcomeUnknown:true});
   }
