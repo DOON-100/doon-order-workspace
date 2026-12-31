@@ -18,6 +18,9 @@ export const syncLabels={
  materials:'材料、用量、损耗及供应商回价',labor:'直接人工及工序',outsourcing:'外发工序',fixed:'固定成本及挂具费',margin:'目标毛利率'
 } as const;
 export type SyncField=keyof typeof syncLabels;
+export const syncTables=['materials','plating','labor','outsourcing','fixed'] as const;
+export type SyncTable=typeof syncTables[number];
+export const deskModelKey=(value:string)=>value.trim().normalize('NFKC').toUpperCase();
 export type DeskChange=
  |({action:'create';rfq:string;model:string;colors:string[];quantity:number}&(
     {customerAccountId:string;prospectName?:never;from?:DeskRef}|{prospectName:string;customerAccountId?:never;from?:never}))
@@ -25,8 +28,10 @@ export type DeskChange=
  |{action:'archive'|'undelete';target:DeskRef}
  |{action:'restore';target:DeskRef;version:number}
  |{action:'sync';from:DeskRef;targets:DeskRef[];fields:SyncField[]}
+ |{action:'syncTable';from:DeskRef;targets:DeskRef[];table:SyncTable;rowIds:string[]}
+ |{action:'undoSync';undoId:string}
  |{action:'import';package:unknown;previewKey?:string};
-export type DeskChangeResult={ids:string[];previewKey?:string;existing?:number;added?:number};
+export type DeskChangeResult={ids:string[];previewKey?:string;existing?:number;added?:number;changed?:number;undoId?:string};
 export const deskRef=(row:Pick<IeSourceSummary,'id'|'version'|'draftVersion'>&{profileVersion?:number}):DeskRef=>({
  id:row.id,version:row.version,draftVersion:row.draftVersion??0,profileVersion:row.profileVersion??0
 });

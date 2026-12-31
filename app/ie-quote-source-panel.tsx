@@ -192,6 +192,7 @@ export function useSourceTrial(input:IeSourceInput,detail:IeSourceDetail,team:st
 
 export type SourceEditor={
  saveRfq:(next:IeSourceInput,file?:File,targets?:IeRfqTarget[])=>Promise<boolean>;
+ saveForSync:()=>Promise<IeSourceDetail|undefined>;
  input:IeSourceInput;trial?:IeSourceTrial;patch:(fields:Partial<IeSourceInput>)=>void;
  editing:UnitChange|null;edit:(value:UnitChange|null)=>void;
  dirty:boolean;canSave:boolean;save:()=>Promise<void>;saved:boolean;
@@ -227,7 +228,7 @@ export function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,
  const patch=(fields:Partial<IeSourceInput>)=>replace({...input,...patchProcessFees(input,fields)});
  const canSave=!!detail.basisKey&&!!trial.trial&&!editing&&!failure?.conflict&&(!draft||different||detail.needsReview===true);
  const persist=async(next:IeSourceInput,file?:File,targets?:IeRfqTarget[])=>{
-  if(!detail.basisKey||editing||failure?.conflict||saving||lock.current||getBusinessTeamScope()!==team)return false;
+  if(!detail.basisKey||editing||failure?.conflict||saving||lock.current||getBusinessTeamScope()!==team)return;
   const active=()=>alive.current&&getBusinessTeamScope()===team;
   lock.current=true;setSaving(true);setFailure(null);setSaved(false);
   try{
@@ -235,19 +236,18 @@ export function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,
    const form=file?new FormData():undefined;
    if(form&&file){form.set('payload',JSON.stringify(payload));form.set('file',file);}
    const result:IeSourceDetail=await request('ie-quote-source-save',form??payload);
-   if(!active())return false;
+   if(!active())return;
    if(result?.source?.id!==s.id||result.source.customerAccountId!==s.customerAccountId||
       result.source.version!==s.version||!result.draft?.version||result.basisKey!==detail.basisKey||
       !result.initial?.input||!result.initial.trial||!result.trial||result.input?.id!==s.id||result.input.version!==s.version)
     throw new Error('未收到完整的草稿回执，请重新读取核对。');
-   accept(result);setInput(result.input);setSaved(true);return true;
+   accept(result);setInput(result.input);setSaved(true);return result;
   }catch(cause){
-   if(!active())return false;
+   if(!active())return;
    const status=(cause as {status?:number}).status;
    const message=cause instanceof Error?cause.message:'未能确认保存结果，请重新读取核对。';
    if(status===401||status===403)reject(message);
    else setFailure({message,conflict:status===409});
-   return false;
   }finally{
    lock.current=false;
    if(active())setSaving(false);
@@ -256,7 +256,7 @@ export function SourceReview({detail,team,reject,onDirtyChange,saving,setSaving,
  const save=async()=>{if(canSave)await persist(input);};
  const restored=baseline.rfq?{...detail.initial.input,rfq:{...baseline.rfq,applied:[]}}:detail.initial.input;
  if(children)return children({
-  saveRfq:persist,
+  saveRfq:async(...args)=>!!await persist(...args),saveForSync:()=>persist(input),
   input,trial:trial.trial,patch,editing,edit:setEditing,dirty,canSave,save,saved,trialError:trial.error,
   retry:trial.retry,failure:failure?.message,reset:()=>{replace(baseline);setEditing(null);},
   restore:()=>{replace(restored);setEditing(null);}

@@ -7,7 +7,7 @@ import {Input} from '@/components/ui/input';
 import {Textarea} from '@/components/ui/textarea';
 import './styles/entry-grid.css';
 
-export type EntryGridColumn={field:string;en:string;zh:string;width:number;code?:string;required?:boolean;noFilter?:boolean};
+export type EntryGridColumn={field:string;en:string;zh:string;width:number;code?:string;required?:boolean;noFilter?:boolean;headerControl?:ReactNode};
 const keyOf=(column:EntryGridColumn)=>column.code||column.field;
 
 export function EntryGridHeader({columns}:{columns:EntryGridColumn[]}){
@@ -20,7 +20,7 @@ export function EntryGridHeader({columns}:{columns:EntryGridColumn[]}){
   <colgroup>{columns.map(column=><col key={keyOf(column)} style={{width:column.width}}/>)}</colgroup>
   <thead>
    <tr>{columns.map(column=><th key={keyOf(column)}>{column.en}</th>)}</tr>
-   <tr>{columns.map(column=><th key={keyOf(column)} {...(!hasCodes&&filter(column))}>{column.zh}{column.required&&<b> *</b>}</th>)}</tr>
+   <tr>{columns.map(column=><th key={keyOf(column)} {...(!hasCodes&&filter(column))}>{column.headerControl??column.zh}{column.required&&<b> *</b>}</th>)}</tr>
    {hasCodes&&<tr>{columns.map((column,i)=><th key={keyOf(column)} {...filter(column)}>{i===0?'编号':column.code}</th>)}</tr>}
   </thead>
  </>;

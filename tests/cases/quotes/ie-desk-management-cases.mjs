@@ -292,9 +292,74 @@ export async function testIeDeskManagement({ok,call,pass,rawRecords,rawInsert,ra
  pass('旧公式快照继续可读，重新核对后另存 v2，历史金额和公式不覆写');
 
  const policy=rows.find(row=>row.kind==='ie_quote_policy');
+ await exerciseTableSync({call,pass,rawInsert,account,customer2,read,save,engineer,outsider,send,denied,ref});
  await exerciseFlow({ok,call,pass,rawInsert,rawRecords,account,read,save,engineer,outsider,
   reviewer:identity(policy.reviewerMemberId),approver:identity(policy.finalApproverMemberId)});
  await exerciseProspects({ok,call,pass,rawInsert,rawRecords,account,customer2,engineer,outsider,send,denied,save,read,ref});
+}
+
+async function exerciseTableSync({call,pass,rawInsert,account,customer2,read,save,engineer,outsider,send,denied,ref}){
+ const model='SYN-TABLE-SYNC';
+ const make=(color,owner=account)=>sourceFixture(owner,{model,color,id:'desk-sync-'+color});
+ const [one,two,three,other]=[make('A'),make('B'),make('C'),make('D',customer2)];
+ for(const row of [one,two,three,other])rawInsert(row);
+ const line=(id,name,price)=>({id,name,price,quantity:1,factor:1});
+ const polish=line('polish','抛光',4),cut=line('cut','开料',2),local=line('local','独立工序',1);
+ const from=await save(await read(one.id),{processes:{labor:{rows:[polish,cut]}}});
+ const b=await save(await read(two.id),{
+  processes:{labor:{rows:[{...polish,id:'local-polish',price:3},local]}},priceOverride:{currency:'CNY',unitPrice:29}
+ });
+ const c=await read(three.id);
+ const targets=()=>Promise.all([two.id,three.id].map(async id=>ref(await read(id))));
+ const change={action:'syncTable',table:'labor',rowIds:[polish.id],from:ref(from),targets:await targets()};
+ await denied(change,outsider);
+ await denied({...change,targets:[ref(b)]},engineer,409);
+ await denied({...change,targets:[ref(b),ref(await read(other.id))]},engineer,409);
+ await denied({...change,rowIds:[polish.id,polish.id]},engineer,400);
+ await denied({...change,rowIds:undefined},engineer,400);
+ const bad=await call('ie-desk-manage',{requestId:randomUUID(),change:{...change,rowIds:['missing']}},engineer);
+ assert([400,409].includes(bad.status));
+ const requestId=randomUUID(),result=await send(change,engineer,requestId);
+ assert.equal(result.changed,2);
+ assert.deepEqual(await send(change,engineer,requestId),result);
+ const after=await read(two.id);
+ assert.deepEqual(after.input.processes.labor.rows.map(r=>[r.name,r.price]),[['抛光',4],['独立工序',1]]);
+ assert.equal(after.input.fees.labor,5);
+ assert.deepEqual(after.input.priceOverride,b.input.priceOverride);
+ assert.equal((await read(three.id)).input.fees.labor,4);
+ assert.equal((await read(other.id)).draft,null);
+ const again=await send({...change,targets:await targets()},engineer);
+ assert.equal(again.changed,0);
+ assert.equal(again.undoId,undefined);
+ const undo={action:'undoSync',undoId:result.undoId},undoRequest=randomUUID();
+ await denied(undo,undefined);
+ await denied(undo,outsider);
+ const scoped=await call('ie-desk-manage',{requestId:randomUUID(),change:undo},engineer,'POST',{'X-Workspace-Team':'synthetic-desk-team'});
+ assert.equal(scoped.status,403);
+ const undone=await send(undo,engineer,undoRequest);
+ assert.deepEqual(await send(undo,engineer,undoRequest),undone);
+ assert.deepEqual((await read(two.id)).input,b.input);
+ assert.deepEqual((await read(three.id)).input,c.input);
+ assert.equal((await read(two.id)).draft.version,b.draft.version+2);
+ await denied(undo,engineer,409);
+ pass('勾选人工同步到同款全部配色，独立行及业务价保留，防越权、漏色、错误行和重复写入，整批撤销恢复原稿和无草稿来源');
+
+ const all={...change,rowIds:[],targets:await targets()};
+ const sync=await send(all,engineer);
+ assert.equal(sync.changed,2);
+ const current=await read(two.id);
+ assert.deepEqual(current.input.processes.labor.rows.map(x=>x.name),['抛光','开料']);
+ assert.equal(current.input.fees.labor,6);
+ await denied(all,engineer,409);
+ const edited=await save(await read(three.id),{marginPercent:31});
+ await denied({action:'undoSync',undoId:sync.undoId},engineer,409);
+ assert.deepEqual((await read(two.id)).draft,current.draft);
+ assert.deepEqual((await read(three.id)).input,edited.input);
+ assert.deepEqual((await read(one.id)).draft,from.draft);
+ const stale={...all,targets:await targets(),rowIds:[polish.id],table:'materials'};
+ await save(from,{marginPercent:33});
+ await denied(stale,engineer,409);
+ pass('未勾选整表替换并重算，来源版本过期拒绝同步，目标后续被改动时撤销不覆盖也不部分写入');
 }
 
 async function exerciseProspects({ok,call,pass,rawInsert,rawRecords,account,customer2,engineer,outsider,send,denied,save,read,ref}){

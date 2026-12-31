@@ -157,6 +157,32 @@ export async function checkLegacyImport({page,desk,dialog,button,field,result,ac
   await active(model,color);
  }
  console.log('PASS 长短版混合旧表选页、客户校验、取消、导入与防重，下载原件，台账更新至 V2，保留短版原价、计价数量和末行零价');
+ const colors=desk.locator('.desk-colors');
+ await button(colors,'01').click();
+ await active(model,'01');
+ await button(tabs,'BOM 材料').click();
+ const table=desk.locator('.desk-inquiry-table');
+ await field(table,'复制第 1 行').check();
+ const synced=await result('ie-desk-manage',()=>button(table,'复制整表到其他配色').click());
+ assert.deepEqual(synced.ids,[rows[2].id]);
+ assert.equal(synced.changed,1);
+ await button(colors,'03').click();
+ await button(tabs,'核价总览').click();
+ await active(model,'03');
+ await button(tabs,'BOM 材料').click();
+ await checkMaterial('合成锁片','SYN-PL','SP','片');
+ assert.equal(await usage.inputValue(),'3');
+ assert.equal(await field(table,'物料名称，第 2 行').count(),0);
+ const undo=await result('ie-desk-manage',()=>button(desk,'撤销复制').click());
+ assert.deepEqual(undo.ids,[rows[2].id]);
+ await button(desk,'撤销复制').waitFor({state:'hidden'});
+ await field(table,'物料名称，第 1 行').waitFor();
+ await checkMaterial('合成镜脚','SYN-001','HJ','支');
+ assert.equal(await usage.inputValue(),'2');
+ assert.equal(await field(table,'物料名称，第 2 行').inputValue(),'合成零价配件');
+ await button(tabs,'核价总览').click();
+ assert.deepEqual(await original.locator('b').allTextContents(),['12','15.6','2.4']);
+ console.log('PASS 旧表仅有一行时勾选即整表复制，切色后撤销恢复独有行、草稿和原价');
  await checkSplitPages({page,desk,dialog,button,field,result,active,customer});
 }
 

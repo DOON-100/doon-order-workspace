@@ -1,4 +1,5 @@
 import type {Catalog} from './ie-quote-panel';
+import type {SyncTable} from '@/lib/ie-desk-management';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
 import type {IeRfqTarget,IeSourceDetail,IeSourceInput,IeSourceSummary,IeSourceTrial} from '@/lib/ie-quote-source';
 
@@ -9,6 +10,7 @@ export const deskTabs={
 export type DeskTab=keyof typeof deskTabs;
 export type DeskEditorProps={
  originalSource:IeSourceDetail['source'];refreshSource:(id:string)=>void;
+ syncTable:(table:SyncTable,rowIds:string[])=>void;
  dirty:boolean;saving:boolean;auxDirty:boolean;setAuxDirty:(value:boolean)=>void;setBomSaving:(value:boolean)=>void;
  catalog:Catalog[];openProcessCatalog:()=>void;saveRfq:(next:IeSourceInput,file?:File,targets?:IeRfqTarget[])=>Promise<boolean>;
  detail:IeSourceDetail;input:IeSourceInput;trial:IeSourceTrial|undefined;

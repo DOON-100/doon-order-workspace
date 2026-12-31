@@ -11,7 +11,8 @@ import {copyRfqEvidence} from './ie-quote-rfq-evidence';
 import {editableBom} from './ie-desk-materials';
 import {filesFor} from './ie-desk-files-api';
 import {deskFieldsSchema,originalSource,profileFor,profileId,profileInfo,projectSource,type Profile} from './ie-desk-profile-record';
-import type {DeskChangeResult,DeskCustomer,DeskFields,DeskRef,SyncField} from './ie-desk-management';
+import {deskModelKey as key,syncTables,type DeskChangeResult,type DeskCustomer,type DeskFields,type DeskRef,type SyncField} from './ie-desk-management';
+import {syncTableInput} from './ie-desk-table-sync';
 import {prospectName,resolveProspect} from './ie-desk-customers';
 import {AppError,audit,commit,database,json} from './store';
 import {sha256Json} from './sha256';
@@ -21,6 +22,15 @@ const version=z.number().int().nonnegative().safe();
 const ref=z.object({id,version:version.positive(),draftVersion:version,profileVersion:version}).strict();
 const code=z.string().trim().min(1).max(120).regex(/^[^\u0000-\u001f]*$/);
 const field=z.enum(['materials','labor','outsourcing','fixed','margin']);
+const undoId=z.string().regex(/^ie_desk_op_[0-9a-f]{64}$/);
+const syncRow=z.string().min(1).max(240);
+const undoRecord=z.object({
+ scope:z.string(),sourceId:id,
+ targets:z.array(z.object({after:ref,prior:z.object({
+  revisionId:id,snapshotHash:z.string(),formula:z.string(),version:version.positive()
+ }).nullable()})).min(1).max(100)
+});
+type UndoRecord=z.infer<typeof undoRecord>;
 const operation=z.discriminatedUnion('action',[
  z.object({action:z.literal('create'),customerAccountId:id.optional(),prospectName:prospectName.optional(),rfq:deskFieldsSchema.shape.rfq,model:code,
   colors:z.array(code).min(1).max(50),quantity:z.number().int().positive().max(1e9),from:ref.optional()}).strict(),
@@ -29,11 +39,13 @@ const operation=z.discriminatedUnion('action',[
  z.object({action:z.literal('undelete'),target:ref}).strict(),
  z.object({action:z.literal('restore'),target:ref,version}).strict(),
  z.object({action:z.literal('sync'),from:ref,targets:z.array(ref).min(1).max(50),fields:z.array(field).min(1).max(5)}).strict(),
+ z.object({action:z.literal('syncTable'),from:ref,targets:z.array(ref).min(1).max(100),
+  table:z.enum(syncTables),rowIds:z.array(syncRow).max(1000)}).strict(),
+ z.object({action:z.literal('undoSync'),undoId}).strict(),
  z.object({action:z.literal('import'),package:z.unknown(),previewKey:z.string().regex(/^[a-f0-9]{64}$/).optional()}).strict()
 ]);
 const payload=z.object({requestId:z.string().uuid(),change:operation}).strict();
 type Operation=z.infer<typeof operation>;
-const key=(value:string)=>value.trim().normalize('NFKC').toUpperCase();
 const colorKey=(owner:string,model:string,color:string)=>JSON.stringify([owner,key(model),key(color)]);
 const changed=()=>new AppError('报价资料或版本已经变化，请重新读取并核对。',409);
 const denied=()=>new AppError('报价不存在或当前无权操作。',403);
@@ -48,7 +60,7 @@ function session(req:Request,s:State,m:Member){
   current.set(source.id,source);
   colors.set(colorKey(source.customerAccountId,source.model,source.color),source.id);
  }
- const batch={records:[] as Entity[]};
+ const batch:{records:Entity[];undo?:UndoRecord}={records:[]};
  const context=(source:IeQuoteSource)=>sourceDraftContext(s,m,customers.teamId,source);
  const read=async(target:DeskRef,deleted=false)=>{
   let source=current.get(target.id);
@@ -223,6 +235,57 @@ async function sync(c:Session,op:Extract<Operation,{action:'sync'}>,signature:st
  return {ids:[...ids]};
 }
 
+function syncScope(c:Session){
+ return sha256Json([c.m.id,c.m.userId,c.customers.teamId,ieQuotePolicy(c.s)?.version]);
+}
+
+async function syncTable(c:Session,op:Extract<Operation,{action:'syncTable'}>,signature:string){
+ const origin=await c.read(op.from),from=origin.source;
+ const peers=[...c.current.values()].filter(row=>row.id!==from.id&&
+  row.customerAccountId===from.customerAccountId&&key(row.model)===key(from.model));
+ const targets=new Map(op.targets.map(row=>[row.id,row]));
+ if(peers.length!==targets.size||targets.size!==op.targets.length||peers.some(row=>!targets.has(row.id)))
+  throw new AppError('同款配色列表已变化，请刷新后重新复制。',409);
+ if(new Set(op.rowIds).size!==op.rowIds.length)throw new AppError('勾选行重复，请重新选择。');
+ const input=await reviewed(origin),extras=await readSourceExtras(from);
+ const undo:UndoRecord={scope:await syncScope(c),sourceId:from.id,targets:[]};
+ for(const ref of op.targets){
+  const dest=await c.read(ref),{source,ctx}=dest;
+  const before=ctx.current?await readSourceDraft(ctx.current):initialSourceReview(source);
+  const local=await readSourceExtras(source);
+  const next=syncTableInput(op.table,op.rowIds,from,input,extras,source,before.input,local);
+  const review=normalizeSourceTrial(source,next,inquiryExcluded(local));
+  if(await sha256Json(before.input)===await sha256Json(review.input))continue;
+  const draft=await stageDraft(c.s,c.m,source,ctx,review,before,signature,undefined,c.batch);
+  const prior=ctx.current;
+  undo.targets.push({after:{...ref,draftVersion:draft.version},prior:prior?{
+   revisionId:prior.revisionId,version:prior.version,snapshotHash:prior.snapshotHash,formula:prior.formula
+  }:null});
+ }
+ if(undo.targets.length)c.batch.undo=undo;
+ return {ids:op.targets.map(t=>t.id),changed:undo.targets.length};
+}
+
+// 撤销只接受本人的操作编号。按当时的版本和快照摘要恢复，任何一色后来改过都不提交整批。
+async function undoSync(c:Session,operationId:string,signature:string){
+ const row=await database().prepare("SELECT data FROM records WHERE id=? AND kind='ie_desk_operation'")
+  .bind(operationId).first<{data:string}>();
+ const saved=row&&JSON.parse(row.data);
+ if(!saved||saved.action!=='syncTable'||saved.createdById!==c.m.id)throw denied();
+ const parsed=undoRecord.safeParse(saved.undo);
+ if(!parsed.success||parsed.data.scope!==await syncScope(c)||!c.current.has(parsed.data.sourceId))throw denied();
+ const ids:string[]=[];
+ for(const {after,prior} of parsed.data.targets){
+  const {source,ctx}=await c.read(after),draft=ctx.current;
+  if(!draft||draft.requestHash!==saved.signature||draft.version!==(prior?.version??0)+1)throw changed();
+  await readSourceDraft(draft);
+  const restored=prior?await readSourceDraft({...draft,...prior}):initialSourceReview(source);
+  await c.write(source,restored.input,signature);
+  ids.push(source.id);
+ }
+ return {ids,changed:ids.length};
+}
+
 const packageFormat='doon-desk-handoff-v1';
 const bundle=z.object({format:z.literal(packageFormat),scope:z.enum(['one','all']),
  items:z.array(z.object({
@@ -287,6 +350,8 @@ async function importBundle(c:Session,op:Extract<Operation,{action:'import'}>,si
 async function run(c:Session,op:Operation,signature:string):Promise<DeskChangeResult>{
  if(op.action==='create')return create(c,op,signature);
  if(op.action==='sync')return sync(c,op,signature);
+ if(op.action==='syncTable')return syncTable(c,op,signature);
+ if(op.action==='undoSync')return undoSync(c,op.undoId,signature);
  if(op.action==='import')return importBundle(c,op,signature);
  if((op.action==='archive'||op.action==='undelete')&&!canConfigureIeQuotes(c.m))throw denied();
  const target=await c.read(op.target,op.action==='undelete'),{source}=target;
@@ -326,7 +391,9 @@ export async function manageIeDesk(req:Request,s:State,m:Member){
  }
  const result=await run(c,change,signature);
  if(result.previewKey||!c.batch.records.length)return json(result);
- c.batch.records.push({id,kind:'ie_desk_operation',action:change.action,signature,result,createdAt:now(),createdById:m.id});
+ if(c.batch.undo)result.undoId=id;
+ c.batch.records.push({id,kind:'ie_desk_operation',action:change.action,signature,result,createdAt:now(),createdById:m.id,
+  ...(c.batch.undo?{undo:c.batch.undo,table:change.action==='syncTable'?change.table:undefined}:{})});
  await commit(s.revision,c.batch.records);
  return json(result);
 }

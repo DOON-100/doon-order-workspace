@@ -6,6 +6,7 @@ import {ieSourceTargetCny} from '@/lib/ie-quote-source-costs';
 import {ieProcessTotal,linkedPlating} from '@/lib/ie-source-process';
 import type {DeskEditorProps,DeskTab} from './ie-desk-types';
 import {DeskProcessGrid} from './ie-desk-process-grid';
+import {SyncTableButton} from './ie-desk-table-sync';
 import {useProcessSettings} from './ie-desk-process-settings';
 import {detailPlating,sopPlate,withPlateDefaults,type PlateDefaults} from '@/lib/ie-plating-plan';
 import {PlateParameters,PlateRun,PlateApproval} from './ie-desk-plating';
@@ -85,6 +86,7 @@ export function DeskPlating(props:DeskEditorProps){
    <div className="wrap"><h2>{net?source.model+' · '+source.color+' 电镀核价':'电镀报价'}</h2>
     <span className="tag">{net?'核定净额':source.model+' · '+source.color}</span>
     <small className="muted">人民币 · 未税</small>
+    {excluded&&<SyncTableButton editor={props} table="plating"/>}
    </div>
    {excluded?<div className="desk-note">已选无需电镀，整架不计电镀费用。明细与返工参数保留备查。</div>:
     net?<div className="desk-note">本款采用已含返工的核定成本 {yuan(amount)} / 副，无需重复计费。</div>:<>

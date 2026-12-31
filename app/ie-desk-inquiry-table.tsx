@@ -15,6 +15,7 @@ import {hasIeCostPrecision,ieCostMultiply} from '@/lib/ie-quote-calculation';
 import {appliedRfqQuotes,normalizeRfq,rfqCanAsk,rfqVendorLabel} from '@/lib/ie-source-rfq';
 import type {IeSourceInput} from '@/lib/ie-quote-source';
 import type {DeskEditorProps} from './ie-desk-types';
+import {useSyncRows} from './ie-desk-table-sync';
 import {inquiryFields,parseInquiryLoss,pasteInquiryCells} from './ie-desk-inquiry-paste';
 import {DeskMaterialName} from './ie-desk-material-name';
 import {ExcelTable,useSortedExcelColumnFilters} from './excel-table';
@@ -199,12 +200,14 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
  },[input,detail.inquiryExcluded,bom,inquiry]);
  type Line=typeof rows[number];
  const required=(n:number|null)=>n!=null&&n>0&&input.quantity!=null&&input.quantity>0?ieCostMultiply([n,input.quantity]):null;
- const headers=columnsFor(inquiry,quote);
  const model=useSortedExcelColumnFilters(rows,({row,index,route,price,tool,source})=>[
-  index+1,...(inquiry?[selected?.has(row.id)?'是':'否']:[]),...inquiryFields.map(k=>k==='basePrice'?price:row[k]),
+  ...(quote?[null]:[]),index+1,...(inquiry?[selected?.has(row.id)?'是':'否']:[]),...inquiryFields.map(k=>k==='basePrice'?price:row[k]),
   ...(quote?[trial?.materialAmounts[index],rowLoss(row),trial?.materialWithLoss?.[index]]:[]),
   ...(inquiry?[]:[required(row.usage),route.supply]),destination(route.slot),tool,source
  ]);
+ const sync=useSyncRows(editor,'materials',rows.map(r=>r.row.id),model.rows.map(r=>r.row.id));
+ const headers=columnsFor(inquiry,quote);
+ if(quote)headers.unshift({field:'sync',zh:'同步',en:'Sync',width:52,noFilter:true,headerControl:sync.all});
  const [page,setPage]=useState(0);
  useEffect(()=>{setPage(0);select(undefined);},[model.filters,model.sort?.value,mode,quote]);
  const current=Math.min(page,Math.max(0,Math.ceil(model.rows.length/pageSize)-1));
@@ -306,6 +309,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
     if(next){setPage(Math.floor(target/pageSize));requestAnimationFrame(()=>focus(next.index,key));}
    }
   }}>
+   {quote&&<td>{sync.checkbox(id,index,fresh)}</td>}
    <td><EntryGridRowNumber row={index} title="定位到本行物料" onClick={()=>focus(index,lock?'usage':'name')}/></td>
    {inquiry&&<td className="desk-ask"><input type="checkbox" aria-label={'询价第 '+n+' 行'} checked={fresh||!!selected?.has(id)}
     disabled={fresh} onChange={()=>toggle?.(id)}/></td>}
@@ -356,7 +360,7 @@ export function InquiryTable({editor,standards,newPart,selected,toggle,tools,mod
  return <section className="card desk-inquiry-table">
   <div className="sp wrap">
    <div className="row tight"><h2>{title}</h2><span className="tag">{rows.length} 项</span></div>
-   <div className="btnrow">{tools}</div>
+   <div className="btnrow">{tools}{quote&&sync.tools}</div>
   </div>
   {inquiry&&<div className="desk-tip">只导出勾选的外购配件，不外发内部单价和备注。取消勾选只跳过本次询价，BOM 用量、单价和模具费均保留。</div>}
   <div className="soe-editor entry-grid grid min-w-0 grid-cols-1 gap-2.5 px-4 py-3">

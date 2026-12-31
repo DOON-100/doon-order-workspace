@@ -9,6 +9,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {sourceFixture} from '../tests/helpers/ie-quote-source-fixture.mjs';
 import {checkDeskLedgerArchive} from '../tests/helpers/ie-desk-ledger-browser.mjs';
+import {checkDeskTableSync,checkSingleColorSync} from '../tests/helpers/ie-desk-table-sync-browser.mjs';
 import {checkLegacyImport} from '../tests/helpers/ie-legacy-import-browser.mjs';
 
 const output=await fs.realpath('test-output');
@@ -78,6 +79,7 @@ async function exercise(context){
  await page.goto(origin+'/ie-quotes?tab=desk');
  await active(source.model,source.color);
  assert(await auto.isChecked());
+ await checkSingleColorSync({desk,tabs,button});
  await button(desk,'新建报价').click();
  const account=field(dialog,'客户编码');
  await account.fill('syn 报价客');
@@ -176,6 +178,7 @@ async function exercise(context){
  assert.equal(saves,3);
  console.log('PASS 自动保存失败保留输入且不反复重试，关闭后可手动保存');
  await checkDeskLedgerArchive({page,desk,dialog,source,colors,active,manage,button});
+ await checkDeskTableSync({context,origin,desk,tabs,source,colors,button,field,result});
  await button(desk,'新建报价').click();
  await account.fill('测试未建档客户');
  await page.getByText(/未找到客户，可选择上方/).waitFor();

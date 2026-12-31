@@ -6,6 +6,7 @@ import {clientId} from '@/lib/client-id';
 import {ieIndirectCosts} from '@/lib/ie-quote-calculation';
 import {ieProcessAmount,ieProcessTotal,type IeProcessGroup,type IeProcessKey,type IeProcessRow} from '@/lib/ie-source-process';
 import type {DeskEditorProps} from './ie-desk-types';
+import {useSyncRows} from './ie-desk-table-sync';
 import {ProcessPicker,HistoryPicker,processOptions,type PickerMode,type ProcessOption} from './ie-desk-process-picker';
 import {useProcessOrder} from './ie-desk-process-order';
 import {defaultPlatingUnit,entryKey,rateEntry,platingUsage,processLabels,type ProcessEntry,type ProcessKind} from '@/lib/ie-process-settings';
@@ -119,7 +120,8 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
   setFeedback(next.some(row=>!row.unit?.trim()||row.quantity==null)?'仍有单位不唯一或用量待核，请按实际报价补齐。':'已补齐空白单位、用量和加价率，请核对。');
  }
  const manage=()=>setManager({kind:picker?.mode==='grade'?'difficulty':picker?.mode==='vendor'?'rate':listKind});
- const model=useSortedExcelColumnFilters(rows,r=>cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key]));
+ const model=useSortedExcelColumnFilters(rows,r=>[null,...cols.map(([key])=>key==='amount'?ieProcessAmount(kind,r):r[key])]);
+ const sync=useSyncRows(editor,kind,rows.map(row=>row.id),model.rows.map(row=>row.id));
  const {visible,pager,setPage}=useSourcePage(model);
  const canReorder=labor&&model.rows.length>1&&!model.sort.value;
  const sequence=useProcessOrder(model.rows,(ordered,to)=>{
@@ -300,6 +302,7 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
      {fixed&&(original?<button type="button" className="small" onClick={restore}>{initial.rack!==null?'恢复七项标准':'恢复原表标准'}</button>:
       <button type="button" className="small" onClick={standardFixed}>带入中台六项标准</button>)}
      {add}
+     {sync.tools}
     </div>
    </div>
    <p className="desk-tip">{hint}
@@ -323,16 +326,17 @@ export function DeskProcessGrid({kind,editor,settings}:{kind:IeProcessKey;editor
    </div>}
    <div className="ieq-source-scroll scroll">
     <ExcelTable aria-label={title+'明细'} filterModel={model} className={plate?'desk-plating-table':undefined}>
-     <thead><tr>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
+     <thead><tr><th data-excel-no-filter>{sync.all}</th>{cols.map(([key,label])=><th key={key}>{label}</th>)}<th aria-label="操作"/></tr></thead>
      <tbody>{visible.map(row=>{
       const index=rows.indexOf(row);
       return <tr key={row.id} {...(canReorder&&sequence.position(model.rows.indexOf(row)))}>
+       <td className="desk-sync-cell">{sync.checkbox(row.id,index)}</td>
        {cols.map(col=><td key={col[0]} data-field={col[0]}>{cell(row,col,index)}</td>)}
        <td><button type="button" aria-label={'删除'+title+'，第 '+(index+1)+' 行'} title="删除此项"
         onClick={()=>change({rows:rows.filter(r=>r.id!==row.id)})}><Trash2 size={15}/></button></td>
       </tr>;
      })}
-     {!visible.length&&<tr><td colSpan={cols.length+1} className="muted">{rows.length?'没有符合条件的明细。':group?'还没有项目，可新增一行。':'原表只提供合计，可新增明细或保留原金额。'}</td></tr>}
+     {!visible.length&&<tr><td colSpan={cols.length+2} className="muted">{rows.length?'没有符合条件的明细。':group?'还没有项目，可新增一行。':'原表只提供合计，可新增明细或保留原金额。'}</td></tr>}
      </tbody>
     </ExcelTable>
    </div>

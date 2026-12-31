@@ -5,7 +5,7 @@ import {BookOpen,Calculator,Clock3,Database,FileText,FileUp,FolderOpen,Infinity 
 import type {CustomerAccount} from '@/lib/domain';
 import type {IeSourceDetail,IeSourceSummary} from '@/lib/ie-quote-source';
 import type {IeQuoteLibraryRow} from '@/lib/ie-quote-library';
-import type {DeskCustomer,DeskList} from '@/lib/ie-desk-management';
+import {deskModelKey,type DeskCustomer,type DeskList} from '@/lib/ie-desk-management';
 import {ServiceSearchSelect} from './service-search-select';
 import {deskSource} from '@/lib/ie-desk-materials';
 import type {DeskCatalogResponse} from '@/lib/ie-desk-catalog';
@@ -21,6 +21,7 @@ import DeskRegisters from './ie-desk-registers';
 import {DeskDialog,type DeskModal} from './ie-desk-dialog';
 import {DeskHandoffDialog} from './ie-desk-handoff';
 import {LegacyImportDialog,LegacyOriginal} from './ie-legacy-import-dialog';
+import {useDeskTableSync} from './ie-desk-table-sync';
 import './styles/ie-desk.css';
 
 const nav=[
@@ -36,7 +37,7 @@ export type DeskProps={
 };
 type WorkProps={selection:IeSourceSummary;team:string;reject:(msg:string)=>void;saving:boolean;
  setSaving:(value:boolean)=>void;onDirtyChange:DeskProps['onDirtyChange'];onSave:(d:IeSourceDetail)=>void;
- render:(detail:IeSourceDetail,editor:SourceEditor,artwork?:string)=>ReactNode;
+ render:(detail:IeSourceDetail,editor:SourceEditor,artwork?:string,matchedBom?:boolean)=>ReactNode;
  placeholder:(state:ReactNode)=>ReactNode};
 
 function LegacyMaterials({detail,team,reject,placeholder,children}:Pick<WorkProps,'team'|'reject'|'placeholder'>&{
@@ -85,7 +86,7 @@ function Work({selection,team,reject,saving,setSaving,onDirtyChange,onSave,rende
   {unavailable&&<div className="desk-error" role="alert">彩图暂不可用，请重新读取。</div>}
   <SourceReview detail={detail} team={team} reject={reject} saving={saving} setSaving={setSaving}
    onDirtyChange={onDirtyChange} accept={d=>{setValue(d);onSave(d);}} reload={retry}>
-   {editor=>render(detail,editor,artwork)}
+   {editor=>render(detail,editor,artwork,value.input!==detail.input)}
   </SourceReview>
  </>;
  return value.legacyWorkbook?<LegacyMaterials detail={value} team={team} reject={reject} placeholder={placeholder}>
@@ -161,10 +162,14 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  const customers=list.value?.customers??props.customers;
  const active=selection?sources.find(row=>row.id===selection&&(!props.requestedCustomer||props.requestedCustomer===row.customerAccountId))
   :sources.find(row=>row.artworkBox)??sources[0];
- const siblings=active?sources.filter(v=>v.model===active.model&&v.customerAccountId===active.customerAccountId):[];
+ const siblings=active?sources.filter(v=>v.customerAccountId===active.customerAccountId&&deskModelKey(v.model)===deskModelKey(active.model)):[];
  const customerOptions=new Map(sources.map(row=>[row.customerAccountId,[row.customerCode,row.customerName].filter(Boolean).join(' · ')]));
  const models=new Map(sources.filter(v=>v.customerAccountId===active?.customerAccountId).map(v=>[v.model,v.model]));
  const {auxDirty,setAuxDirty}=props;
+ const tableSync=useDeskTableSync({active,siblings,saving,setSaving,auxDirty,dirty,refresh:ids=>{
+  list.refresh();history.refresh();
+  if(active&&ids.includes(active.id))setEpoch(n=>n+1);
+ }});
  const mayLeave=()=>!saving&&(!(dirty||auxDirty)||window.confirm('放弃本轮未保存的修改？'));
  const go=(next:DeskTab)=>{
   if(next===tab||saving||(auxDirty&&!window.confirm('离开将放弃当前页面未确认的修改，继续吗？')))return;
@@ -273,6 +278,7 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
       <button className="small flat" onClick={()=>setImported(undefined)}>知道了</button>
      </div>
     </div>}
+    {view==='work'&&tableSync.feedback}
     {editor&&context?.detail.needsReview&&
      <div className="wrap desk-feedback" role="status">当前按更新后的回价与模具规则试算，确认并保存后才会生成新版本。旧版金额可在报价库查看。</div>}
     {editor&&(editor.failure||editor.trialError||!editor.trial||dirty)&&<div className="wrap desk-feedback">
@@ -322,10 +328,11 @@ function DeskSession(props:DeskProps&{reject:(msg:string)=>void;dirty:boolean;sa
  </section>);
  return <Work key={active.id+':'+epoch} selection={active} team={team} reject={reject} saving={saving}
   setSaving={setSaving} onDirtyChange={setDirty} onSave={onSave} placeholder={display}
-  render={(detail,editor,artwork)=>{
+  render={(detail,editor,artwork,matchedBom)=>{
    const {source:s}=detail;
    const context:DeskEditorProps={detail:{...detail,source:deskSource(detail.source,editor.input)},
     originalSource:detail.source,refreshSource,input:editor.input,trial:editor.trial,patch:editor.patch,
+    syncTable:(table,ids)=>void tableSync.sync(table,ids,detail,editor,matchedBom),
     tab,go,siblings,select,library,newColor:()=>setModal('color'),copyModel:()=>setModal('copy'),artwork,artworkBox:active.artworkBox,
     dirty:editor.dirty,saving,auxDirty,setAuxDirty,setBomSaving:setSaving,catalog,saveRfq:editor.saveRfq,openProcessCatalog:()=>tools('catalog'),
     description:active.description,editing:editor.editing,edit:editor.edit,preview:()=>setModal('preview'),
